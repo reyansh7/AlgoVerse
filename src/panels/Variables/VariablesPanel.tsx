@@ -13,6 +13,49 @@ interface Props {
   compact?: boolean;
 }
 
+/** Prefer teaching-state names when the panel would otherwise drown in noise. */
+const TEACHING_VARS = new Set([
+  "lo",
+  "hi",
+  "low",
+  "high",
+  "mid",
+  "left",
+  "right",
+  "pivot",
+  "key",
+  "target",
+  "i",
+  "j",
+  "k",
+  "queue",
+  "frontier",
+  "stack",
+  "visited",
+  "node",
+  "curr",
+  "current",
+  "u",
+  "v",
+  "dist",
+  "distance",
+  "parent",
+  "prev",
+  "out",
+  "output",
+  "result",
+  "found",
+  "start",
+  "end",
+]);
+
+function rankVariable(name: string, changed: boolean): number {
+  if (changed) return 0;
+  if (TEACHING_VARS.has(name)) return 1;
+  if (name.startsWith("_")) return 3;
+  return 2;
+}
+
 export function VariablesPanel({
   state,
   previous = null,
@@ -24,9 +67,24 @@ export function VariablesPanel({
     [diff],
   );
 
-  const entries = Object.entries(state?.variables ?? {}).filter(
-    ([k]) => !k.startsWith("__"),
-  );
+  const entries = Object.entries(state?.variables ?? {})
+    .filter(([k]) => !k.startsWith("__"))
+    .sort(([a], [b]) => {
+      const ra = rankVariable(a, changed.has(a));
+      const rb = rankVariable(b, changed.has(b));
+      if (ra !== rb) return ra - rb;
+      return a.localeCompare(b);
+    });
+
+  // Compact Trace Player: prefer teaching + changed vars when crowded.
+  const visible =
+    compact && entries.length > 10
+      ? entries.filter(([k]) => changed.has(k) || TEACHING_VARS.has(k))
+          .length >= 1
+        ? entries.filter(([k]) => changed.has(k) || TEACHING_VARS.has(k))
+        : entries.slice(0, 10)
+      : entries;
+
   const callStack = state?.callStack ?? [];
   const prevVars = previous?.variables ?? {};
 
@@ -47,35 +105,37 @@ export function VariablesPanel({
               Call stack
             </div>
             <div className="flex flex-col gap-1">
-              {(compact ? callStack.slice(-4) : callStack).map((frame, i, arr) => {
-                const depth = compact
-                  ? callStack.length - arr.length + i
-                  : i;
-                return (
-                  <div
-                    key={`${frame}-${depth}`}
-                    className={cn(
-                      "rounded-md px-2 py-1 font-mono text-[11px]",
-                      depth === callStack.length - 1
-                        ? "bg-accent/15 text-accent"
-                        : "bg-white/[0.04] text-text-muted",
-                    )}
-                    style={{ marginLeft: Math.min(depth, 4) * 8 }}
-                  >
-                    {frame}
-                  </div>
-                );
-              })}
+              {(compact ? callStack.slice(-4) : callStack).map(
+                (frame, i, arr) => {
+                  const depth = compact
+                    ? callStack.length - arr.length + i
+                    : i;
+                  return (
+                    <div
+                      key={`${frame}-${depth}`}
+                      className={cn(
+                        "rounded-md px-2 py-1 font-mono text-[11px]",
+                        depth === callStack.length - 1
+                          ? "bg-accent/15 text-accent"
+                          : "bg-white/[0.04] text-text-muted",
+                      )}
+                      style={{ marginLeft: Math.min(depth, 4) * 8 }}
+                    >
+                      {frame}
+                    </div>
+                  );
+                },
+              )}
             </div>
           </div>
         )}
 
         <div>
-          {entries.length === 0 ? (
+          {visible.length === 0 ? (
             <p className="text-sm text-text-muted">No variables yet</p>
           ) : (
             <div className="space-y-1.5">
-              {entries.map(([key, value]) => {
+              {visible.map(([key, value]) => {
                 const isChanged = changed.has(key);
                 const before = prevVars[key];
                 return (

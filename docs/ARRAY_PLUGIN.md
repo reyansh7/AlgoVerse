@@ -2,7 +2,8 @@
 
 **Status:** Core shipping (adjusted scope approved)  
 **Trace spec:** Frozen at v0.1  
-**Hard rules:** No new Trace event types. No frontend / renderer / CLI changes. Manual `Trace` unchanged.
+**Hard rules:** Prefer composition over Trace schema rewrites. Manual `Trace` APIs remain supported.
+`assign` is variables-only; semantic array mutations use `write` / `swap`.
 
 ## Approved scope adjustment
 
@@ -26,12 +27,12 @@ Not per-algorithm plugins. `TraceArray` is the reference structure plugin.
 
 | Channel | Events | Player effect |
 |---------|--------|---------------|
-| Structure | `swap` only | Bars move |
-| Variables | `assign` | Variables panel |
+| Structure | `swap`, `write` | Bars move / slot updates |
+| Variables | `assign` | Variables panel only |
 | Attention | `compare`, `highlight` | Highlights |
-| Control flow | `call`, `return`, `line` | Session |
+| Control flow | `call`, `return`, `line` | Session (stories omit `line`) |
 
-Insertion/merge shifts: valid traces + current variables; bars follow swaps only.
+Insertion/merge shifts: Story layer converts whole-array `assign("array", …)` snapshots into one or more `write` events so the array visibly updates.
 
 ## Layout
 

@@ -1,10 +1,14 @@
 /**
  * Parse / stringify / validate TraceDocument JSON.
- * Zero dependencies — intentional for CLI and embeddable use.
+ * Accepts Trace IR v0.1 and v0.2.
  */
 
 import { TRACE_EVENT_TYPES, type TraceEvent, type TraceEventType } from "./events";
-import { TRACE_VERSION, type TraceDocument } from "./schema";
+import {
+  TRACE_VERSIONS,
+  type TraceDocument,
+  type TraceVersion,
+} from "./schema";
 
 export class TraceValidationError extends Error {
   constructor(
@@ -19,6 +23,19 @@ export class TraceValidationError extends Error {
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
+
+const STRUCTURE_KEYS = [
+  "array",
+  "list",
+  "stack",
+  "queue",
+  "map",
+  "tree",
+  "heap",
+  "graph",
+  "trie",
+  "table",
+] as const;
 
 function assertEvent(raw: unknown, path: string): TraceEvent {
   if (!isObject(raw)) {
@@ -55,14 +72,19 @@ function assertEvent(raw: unknown, path: string): TraceEvent {
     case "assign":
       if (typeof data.name !== "string") {
         throw new TraceValidationError(
-          'assign requires data.name (string) — e.g. { "name": "i", "value": 0 }',
+          'assign requires data.name (string)',
           `${path}.data.name`,
         );
       }
       if (!("value" in data)) {
+        throw new TraceValidationError("assign requires data.value", `${path}.data.value`);
+      }
+      break;
+    case "write":
+      if (typeof data.i !== "number" || !("value" in data)) {
         throw new TraceValidationError(
-          "assign requires data.value",
-          `${path}.data.value`,
+          "write requires numeric data.i and data.value",
+          `${path}.data`,
         );
       }
       break;
@@ -70,7 +92,7 @@ function assertEvent(raw: unknown, path: string): TraceEvent {
     case "swap":
       if (typeof data.i !== "number" || typeof data.j !== "number") {
         throw new TraceValidationError(
-          `${type} requires numeric data.i and data.j (array indices)`,
+          `${type} requires numeric data.i and data.j`,
           `${path}.data`,
         );
       }
@@ -79,7 +101,7 @@ function assertEvent(raw: unknown, path: string): TraceEvent {
     case "return":
       if (typeof data.frame !== "string") {
         throw new TraceValidationError(
-          `${type} requires data.frame (string frame name)`,
+          `${type} requires data.frame (string)`,
           `${path}.data.frame`,
         );
       }
@@ -87,16 +109,59 @@ function assertEvent(raw: unknown, path: string): TraceEvent {
     case "line":
       if (typeof data.line !== "number") {
         throw new TraceValidationError(
-          "line event requires data.line (1-based source line)",
+          "line event requires data.line",
           `${path}.data.line`,
         );
       }
       break;
     case "highlight":
       break;
+    case "node":
+      if (typeof data.id !== "string" || typeof data.op !== "string") {
+        throw new TraceValidationError(
+          "node requires data.op and data.id",
+          `${path}.data`,
+        );
+      }
+      break;
+    case "edge":
+      if (
+        typeof data.id !== "string" ||
+        typeof data.op !== "string" ||
+        typeof data.from !== "string" ||
+        typeof data.to !== "string"
+      ) {
+        throw new TraceValidationError(
+          "edge requires data.op, data.id, data.from, data.to",
+          `${path}.data`,
+        );
+      }
+      break;
+    case "link":
+      if (typeof data.name !== "string") {
+        throw new TraceValidationError("link requires data.name", `${path}.data.name`);
+      }
+      break;
+    case "focus":
+      break;
+    case "struct":
+      if (typeof data.name !== "string" || !("value" in data)) {
+        throw new TraceValidationError(
+          "struct requires data.name and data.value",
+          `${path}.data`,
+        );
+      }
+      break;
   }
 
   return raw as unknown as TraceEvent;
+}
+
+function hasBootstrap(initial: Record<string, unknown>, version: TraceVersion): boolean {
+  if (version === "0.1") {
+    return Array.isArray(initial.array);
+  }
+  return STRUCTURE_KEYS.some((k) => initial[k] !== undefined);
 }
 
 /**
@@ -106,18 +171,20 @@ function assertEvent(raw: unknown, path: string): TraceEvent {
 export function validateTrace(raw: unknown): TraceDocument {
   if (!isObject(raw)) {
     throw new TraceValidationError(
-      'trace must be a JSON object with version, language, algorithm, metadata, and events',
+      "trace must be a JSON object with version, language, algorithm, metadata, and events",
     );
   }
-  if (raw.version !== TRACE_VERSION) {
+  const version = raw.version;
+  if (typeof version !== "string" || !(TRACE_VERSIONS as readonly string[]).includes(version)) {
     throw new TraceValidationError(
-      `version must be "${TRACE_VERSION}" (got ${JSON.stringify(raw.version)}) — see docs/TRACE.md`,
+      `version must be one of ${TRACE_VERSIONS.join(", ")} (got ${JSON.stringify(version)}) — see docs/TRACE_IR.md`,
       "version",
     );
   }
+  const ver = version as TraceVersion;
   if (typeof raw.language !== "string" || !raw.language) {
     throw new TraceValidationError(
-      'language must be a non-empty string (metadata only; renderers ignore it)',
+      "language must be a non-empty string (metadata only; renderers ignore it)",
       "language",
     );
   }
@@ -135,15 +202,17 @@ export function validateTrace(raw: unknown): TraceDocument {
 
   const meta = isObject(raw.metadata) ? raw.metadata : undefined;
   const initial = meta && isObject(meta.initial) ? meta.initial : undefined;
-  if (!Array.isArray(initial?.array)) {
+  if (!initial || !hasBootstrap(initial, ver)) {
     throw new TraceValidationError(
-      'v0.1 requires metadata.initial.array (list). Example: metadata: { "initial": { "array": [5, 1, 4, 2] } }. assign() never seeds structures — see docs/TRACE.md',
-      "metadata.initial.array",
+      ver === "0.1"
+        ? 'v0.1 requires metadata.initial.array — see docs/TRACE.md'
+        : "v0.2 requires metadata.initial with at least one structure key (array|list|stack|queue|map|tree|heap|graph|trie|table) — see docs/TRACE_IR.md",
+      "metadata.initial",
     );
   }
 
   const doc: TraceDocument = {
-    version: TRACE_VERSION,
+    version: ver,
     language: raw.language,
     algorithm: raw.algorithm,
     metadata: meta as TraceDocument["metadata"],
@@ -154,6 +223,12 @@ export function validateTrace(raw: unknown): TraceDocument {
     doc.source = {
       path: typeof raw.source.path === "string" ? raw.source.path : undefined,
       code: typeof raw.source.code === "string" ? raw.source.code : undefined,
+    };
+  }
+  if (isObject(raw.runtime)) {
+    doc.runtime = {
+      name: typeof raw.runtime.name === "string" ? raw.runtime.name : undefined,
+      version: typeof raw.runtime.version === "string" ? raw.runtime.version : undefined,
     };
   }
 

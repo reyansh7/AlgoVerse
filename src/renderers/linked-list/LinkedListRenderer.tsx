@@ -8,13 +8,15 @@ import { MOTION, prefersReducedMotion } from "@/lib/visual-language";
 
 interface Props {
   state: ExecutionState | null;
+  speed?: number;
 }
 
 const NODE_W = 84;
 const ARROW_W = 34;
 const SLOT = NODE_W + ARROW_W;
 
-export function LinkedListRenderer({ state }: Props) {
+export function LinkedListRenderer({ state, speed = 1 }: Props) {
+  void speed;
   const nodeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const arrowRefs = useRef<Map<string, HTMLSpanElement>>(new Map());
   const cursorRef = useRef<HTMLDivElement>(null);

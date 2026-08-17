@@ -32,9 +32,20 @@ export interface Structures {
   graph?: GraphData;
   queue?: (number | string)[];
   stack?: (number | string)[];
+  heap?: (number | string)[];
   linkedList?: LinkedListData;
   table?: (number | string | null)[][];
   hashmap?: Record<string, number | string | null>;
+  /** Trace IR trie (opaque to Learn; StructureStage may route later). */
+  trie?: unknown;
+  /** Generic destination / result region from Trace `structures.output`. */
+  output?: (number | string)[];
+}
+
+export interface PresentationIntent {
+  primaryStructure?: string;
+  views?: string[];
+  roles?: Record<string, string>;
 }
 
 export interface ExecutionState {
@@ -48,6 +59,12 @@ export interface ExecutionState {
   description: string;
   /** Active call frames when present on the Trace Frame (debugger strip). */
   callStack?: string[];
+  /** Producer presentation intent (from Trace metadata.presentation). */
+  presentation?: PresentationIntent | null;
+  /** Trace-driven focus target (from Frame.focus). */
+  focus?: { entity?: string; structure?: string; index?: number } | null;
+  /** Trace pointer / reference links (from Frame.links). */
+  links?: Record<string, { from?: string | null; to?: string | null }>;
 }
 
 export interface Timeline {

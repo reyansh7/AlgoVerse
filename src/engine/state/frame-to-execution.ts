@@ -1,5 +1,10 @@
 import type { ExecutionState, HighlightKind, Structures } from "@/core/types/execution";
 import type { Frame, FrameStructures } from "@/core/trace";
+import {
+  adaptTraceGraph,
+  adaptTraceList,
+  adaptTraceTree,
+} from "./trace-structure-adapters";
 
 const KINDS = new Set<string>([
   "comparing",
@@ -25,19 +30,19 @@ function asHighlightKind(v: string): HighlightKind {
 
 /**
  * Map Trace Frame.structures → web Structures by key presence.
- * No algorithm / language logic — pass through known structure shapes only.
+ * Adapters normalize Trace IR shapes (flat tree, value-labeled graph) to
+ * Learn renderer contracts — never by algorithm name.
  */
 function structuresFromFrame(s: FrameStructures): Structures {
   const out: Structures = {};
   if (Array.isArray(s.array)) {
     out.array = [...(s.array as (number | string)[])];
   }
-  // Trace v0.2+ may emit tree/graph/etc.; clone when present without interpretation.
   if ("tree" in s && s.tree !== undefined) {
-    out.tree = s.tree as Structures["tree"];
+    out.tree = adaptTraceTree(s.tree);
   }
   if (s.graph && typeof s.graph === "object") {
-    out.graph = s.graph as Structures["graph"];
+    out.graph = adaptTraceGraph(s.graph);
   }
   if (Array.isArray(s.queue)) {
     out.queue = [...(s.queue as (number | string)[])];
@@ -45,20 +50,36 @@ function structuresFromFrame(s: FrameStructures): Structures {
   if (Array.isArray(s.stack)) {
     out.stack = [...(s.stack as (number | string)[])];
   }
+  if (Array.isArray(s.heap)) {
+    out.heap = [...(s.heap as (number | string)[])];
+  }
+  if (Array.isArray(s.output)) {
+    out.output = [...(s.output as (number | string)[])];
+  }
   if (s.linkedList && typeof s.linkedList === "object") {
-    out.linkedList = s.linkedList as Structures["linkedList"];
+    out.linkedList = adaptTraceList(s.linkedList) ?? (s.linkedList as Structures["linkedList"]);
+  } else if (s.list && typeof s.list === "object") {
+    out.linkedList = adaptTraceList(s.list);
   }
   if (Array.isArray(s.table)) {
     out.table = s.table as Structures["table"];
   }
   if (s.hashmap && typeof s.hashmap === "object" && !Array.isArray(s.hashmap)) {
     out.hashmap = { ...(s.hashmap as Record<string, number | string | null>) };
+  } else if (s.map && typeof s.map === "object" && !Array.isArray(s.map)) {
+    out.hashmap = { ...(s.map as Record<string, number | string | null>) };
+  }
+  if (s.trie && typeof s.trie === "object") {
+    out.trie = s.trie as Structures["trie"];
   }
   return out;
 }
 
 /** Adapt a Trace Frame to the web ExecutionState renderer contract. */
-export function frameToExecutionState(frame: Frame | null): ExecutionState | null {
+export function frameToExecutionState(
+  frame: Frame | null,
+  presentation?: ExecutionState["presentation"],
+): ExecutionState | null {
   if (!frame) return null;
   const kinds = frame.highlights.indexKinds ?? {};
   const indexKinds: Record<number, HighlightKind> = {};
@@ -82,5 +103,14 @@ export function frameToExecutionState(frame: Frame | null): ExecutionState | nul
     operation: frame.operation,
     description: frame.description,
     callStack: frame.callStack ? [...frame.callStack] : [],
+    presentation: presentation ?? null,
+    focus: frame.focus
+      ? {
+          entity: frame.focus.entity,
+          structure: frame.focus.structure,
+          index: frame.focus.index,
+        }
+      : null,
+    links: frame.links ? { ...frame.links } : undefined,
   };
 }

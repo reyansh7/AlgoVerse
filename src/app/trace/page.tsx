@@ -1,13 +1,11 @@
 "use client";
 
-import dynamic from "next/dynamic";
+import { TraceWorkspace } from "@/components/trace/TraceWorkspace";
 
-const TraceWorkspace = dynamic(
-  () =>
-    import("@/components/trace/TraceWorkspace").then((m) => m.TraceWorkspace),
-  { ssr: false },
-);
-
+/**
+ * Direct client import — next/dynamic(ssr:false) left the Trace page blank
+ * under Turbopack (loader stub never resolved the workspace chunk).
+ */
 export default function TracePage() {
   return <TraceWorkspace />;
 }

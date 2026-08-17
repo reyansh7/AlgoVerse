@@ -190,6 +190,35 @@ def _run_visualized(
         opts["assign_after_swap"]
     )
 
+    from algoverse.story import resolve_profile
+
+    story_opt = opts.get("story") or "auto"
+    resolved_story = (
+        "off"
+        if story_opt == "off"
+        else (resolve_profile(algorithm) if story_opt == "auto" else story_opt)
+    )
+    # Scan-style algorithms (XOR fold): no false compares; highlight each visit.
+    emit_compare = True if opts.get("emit_compare") is None else bool(opts["emit_compare"])
+    highlight_reads = (
+        False if opts.get("highlight_reads") is None else bool(opts["highlight_reads"])
+    )
+    if resolved_story == "single_number":
+        if opts.get("emit_compare") is None:
+            emit_compare = False
+        if opts.get("highlight_reads") is None:
+            highlight_reads = True
+    elif resolved_story == "binary_search":
+        # Probes are single-index reads vs a scalar target — not index pairs.
+        if opts.get("emit_compare") is None:
+            emit_compare = False
+        if opts.get("highlight_reads") is None:
+            highlight_reads = True
+    elif resolved_story == "merge":
+        # Half-copy reads (``left = [arr[i] for …]``) are not merge decisions.
+        if opts.get("emit_compare") is None:
+            emit_compare = False
+
     sig = inspect.signature(fn)
     try:
         bound = sig.bind(*args, **kwargs)
@@ -210,10 +239,34 @@ def _run_visualized(
 
     arrays: list[TraceArray] = []
 
+    structure_opt: Optional[str] = opts.get("structure")
+    views_opt = opts.get("views")
+
     if isinstance(raw, TraceArray):
         arr = raw
         tr = arr.trace
         arrays.append(arr)
+        # Allow decorator presentation even when a TraceArray was pre-built.
+        if structure_opt or views_opt:
+            meta = tr.metadata
+            initial = dict(meta.get("initial") or {})
+            if structure_opt and structure_opt != "array" and structure_opt not in initial:
+                seed = list(initial.get("array") or list(arr))
+                initial[structure_opt] = seed
+                meta["initial"] = initial
+            primary = structure_opt or "array"
+            view_list = list(views_opt) if views_opt else (
+                [primary, "array", "output"] if primary != "array" else ["array", "output"]
+            )
+            meta["presentation"] = {
+                "primaryStructure": primary,
+                "views": view_list,
+                "roles": {
+                    primary: "active",
+                    **({"array": "storage"} if primary != "array" else {}),
+                    "output": "destination",
+                },
+            }
     else:
         tr, arr = TraceArray.tracked(
             raw,
@@ -221,8 +274,12 @@ def _run_visualized(
             name=array_name,
             sync_assign=sync_assign,
             assign_after_swap=assign_after_swap,
+            emit_compare=emit_compare,
+            highlight_reads=highlight_reads,
             source_path=source_path,
             source_code=source_code,
+            structure=structure_opt,
+            views=list(views_opt) if views_opt else None,
         )
         arrays.append(arr)
         bound.arguments[param_name] = arr
@@ -244,6 +301,21 @@ def _run_visualized(
     for a in arrays:
         a.flush()
 
+    # Algorithm Story layer — Trace becomes a teaching narrative.
+    if story_opt and story_opt != "off":
+        from algoverse.story import apply_story
+
+        report = apply_story(
+            tr,
+            profile=None if story_opt == "auto" else story_opt,
+        )
+        if report.warnings:
+            for w in report.warnings[:3]:
+                print(f"[algoverse] story: {w}", flush=True)
+        if report.errors:
+            for err in report.errors[:3]:
+                print(f"[algoverse] story: {err}", flush=True)
+
     try:
         doc = tr.to_dict()
     except TraceError:
@@ -256,10 +328,40 @@ def _run_visualized(
     owner.last_path = None
     owner.last_player_url = None
 
-    print("[algoverse] Trace generated", flush=True)
+    n_frames = len(doc.get("events") or [])
+    print(f"[algoverse] Story ready ({n_frames} teaching frames)", flush=True)
+
+    structure_ops = {
+        "compare",
+        "swap",
+        "write",
+        "highlight",
+        "struct",
+        "node",
+        "edge",
+        "focus",
+        "link",
+    }
+    teaching = sum(1 for e in (doc.get("events") or []) if e.get("type") in structure_ops)
+    if n_frames <= 2 or teaching == 0:
+        print(
+            "[algoverse] warning: thin teaching Trace — mostly call/return. "
+            "Mutate the tracked list with indexing (a[i], swaps), avoid silent "
+            "iteration (`for x in a`), or pass highlight_reads=True / a story profile.",
+            flush=True,
+        )
+        # Persist on the Trace so later to_dict() still reports quality.
+        if not isinstance(tr.metadata, dict):
+            tr.metadata = {}
+        tr.metadata["traceQuality"] = {
+            "thin": True,
+            "teachingOps": teaching,
+            "frames": n_frames,
+        }
+        doc = tr.to_dict()
 
     if do_write:
-        path = tr.write(out)
+        path = tr.save(out)
         owner.last_path = path
 
     if open_player:
@@ -288,9 +390,14 @@ def visualize(
     open_player: bool = True,
     track: TrackSpec = None,
     name: str = "array",
+    structure: Optional[str] = None,
+    views: Optional[list[str]] = None,
     sync_assign: bool = True,
     compact: bool = True,
     assign_after_swap: Optional[bool] = None,
+    story: str = "auto",
+    emit_compare: Optional[bool] = None,
+    highlight_reads: Optional[bool] = None,
     source_path: Optional[str] = None,
     source_code: Optional[str] = None,
     port: Optional[int] = None,
@@ -306,9 +413,14 @@ def visualize(
     open_player: bool = True,
     track: TrackSpec = None,
     name: str = "array",
+    structure: Optional[str] = None,
+    views: Optional[list[str]] = None,
     sync_assign: bool = True,
     compact: bool = True,
     assign_after_swap: Optional[bool] = None,
+    story: str = "auto",
+    emit_compare: Optional[bool] = None,
+    highlight_reads: Optional[bool] = None,
     source_path: Optional[str] = None,
     source_code: Optional[str] = None,
     port: Optional[int] = None,
@@ -331,15 +443,28 @@ def visualize(
         (``int``), or ``None`` for the first list/tuple/TraceArray argument.
     name:
         Variable name used for TraceArray ``assign`` events (default ``\"array\"``).
+    structure:
+        Optional primary structure key for presentation (e.g. ``\"heap\"``).
+        Dual-seeds ``metadata.initial.<structure>`` alongside ``array`` and sets
+        ``metadata.presentation`` so the Player routes hierarchical views.
+        Never sniffed from the function name — pass explicitly.
+    views:
+        Optional ordered view keys (e.g. ``[\"heap\", \"array\", \"output\"]``).
     sync_assign:
         Forwarded to :class:`TraceArray` — emit ``assign`` after non-swap writes.
     compact:
-        When True (default), emit a short teaching trace: no ``line`` spam, no
-        local loop-counter assigns; keep ``call`` / ``compare`` / ``swap`` /
-        ``return`` and meaningful structure writes.
+        When True (default), suppress execution noise before the story layer
+        (no ``line`` spam, no loop-counter assigns).
     assign_after_swap:
         If None, defaults to ``not compact``. When False, skip bookkeeping
-        ``assign`` after ``swap`` (Player already applies swap to the array).
+        ``assign`` after ``swap``.
+    story:
+        Algorithm Story profile: ``\"auto\"`` (default, infer from name),
+        ``\"bubble\"``, ``\"selection\"``, ``\"single_number\"``, ``\"generic\"``,
+        or ``\"off\"`` to skip the educational rewrite.
+    emit_compare / highlight_reads:
+        TraceArray options. For ``single_number``, defaults become
+        ``emit_compare=False`` and ``highlight_reads=True``.
     source_path / source_code:
         Optional Trace source panel overrides (else ``inspect`` best-effort).
     port:
@@ -349,9 +474,11 @@ def visualize(
     --------
     >>> from algoverse import visualize
     >>> @visualize
-    ... def bubble_sort(arr):
-    ...     ...
-    >>> bubble_sort([5, 4, 3, 2])
+    ... def single_number(nums):
+    ...     result = 0
+    ...     for i in range(len(nums)):
+    ...         result ^= nums[i]
+    ...     return result
     """
 
     options = {
@@ -361,9 +488,14 @@ def visualize(
         "open_player": open_player,
         "track": track,
         "name": name,
+        "structure": structure,
+        "views": views,
         "sync_assign": sync_assign,
         "compact": compact,
         "assign_after_swap": assign_after_swap,
+        "story": story,
+        "emit_compare": emit_compare,
+        "highlight_reads": highlight_reads,
         "source_path": source_path,
         "source_code": source_code,
         "port": port,

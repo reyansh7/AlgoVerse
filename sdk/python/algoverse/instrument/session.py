@@ -28,6 +28,59 @@ _SKIP_LOCAL_NAMES = frozenset(
     }
 )
 
+# Kept even in compact mode — these carry the algorithm's semantic state.
+_SEMANTIC_LOCALS = frozenset(
+    {
+        "result",
+        "ans",
+        "answer",
+        "xor",
+        "acc",
+        "total",
+        "single",
+        "found",
+        "bit",
+        "mask",
+        "key",
+        "pivot",
+        "min_val",
+        "max_val",
+        "best",
+        "smallest",
+        "largest",
+        "min_idx",
+        "max_idx",
+        # Divide-and-conquer / merge state
+        "left",
+        "right",
+        "mid",
+        # Search window bounds (binary search, etc.)
+        "lo",
+        "hi",
+        "low",
+        "high",
+        "start",
+        "end",
+        "target",
+        # Graph / frontier teaching state
+        "queue",
+        "frontier",
+        "stack",
+        "visited",
+        "node",
+        "curr",
+        "current",
+        "u",
+        "v",
+        "dist",
+        "distance",
+        "parent",
+        "prev",
+        "out",
+        "output",
+    }
+)
+
 
 def _is_jsonish(value: Any) -> bool:
     if value is None or isinstance(value, (bool, int, float, str)):
@@ -41,6 +94,15 @@ def _is_jsonish(value: Any) -> bool:
 
 def _is_structure_proxy(value: Any) -> bool:
     return bool(getattr(type(value), "_algoverse_structure", False))
+
+
+def _nested_code_objects(code: types.CodeType) -> set[types.CodeType]:
+    """Outer function code plus every nested ``def`` / ``lambda`` code object."""
+    found: set[types.CodeType] = {code}
+    for const in code.co_consts:
+        if isinstance(const, types.CodeType):
+            found |= _nested_code_objects(const)
+    return found
 
 
 def _snapshot_locals(frame: types.FrameType) -> dict[str, Any]:
@@ -105,6 +167,7 @@ class InstrumentationSession:
         self._active = False
         self._prev_trace: Optional[Callable[..., Any]] = None
         self._target_code: Optional[types.CodeType] = None
+        self._allowed_codes: set[types.CodeType] = set()
         self._locals_by_frame: dict[int, dict[str, Any]] = {}
         self._structures: list[Any] = []
 
@@ -130,6 +193,7 @@ class InstrumentationSession:
             raise TraceError("start() requires a Python function with __code__")
 
         self._target_code = target.__code__
+        self._allowed_codes = _nested_code_objects(self._target_code)
         self._locals_by_frame.clear()
         self._prev_trace = sys.gettrace()
         self._active = True
@@ -145,6 +209,7 @@ class InstrumentationSession:
         sys.settrace(self._prev_trace)
         self._prev_trace = None
         self._target_code = None
+        self._allowed_codes = set()
         self._locals_by_frame.clear()
         self._active = False
 
@@ -168,7 +233,7 @@ class InstrumentationSession:
                 s.line = lineno
 
     def _is_target_frame(self, frame: types.FrameType) -> bool:
-        return self._target_code is not None and frame.f_code is self._target_code
+        return frame.f_code in self._allowed_codes
 
     def _on_trace(
         self,
@@ -180,11 +245,12 @@ class InstrumentationSession:
             return None
 
         if event == "call":
-            if frame.f_code is self._target_code:
+            if frame.f_code in self._allowed_codes:
                 self._emit_call(frame)
                 self._stamp_structures(frame.f_lineno)
                 self._locals_by_frame[id(frame)] = _snapshot_locals(frame)
                 return self._on_trace
+            # Module-level / library helpers stay silent.
             return None
 
         if not self._is_target_frame(frame):
@@ -196,16 +262,16 @@ class InstrumentationSession:
                 self._trace.line(frame.f_lineno)
                 self._emit_assign_diffs(frame)
             else:
-                # Still track locals so a future verbose mode / debug can use them,
-                # but do not emit — loop counters are noise for the Player story.
-                fid = id(frame)
-                self._locals_by_frame[fid] = _snapshot_locals(frame)
+                # Skip loop counters / temps; keep semantic state (result, xor, …).
+                self._emit_assign_diffs(frame, only_semantic=True)
             return self._on_trace
 
         if event == "return":
             self._stamp_structures(frame.f_lineno)
             if not self._compact:
                 self._emit_assign_diffs(frame)
+            else:
+                self._emit_assign_diffs(frame, only_semantic=True)
             value = arg if _is_jsonish(arg) else None
             kwargs: dict[str, Any] = {"line": frame.f_lineno}
             if value is not None:
@@ -233,11 +299,19 @@ class InstrumentationSession:
             line=frame.f_lineno,
         )
 
-    def _emit_assign_diffs(self, frame: types.FrameType) -> None:
+    def _emit_assign_diffs(
+        self,
+        frame: types.FrameType,
+        *,
+        only_semantic: bool = False,
+    ) -> None:
         fid = id(frame)
         prev = self._locals_by_frame.get(fid, {})
         current = _snapshot_locals(frame)
         for name, value in current.items():
-            if prev.get(name) != value:
-                self._trace.assign(name, value, line=frame.f_lineno)
+            if prev.get(name) == value:
+                continue
+            if only_semantic and name not in _SEMANTIC_LOCALS:
+                continue
+            self._trace.assign(name, value, line=frame.f_lineno)
         self._locals_by_frame[fid] = current

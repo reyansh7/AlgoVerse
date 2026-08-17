@@ -73,7 +73,7 @@ def bubble_sort(nums: list[int]) -> list[int]:
         description="Array sorted",
     )
     tr.return_("bubble_sort", value=list(a), line=7, description="Return sorted array")
-    tr.write()
+    tr.save()
     return a
 
 

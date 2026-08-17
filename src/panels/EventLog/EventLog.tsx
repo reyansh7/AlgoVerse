@@ -19,6 +19,8 @@ function summarize(e: TraceEvent): string {
   switch (e.type) {
     case "assign":
       return `${e.data.name} = ${JSON.stringify(e.data.value)}`;
+    case "write":
+      return `[${e.data.i}] = ${JSON.stringify(e.data.value)}`;
     case "compare":
       return `[${e.data.i}] vs [${e.data.j}]`;
     case "swap":
@@ -58,7 +60,7 @@ export function EventLog({
     }
     const half = WINDOW;
     let start = Math.max(0, activeIndex - half);
-    let end = Math.min(events.length, start + WINDOW * 2);
+    const end = Math.min(events.length, start + WINDOW * 2);
     start = Math.max(0, end - WINDOW * 2);
     const slice: { e: TraceEvent; i: number }[] = [];
     for (let i = start; i < end; i++) {

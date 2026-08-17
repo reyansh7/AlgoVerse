@@ -10,6 +10,18 @@ export const insertionSortAdapter: AlgorithmAdapter<ArrayInput> = {
     const nums = [...array];
     const n = nums.length;
 
+    if (n === 0) {
+      b.emit({
+        line: 9,
+        variables: { n },
+        structures: { array: [] },
+        highlights: mark({}),
+        operation: "done",
+        description: "The array is empty, so it is already sorted.",
+      });
+      return b.build();
+    }
+
     b.emit({
       line: 0,
       variables: { n },

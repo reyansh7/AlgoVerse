@@ -1,0 +1,52 @@
+{
+  "version": "0.2",
+  "language": "python",
+  "algorithm": "bst_insert",
+  "metadata": {
+    "initial": {
+      "tree": {
+        "root": null,
+        "nodes": []
+      }
+    }
+  },
+  "events": [
+    {
+      "type": "call",
+      "timestamp": 1,
+      "data": { "frame": "insert", "phase": "Begin" },
+      "description": "Insert into empty tree"
+    },
+    {
+      "type": "node",
+      "timestamp": 2,
+      "data": { "op": "create", "id": "n1", "value": 5, "structure": "tree", "phase": "Mutate" },
+      "description": "Create root 5"
+    },
+    {
+      "type": "node",
+      "timestamp": 3,
+      "data": {
+        "op": "create",
+        "id": "n2",
+        "value": 3,
+        "parent": "n1",
+        "structure": "tree",
+        "phase": "Mutate"
+      },
+      "description": "Insert 3 left of 5"
+    },
+    {
+      "type": "focus",
+      "timestamp": 4,
+      "data": { "entity": "n2", "structure": "tree", "phase": "Focus" },
+      "description": "Focus new node"
+    },
+    {
+      "type": "return",
+      "timestamp": 5,
+      "data": { "frame": "insert", "phase": "Complete" },
+      "description": "Done"
+    }
+  ]
+}

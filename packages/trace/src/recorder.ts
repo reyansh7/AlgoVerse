@@ -1,12 +1,18 @@
 /**
- * TypeScript Trace recorder — mirrors the Python SDK surface for tests/adapters.
+ * TypeScript Trace recorder — mirrors the Python SDK surface.
  *
- * Pass `metadata: { initial: { array: [...] } }` for v0.1 structure bootstrap.
+ * Pass `metadata: { initial: { array: [...] } }` for structure bootstrap.
  * `assign` is variables-only and never seeds structures.
  */
 
 import type { TraceEvent } from "./events";
-import { TRACE_VERSION, type TraceDocument, type TraceSource } from "./schema";
+import {
+  TRACE_VERSION_V01,
+  type TraceDocument,
+  type TraceRuntime,
+  type TraceSource,
+  type TraceVersion,
+} from "./schema";
 import { serializeTrace } from "./serializer";
 
 export class TraceRecorder {
@@ -14,19 +20,25 @@ export class TraceRecorder {
   private t = 0;
   private readonly algorithm: string;
   private readonly language: string;
+  private readonly version: TraceVersion;
   private source?: TraceSource;
+  private runtime?: TraceRuntime;
   private metadata: TraceDocument["metadata"];
 
   constructor(opts: {
     algorithm: string;
     language?: string;
     source?: TraceSource;
-    /** Required — v0.1 structures seed only from metadata.initial.array. */
+    runtime?: TraceRuntime;
+    /** Default 0.1 for array teaching; use 0.2 for multi-structure. */
+    version?: TraceVersion;
     metadata: TraceDocument["metadata"];
   }) {
     this.algorithm = opts.algorithm;
     this.language = opts.language ?? "typescript";
     this.source = opts.source;
+    this.runtime = opts.runtime;
+    this.version = opts.version ?? TRACE_VERSION_V01;
     this.metadata = opts.metadata;
   }
 
@@ -50,17 +62,38 @@ export class TraceRecorder {
     return this;
   }
 
+  write(
+    i: number,
+    value: unknown,
+    opts?: { line?: number; description?: string; phase?: string },
+  ): this {
+    this.events.push({
+      type: "write",
+      timestamp: this.nextTs(),
+      line: opts?.line,
+      description: opts?.description,
+      data: { i, value, phase: opts?.phase },
+    });
+    return this;
+  }
+
   compare(
     i: number,
     j: number,
-    opts?: { values?: unknown[]; line?: number; description?: string },
+    opts?: {
+      values?: unknown[];
+      line?: number;
+      description?: string;
+      kinds?: Record<string, string>;
+      phase?: string;
+    },
   ): this {
     this.events.push({
       type: "compare",
       timestamp: this.nextTs(),
       line: opts?.line,
       description: opts?.description,
-      data: { i, j, values: opts?.values },
+      data: { i, j, values: opts?.values, kinds: opts?.kinds, phase: opts?.phase },
     });
     return this;
   }
@@ -68,14 +101,14 @@ export class TraceRecorder {
   swap(
     i: number,
     j: number,
-    opts?: { line?: number; description?: string },
+    opts?: { line?: number; description?: string; phase?: string },
   ): this {
     this.events.push({
       type: "swap",
       timestamp: this.nextTs(),
       line: opts?.line,
       description: opts?.description,
-      data: { i, j },
+      data: { i, j, phase: opts?.phase },
     });
     return this;
   }
@@ -86,6 +119,7 @@ export class TraceRecorder {
       args?: Record<string, unknown>;
       line?: number;
       description?: string;
+      phase?: string;
     },
   ): this {
     this.events.push({
@@ -93,21 +127,21 @@ export class TraceRecorder {
       timestamp: this.nextTs(),
       line: opts?.line,
       description: opts?.description,
-      data: { frame, args: opts?.args },
+      data: { frame, args: opts?.args, phase: opts?.phase },
     });
     return this;
   }
 
   return(
     frame: string,
-    opts?: { value?: unknown; line?: number; description?: string },
+    opts?: { value?: unknown; line?: number; description?: string; phase?: string },
   ): this {
     this.events.push({
       type: "return",
       timestamp: this.nextTs(),
       line: opts?.line,
       description: opts?.description,
-      data: { frame, value: opts?.value },
+      data: { frame, value: opts?.value, phase: opts?.phase },
     });
     return this;
   }
@@ -128,8 +162,11 @@ export class TraceRecorder {
     kinds?: Record<string, string>;
     sorted?: number[];
     clear?: boolean;
+    nodes?: string[];
+    edges?: string[];
     line?: number;
     description?: string;
+    phase?: string;
   }): this {
     this.events.push({
       type: "highlight",
@@ -141,17 +178,138 @@ export class TraceRecorder {
         kinds: opts.kinds,
         sorted: opts.sorted,
         clear: opts.clear,
+        nodes: opts.nodes,
+        edges: opts.edges,
+        phase: opts.phase,
       },
+    });
+    return this;
+  }
+
+  node(opts: {
+    op: "create" | "update" | "delete";
+    id: string;
+    structure?: string;
+    value?: unknown;
+    parent?: string | null;
+    line?: number;
+    description?: string;
+    phase?: string;
+  }): this {
+    this.events.push({
+      type: "node",
+      timestamp: this.nextTs(),
+      line: opts.line,
+      description: opts.description,
+      data: {
+        op: opts.op,
+        id: opts.id,
+        structure: opts.structure,
+        value: opts.value,
+        parent: opts.parent,
+        phase: opts.phase,
+      },
+    });
+    return this;
+  }
+
+  edge(opts: {
+    op: "create" | "update" | "delete";
+    id: string;
+    from: string;
+    to: string;
+    structure?: string;
+    label?: string;
+    line?: number;
+    description?: string;
+    phase?: string;
+  }): this {
+    this.events.push({
+      type: "edge",
+      timestamp: this.nextTs(),
+      line: opts.line,
+      description: opts.description,
+      data: {
+        op: opts.op,
+        id: opts.id,
+        from: opts.from,
+        to: opts.to,
+        structure: opts.structure,
+        label: opts.label,
+        phase: opts.phase,
+      },
+    });
+    return this;
+  }
+
+  link(opts: {
+    name: string;
+    from?: string | null;
+    to?: string | null;
+    line?: number;
+    description?: string;
+    phase?: string;
+  }): this {
+    this.events.push({
+      type: "link",
+      timestamp: this.nextTs(),
+      line: opts.line,
+      description: opts.description,
+      data: {
+        name: opts.name,
+        from: opts.from,
+        to: opts.to,
+        phase: opts.phase,
+      },
+    });
+    return this;
+  }
+
+  focus(opts: {
+    entity?: string;
+    structure?: string;
+    index?: number;
+    line?: number;
+    description?: string;
+    phase?: string;
+  }): this {
+    this.events.push({
+      type: "focus",
+      timestamp: this.nextTs(),
+      line: opts.line,
+      description: opts.description,
+      data: {
+        entity: opts.entity,
+        structure: opts.structure,
+        index: opts.index,
+        phase: opts.phase,
+      },
+    });
+    return this;
+  }
+
+  struct(
+    name: string,
+    value: unknown,
+    opts?: { line?: number; description?: string; phase?: string },
+  ): this {
+    this.events.push({
+      type: "struct",
+      timestamp: this.nextTs(),
+      line: opts?.line,
+      description: opts?.description,
+      data: { name, value, phase: opts?.phase },
     });
     return this;
   }
 
   toDocument(): TraceDocument {
     return {
-      version: TRACE_VERSION,
+      version: this.version,
       language: this.language,
       algorithm: this.algorithm,
       source: this.source,
+      runtime: this.runtime,
       metadata: this.metadata,
       events: [...this.events],
     };

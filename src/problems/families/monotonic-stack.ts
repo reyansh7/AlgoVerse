@@ -171,7 +171,7 @@ Remove k digits from a number string to form the smallest possible number.`,
               vars: { k: rem },
             });
           }
-          let result = st.join("").replace(/^0+/, "") || "0";
+          const result = st.join("").replace(/^0+/, "") || "0";
           r.returnValue(result, { description: `Smallest number: "${result}".` });
           r.done(result);
           return r.getEvents();

@@ -8,6 +8,7 @@ from .instrument import (
     visualize,
 )
 from .recorder import Trace, TraceError
+from .story import apply_story, validate_story
 
 __all__ = [
     "Trace",
@@ -17,6 +18,8 @@ __all__ = [
     "TraceStructure",
     "VisualizedFunction",
     "visualize",
+    "apply_story",
+    "validate_story",
     "__version__",
 ]
 __version__ = "0.1.0"

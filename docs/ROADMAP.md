@@ -1,51 +1,36 @@
 # AlgoVerse roadmap
 
+## Product lock (Teaching Platform 10/10)
+
+- Languages: **Python, C++, Java** only (no JavaScript/TypeScript tracers).
+- Trace IR is the single source of truth for visualization.
+- Player / renderers / orchestrator are algorithm-agnostic.
+
+See [`docs/TRACE_IR.md`](./TRACE_IR.md).
+
 ## v0.1 — shipped
 
-- `@algoverse/trace` schema + reduce + player
-- Python SDK + `examples/bubble.py`
+- `@algoverse/trace` schema + reduce + player (array)
+- Python SDK + examples
 - CLI `algoverse run`
-- Web Trace Player (`/trace`) + StructureStage / ArrayRenderer playback
-- Sprint 2 polish: SDK fail-fast, CLI UX, Player loading/upload, docs, hygiene  
-  (see [`docs/SPRINT2.md`](./SPRINT2.md))
+- Web Trace Player (`/trace`) + StructureStage / ArrayRenderer
+- Sprint 2–3: `@visualize`, InstrumentationSession, TraceArray
 
-## v0.2 — shipped (Sprint 3 auto-instrumentation)
+## v0.2 — Trace IR multi-structure (current)
 
-- `InstrumentationSession`, `TraceArray`, `@visualize`
-- Hybrid auto path; Trace v0.1 unchanged  
-  (see [`docs/SPRINT3.md`](./SPRINT3.md))
+- Trace IR v0.2: multi-structure bootstrap + `node` / `edge` / `link` / `focus` / `struct`
+- v0.1 array documents remain loadable
+- Orchestrator multi-phase plans
+- Renderer primitives + full structure coverage
+- Python structure plugins beyond TraceArray
+- C++ / Java educational emitters → same Trace
+- Unified playback, camera, pedagogy
 
-## v0.3 — Array Plugin Core (current)
+## Deferred
 
-- Perfect **observable arrays** for the six-sort teaching suite (not full `list` API)
-- Layout: `sdk/python/algoverse/instrument/structures/`
-- Roadmap: [`docs/ARRAY_PLUGIN.md`](./ARRAY_PLUGIN.md)
-- **Next:** Tree Plugin (`TraceTree`) — do not expand Array Recommended/Advanced first
-
-## v0.4 — deferred
-
-- Recursion tree panel / stack frames (Player chrome)
-- Export GIF / MP4
-- Array Recommended backlog (only if needed after Tree)
-
-## v0.5 — deferred
-
-- Trace v0.2 structure-write events (if approved)
-- Custom events + custom renderers
-
-## v1.0 — deferred
-
-- JavaScript adapter
-- React package
+- GIF / MP4 export
 - VSCode extension
-- Public SDK docs site
+- Additional languages (only after Py/C++/Java are solid)
+- Universal arbitrary-code visualization (out of scope)
 
-## v2.0 — deferred
-
-- Java / C++ / Rust / Go emitters
-- GitHub Action
-- AI explanation engine
-
-Do not expand Array edge-case coverage before shipping the Tree Plugin.
-
-
+Do not add JavaScript tracing. Do not hardcode algorithms into the Trace Player.

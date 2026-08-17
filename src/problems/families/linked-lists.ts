@@ -113,8 +113,8 @@ Add two numbers represented as linked lists (digits in reverse order).`,
 }`,
         execute({ array1, array2 }) {
           const r = new EventRecorder("2-digit-carry");
-          let l1 = listFromArray(array1);
-          let l2 = listFromArray(array2);
+          const l1 = listFromArray(array1);
+          const l2 = listFromArray(array2);
           const out: number[] = [];
           let carry = 0;
           let i1 = l1.head;
@@ -263,8 +263,8 @@ Merge two sorted linked lists into one sorted list.`,
 }`,
         execute({ array1, array2 }) {
           const r = new EventRecorder("21-merge");
-          let l1 = listFromArray(array1);
-          let l2 = listFromArray(array2);
+          const l1 = listFromArray(array1);
+          const l2 = listFromArray(array2);
           const merged: number[] = [];
           let p1 = l1.head;
           let p2 = l2.head;
@@ -344,7 +344,7 @@ Swap every two adjacent nodes in the linked list.`,
 }`,
         execute({ array }) {
           const r = new EventRecorder("24-pair-swap");
-          let list = listFromArray(array);
+          const list = listFromArray(array);
           const dummy: LinkedListData = {
             head: "d",
             nodes: [{ id: "d", value: "D", next: list.head }, ...list.nodes],

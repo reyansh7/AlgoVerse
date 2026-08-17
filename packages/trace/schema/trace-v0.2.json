@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://algoverse.dev/schemas/trace-v0.2.json",
+  "title": "AlgoVerse Trace Document v0.2",
+  "type": "object",
+  "required": ["version", "language", "algorithm", "events", "metadata"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "enum": ["0.1", "0.2"] },
+    "language": { "type": "string", "minLength": 1 },
+    "algorithm": { "type": "string", "minLength": 1 },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "code": { "type": "string" },
+        "locations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": { "type": "string" },
+              "line": { "type": "integer" },
+              "column": { "type": "integer" },
+              "endLine": { "type": "integer" },
+              "endColumn": { "type": "integer" }
+            }
+          }
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      }
+    },
+    "metadata": {
+      "type": "object",
+      "required": ["initial"],
+      "properties": {
+        "initial": {
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "array": { "type": "array", "items": { "type": ["number", "string"] } },
+            "list": { "type": "object" },
+            "stack": { "type": "array" },
+            "queue": { "type": "array" },
+            "map": { "type": "object" },
+            "tree": { "type": "object" },
+            "heap": { "type": "array" },
+            "graph": { "type": "object" },
+            "trie": { "type": "object" },
+            "table": { "type": "array" }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "events": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/TraceEvent" }
+    }
+  },
+  "$defs": {
+    "TraceEvent": {
+      "type": "object",
+      "required": ["type", "timestamp", "data"],
+      "properties": {
+        "type": {
+          "enum": [
+            "assign",
+            "write",
+            "compare",
+            "swap",
+            "call",
+            "return",
+            "line",
+            "highlight",
+            "node",
+            "edge",
+            "link",
+            "focus",
+            "struct"
+          ]
+        },
+        "timestamp": { "type": "number" },
+        "line": { "type": "integer" },
+        "description": { "type": "string" },
+        "data": { "type": "object" }
+      }
+    }
+  }
+}

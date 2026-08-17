@@ -66,7 +66,7 @@ describe("explainStep", () => {
   it("derives compare facts without inventing motives", () => {
     const lesson = explainStep(events[2], null, null);
     assert.equal(lesson.operationTitle, "Compare");
-    assert.match(lesson.whatHappened, /Compared indices/);
+    assert.match(lesson.whatHappened, /Examined/);
     assert.ok(lesson.whatChanged.some((c) => c.includes("[0]")));
     assert.ok(lesson.notice?.includes("[0]"));
   });

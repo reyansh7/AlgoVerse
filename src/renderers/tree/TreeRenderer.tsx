@@ -4,10 +4,11 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { gsap } from "@/lib/gsap";
 import type { ExecutionState } from "@/core/types/execution";
 import type { TreeNode } from "@/core/types/structures";
-import { MOTION, prefersReducedMotion } from "@/lib/visual-language";
+import { MOTION, prefersReducedMotion, stepBudgetSec } from "@/lib/visual-language";
 
 interface Props {
   state: ExecutionState | null;
+  speed?: number;
 }
 
 interface LaidOut {
@@ -66,7 +67,7 @@ function positions(laidOut: LaidOut[]) {
   return map;
 }
 
-export function TreeRenderer({ state }: Props) {
+export function TreeRenderer({ state, speed = 1 }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const tree = state?.structures.tree;
   const step = state?.step ?? -1;
@@ -97,7 +98,7 @@ export function TreeRenderer({ state }: Props) {
       { attr: { r: R * 0.85 } },
       {
         attr: { r: R * MOTION.pulseScale },
-        duration: 0.28,
+        duration: Math.max(stepBudgetSec(speed) * 0.35, 0.16),
         yoyo: true,
         repeat: 1,
         ease: MOTION.easePulse,
@@ -107,7 +108,7 @@ export function TreeRenderer({ state }: Props) {
         },
       },
     );
-  }, [step]);
+  }, [step, speed]);
 
   if (!tree) {
     return (

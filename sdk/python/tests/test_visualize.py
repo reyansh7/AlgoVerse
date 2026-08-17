@@ -159,18 +159,37 @@ class VisualizeDecoratorTests(unittest.TestCase):
         bubble_sort([5, 4, 3, 2])
         doc = bubble_sort.last_trace.to_dict()
         types = [e["type"] for e in doc["events"]]
-        # No line / local-assign spam — story is call → compare/swap* → return.
+        # Educational story — no debugger noise.
         self.assertNotIn("line", types)
         self.assertEqual(types[0], "call")
         self.assertEqual(types[-1], "return")
         self.assertIn("compare", types)
         self.assertIn("swap", types)
-        # Was 63 noisy events; compact teaching trace is much shorter.
+        self.assertIn("highlight", types)  # pass-complete locks
         self.assertLessEqual(len(types), 30)
         self.assertEqual(types.count("call"), 1)
         self.assertEqual(types.count("return"), 1)
         self.assertEqual(types.count("swap"), 6)
         self.assertEqual(types.count("compare"), 6)
+        # Every decision carries a WHY description.
+        for e in doc["events"]:
+            if e["type"] in ("compare", "swap", "highlight", "call", "return"):
+                self.assertTrue(
+                    (e.get("description") or "").strip(),
+                    msg=f"missing teaching text on {e['type']}",
+                )
+        self.assertEqual(doc["metadata"]["story"]["profile"], "bubble")
+
+    def test_story_off_skips_narrative_rewrite(self) -> None:
+        @visualize(write=False, open_player=False, story="off")
+        def bubble_sort(arr):
+            if arr[0] > arr[1]:
+                arr[0], arr[1] = arr[1], arr[0]
+            return arr
+
+        bubble_sort([2, 1])
+        doc = bubble_sort.last_trace.to_dict()
+        self.assertNotIn("story", doc["metadata"])
 
 
 if __name__ == "__main__":

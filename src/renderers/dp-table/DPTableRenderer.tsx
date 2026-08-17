@@ -9,9 +9,11 @@ import { MOTION, prefersReducedMotion } from "@/lib/visual-language";
 
 interface Props {
   state: ExecutionState | null;
+  speed?: number;
 }
 
-export function DPTableRenderer({ state }: Props) {
+export function DPTableRenderer({ state, speed = 1 }: Props) {
+  void speed;
   const ref = useRef<HTMLDivElement>(null);
   const table = state?.structures.table ?? [];
   const highlightFlat = new Set(state?.highlights.indices ?? []);

@@ -1,10 +1,13 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gsap } from "@/lib/gsap";
 import type { ExecutionState } from "@/core/types/execution";
 import { diffStates } from "@/core/animation/diff";
-import { planAnimation } from "@/core/animation/orchestrator";
+import {
+  phaseDurationSec,
+  planAnimation,
+} from "@/core/animation/orchestrator";
 import { barColor } from "@/lib/highlight-colors";
 import {
   HIGHLIGHT_COLORS,
@@ -12,6 +15,11 @@ import {
   prefersReducedMotion,
   stepBudgetSec,
 } from "@/lib/visual-language";
+import {
+  detectSwap,
+  nextBarIdentities,
+  type ArrayValue,
+} from "./barIdentity";
 
 interface Props {
   state: ExecutionState | null;
@@ -20,22 +28,38 @@ interface Props {
   speed?: number;
 }
 
+interface BarItem {
+  /** Stable identity — follows the value through swaps. */
+  id: string;
+  value: number | string;
+  index: number;
+}
+
+interface IdentityState {
+  step: number | null;
+  ids: string[];
+}
+
 const GAP = 6;
 const TRACK_H = 260;
 
 export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
   const trackRef = useRef<HTMLDivElement>(null);
-  const cellRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const cellRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const pointerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const mounted = useRef(false);
   const lastStep = useRef<number | null>(null);
+  const [idState, setIdState] = useState<IdentityState>({ step: null, ids: [] });
 
   const array = useMemo(
-    () => (state?.structures.array ?? []) as (number | string)[],
+    () => (state?.structures.array ?? []) as ArrayValue[],
     [state],
   );
   const kinds = state?.highlights.indexKinds ?? {};
-  const sorted = state?.highlights.sorted ?? [];
+  const sorted = useMemo(
+    () => state?.highlights.sorted ?? [],
+    [state?.highlights.sorted],
+  );
   const sortedSet = useMemo(() => new Set(sorted), [sorted]);
   const variables = state?.variables ?? {};
   const operation = state?.operation ?? "";
@@ -43,11 +67,23 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
 
   const num = (key: string) =>
     typeof variables[key] === "number" ? (variables[key] as number) : null;
-  const left = num("left");
-  const right = num("right");
+  // Search / partition bounds — accept both lo/hi and left/right aliases.
+  // Ignore non-numeric left/right (e.g. merge half-array copies).
+  const leftBound =
+    num("lo") ?? num("low") ?? num("start") ?? num("left");
+  const rightBound =
+    num("hi") ?? num("high") ?? num("end") ?? num("right");
   const mid = num("mid");
   const iVar = num("i");
   const jVar = num("j");
+  const pivotIdx =
+    num("pivot_index") ??
+    (typeof variables.pivot === "number" &&
+    Number.isInteger(variables.pivot) &&
+    (variables.pivot as number) >= 0 &&
+    (variables.pivot as number) < (state?.structures.array?.length ?? 0)
+      ? (variables.pivot as number)
+      : null);
 
   const maxValue = useMemo(() => {
     const nums = array.filter((v): v is number => typeof v === "number");
@@ -59,6 +95,48 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
   const slot = cellW + GAP;
   const trackWidth = Math.max(n * slot - GAP, 0);
 
+  /** Closed [lo,hi] for search; half-open [lo,hi) when hi === n (merge ranges). */
+  const rangeExclusive =
+    leftBound !== null && rightBound !== null && rightBound >= n && n > 0;
+  const hasRange =
+    leftBound !== null &&
+    rightBound !== null &&
+    (rangeExclusive ? rightBound > leftBound : rightBound >= leftBound);
+  const inActiveRange = (index: number) => {
+    if (!hasRange || leftBound === null || rightBound === null) return true;
+    if (rangeExclusive) return index >= leftBound && index < rightBound;
+    return index >= leftBound && index <= rightBound;
+  };
+
+  // Derive stable bar identities for this step (state, not refs — lint-safe).
+  let identities = idState.ids;
+  if (step !== undefined && step !== idState.step) {
+    const prevArr = previous?.structures.array as ArrayValue[] | undefined;
+    const jumpScrub =
+      idState.step !== null && Math.abs(step - idState.step) > 1;
+    const reset =
+      idState.step === null ||
+      jumpScrub ||
+      idState.ids.length !== n ||
+      !prevArr ||
+      prevArr.length !== n;
+    identities = nextBarIdentities(idState.ids, prevArr, array, { reset });
+    setIdState({ step, ids: identities });
+  } else if (n === 0 && identities.length) {
+    identities = [];
+    if (idState.ids.length) setIdState({ step: step ?? null, ids: [] });
+  }
+
+  const items: BarItem[] = useMemo(
+    () =>
+      array.map((value, index) => ({
+        id: identities[index] ?? `bar-${index}`,
+        value,
+        index,
+      })),
+    [array, identities],
+  );
+
   const heightFor = (value: number | string) => {
     if (typeof value !== "number") return 56;
     return Math.max((value / maxValue) * (TRACK_H - 36), 12);
@@ -67,21 +145,40 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
   const pointers = useMemo(() => {
     const list: { key: string; label: string; index: number; color: string }[] =
       [];
-    if (left !== null)
-      list.push({ key: "L", label: "L", index: left, color: HIGHLIGHT_COLORS.left });
-    if (right !== null)
+    if (leftBound !== null)
+      list.push({
+        key: "L",
+        label: "lo",
+        index: leftBound,
+        color: HIGHLIGHT_COLORS.left,
+      });
+    if (rightBound !== null && !rangeExclusive)
       list.push({
         key: "R",
-        label: "R",
-        index: right,
+        label: "hi",
+        index: rightBound,
+        color: HIGHLIGHT_COLORS.right,
+      });
+    if (rightBound !== null && rangeExclusive && rightBound > 0)
+      list.push({
+        key: "R",
+        label: "hi",
+        index: Math.min(rightBound - 1, Math.max(n - 1, 0)),
         color: HIGHLIGHT_COLORS.right,
       });
     if (mid !== null)
       list.push({
         key: "M",
-        label: "M",
+        label: "mid",
         index: mid,
         color: HIGHLIGHT_COLORS.current,
+      });
+    if (pivotIdx !== null)
+      list.push({
+        key: "P",
+        label: "pivot",
+        index: pivotIdx,
+        color: HIGHLIGHT_COLORS.pivot,
       });
     if (iVar !== null)
       list.push({
@@ -98,7 +195,7 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
         color: HIGHLIGHT_COLORS.comparing,
       });
     return list;
-  }, [left, right, mid, iVar, jVar]);
+  }, [leftBound, rightBound, mid, iVar, jVar, pivotIdx, rangeExclusive, n]);
 
   useLayoutEffect(() => {
     if (!state || step === undefined || n === 0) return;
@@ -115,27 +212,42 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
 
     const instant = first || reduced || jumpScrub;
     const budget = stepBudgetSec(speed);
-    const colorDur = instant ? 0 : Math.min(0.28, budget * 0.45);
-    const moveDur = instant ? 0 : Math.min(0.42, budget * 0.7);
-    const swapLift = instant ? 0 : Math.min(0.18, budget * 0.28);
-    const swapSlide = instant ? 0 : Math.min(0.36, budget * 0.55);
-    const pulseDur = instant ? 0 : Math.min(0.16, budget * 0.22);
-    const pulseOps = new Set(["compare", "highlight", "swap"]);
+    // Orchestrator phases drive timing — ArrayRenderer is the reference consumer.
+    const actionDur = instant ? 0 : phaseDurationSec(plan, "action", budget) || budget * 0.5;
+    const highlightDur = instant
+      ? 0
+      : phaseDurationSec(plan, "highlight", budget) || budget * 0.35;
+    const settleDur = instant ? 0 : phaseDurationSec(plan, "settle", budget) || budget * 0.2;
+    const colorDur = instant ? 0 : Math.min(0.28, highlightDur || budget * 0.45);
+    const moveDur = instant ? 0 : Math.min(0.42, actionDur || budget * 0.7);
+    const swapLift = instant ? 0 : Math.min(0.18, settleDur || budget * 0.28);
+    const swapSlide = instant ? 0 : Math.min(0.36, actionDur || budget * 0.55);
+    const pulseDur = instant ? 0 : Math.min(0.16, highlightDur || budget * 0.22);
+    const pulseOps = new Set(["compare", "highlight", "swap", "write", "focus"]);
 
-    for (const [index, el] of cellRefs.current) {
-      if (index >= n) continue;
+    const prevArr = previous?.structures.array as ArrayValue[] | undefined;
+    const swap = plan.swap ?? detectSwap(prevArr, array);
+
+    for (const item of items) {
+      const { index, id } = item;
+      const el = cellRefs.current.get(id);
+      if (!el || index >= n) continue;
       const targetX = index * slot;
       const bar = el.querySelector<HTMLElement>("[data-bar]");
-      const targetH = heightFor(array[index]);
+      const targetH = heightFor(array[index]!);
       const color = barColor(index, kinds, sorted);
-      const active = Boolean(kinds[index]) || sortedSet.has(index);
+      const active =
+        Boolean(kinds[index]) ||
+        sortedSet.has(index) ||
+        (hasRange && inActiveRange(index));
+      const outside = hasRange && !inActiveRange(index);
 
       if (bar) {
         gsap.to(bar, {
           height: targetH,
           backgroundColor: color,
-          opacity: active ? 1 : 0.55,
           duration: colorDur,
+          opacity: outside ? 0.22 : active ? 1 : 0.55,
           ease: MOTION.easeDefault,
           overwrite: "auto",
         });
@@ -161,7 +273,6 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
         });
       }
 
-      const swap = diff?.swappedIndices;
       const swapping = Boolean(swap && (index === swap[0] || index === swap[1]));
 
       if (instant) {
@@ -171,13 +282,18 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
       }
 
       if (swapping && swap) {
-        const partner = index === swap[0] ? swap[1] : swap[0];
-        // Arc: one lifts up, one dips — identity travels, never teleports.
+        // Identity already resides on this DOM node at its previous x.
+        // Animate to the new slot — never teleport x before the tween.
+        const currentX = Number(gsap.getProperty(el, "x")) || 0;
+        if (Math.abs(currentX - targetX) < 0.5) {
+          const fromIndex = index === swap[0] ? swap[1] : swap[0];
+          gsap.set(el, { x: fromIndex * slot, y: 0 });
+        }
         const lift = index === swap[0] ? -32 : 32;
         gsap.killTweensOf(el);
         gsap
           .timeline({ defaults: { overwrite: "auto" } })
-          .set(el, { x: partner * slot, zIndex: 20 })
+          .set(el, { zIndex: 20 })
           .to(el, { y: lift, duration: swapLift, ease: MOTION.easeDefault })
           .to(
             el,
@@ -200,7 +316,6 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
         });
       }
 
-      // Pulse affected indices from AnimationPlan — Trace event ops only.
       if (
         kinds[index] &&
         (plan.pulseIndices.includes(index) ||
@@ -235,11 +350,14 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
         overwrite: "auto",
       });
     }
+    // heightFor is a pure closure over maxValue — listed via maxValue instead.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional step-driven animation
   }, [
     step,
     state,
     previous,
     array,
+    items,
     kinds,
     sorted,
     sortedSet,
@@ -267,27 +385,41 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
         className="relative shrink-0"
         style={{ width: trackWidth, height: TRACK_H + 110 }}
       >
-        {left !== null && right !== null && right >= left && (
+        {hasRange &&
+          leftBound !== null &&
+          rightBound !== null &&
+          (rangeExclusive ? rightBound > leftBound : rightBound >= leftBound) && (
           <div
-            className="pointer-events-none absolute rounded-xl border border-sky-400/20 bg-sky-400/5 transition-all duration-500"
+            className="pointer-events-none absolute rounded-xl border border-sky-400/25 bg-sky-400/10 transition-all duration-500"
             style={{
-              left: left * slot - 4,
-              width: (right - left) * slot + cellW + 8,
+              left: leftBound * slot - 4,
+              width:
+                (rangeExclusive
+                  ? Math.max(rightBound - leftBound, 1)
+                  : rightBound - leftBound) *
+                  slot +
+                cellW +
+                8,
               top: 0,
               height: TRACK_H + 8,
             }}
           />
         )}
 
-        {array.map((value, index) => {
+        {items.map((item) => {
+          const { value, index } = item;
           const color = barColor(index, kinds, sorted);
-          const active = Boolean(kinds[index]) || sortedSet.has(index);
+          const active =
+            Boolean(kinds[index]) ||
+            sortedSet.has(index) ||
+            (hasRange && inActiveRange(index));
+          const outside = hasRange && !inActiveRange(index);
           return (
             <div
-              key={index}
+              key={item.id}
               ref={(el) => {
-                if (el) cellRefs.current.set(index, el);
-                else cellRefs.current.delete(index);
+                if (el) cellRefs.current.set(item.id, el);
+                else cellRefs.current.delete(item.id);
               }}
               className="absolute top-0 flex flex-col items-center will-change-transform"
               style={{ width: cellW, left: 0, height: TRACK_H + 28 }}
@@ -295,7 +427,7 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
               <span
                 data-val
                 className="mb-1.5 font-mono text-[11px] font-semibold tabular-nums"
-                style={{ color }}
+                style={{ color, opacity: outside ? 0.35 : 1 }}
               >
                 {value}
               </span>
@@ -306,7 +438,7 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
                   style={{
                     height: heightFor(value),
                     backgroundColor: color,
-                    opacity: active ? 1 : 0.55,
+                    opacity: outside ? 0.22 : active ? 1 : 0.55,
                   }}
                 />
               </div>
@@ -315,6 +447,7 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
                 className="mt-1.5 w-full rounded-md py-0.5 text-center font-mono text-[10px]"
                 style={{
                   color,
+                  opacity: outside ? 0.35 : 1,
                   backgroundColor: `${color}18`,
                   borderBottom: kinds[index]
                     ? `2px solid ${color}66`

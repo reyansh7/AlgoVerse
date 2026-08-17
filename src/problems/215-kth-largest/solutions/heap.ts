@@ -51,7 +51,7 @@ export const kthLargestHeap: ReferenceSolution<{ array: number[]; target: number
 }`,
   execute({ array, target: k }) {
     const r = new EventRecorder("215-heap");
-    let heap = [...array].sort((a, b) => b - a);
+    const heap = [...array].sort((a, b) => b - a);
     r.setStructure(
       { array: [...heap], stack: [...heap] },
       { description: `Build max-heap view for k=${k}.` },

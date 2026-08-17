@@ -213,8 +213,11 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
         if not isinstance(trace, dict):
             self._send_json(400, {"ok": False, "error": 'body must be {"trace": {...}}'})
             return
-        if trace.get("version") != "0.1" or "events" not in trace:
-            self._send_json(400, {"ok": False, "error": "not a Trace v0.1 document"})
+        if trace.get("version") not in ("0.1", "0.2") or "events" not in trace:
+            self._send_json(
+                400,
+                {"ok": False, "error": "not a Trace v0.1/v0.2 document"},
+            )
             return
         with _latest_lock:
             _latest_trace = trace

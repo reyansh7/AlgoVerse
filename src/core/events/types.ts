@@ -1,6 +1,11 @@
 import type { HighlightKind, Structures } from "@/core/types/execution";
 
-/** Standardized execution events — algorithm-agnostic animation vocabulary. */
+/**
+ * Learn-mode execution events (legacy dialect).
+ *
+ * FROZEN — do not add new event types here. New capability belongs on Trace IR
+ * (see docs/TRACE_IR.md). Migrate packages via `learnEventsToTrace`.
+ */
 export type ExecutionEventType =
   | "setStructure"
   | "compare"

@@ -16,6 +16,7 @@ import { useTraceStore } from "@/store/traceStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { useSelectionStore } from "@/store/selectionStore";
 import { frameToExecutionState } from "@/engine/state";
+import { presentationFromMetadata } from "@/core/trace/presentation";
 import { diffStates } from "@/core/animation/diff";
 import {
   explainStep,
@@ -57,7 +58,16 @@ export function TraceWorkspace() {
   const [dragOver, setDragOver] = useState(false);
   const [showIntro, setShowIntro] = useState(true);
   const [codeOpen, setCodeOpen] = useState(true);
-  const [onboarding, setOnboarding] = useState(false);
+  const [onboarding, setOnboarding] = useState(() => {
+    try {
+      return (
+        typeof window !== "undefined" &&
+        !window.localStorage.getItem("algoverse.trace.onboarded")
+      );
+    } catch {
+      return false;
+    }
+  });
 
   const document = useTraceStore((s) => s.document);
   const error = useTraceStore((s) => s.error);
@@ -106,17 +116,6 @@ export function TraceWorkspace() {
     if (loadedOnce.current) return;
     loadedOnce.current = true;
 
-    try {
-      if (
-        typeof window !== "undefined" &&
-        !window.localStorage.getItem("algoverse.trace.onboarded")
-      ) {
-        setOnboarding(true);
-      }
-    } catch {
-      /* ignore */
-    }
-
     const params = new URLSearchParams(window.location.search);
     const src = params.get("src");
 
@@ -162,16 +161,27 @@ export function TraceWorkspace() {
     jump(selectedEventIndex);
   }, [selectedEventIndex, jump]);
 
+  const presentation = useMemo(
+    () =>
+      presentationFromMetadata(
+        (document?.metadata as Record<string, unknown> | undefined) ?? null,
+      ),
+    [document],
+  );
+
   const state = useMemo(
-    () => displayState(frameToExecutionState(frames[currentStep] ?? null)),
-    [frames, currentStep],
+    () =>
+      displayState(
+        frameToExecutionState(frames[currentStep] ?? null, presentation),
+      ),
+    [frames, currentStep, presentation],
   );
   const previous = useMemo(
     () =>
       currentStep > 0
-        ? frameToExecutionState(frames[currentStep - 1] ?? null)
+        ? frameToExecutionState(frames[currentStep - 1] ?? null, presentation)
         : null,
-    [frames, currentStep],
+    [frames, currentStep, presentation],
   );
 
   const diff = useMemo(() => diffStates(previous, state), [previous, state]);
@@ -356,9 +366,10 @@ export function TraceWorkspace() {
             ) : (
               <>
                 <div className="pointer-events-none absolute left-3 top-3 z-10">
-                  <span className="rounded-md border border-white/10 bg-bg-deep/70 px-2 py-1 font-mono text-[10px] text-text-muted backdrop-blur-md">
-                    step {state.step}
-                    {state.line > 0 ? ` · L${state.line}` : ""}
+                  <span className="rounded-md border border-white/10 bg-bg-deep/70 px-2 py-1 text-[10px] text-text-muted backdrop-blur-md">
+                    {lesson.operationTitle?.trim()
+                      ? `Story moment · ${lesson.operationTitle}`
+                      : "Story moment"}
                   </span>
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto">
@@ -366,6 +377,10 @@ export function TraceWorkspace() {
                     state={state}
                     previous={previous}
                     speed={speed}
+                    metadata={
+                      (document?.metadata as Record<string, unknown> | undefined) ??
+                      null
+                    }
                   />
                 </div>
               </>

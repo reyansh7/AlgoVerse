@@ -47,7 +47,7 @@
       "required": ["type", "timestamp", "data"],
       "properties": {
         "type": {
-          "enum": ["assign", "compare", "swap", "call", "return", "line", "highlight"]
+          "enum": ["assign", "write", "compare", "swap", "call", "return", "line", "highlight"]
         },
         "timestamp": { "type": "number" },
         "line": { "type": "integer" },

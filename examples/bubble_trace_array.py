@@ -46,7 +46,7 @@ def bubble_sort(values: list[int]) -> list[int]:
     session = InstrumentationSession(trace=tr)
     result = session.run(_bubble, nums)
     result.flush()
-    tr.write()
+    tr.save()
     return result.to_list()
 
 

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AlgoVerse Player</title>
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles.css?v=6" />
   </head>
   <body>
     <div class="app">
@@ -20,7 +20,28 @@
       <main class="layout">
         <section class="stage glass">
           <div id="hud" class="hud"></div>
-          <div id="bars" class="bars" aria-label="Array visualization"></div>
+          <div id="stage-stack" class="stage-stack">
+            <div id="graph-panel" class="graph-panel" hidden>
+              <p class="view-label">Structure · graph</p>
+              <svg id="graph-svg" viewBox="0 0 640 300" aria-label="Graph visualization"></svg>
+            </div>
+            <div id="queue-panel" class="queue-panel" hidden>
+              <p class="view-label">Frontier · queue</p>
+              <div id="queue-lane" class="queue-lane"></div>
+            </div>
+            <div id="heap-panel" class="heap-panel" hidden>
+              <p class="view-label">Structure · index tree</p>
+              <svg id="heap-svg" viewBox="0 0 640 320" aria-label="Hierarchical structure"></svg>
+            </div>
+            <div id="array-panel" class="array-panel">
+              <p id="array-label" class="view-label" hidden>Storage · array</p>
+              <div id="bars" class="bars" aria-label="Array visualization"></div>
+            </div>
+            <div id="output-panel" class="output-panel" hidden>
+              <p class="view-label">Destination · result</p>
+              <div id="output-lane" class="output-lane"></div>
+            </div>
+          </div>
           <p id="empty" class="empty">
             Run <code>@visualize</code> from Python — the trace will appear here.
           </p>
@@ -58,6 +79,6 @@
         </div>
       </footer>
     </div>
-    <script src="/player.js"></script>
+    <script src="/player.js?v=6"></script>
   </body>
 </html>

@@ -60,6 +60,15 @@ function highlightTitle(event: HighlightEvent): string {
 }
 
 function operationTitle(event: TraceEvent): string {
+  const phase =
+    event.data &&
+    typeof event.data === "object" &&
+    "phase" in event.data &&
+    typeof (event.data as { phase?: unknown }).phase === "string"
+      ? String((event.data as { phase: string }).phase).trim()
+      : "";
+  if (phase) return phase;
+
   switch (event.type) {
     case "highlight":
       return highlightTitle(event);
@@ -68,25 +77,39 @@ function operationTitle(event: TraceEvent): string {
   }
 }
 
+function phasePrefix(event: TraceEvent): string {
+  const phase =
+    event.data &&
+    typeof event.data === "object" &&
+    "phase" in event.data &&
+    typeof (event.data as { phase?: unknown }).phase === "string"
+      ? String((event.data as { phase: string }).phase).trim()
+      : "";
+  return phase ? `[${phase}] ` : "";
+}
+
 function derivedWhatHappened(event: TraceEvent): string {
+  const phase = phasePrefix(event);
   switch (event.type) {
     case "compare": {
       const vals = event.data.values;
       if (vals && vals.length >= 2) {
-        return `Compared indices [${event.data.i}] and [${event.data.j}] (${formatValue(vals[0])} vs ${formatValue(vals[1])}).`;
+        return `${phase}Examined ${formatValue(vals[0])} at [${event.data.i}] against ${formatValue(vals[1])} at [${event.data.j}].`;
       }
-      return `Compared indices [${event.data.i}] and [${event.data.j}].`;
+      return `${phase}Examined indices [${event.data.i}] and [${event.data.j}].`;
     }
     case "swap":
-      return `Swapped indices [${event.data.i}] and [${event.data.j}].`;
+      return `${phase}Exchanged the values at [${event.data.i}] and [${event.data.j}].`;
+    case "write":
+      return `${phase}Updated index [${event.data.i}] to ${formatValue(event.data.value)}.`;
     case "assign":
-      return `Assigned ${event.data.name} = ${formatValue(event.data.value)}.`;
+      return `${phase}Assigned ${event.data.name} = ${formatValue(event.data.value)}.`;
     case "call":
-      return `Entered ${event.data.frame}.`;
+      return `${phase}Entered ${event.data.frame}.`;
     case "return":
       return event.data.value !== undefined
-        ? `Returned from ${event.data.frame} with ${formatValue(event.data.value)}.`
-        : `Returned from ${event.data.frame}.`;
+        ? `${phase}Returned from ${event.data.frame} with ${formatValue(event.data.value)}.`
+        : `${phase}Returned from ${event.data.frame}.`;
     case "line":
       return `Advanced to line ${event.data.line}.`;
     case "highlight": {
@@ -94,6 +117,9 @@ function derivedWhatHappened(event: TraceEvent): string {
       const parts: string[] = [];
       if (event.data.indices?.length) {
         parts.push(`focused indices [${event.data.indices.join(", ")}]`);
+      }
+      if (event.data.nodes?.length) {
+        parts.push(`nodes [${event.data.nodes.join(", ")}]`);
       }
       if (event.data.sorted?.length) {
         parts.push(`marked sorted [${event.data.sorted.join(", ")}]`);
@@ -111,6 +137,20 @@ function derivedWhatHappened(event: TraceEvent): string {
         ? `Updated highlights: ${parts.join("; ")}.`
         : "Updated structure highlights.";
     }
+    case "node":
+      return `${event.data.op} node ${event.data.id}${event.data.value !== undefined ? ` (${formatValue(event.data.value)})` : ""}.`;
+    case "edge":
+      return `${event.data.op} edge ${event.data.id} (${event.data.from} → ${event.data.to}).`;
+    case "link":
+      return `Updated reference ${event.data.name}.`;
+    case "focus":
+      if (typeof event.data.index === "number") {
+        return `Focused index [${event.data.index}].`;
+      }
+      if (event.data.entity) return `Focused entity ${event.data.entity}.`;
+      return "Updated focus.";
+    case "struct":
+      return `Updated structure ${event.data.name}.`;
     default:
       return "Execution advanced one step.";
   }
@@ -129,8 +169,25 @@ function whatChangedFromEvent(
     case "swap":
       items.push(`[${event.data.i}] ↔ [${event.data.j}]`);
       break;
+    case "write":
+      items.push(`[${event.data.i}] ← ${formatValue(event.data.value)}`);
+      break;
     case "assign":
       items.push(`${event.data.name} = ${formatValue(event.data.value)}`);
+      break;
+    case "node":
+      items.push(`${event.data.op} node ${event.data.id}`);
+      break;
+    case "edge":
+      items.push(`${event.data.op} edge ${event.data.from} → ${event.data.to}`);
+      break;
+    case "link":
+      items.push(
+        `link ${event.data.name}: ${String(event.data.from)} → ${String(event.data.to)}`,
+      );
+      break;
+    case "struct":
+      items.push(`structure ${event.data.name} updated`);
       break;
     case "call":
       items.push(`call stack + ${event.data.frame}`);
@@ -198,6 +255,22 @@ function buildNotice(
   }
   if (event.type === "highlight" && event.data.sorted?.length) {
     return `Notice sorted lock on [${event.data.sorted.join(", ")}].`;
+  }
+  const phase =
+    event.data &&
+    typeof event.data === "object" &&
+    "phase" in event.data &&
+    typeof (event.data as { phase?: unknown }).phase === "string"
+      ? String((event.data as { phase: string }).phase).trim().toLowerCase()
+      : "";
+  if (phase === "complete" || phase.includes("complete")) {
+    return "Execution finished — study the final structure state.";
+  }
+  if (event.type === "node") {
+    return `Watch node ${event.data.id}.`;
+  }
+  if (event.type === "edge") {
+    return `Watch edge ${event.data.from} → ${event.data.to}.`;
   }
   const kinds = state?.highlights.indexKinds ?? {};
   const comparing = Object.entries(kinds)

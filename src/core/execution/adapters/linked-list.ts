@@ -32,7 +32,7 @@ export const linkedListAdapter: AlgorithmAdapter<LinkedListInput> = {
   id: "linked-list-ops",
   execute({ values, operations }) {
     const b = new SnapshotBuilder("linked-list-ops");
-    let list = buildList(values);
+    const list = buildList(values);
     let idCounter = values.length;
 
     b.emit({

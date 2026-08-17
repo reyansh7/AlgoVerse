@@ -8,16 +8,16 @@ write the same portable `.trace.json`.
 
 ```text
 @visualize
-  → InstrumentationSession → TraceArray → Trace → TraceDocument
+  → InstrumentationSession → TraceArray → Trace
+  → Algorithm Story (educational rewrite + validator)
   → Visualization Service (embedded player on :3210)
-  → optional .trace.json when write=True
 ```
 
-- **Manual `Trace`:** fully supported, primary precise API  
-- **`InstrumentationSession`:** Milestone 1 — control-flow  
-- **`TraceArray`:** Milestone 2 — structure bootstrap + `swap` / `assign`  
-- **`@visualize`:** Milestone 3 — public auto API + embedded Visualization Service  
-- **Not yet:** live WebSocket streaming, desktop (Tauri) packaging, AST/bytecode rewriting  
+- **Manual `Trace`:** fully supported  
+- **`@visualize`:** auto capture → **Algorithm Story** (teach, don't debug) → player  
+- **Story profiles:** `bubble`, `selection`, `generic` (`story=\"auto\"` infers from name)  
+- **Not a debugger:** no line spam, no loop-counter assigns, every frame must teach  
+
 
 ---
 
@@ -74,7 +74,8 @@ tr.compare(0, 1, values=[5, 1], line=5)
 tr.swap(0, 1, line=6)
 tr.assign("array", [1, 5, 4, 2], line=6)      # refresh Variables panel after swap
 tr.return_("bubble_sort", value=[1, 2, 4, 5], line=7)
-tr.write("bubble_sort.trace.json")
+tr.write(0, 1)  # semantic array slot write (mutates visual array)
+tr.save("bubble_sort.trace.json")  # file export
 ```
 
 Then play it:
@@ -168,7 +169,7 @@ session = InstrumentationSession(
     source_code="def add(a, b):\n    s = a + b\n    return s\n",
 )
 result = session.run(add, 2, 3)   # → 5; session.trace has call/line/assign/return
-session.trace.write("add.trace.json")
+session.trace.save("add.trace.json")
 ```
 
 | Method | Role |
@@ -201,7 +202,7 @@ def bubble(a):
 
 InstrumentationSession(trace=tr).run(bubble, nums)
 nums.flush()
-tr.write()
+tr.save()
 ```
 
 | Behavior | Detail |

@@ -82,10 +82,14 @@ class TraceStructure:
         indices: Optional[list[int]] = None,
         kinds: Optional[dict[int, str]] = None,
         clear: bool = False,
+        description: Optional[str] = None,
+        phase: Optional[str] = None,
     ) -> None:
         self._trace.highlight(
             indices=indices,
             kinds=kinds,
             clear=clear,
             line=self._line,
+            description=description,
+            phase=phase,
         )

@@ -1,58 +1,108 @@
 /**
- * Trace document envelope — the portable, language-independent unit of work.
+ * Trace document envelope — portable, language-independent unit of work.
  */
 
 import type { TraceEvent } from "./events";
 
-export const TRACE_VERSION = "0.1" as const;
+export const TRACE_VERSION_V01 = "0.1" as const;
+export const TRACE_VERSION_V02 = "0.2" as const;
+/** Latest IR version. */
+export const TRACE_VERSION = TRACE_VERSION_V02;
+/** Accepted document versions (compat). */
+export const TRACE_VERSIONS = [TRACE_VERSION_V01, TRACE_VERSION_V02] as const;
 
-export type TraceVersion = typeof TRACE_VERSION;
+export type TraceVersion = (typeof TRACE_VERSIONS)[number];
+
+export interface TraceSourceLocation {
+  path?: string;
+  line?: number;
+  column?: number;
+  endLine?: number;
+  endColumn?: number;
+}
 
 export interface TraceSource {
-  /** Original file path, if known. */
   path?: string;
-  /** Full source text for code highlighting in clients. */
   code?: string;
+  locations?: TraceSourceLocation[];
+}
+
+export interface TraceRuntime {
+  name?: string;
+  version?: string;
+}
+
+export interface TraceGraphNode {
+  id: string;
+  value?: number | string;
+  x?: number;
+  y?: number;
+}
+
+export interface TraceGraphEdge {
+  id: string;
+  from: string;
+  to: string;
+  label?: string;
+}
+
+export interface TraceTreeNode {
+  id: string;
+  value?: number | string;
+  left?: string | null;
+  right?: string | null;
+  children?: string[];
 }
 
 export interface TraceInitialState {
-  /**
-   * Explicit array structure bootstrap for v0.1.
-   * Required whenever `metadata.initial` is present.
-   * Never inferred from `assign` or variable names.
-   */
-  array: (number | string)[];
+  /** v0.1 required; still the primary array bootstrap. */
+  array?: (number | string)[];
+  list?: { nodes: TraceGraphNode[]; head?: string | null };
+  stack?: (number | string)[];
+  queue?: (number | string)[];
+  map?: Record<string, unknown>;
+  tree?: { root?: string | null; nodes: TraceTreeNode[] };
+  heap?: (number | string)[];
+  graph?: { nodes: TraceGraphNode[]; edges: TraceGraphEdge[]; directed?: boolean };
+  trie?: { root?: string | null; nodes: TraceTreeNode[] };
+  table?: unknown[][];
+  [key: string]: unknown;
+}
+
+/**
+ * Producer-owned presentation intent. Consumers route views from this —
+ * never from algorithm names.
+ */
+export interface TracePresentation {
+  primaryStructure?: string;
+  views?: string[];
+  roles?: Record<string, string>;
 }
 
 export interface TraceMetadata {
-  /** Structure bootstrap. Required by validateTrace for v0.1 array traces. */
   initial: TraceInitialState;
+  /** Optional teaching narrative metadata from story producers. */
+  story?: Record<string, unknown>;
+  /** Optional view routing: primary structure, ordered views, roles. */
+  presentation?: TracePresentation;
   [key: string]: unknown;
 }
 
 /**
  * Canonical AlgoVerse Trace Document.
  *
- * Clients (web, CLI, VSCode) load this JSON. The `language` field is metadata
- * only — renderers must ignore it.
- *
- * v0.1: `metadata.initial.array` is the only structure bootstrap path.
- * `assign` events never seed or mutate `structures`.
+ * `language` / `algorithm` are metadata only — renderers must ignore them.
  */
 export interface TraceDocument {
   version: TraceVersion;
   language: string;
   algorithm: string;
   source?: TraceSource;
-  /** Required for a valid v0.1 document (enforced by validateTrace). */
+  runtime?: TraceRuntime;
   metadata: TraceMetadata;
   events: TraceEvent[];
 }
 
-/**
- * Absolute visual/runtime snapshot after applying one event.
- * Shape is intentionally compatible with the web app's ExecutionState.
- */
 export interface FrameHighlights {
   nodes: string[];
   edges: string[];
@@ -61,8 +111,28 @@ export interface FrameHighlights {
   sorted?: number[];
 }
 
+export interface FrameFocus {
+  entity?: string;
+  structure?: string;
+  index?: number;
+}
+
 export interface FrameStructures {
   array?: (number | string)[];
+  list?: { nodes: TraceGraphNode[]; head?: string | null };
+  stack?: (number | string)[];
+  queue?: (number | string)[];
+  map?: Record<string, unknown>;
+  tree?: { root?: string | null; nodes: TraceTreeNode[] };
+  heap?: (number | string)[];
+  graph?: { nodes: TraceGraphNode[]; edges: TraceGraphEdge[]; directed?: boolean };
+  trie?: { root?: string | null; nodes: TraceTreeNode[] };
+  table?: unknown[][];
+  /**
+   * Generic destination / result region (extracted elements, sorted output,
+   * processed nodes as a flat sequence, etc.). Not algorithm-specific.
+   */
+  output?: (number | string)[];
   [key: string]: unknown;
 }
 
@@ -73,8 +143,9 @@ export interface Frame {
   variables: Record<string, unknown>;
   structures: FrameStructures;
   highlights: FrameHighlights;
+  focus?: FrameFocus;
+  links: Record<string, { from?: string | null; to?: string | null }>;
   operation: string;
   description: string;
-  /** Call stack after this event (frame names, oldest → newest). */
   callStack: string[];
 }

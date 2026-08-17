@@ -36,7 +36,9 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
         "_reads",
         "_read_count",
         "_emit_compare",
+        "_highlight_reads",
         "_last_compare",
+        "_probe_orphan_reads",
     )
 
     def __init__(
@@ -50,6 +52,8 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
         assign_after_swap: bool = True,
         line: Optional[int] = None,
         emit_compare: bool = True,
+        highlight_reads: bool = False,
+        probe_orphan_reads: bool = True,
     ) -> None:
         super().__init__(
             trace,
@@ -63,6 +67,10 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
         self._reads: list[tuple[int, Any]] = []
         self._read_count = 0
         self._emit_compare = bool(emit_compare)
+        self._highlight_reads = bool(highlight_reads)
+        # When a line ends with exactly one index read (no pair-compare), emit a
+        # probe highlight so scalar decisions like arr[j] > key remain visible.
+        self._probe_orphan_reads = bool(probe_orphan_reads)
         self._last_compare: Optional[tuple[int, int]] = None
 
         if seed_metadata:
@@ -78,17 +86,45 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
         sync_assign: bool = True,
         assign_after_swap: bool = True,
         emit_compare: bool = True,
+        highlight_reads: bool = False,
+        probe_orphan_reads: bool = True,
         language: str = "python",
         source_path: Optional[str] = None,
         source_code: Optional[str] = None,
         metadata: Optional[dict[str, Any]] = None,
+        structure: Optional[str] = None,
+        views: Optional[list[str]] = None,
     ) -> tuple[Trace, "TraceArray"]:
-        """Create a :class:`Trace` seeded from ``values`` and a bound :class:`TraceArray`."""
+        """Create a :class:`Trace` seeded from ``values`` and a bound :class:`TraceArray`.
+
+        ``structure`` / ``views`` set producer ``metadata.presentation`` so the
+        Player can route hierarchical vs storage views without algorithm names.
+        """
         data = list(values)
         meta: dict[str, Any] = dict(metadata or {})
         initial = dict(meta.get("initial") or {})
         initial["array"] = data.copy()
+        # Dual-seed dense vector structures that share array storage semantics.
+        if structure and structure != "array":
+            initial[structure] = data.copy()
         meta["initial"] = initial
+        if structure or views:
+            primary = structure or "array"
+            view_list = list(views) if views else (
+                [primary, "array", "output"] if primary != "array" else ["array", "output"]
+            )
+            if primary not in view_list:
+                view_list = [primary, *view_list]
+            roles: dict[str, str] = {primary: "active"}
+            if "array" in view_list and primary != "array":
+                roles["array"] = "storage"
+            if "output" in view_list:
+                roles["output"] = "destination"
+            meta["presentation"] = {
+                "primaryStructure": primary,
+                "views": view_list,
+                "roles": roles,
+            }
         tr = Trace(
             algorithm,
             language=language,
@@ -104,6 +140,8 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
             sync_assign=sync_assign,
             assign_after_swap=assign_after_swap,
             emit_compare=emit_compare,
+            highlight_reads=highlight_reads,
+            probe_orphan_reads=probe_orphan_reads,
         )
         return tr, arr
 
@@ -117,8 +155,23 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
 
         Keeps ``_last_compare`` so ``if a[i] > a[j]: a[i], a[j] = …`` does not
         emit a second compare for the unpack RHS on the next line.
+
+        Orphan single-index reads (e.g. ``arr[j] > key``) become probe highlights
+        so scalar decisions remain visible without inventing fake compares.
         """
         if value != self._line:
+            if (
+                self._probe_orphan_reads
+                and not self._highlight_reads
+                and len(self._reads) == 1
+            ):
+                idx, _val = self._reads[0]
+                self._emit_highlight(
+                    indices=[idx],
+                    kinds={idx: "searching"},
+                    description=f"Inspect value at index [{idx}].",
+                    phase="Inspect",
+                )
             self._reads.clear()
         self._line = value
 
@@ -140,6 +193,12 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
         else:
             self._reads[0] = self._reads[1]
             self._reads[1] = entry
+
+        if self._highlight_reads:
+            self._emit_highlight(
+                indices=[index],
+                kinds={index: "current"},
+            )
 
         if not self._emit_compare or len(self._reads) < 2:
             return
@@ -192,6 +251,19 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
         self._last_compare = None
 
     def flush(self) -> None:
+        if (
+            self._probe_orphan_reads
+            and not self._highlight_reads
+            and len(self._reads) == 1
+        ):
+            idx, _val = self._reads[0]
+            self._emit_highlight(
+                indices=[idx],
+                kinds={idx: "searching"},
+                description=f"Inspect value at index [{idx}].",
+                phase="Inspect",
+            )
+            self._reads.clear()
         self._flush_pending_write()
 
     def _norm_index(self, index: int) -> int:

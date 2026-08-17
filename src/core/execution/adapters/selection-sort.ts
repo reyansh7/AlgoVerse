@@ -21,13 +21,25 @@ export const selectionSortAdapter: AlgorithmAdapter<ArrayInput> = {
         "Selection Sort finds the minimum in the unsorted region and places it next.",
     });
 
+    if (n === 0) {
+      b.emit({
+        line: 11,
+        variables: { n },
+        structures: { array: [] },
+        highlights: mark({}),
+        operation: "done",
+        description: "The array is empty, so it is already sorted.",
+      });
+      return b.build();
+    }
+
     for (let i = 0; i < n - 1; i++) {
       let minIndex = i;
       b.emit({
         line: 2,
         variables: { i, minIndex, n },
         structures: { array: [...nums] },
-        highlights: mark({ [i]: "selected", [minIndex]: "minimum" }, sorted),
+        highlights: mark({ [i]: "current", [minIndex]: "minimum" }, sorted),
         operation: "select",
         description: `Assume minimum is at index ${i} (${nums[i]}).`,
       });
@@ -39,7 +51,7 @@ export const selectionSortAdapter: AlgorithmAdapter<ArrayInput> = {
           structures: { array: [...nums] },
           highlights: mark(
             {
-              [i]: "selected",
+              [i]: "current",
               [minIndex]: "minimum",
               [j]: "comparing",
             },
@@ -56,7 +68,7 @@ export const selectionSortAdapter: AlgorithmAdapter<ArrayInput> = {
             variables: { i, j, minIndex, n },
             structures: { array: [...nums] },
             highlights: mark(
-              { [i]: "selected", [minIndex]: "minimum" },
+              { [i]: "current", [minIndex]: "minimum" },
               sorted,
             ),
             operation: "minimum",
@@ -66,6 +78,7 @@ export const selectionSortAdapter: AlgorithmAdapter<ArrayInput> = {
       }
 
       if (minIndex !== i) {
+        const minimum = nums[minIndex];
         [nums[i], nums[minIndex]] = [nums[minIndex], nums[i]];
         b.emit({
           line: 8,
@@ -73,7 +86,7 @@ export const selectionSortAdapter: AlgorithmAdapter<ArrayInput> = {
           structures: { array: [...nums] },
           highlights: mark({ [i]: "swapped", [minIndex]: "swapped" }, sorted),
           operation: "swap",
-          description: `Swap ${nums[minIndex]} into position ${i}.`,
+          description: `Move the minimum ${minimum} into its final position ${i}.`,
         });
       }
 

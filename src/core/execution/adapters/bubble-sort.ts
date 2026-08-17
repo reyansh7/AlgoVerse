@@ -25,6 +25,18 @@ export const bubbleSortAdapter: AlgorithmAdapter<ArrayInput> = {
         "Initial array. Bubble Sort compares adjacent pairs and swaps when out of order.",
     });
 
+    if (n === 0) {
+      b.emit({
+        line: 5,
+        variables: { n },
+        structures: { array: [] },
+        highlights: mark({}),
+        operation: "done",
+        description: "The array is empty, so it is already sorted.",
+      });
+      return b.build();
+    }
+
     for (let i = 0; i < n - 1; i++) {
       for (let j = 0; j < n - i - 1; j++) {
         b.emit({
@@ -62,7 +74,6 @@ export const bubbleSortAdapter: AlgorithmAdapter<ArrayInput> = {
       });
     }
 
-    sorted.push(0);
     b.emit({
       line: 5,
       variables: { n },

@@ -109,7 +109,7 @@ class InstrumentationSessionTests(unittest.TestCase):
         self.assertFalse(session.active)
         self.assertIsNone(sys.gettrace())
 
-    def test_ignores_nested_helper_frames(self) -> None:
+    def test_ignores_module_level_helper_frames(self) -> None:
         def helper(x: int) -> int:
             y = x + 1
             return y
@@ -129,6 +129,27 @@ class InstrumentationSessionTests(unittest.TestCase):
         ]
         self.assertEqual(frames, ["outer", "outer"])
         self.assertNotIn("helper", frames)
+
+    def test_instruments_nested_defs_for_divide_conquer(self) -> None:
+        def outer(n: int) -> int:
+            def inner(x: int) -> int:
+                return x + 1
+
+            return inner(n)
+
+        session = InstrumentationSession(
+            algorithm="outer",
+            metadata={"initial": {"array": [1]}},
+            compact=True,
+        )
+        self.assertEqual(session.run(outer, 10), 11)
+        frames = [
+            e["data"].get("frame")
+            for e in session.trace.to_dict()["events"]
+            if e["type"] in ("call", "return")
+        ]
+        self.assertIn("outer", frames)
+        self.assertIn("inner", frames)
 
     def test_inplace_list_mutation_emits_assign(self) -> None:
         def grow() -> list[int]:

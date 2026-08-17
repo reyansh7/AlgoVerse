@@ -107,7 +107,7 @@ def bench_size(n: int, *, repeats: int, out_dir: Path) -> dict:
     out_path = out_dir / f"bench_{n}.trace.json"
 
     def write():
-        tr.write(out_path)
+        tr.save(out_path)
 
     write_s = time_call(write, repeats=1)  # I/O — single sample
     _, peak_write = peak_memory_bytes(write)

@@ -1,47 +1,34 @@
 "use client";
 
-import { useEffect } from "react";
+import { useMemo } from "react";
 import { usePlaybackStore } from "@/store/playback-store";
-import { stepIntervalMs } from "@/core/scheduler";
+import { useRafPlaybackClock } from "./useRafPlaybackClock";
 
-/**
- * Drives timeline playback with rAF so step advances stay smooth and
- * interruptible when speed or play state changes.
- */
+/** Learn-mode clock — thin adapter over shared rAF playback. */
 export function usePlaybackClock() {
   const isPlaying = usePlaybackStore((s) => s.isPlaying);
   const speed = usePlaybackStore((s) => s.speed);
   const timelineId = usePlaybackStore((s) => s.timeline?.id ?? null);
 
-  useEffect(() => {
-    if (!isPlaying || !timelineId) return;
-
-    let raf = 0;
-    let last = performance.now();
-    let acc = 0;
-
-    const tick = (now: number) => {
-      acc += now - last;
-      last = now;
-
-      const stepMs = stepIntervalMs(usePlaybackStore.getState().speed);
-
-      while (acc >= stepMs) {
-        acc -= stepMs;
+  const adapter = useMemo(
+    () => ({
+      isPlaying,
+      speed,
+      contentKey: timelineId,
+      getSnapshot: () => {
         const store = usePlaybackStore.getState();
-        if (!store.isPlaying || !store.timeline) return;
-        if (store.currentStep >= store.timeline.states.length - 1) {
-          store.pause();
-          return;
-        }
-        store.next();
-      }
+        const len = store.timeline?.states.length ?? 0;
+        return {
+          isPlaying: store.isPlaying,
+          speed: store.speed,
+          atEnd: len === 0 || store.currentStep >= len - 1,
+        };
+      },
+      next: () => usePlaybackStore.getState().next(),
+      pause: () => usePlaybackStore.getState().pause(),
+    }),
+    [isPlaying, speed, timelineId],
+  );
 
-      if (!usePlaybackStore.getState().isPlaying) return;
-      raf = requestAnimationFrame(tick);
-    };
-
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [isPlaying, speed, timelineId]);
+  useRafPlaybackClock(adapter);
 }

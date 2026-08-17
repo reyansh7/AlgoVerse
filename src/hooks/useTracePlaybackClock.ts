@@ -1,43 +1,60 @@
 "use client";
 
-import { useEffect } from "react";
+import { useMemo } from "react";
 import { usePlayerStore } from "@/store/playerStore";
-import { stepIntervalMs } from "@/core/scheduler";
+import { frameToExecutionState } from "@/engine/state";
+import { diffStates } from "@/core/animation/diff";
+import { planAnimation } from "@/core/animation/orchestrator";
+import { stepDelayMs } from "@/engine/playback";
+import { presentationFromMetadata } from "@/core/trace/presentation";
+import { useRafPlaybackClock } from "./useRafPlaybackClock";
 
-/** rAF clock for Trace Player — mirrors usePlaybackClock for Learn mode. */
+/** Trace-mode clock — advances after the current step's AnimationPlan budget. */
 export function useTracePlaybackClock() {
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const speed = usePlayerStore((s) => s.speed);
   const frameCount = usePlayerStore((s) => s.frames.length);
 
-  useEffect(() => {
-    if (!isPlaying || frameCount === 0) return;
-
-    let raf = 0;
-    let last = performance.now();
-    let acc = 0;
-
-    const tick = (now: number) => {
-      acc += now - last;
-      last = now;
-      const stepMs = stepIntervalMs(usePlayerStore.getState().speed);
-
-      while (acc >= stepMs) {
-        acc -= stepMs;
+  const adapter = useMemo(
+    () => ({
+      isPlaying,
+      speed,
+      contentKey: frameCount,
+      getSnapshot: () => {
         const store = usePlayerStore.getState();
-        if (!store.isPlaying || store.frames.length === 0) return;
-        if (store.currentStep >= store.frames.length - 1) {
-          store.pause();
-          return;
-        }
-        store.next();
-      }
+        return {
+          isPlaying: store.isPlaying,
+          speed: store.speed,
+          atEnd:
+            store.frames.length === 0 ||
+            store.currentStep >= store.frames.length - 1,
+        };
+      },
+      getStepDelayMs: () => {
+        const store = usePlayerStore.getState();
+        const presentation = presentationFromMetadata(
+          (store.document?.metadata as Record<string, unknown> | undefined) ??
+            null,
+        );
+        const curr = frameToExecutionState(
+          store.frames[store.currentStep] ?? null,
+          presentation,
+        );
+        const prev =
+          store.currentStep > 0
+            ? frameToExecutionState(
+                store.frames[store.currentStep - 1] ?? null,
+                presentation,
+              )
+            : null;
+        const plan = planAnimation(diffStates(prev, curr));
+        return stepDelayMs(store.speed, plan);
+      },
+      next: () => usePlayerStore.getState().next(),
+      pause: () => usePlayerStore.getState().pause(),
+    }),
+    [isPlaying, speed, frameCount],
+  );
 
-      if (!usePlayerStore.getState().isPlaying) return;
-      raf = requestAnimationFrame(tick);
-    };
-
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [isPlaying, speed, frameCount]);
+  useRafPlaybackClock(adapter);
 }

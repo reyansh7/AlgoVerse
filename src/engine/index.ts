@@ -31,3 +31,5 @@ export type {
 export { runSolution } from "./execution/run-solution";
 export { planStepAnimation } from "./animation/apply";
 export { frameToExecutionState } from "./state";
+export { learnEventsToTrace } from "./trace/learn-to-trace";
+export type { LearnToTraceOptions } from "./trace/learn-to-trace";

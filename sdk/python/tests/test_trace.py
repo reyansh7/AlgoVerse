@@ -27,7 +27,7 @@ class TraceRecorderTests(unittest.TestCase):
         with self.assertRaises(TraceError):
             Trace(algorithm="", metadata={"initial": {"array": [1]}})
 
-    def test_seven_event_types_and_write(self) -> None:
+    def test_event_types_and_save(self) -> None:
         tr = Trace(
             algorithm="demo_sort",
             source_path="demo.py",
@@ -38,7 +38,8 @@ class TraceRecorderTests(unittest.TestCase):
         tr.assign("array", [3, 1], line=1)
         tr.compare(0, 1, values=[3, 1], line=2)
         tr.swap(0, 1, line=3)
-        tr.assign("array", [1, 3], line=3)
+        tr.write(0, 1, line=3)
+        tr.write(1, 3, line=3)
         tr.highlight(indices=[0, 1], kinds={0: "sorted", 1: "sorted"}, sorted=[0, 1])
         tr.line(4)
         tr.return_("demo", value=[1, 3], line=4)
@@ -55,7 +56,8 @@ class TraceRecorderTests(unittest.TestCase):
                 "assign",
                 "compare",
                 "swap",
-                "assign",
+                "write",
+                "write",
                 "highlight",
                 "line",
                 "return",
@@ -64,11 +66,19 @@ class TraceRecorderTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "demo.trace.json"
-            written = tr.write(out)
+            written = tr.save(out)
             self.assertTrue(written.is_file())
             loaded = json.loads(written.read_text(encoding="utf-8"))
-            self.assertEqual(len(loaded["events"]), 8)
+            self.assertEqual(len(loaded["events"]), 9)
             self.assertEqual(loaded["metadata"]["initial"]["array"], [3, 1])
+
+    def test_write_event_is_not_file_save(self) -> None:
+        tr = Trace(algorithm="w", metadata={"initial": {"array": [0, 0]}})
+        tr.write(1, 9)
+        events = tr.to_dict()["events"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["type"], "write")
+        self.assertEqual(events[0]["data"], {"i": 1, "value": 9})
 
     def test_fluent_chaining(self) -> None:
         tr = Trace(algorithm="chain", metadata={"initial": {"array": [1]}})
@@ -87,7 +97,7 @@ class TraceRecorderTests(unittest.TestCase):
         tr.assign("x", {1, 2, 3})
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(TraceError) as ctx:
-                tr.write(Path(tmp) / "out.trace.json")
+                tr.save(Path(tmp) / "out.trace.json")
             self.assertIn("JSON-serializable", str(ctx.exception))
 
     def test_write_uses_algoverse_trace_out(self) -> None:
@@ -95,7 +105,7 @@ class TraceRecorderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "from_env.trace.json"
             with mock.patch.dict(os.environ, {"ALGOVERSE_TRACE_OUT": str(target)}):
-                written = tr.write()
+                written = tr.save()
             self.assertEqual(written, target.resolve())
             self.assertTrue(target.is_file())
 
@@ -113,7 +123,7 @@ class TraceRecorderTests(unittest.TestCase):
             try:
                 os.chdir(tmp)
                 os.environ.pop("ALGOVERSE_TRACE_OUT", None)
-                written = tr.write()
+                written = tr.save()
                 self.assertEqual(written.name, "named_algo.trace.json")
                 self.assertTrue(written.is_file())
             finally:

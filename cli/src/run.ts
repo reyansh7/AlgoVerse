@@ -185,7 +185,7 @@ export async function main(argv: string[]): Promise<void> {
   }
   if (!tracePath || !existsSync(tracePath)) {
     throw new Error(
-      `No trace file found. Expected ${outPath}. Ensure the script calls Trace.write().`,
+      `No trace file found. Expected ${outPath}. Ensure the script calls Trace.save().`,
     );
   }
 

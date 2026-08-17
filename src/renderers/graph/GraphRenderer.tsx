@@ -3,11 +3,21 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { gsap } from "@/lib/gsap";
 import type { ExecutionState } from "@/core/types/execution";
-import { MOTION, prefersReducedMotion } from "@/lib/visual-language";
+import type { AnimationPlan } from "@/core/animation/orchestrator";
+import { phaseDurationSec } from "@/core/animation/orchestrator";
+import {
+  MOTION,
+  prefersReducedMotion,
+  stepBudgetSec,
+} from "@/lib/visual-language";
 import { QueueStackRenderer } from "../queue/QueueRenderer";
+import { directedArrowMarkerId } from "./arrowMarkers";
 
 interface Props {
   state: ExecutionState | null;
+  speed?: number;
+  /** Optional plan — drives pulse budget for visit / relax emphasis. */
+  plan?: AnimationPlan | null;
 }
 
 const VB_W = 560;
@@ -35,7 +45,7 @@ function project(
   };
 }
 
-export function GraphRenderer({ state }: Props) {
+export function GraphRenderer({ state, speed = 1, plan = null }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const graph = state?.structures.graph;
   const step = state?.step ?? -1;
@@ -82,13 +92,23 @@ export function GraphRenderer({ state }: Props) {
 
     if (prefersReducedMotion()) return;
 
+    const budget = stepBudgetSec(speed);
+    const pulse =
+      plan != null
+        ? Math.max(phaseDurationSec(plan, "highlight", budget), 0.12)
+        : 0.28;
+    const settle =
+      plan != null
+        ? Math.max(phaseDurationSec(plan, "settle", budget), 0.08)
+        : 0.18;
+
     if (activeNodes.length) {
       gsap.fromTo(
         activeNodes,
         { scale: 0.85, transformOrigin: "center" },
         {
           scale: MOTION.pulseScale,
-          duration: 0.28,
+          duration: pulse,
           yoyo: true,
           repeat: 1,
           ease: MOTION.easePulse,
@@ -102,13 +122,13 @@ export function GraphRenderer({ state }: Props) {
         { attr: { "stroke-opacity": 0.4 } },
         {
           attr: { "stroke-opacity": 1 },
-          duration: 0.35,
+          duration: pulse + settle,
           ease: MOTION.easeDefault,
           overwrite: "auto",
         },
       );
     }
-  }, [step]);
+  }, [step, speed, plan]);
 
   if (!graph || !layout) {
     return (
@@ -131,6 +151,27 @@ export function GraphRenderer({ state }: Props) {
           aria-label="Graph visualization"
         >
           <defs>
+            {(
+              [
+                ["directed-arrow-active", "#2ee6a6"],
+                ["directed-arrow-visited", "#34d399"],
+                ["directed-arrow-idle", "#8b9bb4"],
+              ] as const
+            ).map(([id, fill]) => (
+              <marker
+                key={id}
+                id={id}
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="7"
+                markerHeight="7"
+                markerUnits="strokeWidth"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 0 L 10 5 L 0 10 z" fill={fill} />
+              </marker>
+            ))}
             <filter id="node-glow" x="-50%" y="-50%" width="200%" height="200%">
               <feGaussianBlur stdDeviation="3.5" result="blur" />
               <feMerge>
@@ -155,19 +196,24 @@ export function GraphRenderer({ state }: Props) {
             const my = (y1 + y2) / 2;
             const stroke = active ? "#2ee6a6" : settled ? "#34d399" : "#3a4a63";
             const width = active ? 3.5 : settled ? 2.2 : 1.4;
-
             return (
               <g key={edge.id}>
                 <line
                   data-edge-active={active ? "true" : "false"}
+                  data-edge-directed={edge.directed ? "true" : "false"}
                   x1={x1}
                   y1={y1}
                   x2={x2}
                   y2={y2}
                   stroke={stroke}
                   strokeWidth={width}
-                  strokeOpacity={active ? 1 : settled ? 0.9 : 0.5}
+                  strokeOpacity={active ? 1 : settled ? 0.9 : 0.55}
                   strokeLinecap="round"
+                  markerEnd={
+                    edge.directed
+                      ? directedArrowMarkerId(active, settled)
+                      : undefined
+                  }
                 />
                 {active && (
                   <circle r="4" fill="#eafff7">
