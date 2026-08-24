@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { usePlayerStore } from "@/store/playerStore";
+import { useTraceStore } from "@/store/traceStore";
 import { frameToExecutionState } from "@/engine/state";
 import { diffStates } from "@/core/animation/diff";
 import { planAnimation } from "@/core/animation/orchestrator";
@@ -33,8 +34,9 @@ export function useTracePlaybackClock() {
       getStepDelayMs: () => {
         const store = usePlayerStore.getState();
         const presentation = presentationFromMetadata(
-          (store.document?.metadata as Record<string, unknown> | undefined) ??
-            null,
+          (useTraceStore.getState().document?.metadata as
+            | Record<string, unknown>
+            | undefined) ?? null,
         );
         const curr = frameToExecutionState(
           store.frames[store.currentStep] ?? null,

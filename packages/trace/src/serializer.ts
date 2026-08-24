@@ -35,6 +35,7 @@ const STRUCTURE_KEYS = [
   "graph",
   "trie",
   "table",
+  "output",
 ] as const;
 
 function assertEvent(raw: unknown, path: string): TraceEvent {
@@ -220,9 +221,22 @@ export function validateTrace(raw: unknown): TraceDocument {
   };
 
   if (isObject(raw.source)) {
+    const locationsRaw = raw.source.locations;
+    const locations = Array.isArray(locationsRaw)
+      ? locationsRaw
+          .filter(isObject)
+          .map((loc) => ({
+            path: typeof loc.path === "string" ? loc.path : undefined,
+            line: typeof loc.line === "number" ? loc.line : undefined,
+            column: typeof loc.column === "number" ? loc.column : undefined,
+            endLine: typeof loc.endLine === "number" ? loc.endLine : undefined,
+            endColumn: typeof loc.endColumn === "number" ? loc.endColumn : undefined,
+          }))
+      : undefined;
     doc.source = {
       path: typeof raw.source.path === "string" ? raw.source.path : undefined,
       code: typeof raw.source.code === "string" ? raw.source.code : undefined,
+      locations,
     };
   }
   if (isObject(raw.runtime)) {

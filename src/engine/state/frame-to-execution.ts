@@ -22,6 +22,7 @@ const KINDS = new Set<string>([
   "active",
   "visited",
   "write",
+  "focus",
 ]);
 
 function asHighlightKind(v: string): HighlightKind {

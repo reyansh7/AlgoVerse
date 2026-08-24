@@ -135,6 +135,12 @@ export function LinkedListRenderer({ state, speed = 1 }: Props) {
         });
       }
     }
+
+    return () => {
+      for (const el of nodeRefs.current.values()) gsap.killTweensOf(el);
+      for (const el of arrowRefs.current.values()) gsap.killTweensOf(el);
+      if (cursorRef.current) gsap.killTweensOf(cursorRef.current);
+    };
   }, [step, ordered, cursorIndex]);
 
   if (!list) {

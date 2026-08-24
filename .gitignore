@@ -53,6 +53,8 @@ sdk/python/*.egg-info/
 /public/traces/
 !/packages/trace/fixtures/*.trace.json
 !/public/samples/*.trace.json
+!/public/traces/e2e/
+!/public/traces/e2e/*.trace.json
 
 # Benchmark synthetic traces (large); keep timing JSON
 /benchmarks/results/*.trace.json

@@ -79,6 +79,7 @@ export function learnEventsToTrace(
     version: opts.version ?? (needsV02 ? "0.2" : "0.1"),
     metadata: { initial },
   });
+  tr.call("main");
 
   for (const e of events) {
     const line = e.line;

@@ -66,6 +66,7 @@ export interface TraceInitialState {
   graph?: { nodes: TraceGraphNode[]; edges: TraceGraphEdge[]; directed?: boolean };
   trie?: { root?: string | null; nodes: TraceTreeNode[] };
   table?: unknown[][];
+  output?: (number | string)[];
   [key: string]: unknown;
 }
 

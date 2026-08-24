@@ -1,6 +1,7 @@
 import type { HighlightKind, Structures } from "@/core/types/execution";
 import type { ExecutionEvent, EventMeta } from "./types";
 import { eventsToStates } from "./reduce";
+import { learnEventsToTrace } from "@/engine/trace/learn-to-trace";
 
 /**
  * Collects standardized execution events from reference solutions.
@@ -121,6 +122,18 @@ export class EventRecorder {
   /** Raw event stream (for timeline engine). */
   getEvents(): ExecutionEvent[] {
     return this.events;
+  }
+
+  /**
+   * Convert the Learn dialect into canonical Trace IR.
+   * Prefer this over getEvents() for new hosts — call/return live on Trace.
+   */
+  toTrace(opts?: { language?: string; version?: "0.1" | "0.2" }) {
+    return learnEventsToTrace(this.events, {
+      algorithm: this.algorithmId,
+      language: opts?.language,
+      version: opts?.version,
+    });
   }
 
   /** Materialize renderer-ready snapshots. */

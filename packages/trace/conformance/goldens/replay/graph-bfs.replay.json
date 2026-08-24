@@ -1,0 +1,171 @@
+[
+  {
+    "step": 0,
+    "operation": "call",
+    "array": null,
+    "heap": null,
+    "queue": [],
+    "graphNodes": [
+      "A",
+      "B",
+      "C"
+    ],
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [
+      "bfs"
+    ],
+    "plan": {
+      "phases": [
+        "anticipate",
+        "action",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "call"
+    }
+  },
+  {
+    "step": 1,
+    "operation": "struct",
+    "array": null,
+    "heap": null,
+    "queue": [
+      "A"
+    ],
+    "graphNodes": [
+      "A",
+      "B",
+      "C"
+    ],
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [
+      "bfs"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "action",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "struct"
+    }
+  },
+  {
+    "step": 2,
+    "operation": "focus",
+    "array": null,
+    "heap": null,
+    "queue": [
+      "A"
+    ],
+    "graphNodes": [
+      "A",
+      "B",
+      "C"
+    ],
+    "highlights": {
+      "nodes": [
+        "A"
+      ],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [
+      "bfs"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "focus"
+    }
+  },
+  {
+    "step": 3,
+    "operation": "highlight",
+    "array": null,
+    "heap": null,
+    "queue": [
+      "A"
+    ],
+    "graphNodes": [
+      "A",
+      "B",
+      "C"
+    ],
+    "highlights": {
+      "nodes": [
+        "A"
+      ],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [
+      "bfs"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "highlight"
+    }
+  },
+  {
+    "step": 4,
+    "operation": "return",
+    "array": null,
+    "heap": null,
+    "queue": [
+      "A"
+    ],
+    "graphNodes": [
+      "A",
+      "B",
+      "C"
+    ],
+    "highlights": {
+      "nodes": [
+        "A"
+      ],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "return"
+    }
+  }
+]

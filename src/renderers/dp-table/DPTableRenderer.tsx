@@ -52,6 +52,9 @@ export function DPTableRenderer({ state, speed = 1 }: Props) {
         overwrite: "auto",
       },
     );
+    return () => {
+      gsap.killTweensOf(active);
+    };
   }, [step]);
 
   if (!table.length) {

@@ -55,7 +55,15 @@ function viewsFor(
  * Route by structure presence + optional presentation intent.
  * Never inspect language, algorithm id, or SDK names.
  */
-export function StructureStage({
+export function StructureStage(props: Props) {
+  return (
+    <div data-testid="structure-stage" className="h-full min-h-0">
+      <StructureStageInner {...props} />
+    </div>
+  );
+}
+
+function StructureStageInner({
   state,
   previous,
   speed = 1,

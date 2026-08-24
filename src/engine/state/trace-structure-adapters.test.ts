@@ -4,8 +4,8 @@ import {
   adaptTraceGraph,
   adaptTraceList,
   adaptTraceTree,
-} from "./trace-structure-adapters.ts";
-import { frameToExecutionState } from "./frame-to-execution.ts";
+} from "./trace-structure-adapters";
+import { frameToExecutionState } from "./frame-to-execution";
 import type { Frame } from "@/core/trace";
 
 describe("adaptTraceTree", () => {

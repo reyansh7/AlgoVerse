@@ -24,6 +24,7 @@ _STRUCTURE_KEYS = (
     "graph",
     "trie",
     "table",
+    "output",
 )
 
 _BOOTSTRAP_HINT = (

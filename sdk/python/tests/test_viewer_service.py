@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 
 from algoverse.viewer import service as viewer_service
 
@@ -35,7 +38,10 @@ SAMPLE = {
 class ViewerServiceTests(unittest.TestCase):
     def setUp(self) -> None:
         viewer_service._latest_trace = None  # noqa: SLF001
-        self._httpd = ThreadingHTTPServer(
+        self._cache_dir = tempfile.mkdtemp()
+        self._prev_cache = os.environ.get("ALGOVERSE_TRACE_CACHE")
+        os.environ["ALGOVERSE_TRACE_CACHE"] = str(Path(self._cache_dir) / "cache.json")
+        self._httpd = viewer_service.ViewerServer(
             ("127.0.0.1", 0),
             viewer_service._ViewerHandler,  # noqa: SLF001
         )
@@ -46,6 +52,10 @@ class ViewerServiceTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._httpd.shutdown()
         self._httpd.server_close()
+        if self._prev_cache is None:
+            os.environ.pop("ALGOVERSE_TRACE_CACHE", None)
+        else:
+            os.environ["ALGOVERSE_TRACE_CACHE"] = self._prev_cache
 
     def _get(self, path: str):
         url = f"http://127.0.0.1:{self._port}{path}"
@@ -89,6 +99,54 @@ class ViewerServiceTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self._post("/api/load-trace", {"nope": 1})
         self.assertEqual(ctx.exception.code, 400)
+
+    def test_reject_unknown_event_type(self) -> None:
+        bad = {
+            **SAMPLE,
+            "events": [
+                {"type": "explode", "timestamp": 1, "data": {}},
+            ],
+        }
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post("/api/load-trace", {"trace": bad})
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_reject_oversized_event_list(self) -> None:
+        previous = viewer_service.MAX_EVENTS
+        viewer_service.MAX_EVENTS = 2
+        try:
+            too_many = {
+                **SAMPLE,
+                "events": [
+                    {"type": "call", "timestamp": 1, "data": {"frame": "a"}},
+                    {"type": "call", "timestamp": 2, "data": {"frame": "b"}},
+                    {"type": "call", "timestamp": 3, "data": {"frame": "c"}},
+                ],
+            }
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._post("/api/load-trace", {"trace": too_many})
+            self.assertEqual(ctx.exception.code, 413)
+        finally:
+            viewer_service.MAX_EVENTS = previous
+
+    def test_restarted_viewer_serves_last_trace(self) -> None:
+        """A viewer that restarts must still answer the browser's poll."""
+        self._post("/api/load-trace", {"trace": SAMPLE})
+        viewer_service._latest_trace = None  # noqa: SLF001 — simulate a fresh process
+
+        status, doc = self._get("/api/trace")
+        self.assertEqual(status, 200)
+        self.assertEqual(doc["algorithm"], "demo")
+
+    def test_port_cannot_be_hijacked_by_second_listener(self) -> None:
+        """Two viewers on one port split pushes from polls; the bind must fail."""
+        port = self._httpd.server_address[1]
+        with self.assertRaises(OSError):
+            duplicate = viewer_service.ViewerServer(
+                ("127.0.0.1", port),
+                BaseHTTPRequestHandler,
+            )
+            duplicate.server_close()
 
     def test_index_served(self) -> None:
         url = f"http://127.0.0.1:{self._port}/"

@@ -15,6 +15,18 @@ import type {
   TraceTreeNode,
 } from "./schema";
 
+export interface ExecutionStats {
+  comparisons: number;
+  swaps: number;
+  assignments: number;
+  accesses: number;
+  calls: number;
+  returns: number;
+  maxDepth: number;
+  duration: number;
+  eventCount: number;
+}
+
 interface MutableFrame {
   line: number;
   variables: Record<string, unknown>;
@@ -466,13 +478,62 @@ export function applyTraceEvent(frame: MutableFrame, event: TraceEvent): void {
  * Structures seed only from metadata.initial (+ structure events).
  */
 export function reduceTrace(doc: TraceDocument): Frame[] {
+  return reduceTraceDetailed(doc).frames;
+}
+
+/** Reduce plus observed runtime stats (not declared complexity). */
+export function reduceTraceDetailed(doc: TraceDocument): {
+  frames: Frame[];
+  stats: ExecutionStats;
+} {
   const frame = createMutableFrame(doc);
   const frames: Frame[] = [];
+  const stats: ExecutionStats = {
+    comparisons: 0,
+    swaps: 0,
+    assignments: 0,
+    accesses: 0,
+    calls: 0,
+    returns: 0,
+    maxDepth: 0,
+    duration: 0,
+    eventCount: doc.events.length,
+  };
 
   for (let i = 0; i < doc.events.length; i++) {
-    applyTraceEvent(frame, doc.events[i]!);
+    const event = doc.events[i]!;
+    applyTraceEvent(frame, event);
     frames.push(cloneFrame(frame, i, doc.algorithm));
+    switch (event.type) {
+      case "compare":
+        stats.comparisons += 1;
+        break;
+      case "swap":
+        stats.swaps += 1;
+        break;
+      case "assign":
+        stats.assignments += 1;
+        break;
+      case "write":
+        stats.accesses += 1;
+        break;
+      case "call":
+        stats.calls += 1;
+        break;
+      case "return":
+        stats.returns += 1;
+        break;
+      default:
+        break;
+    }
+    stats.maxDepth = Math.max(stats.maxDepth, frame.callStack.length);
   }
 
-  return frames;
+  const firstTs = doc.events[0]?.timestamp;
+  const lastTs = doc.events[doc.events.length - 1]?.timestamp;
+  if (typeof firstTs === "number" && typeof lastTs === "number") {
+    stats.duration = Math.max(0, lastTs - firstTs);
+  }
+
+  return { frames, stats };
 }

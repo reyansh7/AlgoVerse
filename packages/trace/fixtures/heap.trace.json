@@ -1,0 +1,37 @@
+{
+  "version": "0.2",
+  "language": "python",
+  "algorithm": "heap_sift",
+  "metadata": {
+    "initial": {
+      "heap": [1, 4, 3],
+      "array": [1, 4, 3]
+    }
+  },
+  "events": [
+    {
+      "type": "call",
+      "timestamp": 1,
+      "data": { "frame": "sift_down" },
+      "description": "Sift the root down"
+    },
+    {
+      "type": "compare",
+      "timestamp": 2,
+      "data": { "i": 0, "j": 1, "values": [1, 4] },
+      "description": "Compare root with left child"
+    },
+    {
+      "type": "swap",
+      "timestamp": 3,
+      "data": { "i": 0, "j": 1 },
+      "description": "Swap with larger child"
+    },
+    {
+      "type": "return",
+      "timestamp": 4,
+      "data": { "frame": "sift_down", "value": [4, 1, 3] },
+      "description": "Heap property restored"
+    }
+  ]
+}

@@ -59,6 +59,9 @@ export function StackRenderer({
         overwrite: "auto",
       },
     );
+    return () => {
+      gsap.killTweensOf(cells);
+    };
   }, [state.step, items.length, mode, speed, plan, grew]);
 
   return (

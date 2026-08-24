@@ -32,3 +32,17 @@ export type { ExecutionEvent, ExecutionEventType, EventMeta } from "./events";
 
 export { TimelineController } from "./player";
 export { BASE_STEP_MS, stepIntervalMs, clampStep } from "./scheduler";
+export {
+  AlgoVerseError,
+  ExecutionError,
+  VisualizationError,
+  AnimationError,
+  RendererError,
+  ConfigurationError,
+  ValidationError,
+  defineAlgorithm,
+  registerAlgorithm,
+  registerVisualizer,
+  registerTheme,
+  registerRenderer,
+} from "@algoverse/core";

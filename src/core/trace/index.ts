@@ -11,6 +11,7 @@ export {
   TRACE_EVENT_TYPES,
   TRACE_V02_EVENT_TYPES,
   reduceTrace,
+  reduceTraceDetailed,
   applyTraceEvent,
   TracePlayer,
   parseTrace,
@@ -47,6 +48,7 @@ export type {
   LinkEvent,
   FocusEvent,
   StructEvent,
+  ExecutionStats,
 } from "@algoverse/trace";
 
 export {

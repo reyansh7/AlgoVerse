@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { stepIntervalMs } from "@/core/scheduler";
+import { accumulateSteps } from "@/engine/playback/clock";
 
 export interface RafPlaybackAdapter {
   isPlaying: boolean;
@@ -37,15 +38,17 @@ export function useRafPlaybackClock(adapter: RafPlaybackAdapter) {
     let acc = 0;
 
     const tick = (now: number) => {
-      acc += now - last;
+      const dt = now - last;
       last = now;
       const snap = adapter.getSnapshot();
       const stepMs = adapter.getStepDelayMs
         ? adapter.getStepDelayMs()
         : stepIntervalMs(snap.speed);
 
-      while (acc >= stepMs) {
-        acc -= stepMs;
+      const taken = accumulateSteps(acc, dt, stepMs);
+      acc = taken.acc;
+
+      for (let i = 0; i < taken.steps; i++) {
         const s = adapter.getSnapshot();
         if (!s.isPlaying) return;
         if (s.atEnd) {

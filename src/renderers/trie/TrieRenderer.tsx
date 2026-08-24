@@ -33,6 +33,9 @@ export function TrieRenderer({ state, speed = 1 }: Props) {
       { scale: 1.12 },
       { scale: 1, duration: Math.min(0.3, budget * 0.4), ease: "power2.out" },
     );
+    return () => {
+      gsap.killTweensOf(els);
+    };
   }, [state.step, speed, hot.size]);
 
   return (

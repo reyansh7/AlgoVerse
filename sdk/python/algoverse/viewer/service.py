@@ -14,6 +14,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -28,9 +29,91 @@ _HEALTH_PATH = "/health"
 _LOAD_PATH = "/api/load-trace"
 _TRACE_PATH = "/api/trace"
 
+# Caps for untrusted POST /api/load-trace bodies.
+MAX_BODY_BYTES = 2_000_000
+MAX_EVENTS = 50_000
+_KNOWN_EVENT_TYPES = frozenset(
+    {
+        "assign",
+        "write",
+        "compare",
+        "swap",
+        "call",
+        "return",
+        "line",
+        "highlight",
+        "node",
+        "edge",
+        "link",
+        "focus",
+        "struct",
+    }
+)
+
 # Process-local latest trace (server process only).
 _latest_trace: Optional[dict[str, Any]] = None
 _latest_lock = threading.Lock()
+
+
+def trace_cache_path() -> Path:
+    """Where the latest trace is mirrored so a restarted viewer can still serve it."""
+    override = os.environ.get("ALGOVERSE_TRACE_CACHE")
+    if override:
+        return Path(override)
+    return Path(tempfile.gettempdir()) / "algoverse-latest-trace.json"
+
+
+def _write_trace_cache(trace: dict[str, Any]) -> None:
+    """Mirror the trace to disk. Never fails the request for a cache miss."""
+    path = trace_cache_path()
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(trace), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _read_trace_cache() -> Optional[dict[str, Any]]:
+    try:
+        raw = trace_cache_path().read_text(encoding="utf-8")
+    except OSError:
+        return None
+    try:
+        doc = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    return doc if isinstance(doc, dict) else None
+
+
+def validate_trace_payload(
+    trace: Any,
+    *,
+    body_bytes: int,
+) -> Optional[tuple[int, str]]:
+    """Return (status, error) if the payload is rejected, else None."""
+    if body_bytes > MAX_BODY_BYTES:
+        return 413, f"trace body exceeds {MAX_BODY_BYTES} bytes"
+    if not isinstance(trace, dict):
+        return 400, 'body must be {"trace": {...}}'
+    if trace.get("version") not in ("0.1", "0.2"):
+        return 400, "not a Trace v0.1/v0.2 document"
+    events = trace.get("events")
+    if not isinstance(events, list):
+        return 400, "events must be an array"
+    if len(events) > MAX_EVENTS:
+        return 413, f"event count exceeds {MAX_EVENTS}"
+    for i, event in enumerate(events):
+        if not isinstance(event, dict):
+            return 400, f"events[{i}] must be an object"
+        if event.get("type") not in _KNOWN_EVENT_TYPES:
+            return 400, f"events[{i}].type is unknown"
+        if "timestamp" not in event:
+            return 400, f"events[{i}] missing timestamp"
+        data = event.get("data")
+        if data is not None and not isinstance(data, dict):
+            return 400, f"events[{i}].data must be an object"
+    return None
 
 
 def viewer_dist_dir() -> Path:
@@ -187,6 +270,9 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
             with _latest_lock:
                 doc = _latest_trace
             if doc is None:
+                # A restarted viewer still serves the last trace pushed by any instance.
+                doc = _read_trace_cache()
+            if doc is None:
                 self._send_json(404, {"ok": False, "error": "no trace loaded"})
                 return
             self._send_json(200, doc)
@@ -202,7 +288,21 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
         if path != _LOAD_PATH:
             self._send_json(404, {"ok": False, "error": "not found"})
             return
-        length = int(self.headers.get("Content-Length") or "0")
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            self._send_json(400, {"ok": False, "error": "invalid Content-Length"})
+            return
+        if length > MAX_BODY_BYTES:
+            # Drain so the client can reuse the connection, then reject.
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 65_536))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+            self._send_json(413, {"ok": False, "error": f"trace body exceeds {MAX_BODY_BYTES} bytes"})
+            return
         raw = self.rfile.read(length) if length else b"{}"
         try:
             body = json.loads(raw.decode("utf-8"))
@@ -210,18 +310,28 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
             self._send_json(400, {"ok": False, "error": "invalid JSON"})
             return
         trace = body.get("trace") if isinstance(body, dict) else None
-        if not isinstance(trace, dict):
-            self._send_json(400, {"ok": False, "error": 'body must be {"trace": {...}}'})
+        rejected = validate_trace_payload(trace, body_bytes=len(raw))
+        if rejected:
+            code, message = rejected
+            self._send_json(code, {"ok": False, "error": message})
             return
-        if trace.get("version") not in ("0.1", "0.2") or "events" not in trace:
-            self._send_json(
-                400,
-                {"ok": False, "error": "not a Trace v0.1/v0.2 document"},
-            )
-            return
+        assert isinstance(trace, dict)
         with _latest_lock:
             _latest_trace = trace
+        _write_trace_cache(trace)
         self._send_json(200, {"ok": True, "url": "/", "algorithm": trace.get("algorithm")})
+
+
+class ViewerServer(ThreadingHTTPServer):
+    """HTTP server for the viewer.
+
+    Windows SO_REUSEADDR lets a second process bind a port that is already
+    listening, which silently splits pushes from browser polls across two
+    instances, so the option stays off there.
+    """
+
+    allow_reuse_address = sys.platform != "win32"
+    daemon_threads = True
 
 
 def serve_forever(*, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> None:
@@ -229,11 +339,7 @@ def serve_forever(*, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> None:
     if not dist.is_dir():
         raise RuntimeError(f"Viewer dist missing: {dist}")
 
-    class _Server(ThreadingHTTPServer):
-        allow_reuse_address = True
-        daemon_threads = True
-
-    httpd = _Server((host, port), _ViewerHandler)
+    httpd = ViewerServer((host, port), _ViewerHandler)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

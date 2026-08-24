@@ -1,0 +1,51 @@
+{
+  "version": "0.1",
+  "language": "python",
+  "algorithm": "merge_sort",
+  "metadata": {
+    "initial": { "array": [3, 1, 2] }
+  },
+  "events": [
+    {
+      "type": "call",
+      "timestamp": 1,
+      "data": { "frame": "merge_sort" }
+    },
+    {
+      "type": "assign",
+      "timestamp": 2,
+      "data": { "name": "mid", "value": 1 }
+    },
+    {
+      "type": "highlight",
+      "timestamp": 3,
+      "data": { "indices": [0, 1], "kinds": { "0": "left", "1": "left" } },
+      "description": "Divide left half"
+    },
+    {
+      "type": "write",
+      "timestamp": 4,
+      "data": { "i": 0, "value": 1 }
+    },
+    {
+      "type": "write",
+      "timestamp": 5,
+      "data": { "i": 1, "value": 2 }
+    },
+    {
+      "type": "write",
+      "timestamp": 6,
+      "data": { "i": 2, "value": 3 }
+    },
+    {
+      "type": "highlight",
+      "timestamp": 7,
+      "data": { "indices": [0, 1, 2], "sorted": [0, 1, 2], "kinds": { "0": "merged", "1": "merged", "2": "merged" } }
+    },
+    {
+      "type": "return",
+      "timestamp": 8,
+      "data": { "frame": "merge_sort", "value": [1, 2, 3] }
+    }
+  ]
+}

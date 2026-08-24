@@ -84,7 +84,9 @@ export function HeapRenderer({
           { x: -dx, y: -dy },
           { x: 0, y: 0, duration: actionSec, ease: "power2.inOut" },
         );
-        return;
+        return () => {
+          gsap.killTweensOf([elA, elB]);
+        };
       }
     }
 
@@ -99,6 +101,9 @@ export function HeapRenderer({
         transformOrigin: "50% 50%",
       },
     );
+    return () => {
+      gsap.killTweensOf(svg.querySelectorAll("[data-index]"));
+    };
   }, [state.step, speed, heap, plan, positions, previous]);
 
   const viewH = compact ? 220 : VB_H;

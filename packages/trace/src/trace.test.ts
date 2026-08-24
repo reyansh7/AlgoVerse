@@ -250,4 +250,23 @@ describe("@algoverse/trace", () => {
     assert.deepEqual(frames[0].structures.queue, [1, 2]);
     assert.equal(frames[1].focus?.index, 0);
   });
+
+  it("preserves source.locations through parse/serialize", () => {
+    const raw = {
+      version: "0.2",
+      language: "python",
+      algorithm: "loc_demo",
+      source: {
+        path: "demo.py",
+        code: "x = 1",
+        locations: [{ path: "demo.py", line: 1, column: 0, endLine: 1, endColumn: 5 }],
+      },
+      metadata: { initial: { array: [1] } },
+      events: [{ type: "assign", timestamp: 1, data: { name: "x", value: 1 } }],
+    };
+    const doc = validateTrace(raw);
+    assert.equal(doc.source?.locations?.[0]?.line, 1);
+    const again = parseTrace(serializeTrace(doc));
+    assert.deepEqual(again.source?.locations, doc.source?.locations);
+  });
 });

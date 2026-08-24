@@ -55,7 +55,8 @@
             "heap": { "type": "array" },
             "graph": { "type": "object" },
             "trie": { "type": "object" },
-            "table": { "type": "array" }
+            "table": { "type": "array" },
+            "output": { "type": "array", "items": { "type": ["number", "string"] } }
           },
           "additionalProperties": true
         }

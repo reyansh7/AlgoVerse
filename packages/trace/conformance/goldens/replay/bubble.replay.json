@@ -1,0 +1,807 @@
+[
+  {
+    "step": 0,
+    "operation": "call",
+    "array": [
+      5,
+      1,
+      4,
+      2
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "action",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "call"
+    }
+  },
+  {
+    "step": 1,
+    "operation": "assign",
+    "array": [
+      5,
+      1,
+      4,
+      2
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "assign"
+    }
+  },
+  {
+    "step": 2,
+    "operation": "assign",
+    "array": [
+      5,
+      1,
+      4,
+      2
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "assign"
+    }
+  },
+  {
+    "step": 3,
+    "operation": "compare",
+    "array": [
+      5,
+      1,
+      4,
+      2
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        0,
+        1
+      ],
+      "indexKinds": {
+        "0": "comparing",
+        "1": "comparing"
+      },
+      "sorted": []
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        0,
+        1
+      ],
+      "emphasizeOperation": "compare"
+    }
+  },
+  {
+    "step": 4,
+    "operation": "swap",
+    "array": [
+      1,
+      5,
+      4,
+      2
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        0,
+        1
+      ],
+      "indexKinds": {
+        "0": "swapped",
+        "1": "swapped"
+      },
+      "sorted": []
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "anticipate",
+        "highlight",
+        "action",
+        "settle"
+      ],
+      "swap": [
+        0,
+        1
+      ],
+      "pulseIndices": [
+        0,
+        1
+      ],
+      "emphasizeOperation": "swap"
+    }
+  },
+  {
+    "step": 5,
+    "operation": "compare",
+    "array": [
+      1,
+      5,
+      4,
+      2
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        1,
+        2
+      ],
+      "indexKinds": {
+        "1": "comparing",
+        "2": "comparing"
+      },
+      "sorted": []
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        1,
+        2
+      ],
+      "emphasizeOperation": "compare"
+    }
+  },
+  {
+    "step": 6,
+    "operation": "swap",
+    "array": [
+      1,
+      4,
+      5,
+      2
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        1,
+        2
+      ],
+      "indexKinds": {
+        "1": "swapped",
+        "2": "swapped"
+      },
+      "sorted": []
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "anticipate",
+        "highlight",
+        "action",
+        "settle"
+      ],
+      "swap": [
+        1,
+        2
+      ],
+      "pulseIndices": [
+        1,
+        2
+      ],
+      "emphasizeOperation": "swap"
+    }
+  },
+  {
+    "step": 7,
+    "operation": "compare",
+    "array": [
+      1,
+      4,
+      5,
+      2
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        2,
+        3
+      ],
+      "indexKinds": {
+        "2": "comparing",
+        "3": "comparing"
+      },
+      "sorted": []
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        2,
+        3
+      ],
+      "emphasizeOperation": "compare"
+    }
+  },
+  {
+    "step": 8,
+    "operation": "swap",
+    "array": [
+      1,
+      4,
+      2,
+      5
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        2,
+        3
+      ],
+      "indexKinds": {
+        "2": "swapped",
+        "3": "swapped"
+      },
+      "sorted": []
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "anticipate",
+        "highlight",
+        "action",
+        "settle"
+      ],
+      "swap": [
+        2,
+        3
+      ],
+      "pulseIndices": [
+        2,
+        3
+      ],
+      "emphasizeOperation": "swap"
+    }
+  },
+  {
+    "step": 9,
+    "operation": "highlight",
+    "array": [
+      1,
+      4,
+      2,
+      5
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        3
+      ],
+      "indexKinds": {
+        "3": "sorted"
+      },
+      "sorted": [
+        3
+      ]
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        3
+      ],
+      "emphasizeOperation": "highlight"
+    }
+  },
+  {
+    "step": 10,
+    "operation": "assign",
+    "array": [
+      1,
+      4,
+      2,
+      5
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        3
+      ],
+      "indexKinds": {
+        "3": "sorted"
+      },
+      "sorted": [
+        3
+      ]
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        3
+      ],
+      "emphasizeOperation": "assign"
+    }
+  },
+  {
+    "step": 11,
+    "operation": "compare",
+    "array": [
+      1,
+      4,
+      2,
+      5
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        0,
+        1
+      ],
+      "indexKinds": {
+        "0": "comparing",
+        "1": "comparing"
+      },
+      "sorted": [
+        3
+      ]
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        0,
+        1
+      ],
+      "emphasizeOperation": "compare"
+    }
+  },
+  {
+    "step": 12,
+    "operation": "compare",
+    "array": [
+      1,
+      4,
+      2,
+      5
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        1,
+        2
+      ],
+      "indexKinds": {
+        "1": "comparing",
+        "2": "comparing"
+      },
+      "sorted": [
+        3
+      ]
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        1,
+        2
+      ],
+      "emphasizeOperation": "compare"
+    }
+  },
+  {
+    "step": 13,
+    "operation": "swap",
+    "array": [
+      1,
+      2,
+      4,
+      5
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        1,
+        2
+      ],
+      "indexKinds": {
+        "1": "swapped",
+        "2": "swapped"
+      },
+      "sorted": [
+        3
+      ]
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "anticipate",
+        "highlight",
+        "action",
+        "settle"
+      ],
+      "swap": [
+        1,
+        2
+      ],
+      "pulseIndices": [
+        1,
+        2
+      ],
+      "emphasizeOperation": "swap"
+    }
+  },
+  {
+    "step": 14,
+    "operation": "highlight",
+    "array": [
+      1,
+      2,
+      4,
+      5
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        2,
+        3
+      ],
+      "indexKinds": {
+        "2": "sorted",
+        "3": "sorted"
+      },
+      "sorted": [
+        2,
+        3
+      ]
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        2,
+        3
+      ],
+      "emphasizeOperation": "highlight"
+    }
+  },
+  {
+    "step": 15,
+    "operation": "assign",
+    "array": [
+      1,
+      2,
+      4,
+      5
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        2,
+        3
+      ],
+      "indexKinds": {
+        "2": "sorted",
+        "3": "sorted"
+      },
+      "sorted": [
+        2,
+        3
+      ]
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        2,
+        3
+      ],
+      "emphasizeOperation": "assign"
+    }
+  },
+  {
+    "step": 16,
+    "operation": "compare",
+    "array": [
+      1,
+      2,
+      4,
+      5
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        0,
+        1
+      ],
+      "indexKinds": {
+        "0": "comparing",
+        "1": "comparing"
+      },
+      "sorted": [
+        2,
+        3
+      ]
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        0,
+        1
+      ],
+      "emphasizeOperation": "compare"
+    }
+  },
+  {
+    "step": 17,
+    "operation": "highlight",
+    "array": [
+      1,
+      2,
+      4,
+      5
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "indexKinds": {
+        "0": "sorted",
+        "1": "sorted",
+        "2": "sorted",
+        "3": "sorted"
+      },
+      "sorted": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "callStack": [
+      "bubble_sort"
+    ],
+    "plan": {
+      "phases": [
+        "highlight",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "emphasizeOperation": "highlight"
+    }
+  },
+  {
+    "step": 18,
+    "operation": "return",
+    "array": [
+      1,
+      2,
+      4,
+      5
+    ],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "indexKinds": {
+        "0": "sorted",
+        "1": "sorted",
+        "2": "sorted",
+        "3": "sorted"
+      },
+      "sorted": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    "callStack": [],
+    "plan": {
+      "phases": [
+        "highlight",
+        "action",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "emphasizeOperation": "return"
+    }
+  }
+]

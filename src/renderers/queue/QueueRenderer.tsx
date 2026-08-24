@@ -86,6 +86,9 @@ export function QueueStackRenderer({
         overwrite: "auto",
       },
     );
+    return () => {
+      gsap.killTweensOf(els);
+    };
   }, [step, items.length, mode, speed, plan, grew, shrank]);
 
   return (

@@ -1,4 +1,5 @@
 import type { HighlightKind } from "@/core/types/execution";
+import type { ExecutionStats } from "@/core/trace";
 
 export type StructureHintKind =
   | "index"
@@ -52,4 +53,6 @@ export interface TraceSummary {
   calls: number;
   returns: number;
   highlights: number;
+  /** Observed runtime stats from reduce — never declared complexity. */
+  observed?: ExecutionStats;
 }

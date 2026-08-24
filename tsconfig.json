@@ -20,7 +20,10 @@
     ],
     "paths": {
       "@/*": ["./src/*"],
-      "@algoverse/trace": ["./packages/trace/src/index.ts"]
+      "@algoverse/trace": ["./packages/trace/src/index.ts"],
+      "@algoverse/core": ["./packages/core/src/index.ts"],
+      "@algoverse/scene": ["./packages/scene/src/index.ts"],
+      "@algoverse/react": ["./packages/react/src/index.ts"]
     }
   },
   "include": [
@@ -31,5 +34,5 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules", "benchmarks", "sdk", "cli"]
+  "exclude": ["node_modules", "benchmarks", "sdk", "cli", "packages", "e2e"]
 }

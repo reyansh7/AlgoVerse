@@ -27,10 +27,28 @@ import {
 import type { ExecutionState } from "@/core/types/execution";
 import { cn } from "@/lib/cn";
 
+const MAX_INLINE_TRACE_CHARS = 1_000_000;
+
 async function loadSample(): Promise<string> {
   const res = await fetch(`/samples/bubble.trace.json?t=${Date.now()}`);
   if (!res.ok) throw new Error(`Failed to load sample (${res.status})`);
   return res.text();
+}
+
+/** Same-origin traces under /traces or /samples only — never arbitrary URLs. */
+function isAllowedTraceSrc(src: string): boolean {
+  try {
+    const url = new URL(src, window.location.origin);
+    if (url.origin !== window.location.origin) return false;
+    const path = url.pathname;
+    return (
+      path.startsWith("/traces/") ||
+      path.startsWith("/samples/") ||
+      path === "/samples/bubble.trace.json"
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Hide internal reducer keys from the Variables panel. */
@@ -58,6 +76,7 @@ export function TraceWorkspace() {
   const [dragOver, setDragOver] = useState(false);
   const [showIntro, setShowIntro] = useState(true);
   const [codeOpen, setCodeOpen] = useState(true);
+  const [textMode, setTextMode] = useState(false);
   const [onboarding, setOnboarding] = useState(() => {
     try {
       return (
@@ -125,8 +144,16 @@ export function TraceWorkspace() {
         if (src) {
           const data = params.get("data");
           if (data) {
-            applyJson(decodeURIComponent(data), src);
+            if (data.length > MAX_INLINE_TRACE_CHARS) {
+              throw new Error("Inline ?data= trace exceeds the 1MB size cap.");
+            }
+            applyJson(decodeURIComponent(data), "inline");
             return;
+          }
+          if (!isAllowedTraceSrc(src)) {
+            throw new Error(
+              "Trace ?src= must be a same-origin path under /traces/ or /samples/.",
+            );
           }
           const url = src.includes("?")
             ? `${src}&t=${Date.now()}`
@@ -138,6 +165,9 @@ export function TraceWorkspace() {
             );
           }
           const text = await res.text();
+          if (text.length > MAX_INLINE_TRACE_CHARS) {
+            throw new Error("Fetched trace exceeds the 1MB size cap.");
+          }
           if (!text.trim()) {
             throw new Error(
               `Trace file at ${src} is empty. Re-run: npm run algoverse -- run examples/bubble.py`,
@@ -234,6 +264,12 @@ export function TraceWorkspace() {
 
   return (
     <div className="mx-auto flex h-full w-full max-w-7xl flex-col gap-2 overflow-hidden px-5 pb-2 pt-20">
+      <a
+        href="#structure-stage"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-white focus:px-3 focus:py-2 focus:text-black"
+      >
+        Skip to visualization
+      </a>
       <header className="flex shrink-0 flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-accent">
@@ -272,6 +308,14 @@ export function TraceWorkspace() {
             className="rounded-xl bg-accent px-3 py-1.5 text-sm font-semibold text-bg-deep transition hover:brightness-110"
           >
             Load sample
+          </button>
+          <button
+            type="button"
+            onClick={() => setTextMode((v) => !v)}
+            className="rounded-xl border border-white/10 px-3 py-1.5 text-sm text-text-muted transition hover:text-text-primary"
+            aria-pressed={textMode}
+          >
+            {textMode ? "Visual mode" : "Text mode"}
           </button>
           <Link
             href="/learn/bubble-sort"
@@ -372,16 +416,32 @@ export function TraceWorkspace() {
                       : "Story moment"}
                   </span>
                 </div>
-                <div className="min-h-0 flex-1 overflow-auto">
-                  <StructureStage
-                    state={state}
-                    previous={previous}
-                    speed={speed}
-                    metadata={
-                      (document?.metadata as Record<string, unknown> | undefined) ??
-                      null
-                    }
-                  />
+                <div id="structure-stage" className="min-h-0 flex-1 overflow-auto">
+                  {textMode ? (
+                    <div className="h-full overflow-auto p-4 font-mono text-sm leading-relaxed text-text-primary">
+                      <p className="mb-2 text-xs uppercase tracking-wide text-text-muted">
+                        Text execution
+                      </p>
+                      <p>{state?.description || lesson.whatHappened}</p>
+                      {lesson.whatChanged.length ? (
+                        <ul className="mt-3 list-disc pl-5 text-text-muted">
+                          {lesson.whatChanged.map((c) => (
+                            <li key={c}>{c}</li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <StructureStage
+                      state={state}
+                      previous={previous}
+                      speed={speed}
+                      metadata={
+                        (document?.metadata as Record<string, unknown> | undefined) ??
+                        null
+                      }
+                    />
+                  )}
                 </div>
               </>
             )}

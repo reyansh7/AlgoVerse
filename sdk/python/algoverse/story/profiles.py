@@ -2597,7 +2597,55 @@ def resolve_profile(name: str) -> str:
         or key in {"heapsort", "heapify", "sift_down", "sift_up"}
     ):
         return "heap"
+    if "counting" in key:
+        return "counting"
+    if "radix" in key:
+        return "radix"
+    if "bucket" in key:
+        return "bucket"
+    if "shell" in key:
+        return "shell"
+    if "jump" in key:
+        return "jump"
+    if "interpolation" in key:
+        return "interpolation"
+    if "exponential" in key:
+        return "exponential"
+    if "bellman" in key:
+        return "bellman_ford"
+    if "floyd" in key or "warshall" in key:
+        return "floyd_warshall"
+    if key == "prim" or "prim_" in key:
+        return "prim"
+    if "kruskal" in key:
+        return "kruskal"
+    if key in {"scc", "kosaraju", "tarjan"}:
+        return "scc"
+    if "bridge" in key:
+        return "bridges"
+    if "articulation" in key:
+        return "articulation"
+    if "avl" in key:
+        return "avl"
+    if "matrix_chain" in key or "matrixchain" in key:
+        return "matrix_chain"
     return "generic"
+
+
+def _named(base: Transform, label: str) -> Transform:
+    def transform(events: list[Event], ctx: dict[str, Any]) -> list[Event]:
+        out = base(events, ctx)
+        if not out:
+            return out
+        first = out[0]
+        data = dict(first.get("data") or {})
+        data.setdefault("phase", label)
+        tagged = dict(first)
+        tagged["data"] = data
+        return [tagged, *out[1:]]
+
+    transform.__name__ = f"transform_{label}"
+    return transform
 
 
 PROFILES: dict[str, Transform] = {
@@ -2612,5 +2660,21 @@ PROFILES: dict[str, Transform] = {
     "bfs": transform_bfs,
     "dijkstra": transform_dijkstra,
     "heap": transform_heap,
+    "counting": _named(transform_generic, "counting"),
+    "radix": _named(transform_generic, "radix"),
+    "bucket": _named(transform_generic, "bucket"),
+    "shell": _named(transform_generic, "shell"),
+    "jump": _named(transform_binary_search, "jump"),
+    "interpolation": _named(transform_binary_search, "interpolation"),
+    "exponential": _named(transform_binary_search, "exponential"),
+    "bellman_ford": _named(transform_dijkstra, "bellman_ford"),
+    "floyd_warshall": _named(transform_dijkstra, "floyd_warshall"),
+    "prim": _named(transform_dijkstra, "prim"),
+    "kruskal": _named(transform_dijkstra, "kruskal"),
+    "scc": _named(transform_dfs, "scc"),
+    "bridges": _named(transform_dfs, "bridges"),
+    "articulation": _named(transform_dfs, "articulation"),
+    "avl": _named(transform_generic, "avl"),
+    "matrix_chain": _named(transform_generic, "matrix_chain"),
     "generic": transform_generic,
 }

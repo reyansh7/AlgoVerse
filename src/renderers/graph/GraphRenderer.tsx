@@ -12,6 +12,7 @@ import {
 } from "@/lib/visual-language";
 import { QueueStackRenderer } from "../queue/QueueRenderer";
 import { directedArrowMarkerId } from "./arrowMarkers";
+import { projectGraph } from "@algoverse/scene";
 
 interface Props {
   state: ExecutionState | null;
@@ -24,25 +25,8 @@ const VB_W = 560;
 const VB_H = 380;
 const R = 24;
 
-/** Map graph layout coords → SVG viewBox space. */
-function project(
-  nodes: { x?: number; y?: number }[],
-): { sx: (x: number) => number; sy: (y: number) => number } {
-  const xs = nodes.map((n) => n.x ?? 0);
-  const ys = nodes.map((n) => n.y ?? 0);
-  const minX = Math.min(...xs, 0);
-  const maxX = Math.max(...xs, 1);
-  const minY = Math.min(...ys, 0);
-  const maxY = Math.max(...ys, 1);
-  const pad = 56;
-  const spanX = Math.max(maxX - minX, 1);
-  const spanY = Math.max(maxY - minY, 1);
-
-  return {
-    sx: (x) => pad + ((x - minX) / spanX) * (VB_W - pad * 2),
-    // graph utils use +y downward-ish in data; flip for SVG
-    sy: (y) => pad + ((y - minY) / spanY) * (VB_H - pad * 2),
-  };
+function project(nodes: { x?: number; y?: number }[]) {
+  return projectGraph(nodes, VB_W, VB_H);
 }
 
 export function GraphRenderer({ state, speed = 1, plan = null }: Props) {

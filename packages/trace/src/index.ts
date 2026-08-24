@@ -49,7 +49,8 @@ export type {
   StructEvent,
 } from "./events";
 
-export { reduceTrace, applyTraceEvent } from "./reduce";
+export { reduceTrace, reduceTraceDetailed, applyTraceEvent } from "./reduce";
+export type { ExecutionStats } from "./reduce";
 export { TracePlayer } from "./player";
 export {
   parseTrace,

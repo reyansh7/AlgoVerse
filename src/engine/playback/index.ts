@@ -7,6 +7,8 @@ import type { AnimationPlan } from "@/core/animation/orchestrator";
 import { planPhaseWeight } from "@/core/animation/orchestrator";
 import { stepBudgetSec } from "@/lib/visual-language";
 
+export { accumulateSteps } from "./clock";
+
 /** Milliseconds to wait for the current step's animation budget. */
 export function stepDelayMs(speed: number, plan?: AnimationPlan | null): number {
   const budget = stepBudgetSec(speed);

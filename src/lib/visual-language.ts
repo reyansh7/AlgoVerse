@@ -5,32 +5,17 @@
 
 import type { HighlightKind } from "@/core/types/execution";
 import type { TraceEventType } from "@/core/trace";
-import { BASE_STEP_MS } from "@/core/scheduler";
+import { BASE_STEP_MS, getTheme } from "@algoverse/core";
 
 /**
  * Permanent educational roles (sync with sdk/python/algoverse/story/roles.py):
  * blue=pointer, orange=compare, gold=candidate, green=finalized,
  * gray=inactive, purple=special/pivot, accent=mutate, red=error only.
  */
-export const HIGHLIGHT_COLORS: Record<HighlightKind, string> = {
-  comparing: "#fb923c", // orange — under comparison
-  swapped: "#2ee6a6", // accent — just moved (never error-red)
-  selected: "#fbbf24", // gold — candidate / key
-  sorted: "#34d399", // green — finalized
-  pivot: "#c084fc", // purple — special
-  found: "#34d399", // green — finalized
-  current: "#60a5fa", // blue — pointer
-  searching: "#60a5fa", // blue — pointer window
-  left: "#60a5fa", // blue — bound
-  right: "#60a5fa", // blue — bound
-  merged: "#34d399", // green — settled merge
-  minimum: "#fbbf24", // gold — current best
-  active: "#60a5fa", // blue — focus pointer
-  visited: "#34d399", // green — visited
-  write: "#2ee6a6", // accent — mutation
-};
+export const HIGHLIGHT_COLORS: Record<HighlightKind, string> =
+  getTheme("dark").highlights;
 
-export const DEFAULT_BAR_COLOR = "#3a4a63"; // gray — inactive
+export const DEFAULT_BAR_COLOR = getTheme("dark").defaultBar;
 
 /** Event-type accent colors for timeline / markers. */
 export const EVENT_COLORS: Record<TraceEventType, string> = {
