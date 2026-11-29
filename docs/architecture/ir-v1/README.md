@@ -90,7 +90,15 @@ User interfaces MUST make the distinction visible (e.g. a marker on inferred/ann
 - `annotate`: `{label, targets?[], data?}` with `p: "annotated"`.
 - `checkpoint`: `{objects:[{oid, gen, type, snap}], lanes:[{lane, frames:[{fr, fn, locals:[{name, v}]}]}], globals?[]}`. Complete state of every live tracked object and observed frame at this point. Readers can start replay from any checkpoint.
 - `gap`: `{reason, from_seq?, dropped_events?, scope, detail?}`. `reason` ∈ `max_events | max_bytes | backpressure | tracer_error | unsupported | timeout | redacted | detached`; `scope` ∈ `events | values | objects | lanes`. A gap MUST be emitted whenever the producer knowingly omits information within the declared capture scope.
-- `diag`: `{level: "info"|"warning"|"error", code, message}`. Tracer diagnostics (never user output).
+- `diag`: `{level: "info"|"warning"|"error", code, message, component?, hint?, loc?, fr?, exc?, data?}`.
+  The universal, language-agnostic diagnostics record (ADR-0015). Never user
+  output. `code` is a stable snake_case identifier (`limit_max_events`,
+  `live_unavailable`, `browser_unavailable`, `unsupported_runtime`,
+  `tracer_error`, ...); `component` names the product module that raised it;
+  `hint` is an actionable next step; `loc`/`fr` point at user code when known;
+  `exc` reuses `ExcRef`; `data` carries structured details. Every adapter (Python
+  today, JS/C++/Java later) emits the same shape; readers ignore unknown codes.
+  These optional fields were added during M2 and are additive within 1.0.
 
 ## 6. Values and snapshots
 

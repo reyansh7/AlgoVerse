@@ -34,6 +34,9 @@ export interface Snapshot {
 }
 export interface FnRef { name: string; qualname?: string; fid?: number; line?: number }
 export interface NamedValue { name: string; v: Value }
+/** Product module that raised a diagnostic (ADR-0015). */
+export type DiagComponent = "trace" | "adapter" | "hub" | "semantics" | "motion" | "studio" | "cli" | "core";
+
 export interface ExcRef { type: string; module?: string; oid?: number; args?: Value[] }
 
 interface Envelope<K extends string, P extends Provenance = ProducerProvenance> {
@@ -95,7 +98,7 @@ export type IrEvent =
       scope: "events" | "values" | "objects" | "lanes";
       from_seq?: number; dropped_events?: number; detail?: string;
     })
-  | (Envelope<"diag"> & { level: "info" | "warning" | "error"; code: string; message: string })
+  | (Envelope<"diag"> & { level: "info" | "warning" | "error"; code: string; message: string; component?: DiagComponent; hint?: string; exc?: ExcRef; data?: Record<string, unknown> })
   | (Envelope<`x-${string}`> & Record<string, unknown>);
 
 export type AvtraceLine = SessionHeader | IrEvent;

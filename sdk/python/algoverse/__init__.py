@@ -23,5 +23,20 @@ __all__ = [
     "apply_story",
     "validate_story",
     "__version__",
+    "trace",
+    "run",
+    "annotate",
+    "Recording",
+    "TraceTimeout",
 ]
 __version__ = "0.2.0"
+
+
+def __getattr__(name):  # PEP 562: keep `import algoverse` cost unchanged for the new API
+    if name in ("trace", "run", "annotate", "Recording", "TraceTimeout"):
+        from .tracing import api as _api
+
+        value = getattr(_api, name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module 'algoverse' has no attribute {name!r}")

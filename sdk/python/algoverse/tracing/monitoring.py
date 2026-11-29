@@ -1,0 +1,1033 @@
+"""``sys.monitoring`` backend for CPython 3.12+ (ADR-0001).
+
+What it observes
+----------------
+* Frames of in-scope code (``scope="function"``: code in user files that runs
+  on the traced thread while the session is active, i.e. the decorated
+  function and its user-file callees). Out-of-scope code gets ``DISABLE``.
+* ``line`` / ``branch`` events (``detail="lines"``).
+* ``var.set`` / ``var.del`` for names *stored* by the line that just finished,
+  read back from the frame (read-only) at the next line/return boundary.
+* Container mutations, **reconstructed** (``p:"reconstructed"``) by shallow,
+  identity-based diffing of watched built-in containers (``list``, ``dict``,
+  ``set``) that the finished line loaded and could have mutated (a store /
+  delete subscript, an in-place operator, or a call to a callable that is not
+  a known pure builtin).
+* Exceptions raised / handled / unwinding in in-scope frames.
+
+What it never does
+------------------
+* wrap, proxy, copy or rebind user objects; write ``f_locals``/``f_globals``;
+* call user-defined Python code: values are encoded only for exact built-in
+  types (``type(v) is int`` etc.); everything else is ``opaque``. Diffing uses
+  ``is`` (identity), never ``==``/``hash`` on user objects.
+
+Lifetime trade-off (spec section 7, an M3 validation item): the registry holds
+a strong reference to each *watched built-in container* until the session
+ends, plus a shallow copy of its item references as the diff baseline. User
+objects are never registered (they are ``opaque`` without an ``oid``).
+
+Threads: ``sys.monitoring`` is process-wide; callbacks from threads other
+than the traced thread are ignored (``gap{scope:"lanes"}`` is emitted if
+in-scope code ran there). Async/generator lanes are out of scope for M2.
+"""
+
+from __future__ import annotations
+
+import base64
+import dis
+import hashlib
+import operator
+import os
+import sys
+import sysconfig
+import threading
+import time
+from collections import deque as _deque
+from typing import Any
+
+_mon = getattr(sys, "monitoring", None)
+_getframe = sys._getframe  # noqa: SLF001 - the documented way to reach the user frame
+_get_ident = threading.get_ident
+_is = operator.is_
+_now = time.perf_counter_ns
+_MISSING = object()
+_MAX_SAFE = 2**53 - 1
+_CONTAINERS = (list, dict, set)
+_SCALAR_TYPES = (type(None), bool, int, float, str, bytes)
+
+_PKG_DIR = os.path.normcase(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# Builtins that never mutate their arguments (user dunders they might invoke
+# run in user files and are traced on their own). Calls to anything else mark
+# the line "dirty" so the loaded containers are diffed afterwards.
+import builtins as _builtins
+
+_PURE_CALLABLES: set[int] = set()
+for _name in ("len", "range", "abs", "isinstance", "issubclass", "min", "max", "sum", "sorted",
+              "enumerate", "zip", "reversed", "any", "all", "print", "str", "int", "float", "bool",
+              "tuple", "list", "set", "frozenset", "dict", "repr", "hash", "id", "type", "iter",
+              "map", "filter", "divmod", "pow", "round", "chr", "ord", "hex", "bin", "oct", "format",
+              "callable", "getattr", "hasattr"):
+    _obj = getattr(_builtins, _name, None)
+    if _obj is not None:
+        _PURE_CALLABLES.add(id(_obj))
+for _m in (_deque.index, _deque.count, _deque.copy, list.index, list.count, list.copy, dict.get, dict.keys, dict.values, dict.items, dict.copy,
+           set.copy, tuple.index, tuple.count, str.join, str.format, str.split, str.strip, str.lower,
+           str.upper, str.startswith, str.endswith, str.replace):
+    _PURE_CALLABLES.add(id(_m))
+
+
+def _excluded_prefixes() -> tuple[str, ...]:
+    out = {_PKG_DIR + os.sep}
+    for key in ("stdlib", "platstdlib", "purelib", "platlib"):
+        try:
+            p = sysconfig.get_path(key)
+        except Exception:  # noqa: BLE001
+            p = None
+        if p:
+            out.add(os.path.normcase(os.path.abspath(p)) + os.sep)
+    return tuple(sorted(out))
+
+
+_EXCLUDED = _excluded_prefixes()
+
+
+def is_user_file(filename: str) -> bool:
+    if not filename or filename.startswith("<"):
+        return False
+    p = os.path.normcase(os.path.abspath(filename))
+    return not p.startswith(_EXCLUDED)
+
+
+def _type_name(t: type) -> str:
+    try:
+        mod = t.__module__
+        qn = t.__qualname__
+        if not isinstance(mod, str) or not isinstance(qn, str):
+            return "object"
+        return qn if mod == "builtins" else f"{mod}.{qn}"
+    except Exception:  # noqa: BLE001
+        return "object"
+
+
+def _typeref(t: type) -> dict:
+    if t is _deque:
+        return {"name": "deque", "module": "collections", "kind": "list"}
+    return {"name": t.__name__, "module": "builtins", "kind": t.__name__}
+
+
+class _Line:
+    __slots__ = ("stores", "loads", "mut")
+
+    def __init__(self) -> None:
+        self.stores: list[tuple[str, str]] = []
+        self.loads: list[str] = []
+        self.mut = False
+
+
+class _Code:
+    __slots__ = ("code", "fid", "lines", "jumps", "jump_if", "off_line", "for_iters", "argnames",
+                 "name", "qualname", "firstline", "fast")
+
+
+class _Frame:
+    __slots__ = ("fr", "info", "line", "dirty", "keys", "vals")
+
+    def __init__(self, fr: int, info: _Code) -> None:
+        self.fr = fr
+        self.info = info
+        self.line: int | None = None
+        self.dirty = False
+        self.keys: dict[str, Any] = {}
+        self.vals: dict[str, dict[str, Any]] = {}
+
+
+_LOAD_PREFIXES = ("LOAD_FAST", "LOAD_DEREF", "LOAD_GLOBAL", "LOAD_NAME", "LOAD_CLASSDEREF")
+_MUT_OPS = {"STORE_SUBSCR", "DELETE_SUBSCR", "STORE_SLICE", "DELETE_SLICE"}
+
+
+def _analyse(code) -> tuple[dict[int, _Line], dict[int, int], dict[int, Any], dict[int, int], set[int]]:
+    lines: dict[int, _Line] = {}
+    jumps: dict[int, int] = {}
+    jump_if: dict[int, Any] = {}
+    off_line: dict[int, int] = {}
+    for_iters: set[int] = set()
+    fast = set(code.co_varnames) | set(code.co_cellvars) | set(code.co_freevars)
+    cur = None
+    for ins in dis.get_instructions(code):
+        ln = ins.positions.lineno if ins.positions is not None else None
+        if ln is None:
+            ln = cur
+        if ln is None:
+            continue
+        cur = ln
+        off_line[ins.offset] = ln
+        li = lines.get(ln)
+        if li is None:
+            li = lines[ln] = _Line()
+        op = ins.opname
+        av = ins.argval
+        if op.startswith(_LOAD_PREFIXES) and op != "LOAD_FAST_AND_CLEAR":
+            names = av if isinstance(av, tuple) else (av,)
+            for nm in names:
+                if isinstance(nm, str) and nm not in li.loads:
+                    li.loads.append(nm)
+        elif op.startswith(("STORE_FAST", "STORE_DEREF", "STORE_GLOBAL", "STORE_NAME",
+                            "DELETE_FAST", "DELETE_DEREF", "DELETE_GLOBAL", "DELETE_NAME")):
+            names = av if isinstance(av, tuple) else (av,)
+            if op == "STORE_FAST_LOAD_FAST":
+                names = (av[0],)
+                if av[1] not in li.loads:
+                    li.loads.append(av[1])
+            for nm in names:
+                if not isinstance(nm, str):
+                    continue
+                if "GLOBAL" in op or ("NAME" in op and nm not in fast):
+                    scope = "global"
+                elif "DEREF" in op:
+                    scope = "nonlocal" if nm in code.co_freevars else "cell"
+                else:
+                    scope = "local"
+                key = (scope, nm)
+                if key not in li.stores:
+                    li.stores.append(key)
+        if op in _MUT_OPS:
+            li.mut = True
+        elif op == "BINARY_OP" and isinstance(ins.argrepr, str) and ins.argrepr.endswith("=") \
+                and ins.argrepr not in ("==", "!=", "<=", ">="):
+            li.mut = True
+        if op.startswith("POP_JUMP_IF_") and isinstance(av, int):
+            jumps[ins.offset] = av
+            jump_if[ins.offset] = {"POP_JUMP_IF_TRUE": True, "POP_JUMP_IF_FALSE": False}.get(op)
+        elif op == "FOR_ITER":
+            for_iters.add(ins.offset)
+    return lines, jumps, jump_if, off_line, for_iters
+
+
+_EXC_ARGS = BaseException.args.__get__  # C-level descriptor: never dispatches to user code
+
+
+class MonitoringBackend:
+    """One tracing session on one thread. Not re-entrant; see ``algoverse.tracing.api``."""
+
+    TOOL_NAME = "algoverse"
+    LIMIT_STRIDE = 512
+    capabilities = ["frames", "lines", "branches", "var.set", "obj.mut:reconstructed", "exceptions"]
+
+    def __init__(self, log, *, detail: str = "lines", max_depth: int = 3, max_items: int = 1000,
+                 str_len: int = 200, max_events: int = 2_000_000, checkpoint_every: int = 4096,
+                 max_bytes: int | None = None) -> None:
+        self.log = log
+        self.ev = log.events
+        self.t0 = log.t0
+        self.lines_detail = detail != "structure"
+        self.max_depth = max_depth
+        self.max_items = max_items
+        self.str_len = str_len
+        self.max_events = max_events
+        self.checkpoint_every = checkpoint_every
+        self.next_checkpoint_at = checkpoint_every
+        # limits are checked every LIMIT_STRIDE events (and at every checkpoint)
+        self.max_bytes = max_bytes
+        self.bytes_est = 0
+        self.measured_upto = 0
+        self.next_checkpoint = min(checkpoint_every, self.LIMIT_STRIDE)
+        self.tool: int | None = None
+        self.owner = _get_ident()
+        self.codes: dict[Any, _Code] = {}
+        self.frames: dict[int, _Frame] = {}
+        self.reg: dict[int, list] = {}
+        self.next_oid = 1
+        self.next_fr = 1
+        self.files: dict[str, int] = {}
+        self.failed = False
+        self.active = False
+        self.foreign_lane_seen = False
+        self.stopped_for_limit = False
+        self.error: BaseException | None = None
+
+    # ------------------------------------------------------------------ events
+    def _add(self, d: dict) -> None:
+        d["seq"] = len(self.ev)
+        self.ev.append(d)
+
+    def _emit(self, k: str, p: str, **f: Any) -> None:
+        ev = {"seq": len(self.ev), "k": k, "t": _now() - self.t0, "p": p}
+        ev.update(f)
+        self.ev.append(ev)
+
+    # ------------------------------------------------------------------ values
+    def enc(self, v: Any, depth: int = 0) -> dict:
+        t = type(v)
+        if t is int:
+            if -_MAX_SAFE <= v <= _MAX_SAFE:
+                return {"t": "int", "v": v}
+            try:
+                return {"t": "int", "s": str(v)}
+            except ValueError:  # > sys.get_int_max_str_digits()
+                return {"t": "opaque", "type": "int"}
+        if v is None:
+            return {"t": "none"}
+        if t is bool:
+            return {"t": "bool", "v": v}
+        if t is str:
+            n = len(v)
+            if n > self.str_len:
+                return {"t": "str", "v": v[: self.str_len], "len": n, "trunc": True}
+            return {"t": "str", "v": v, "len": n}
+        if t is float:
+            if v != v:
+                return {"t": "float", "s": "nan"}
+            if v in (float("inf"), float("-inf")):
+                return {"t": "float", "s": "inf" if v > 0 else "-inf"}
+            return {"t": "float", "v": v}
+        if t is list or t is dict or t is set or t is tuple or t is frozenset or t is _deque:
+            if depth > self.max_depth:
+                return {"t": "opaque", "type": t.__name__}
+            return {"t": "ref", "oid": self.register(v, depth)}
+        if t is bytes:
+            n = len(v)
+            cut = v[: self.str_len]
+            out = {"t": "bytes", "b64": base64.b64encode(cut).decode("ascii"), "len": n}
+            if n > len(cut):
+                out["trunc"] = True
+            return out
+        return {"t": "opaque", "type": _type_name(t)}
+
+    def _snap_items(self, kind: str, seq, depth: int, total: int) -> dict:
+        items = [self.enc(x, depth + 1) for x in seq[: self.max_items]] if kind in ("list", "tuple") \
+            else [self.enc(x, depth + 1) for x in list(seq)[: self.max_items]]
+        s = {"kind": kind, "items": items, "len": total}
+        if total > len(items):
+            s["trunc"] = True
+        return s
+
+    def _snapshot(self, obj, base, depth: int) -> dict:
+        t = type(obj)
+        if t is list or t is tuple or t is _deque:
+            return self._snap_items("tuple" if t is tuple else "list", base, depth, len(base))
+        if t is dict:
+            keys, vals = base
+            n = min(len(keys), self.max_items)
+            s = {"kind": "dict", "entries": [[self.enc(keys[i], depth + 1), self.enc(vals[i], depth + 1)]
+                                             for i in range(n)], "len": len(keys)}
+            if len(keys) > n:
+                s["trunc"] = True
+            return s
+        s = self._snap_items(t.__name__, base, depth, len(base))
+        s["unordered"] = True
+        return s
+
+    @staticmethod
+    def _baseline(obj):
+        t = type(obj)
+        if t is list:
+            return obj.copy()
+        if t is _deque:
+            return list(obj)
+        if t is dict:
+            return (list(obj.keys()), list(obj.values()))
+        if t is set:
+            return list(obj)
+        return obj  # tuple / frozenset: immutable
+
+    @staticmethod
+    def _has_children(base, t) -> bool:
+        seq = base[1] if t is dict else base
+        for x in seq:
+            tx = type(x)
+            if tx is list or tx is dict or tx is set or tx is _deque:
+                return True
+        return False
+
+    def register(self, obj, depth: int = 0) -> int:
+        e = self.reg.get(id(obj))
+        if e is not None and e[1] is obj:
+            return e[0]
+        oid = self.next_oid
+        self.next_oid += 1
+        t = type(obj)
+        base = self._baseline(obj)
+        entry = [oid, obj, base, False]
+        self.reg[id(obj)] = entry
+        snap = self._snapshot(obj, base, depth)  # may register children first
+        if t is list or t is dict or t is set or t is _deque:
+            entry[3] = self._has_children(base, t)
+        self._emit("obj.new", "observed", oid=oid, gen=1, type=_typeref(t), snap=snap)
+        return oid
+
+    # ------------------------------------------------------------------ diffing
+    def _diff(self, entry, fr: int, loc: dict) -> bool:
+        obj = entry[1]
+        old = entry[2]
+        t = type(obj)
+        if t is list or t is _deque:
+            if len(old) == len(obj):
+                # one C-level identity pass; slot writes patch the private baseline in place
+                same = list(map(_is, old, obj))
+                if False not in same:
+                    return False
+                changed = []
+                i = same.index(False)
+                while True:
+                    changed.append(i)
+                    try:
+                        i = same.index(False, i + 1)
+                    except ValueError:
+                        break
+                if len(changed) <= 2 or self._perm(old, list(obj)) is None:
+                    oid = entry[0]
+                    emit = self._emit
+                    enc = self.enc
+                    for i in changed:
+                        nv = obj[i]
+                        emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="set", path=[i],
+                             v=enc(nv, 1), old=enc(old[i], 1))
+                        old[i] = nv
+                    return True
+            new = list(obj)
+            entry[2] = new
+            self._list_ops(entry[0], old, new, fr, loc)
+        elif t is dict:
+            ok, ov = old
+            nk, nv = list(obj.keys()), list(obj.values())
+            if len(ok) == len(nk) and all(map(_is, ok, nk)) and all(map(_is, ov, nv)):
+                return False
+            entry[2] = (nk, nv)
+            self._dict_ops(entry[0], ok, ov, nk, nv, fr, loc)
+        elif t is set:
+            new = list(obj)
+            oi = {id(x) for x in old}
+            if len(old) == len(new) and all(id(x) in oi for x in new):
+                return False
+            entry[2] = new
+            ni = {id(x) for x in new}
+            oid = entry[0]
+            for x in old:
+                if id(x) not in ni:
+                    self._emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="delete",
+                               old=self.enc(x, 1))
+            for x in new:
+                if id(x) not in oi:
+                    self._emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="insert",
+                               v=self.enc(x, 1))
+        else:
+            return False
+        entry[3] = self._has_children(entry[2], t)
+        return True
+
+    def _list_ops(self, oid: int, a: list, b: list, fr: int, loc: dict) -> None:
+        emit = self._emit
+        enc = self.enc
+        la, lb = len(a), len(b)
+        if la == lb:
+            # C-level scan for changed slots (no per-element Python loop)
+            same = list(map(_is, a, b))
+            changed = []
+            i = same.index(False) if False in same else -1
+            while i >= 0:
+                changed.append(i)
+                try:
+                    i = same.index(False, i + 1)
+                except ValueError:
+                    break
+            if len(changed) > 2:
+                perm = self._perm(a, b)
+                if perm is not None:
+                    emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="reorder", perm=perm)
+                    return
+            for i in changed:
+                emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="set", path=[i],
+                     v=enc(b[i], 1), old=enc(a[i], 1))
+            return
+        p = 0
+        m = min(la, lb)
+        while p < m and a[p] is b[p]:
+            p += 1
+        s = 0
+        while s < m - p and a[la - 1 - s] is b[lb - 1 - s]:
+            s += 1
+        removed = a[p: la - s]
+        added = b[p: lb - s]
+        if not added:
+            if p + len(removed) == la:  # removed from the end
+                for k in range(len(removed) - 1, -1, -1):
+                    emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="pop",
+                         path=[p + k], old=enc(removed[k], 1))
+            else:
+                for x in removed:
+                    emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="delete",
+                         path=[p], old=enc(x, 1))
+        elif not removed:
+            op = "append" if p == la else "insert"
+            for k, x in enumerate(added):
+                emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op=op, path=[p + k],
+                     v=enc(x, 1))
+        else:
+            emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="replace",
+                 snap=self._snapshot(b, b, 0))
+
+    @staticmethod
+    def _perm(a: list, b: list):
+        pos: dict[int, list[int]] = {}
+        for i, x in enumerate(a):
+            pos.setdefault(id(x), []).append(i)
+        perm = []
+        for x in b:
+            q = pos.get(id(x))
+            if not q:
+                return None
+            perm.append(q.pop(0))
+        return perm
+
+    def _dict_ops(self, oid, ok, ov, nk, nv, fr, loc) -> None:
+        enc = self.enc
+        old = {id(k): (k, ov[i]) for i, k in enumerate(ok)}
+        new_ids = set()
+        for i, k in enumerate(nk):
+            new_ids.add(id(k))
+            prev = old.get(id(k))
+            if prev is None:
+                self._emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="set",
+                           path=[enc(k, 1)], v=enc(nv[i], 1))
+            elif prev[1] is not nv[i]:
+                self._emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="set",
+                           path=[enc(k, 1)], v=enc(nv[i], 1), old=enc(prev[1], 1))
+        for kid, (k, v) in old.items():
+            if kid not in new_ids:
+                self._emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="delete",
+                           path=[enc(k, 1)], old=enc(v, 1))
+
+    def _diff_tree(self, entry, fr, loc, seen: set) -> None:
+        if id(entry[1]) in seen:
+            return
+        seen.add(id(entry[1]))
+        self._diff(entry, fr, loc)
+        if entry[3]:
+            base = entry[2]
+            seq = base[1] if type(entry[1]) is dict else base
+            reg = self.reg
+            for x in seq:
+                tx = type(x)
+                if tx is list or tx is dict or tx is set or tx is _deque:
+                    ce = reg.get(id(x))
+                    if ce is not None and ce[1] is x:
+                        if id(x) not in seen:
+                            seen.add(id(x))
+                            self._diff(ce, fr, loc)
+                    elif ce is None or ce[1] is not x:
+                        # new child container: first sighting
+                        self.register(x, 1)
+
+    # ------------------------------------------------------------------ frames
+    def _code_info(self, code) -> _Code:
+        info = _Code()
+        info.code = code
+        fn = code.co_filename
+        fid = self.files.get(fn)
+        if fid is None:
+            fid = len(self.files) + 1
+            self.files[fn] = fid
+            self._emit_source(fid, fn)
+        info.fid = fid
+        info.lines, info.jumps, info.jump_if, info.off_line, info.for_iters = _analyse(code)
+        nargs = code.co_argcount + code.co_kwonlyargcount
+        flags = code.co_flags
+        if flags & 0x04:
+            nargs += 1
+        if flags & 0x08:
+            nargs += 1
+        info.argnames = code.co_varnames[:nargs]
+        info.name = code.co_name
+        info.qualname = getattr(code, "co_qualname", code.co_name)
+        info.firstline = code.co_firstlineno
+        info.fast = None
+        self.codes[code] = info
+        ev = (_mon.events.LINE | _mon.events.PY_RETURN | _mon.events.PY_YIELD | _mon.events.PY_RESUME
+              | _mon.events.CALL)
+        if self.lines_detail:
+            ev |= self._branch_events
+        _mon.set_local_events(self.tool, code, ev)
+        return info
+
+    def _emit_source(self, fid: int, path: str) -> None:
+        text = None
+        sha = ""
+        try:
+            with open(path, "rb") as fh:
+                raw = fh.read(2_000_001)
+            sha = hashlib.sha256(raw).hexdigest()
+            if len(raw) <= 2_000_000:
+                text = raw.decode("utf-8", errors="replace")
+        except OSError:
+            pass
+        ev = {"fid": fid, "path": path, "sha256": sha, "lang": "python"}
+        if text is not None:
+            ev["text"] = text
+        self._emit("source", "observed", **ev)
+
+    def _enter(self, frame, info: _Code, attached: bool = False) -> _Frame:
+        fr = self.next_fr
+        self.next_fr += 1
+        st = _Frame(fr, info)
+        parent = None
+        f = frame.f_back
+        frames = self.frames
+        hops = 0
+        while f is not None and hops < 64:
+            ps = frames.get(id(f))
+            if ps is not None:
+                parent = ps.fr
+                break
+            f = f.f_back
+            hops += 1
+        frames[id(frame)] = st
+        args = []
+        fl = frame.f_locals
+        names = info.argnames if not attached else tuple(k for k in fl.keys() if isinstance(k, str))
+        for nm in names:
+            v = fl.get(nm, _MISSING)
+            if v is _MISSING:
+                continue
+            ev = self.enc(v)
+            st.vals[nm] = ev
+            st.keys[nm] = self._key(v)
+            args.append({"name": nm, "v": ev})
+        e = {"seq": 0, "k": "frame.enter", "t": _now() - self.t0, "p": "observed", "lane": 0, "fr": fr,
+             "fn": {"name": info.name, "qualname": info.qualname, "fid": info.fid, "line": info.firstline},
+             "args": args}
+        if parent is not None:
+            e["parent"] = parent
+        if attached:
+            e["x"] = {"py": {"attached": True}}
+        self._add(e)
+        return st
+
+    @staticmethod
+    def _key(v):
+        t = type(v)
+        if t in _SCALAR_TYPES:
+            return (t, v)
+        return (t, id(v))
+
+    def _flush(self, st: _Frame, frame) -> None:
+        li = st.info.lines.get(st.line)
+        if li is None:
+            return
+        loc = {"f": st.info.fid, "l": st.line}
+        fl = None
+        if li.stores:
+            fl = frame.f_locals
+            g = frame.f_globals
+            for scope, nm in li.stores:
+                v = g.get(nm, _MISSING) if scope == "global" else fl.get(nm, _MISSING)
+                old = st.keys.get(nm, _MISSING)
+                if v is _MISSING:
+                    if old is not _MISSING:
+                        del st.keys[nm]
+                        st.vals.pop(nm, None)
+                        e = {"seq": 0, "k": "var.del", "t": _now() - self.t0, "p": "reconstructed",
+                             "lane": 0, "fr": st.fr, "loc": loc, "scope": scope, "name": nm}
+                        self._add(e)
+                    continue
+                k = self._key(v)
+                # exact built-in scalars or ids only: no user __eq__ can run here
+                if old is not _MISSING and old[0] is k[0] and (old[1] is k[1] or old[1] == k[1]):
+                    continue
+                st.keys[nm] = k
+                ev = self.enc(v)
+                st.vals[nm] = ev
+                e = {"seq": 0, "k": "var.set", "t": _now() - self.t0, "p": "reconstructed", "lane": 0,
+                     "fr": st.fr, "loc": loc, "scope": scope, "name": nm, "v": ev}
+                self._add(e)
+        if li.mut or st.dirty:
+            st.dirty = False
+            if fl is None:
+                fl = frame.f_locals
+            g = frame.f_globals
+            reg = self.reg
+            seen: set = set()
+            for nm in li.loads:
+                v = fl.get(nm, _MISSING)
+                if v is _MISSING:
+                    v = g.get(nm, _MISSING)
+                tv = type(v)
+                if tv is list or tv is dict or tv is set or tv is _deque:
+                    entry = reg.get(id(v))
+                    if entry is None or entry[1] is not v:
+                        self.register(v)
+                    else:
+                        self._diff_tree(entry, st.fr, loc, seen)
+
+    def _attach(self, frame, code) -> _Frame | None:
+        info = self.codes.get(code)
+        if info is None:
+            if not is_user_file(code.co_filename):
+                return None
+            info = self._code_info(code)
+        return self._enter(frame, info, attached=True)
+
+    # ------------------------------------------------------------------ callbacks
+    def _install(self) -> None:
+        E = _mon.events
+        self._branch_events = getattr(E, "BRANCH", 0) or (getattr(E, "BRANCH_LEFT", 0) | getattr(E, "BRANCH_RIGHT", 0))
+        DISABLE = _mon.DISABLE
+        owner = self.owner
+        frames = self.frames
+        codes = self.codes
+        ev_list = self.ev
+        t0 = self.t0
+        lines_detail = self.lines_detail
+        backend = self
+
+        def py_start(code, offset):
+            try:
+                info = codes.get(code)
+                if info is None:
+                    if not is_user_file(code.co_filename):
+                        return DISABLE
+                    if _get_ident() != owner:
+                        backend.foreign_lane_seen = True
+                        return None
+                    info = backend._code_info(code)
+                elif _get_ident() != owner:
+                    backend.foreign_lane_seen = True
+                    return None
+                if backend.active:
+                    backend._enter(_getframe(1), info)
+            except Exception as exc:  # noqa: BLE001 - fail open
+                backend._fail(exc)
+            return None
+
+        def line(code, ln):
+            if _get_ident() != owner:
+                return None
+            try:
+                frame = _getframe(1)
+                st = frames.get(id(frame))
+                if st is None or st.info.code is not code:
+                    st = backend._attach(frame, code)
+                    if st is None:
+                        return None
+                elif st.line is not None:
+                    backend._flush(st, frame)
+                st.line = ln
+                if lines_detail:
+                    ev_list.append({"seq": len(ev_list), "k": "line", "t": _now() - t0, "p": "observed",
+                                    "lane": 0, "fr": st.fr, "loc": {"f": st.info.fid, "l": ln}})
+                if len(ev_list) >= backend.next_checkpoint:
+                    backend._limits()
+            except Exception as exc:  # noqa: BLE001
+                backend._fail(exc)
+            return None
+
+        def branch(code, off, dest):
+            try:
+                info = codes.get(code)
+                if info is None or off in info.for_iters:
+                    return DISABLE
+                if _get_ident() != owner:
+                    return None
+                target = info.jumps.get(off)
+                if target is None:
+                    return DISABLE
+                st = frames.get(id(_getframe(1)))
+                if st is None:
+                    return None
+                e = {"seq": len(ev_list), "k": "branch", "t": _now() - t0, "p": "observed", "lane": 0,
+                     "fr": st.fr, "loc": {"f": info.fid, "l": info.off_line.get(off, st.line or 1)},
+                     "dir": "taken" if dest == target else "not_taken"}
+                ji = info.jump_if.get(off)
+                if ji is not None:
+                    e["x"] = {"py": {"jump_if": ji}}
+                ev_list.append(e)
+            except Exception as exc:  # noqa: BLE001
+                backend._fail(exc)
+            return None
+
+        def call(code, off, callable_, arg0):
+            if id(callable_) in _PURE_CALLABLES:
+                return DISABLE
+            if _get_ident() != owner:
+                return None
+            try:
+                st = frames.get(id(_getframe(1)))
+                if st is not None:
+                    st.dirty = True
+            except Exception as exc:  # noqa: BLE001
+                backend._fail(exc)
+            return None
+
+        def py_return(code, off, retval):
+            if _get_ident() != owner:
+                return None
+            try:
+                frame = _getframe(1)
+                st = frames.pop(id(frame), None)
+                if st is None or st.info.code is not code:
+                    return None
+                if st.line is not None:
+                    backend._flush(st, frame)
+                backend._emit("frame.exit", "observed", lane=0, fr=st.fr, how="return", v=backend.enc(retval))
+            except Exception as exc:  # noqa: BLE001
+                backend._fail(exc)
+            return None
+
+        def py_yield(code, off, retval):
+            if _get_ident() != owner:
+                return None
+            try:
+                frame = _getframe(1)
+                st = frames.get(id(frame))
+                if st is None:
+                    return None
+                if st.line is not None:
+                    backend._flush(st, frame)
+                    st.line = None
+                backend._emit("frame.exit", "observed", lane=0, fr=st.fr, how="yield", v=backend.enc(retval))
+            except Exception as exc:  # noqa: BLE001
+                backend._fail(exc)
+            return None
+
+        def py_resume(code, off):
+            if _get_ident() != owner:
+                return None
+            try:
+                frame = _getframe(1)
+                st = frames.get(id(frame))
+                if st is None:
+                    st = backend._attach(frame, code)
+                    return None
+                backend._emit("frame.resume", "observed", lane=0, fr=st.fr, how="next")
+            except Exception as exc:  # noqa: BLE001
+                backend._fail(exc)
+            return None
+
+        def py_unwind(code, off, exc_):
+            if code not in codes or _get_ident() != owner:
+                return None
+            try:
+                frame = _getframe(1)
+                st = frames.pop(id(frame), None)
+                if st is None:
+                    return None
+                if st.line is not None:
+                    backend._flush(st, frame)
+                backend._emit("frame.exit", "observed", lane=0, fr=st.fr, how="unwind")
+            except Exception as exc:  # noqa: BLE001
+                backend._fail(exc)
+            return None
+
+        def mk_exc(kind):
+            def handler(code, off, exc_):
+                if code not in codes or _get_ident() != owner:
+                    return None
+                try:
+                    st = frames.get(id(_getframe(1)))
+                    if st is None:
+                        return None
+                    t = type(exc_)
+                    ref = {"type": t.__name__ if isinstance(getattr(t, "__name__", None), str) else "BaseException"}
+                    mod = getattr(t, "__module__", None)
+                    if isinstance(mod, str):
+                        ref["module"] = mod
+                    if kind == "exc.raise":
+                        try:
+                            args = _EXC_ARGS(exc_)
+                        except Exception:  # noqa: BLE001
+                            args = None
+                        if type(args) is tuple:
+                            ref["args"] = [backend.enc(a) for a in args[:4]]
+                    info = st.info
+                    backend._emit(kind, "observed", lane=0, fr=st.fr,
+                                  loc={"f": info.fid, "l": info.off_line.get(off, st.line or info.firstline)},
+                                  exc=ref)
+                except Exception as e:  # noqa: BLE001
+                    backend._fail(e)
+                return None
+            return handler
+
+        tool = self.tool
+        reg = _mon.register_callback
+        reg(tool, E.PY_START, py_start)
+        reg(tool, E.LINE, line)
+        reg(tool, E.CALL, call)
+        reg(tool, E.PY_RETURN, py_return)
+        reg(tool, E.PY_YIELD, py_yield)
+        reg(tool, E.PY_RESUME, py_resume)
+        reg(tool, E.PY_UNWIND, py_unwind)
+        reg(tool, E.RAISE, mk_exc("exc.raise"))
+        reg(tool, E.RERAISE, mk_exc("exc.reraise"))
+        reg(tool, E.EXCEPTION_HANDLED, mk_exc("exc.handled"))
+        if hasattr(E, "BRANCH"):
+            reg(tool, E.BRANCH, branch)
+        else:  # 3.14+
+            reg(tool, E.BRANCH_LEFT, branch)
+            reg(tool, E.BRANCH_RIGHT, branch)
+        self._registered = [E.PY_START, E.LINE, E.CALL, E.PY_RETURN, E.PY_YIELD, E.PY_RESUME, E.PY_UNWIND,
+                            E.RAISE, E.RERAISE, E.EXCEPTION_HANDLED] + (
+            [E.BRANCH] if hasattr(E, "BRANCH") else [E.BRANCH_LEFT, E.BRANCH_RIGHT])
+
+    # ------------------------------------------------------------------ lifecycle
+    def start(self, attach_frame=None) -> bool:
+        if _mon is None:
+            return False
+        for tool in (4, 3, 5, 2, 1, 0):
+            try:
+                if _mon.get_tool(tool) is None:
+                    _mon.use_tool_id(tool, self.TOOL_NAME)
+                    self.tool = tool
+                    break
+            except ValueError:
+                continue
+        if self.tool is None:
+            self._emit("diag", "observed", level="warning", code="no_tool_id",
+                       message="all sys.monitoring tool ids are in use; tracing disabled")
+            self._emit("gap", "observed", reason="unsupported", scope="events", detail="no free sys.monitoring tool id")
+            self.failed = True
+            return False
+        self._install()
+        self._emit("lane.start", "observed", lane=0, kind="main", name=threading.current_thread().name,
+                   native=self.owner)
+        self.active = True
+        E = _mon.events
+        if attach_frame is not None and is_user_file(attach_frame.f_code.co_filename):
+            info = self.codes.get(attach_frame.f_code) or self._code_info(attach_frame.f_code)
+            st = self._enter(attach_frame, info, attached=True)
+            st.line = None
+        _mon.set_events(self.tool, E.PY_START | E.PY_UNWIND | E.RAISE | E.RERAISE | E.EXCEPTION_HANDLED)
+        return True
+
+    def _disable_hooks(self) -> None:
+        tool = self.tool
+        if tool is None:
+            return
+        self.tool = None
+        try:
+            _mon.set_events(tool, 0)
+            for code in list(self.codes):
+                try:
+                    _mon.set_local_events(tool, code, 0)
+                except Exception:  # noqa: BLE001
+                    pass
+            for e in getattr(self, "_registered", ()):
+                _mon.register_callback(tool, e, None)
+        finally:
+            try:
+                _mon.free_tool_id(tool)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                _mon.restart_events()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def stop(self, attach_frame=None) -> None:
+        was_active = self.active
+        self.active = False
+        if self.tool is not None and attach_frame is not None and not self.failed:
+            st = self.frames.pop(id(attach_frame), None)
+            if st is not None:
+                try:
+                    if st.line is not None:
+                        self._flush(st, attach_frame)
+                    self._emit("frame.exit", "observed", lane=0, fr=st.fr, how="return",
+                               x={"py": {"detached": True}})
+                except Exception as exc:  # noqa: BLE001
+                    self._fail(exc)
+        self._disable_hooks()
+        if not was_active:
+            return
+        if self.foreign_lane_seen:
+            self._emit("gap", "observed", reason="unsupported", scope="lanes",
+                       detail="in-scope code ran on another thread; threads are out of M2 scope")
+        self._emit("lane.end", "observed", lane=0)
+
+    def _fail(self, exc: BaseException) -> None:
+        if self.failed:
+            return
+        self.failed = True
+        self.error = exc
+        self.active = False
+        try:
+            self._disable_hooks()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self._emit("gap", "observed", reason="tracer_error", scope="events",
+                       detail=f"{type(exc).__name__}: {exc}"[:500])
+            self._emit("diag", "observed", level="error", code="tracer_error",
+                       message=f"tracing stopped after an internal error ({type(exc).__name__}); "
+                               "the program continues unchanged")
+            self.checkpoint()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            sys.stderr.write(f"algoverse: tracing stopped after an internal error: {type(exc).__name__}: {exc}\n")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _limits(self) -> None:
+        """Recording limits. They only ever stop or reduce *recording*: hooks are
+        released, an explicit ``gap`` is emitted, and the user's program keeps
+        running unchanged (it is never interrupted or terminated)."""
+        n = len(self.ev)
+        if self.stopped_for_limit:
+            return
+        reason = None
+        if n >= self.max_events:
+            reason = "max_events"
+            detail = f"max_events={self.max_events} reached; recording stopped, program continued"
+        elif self.max_bytes is not None:
+            from ..ir.writer import dumps_line
+            ev = self.ev
+            b = self.bytes_est
+            # estimate from every 16th event (x16): bounded cost, documented as approximate
+            start = self.measured_upto
+            for i in range(start, n, 16):
+                b += (len(dumps_line(ev[i])) + 1) * 16
+            self.bytes_est = b
+            self.measured_upto = start + ((n - start + 15) // 16) * 16
+            if b >= self.max_bytes:
+                reason = "max_bytes"
+                detail = f"max_bytes={self.max_bytes} reached (~{b} bytes); recording stopped, program continued"
+        if reason is not None:
+            self.stopped_for_limit = True
+            self.active = False
+            self._disable_hooks()
+            self._emit("gap", "observed", reason=reason, scope="events", from_seq=n, detail=detail)
+            self._emit("diag", "observed", level="warning", code=f"limit_{reason}", message=detail,
+                       component="trace", hint="raise the limit, e.g. @trace(max_events=...), or trace a smaller input")
+            self.checkpoint()
+            return
+        if n >= self.next_checkpoint_at:
+            self.checkpoint()
+            self.next_checkpoint_at = len(self.ev) + self.checkpoint_every
+        self.next_checkpoint = min(self.next_checkpoint_at, len(self.ev) + self.LIMIT_STRIDE)
+
+    def detach_for_timeout(self, seconds: float) -> None:
+        """Called from the opt-in timeout thread: stop recording before the
+        policy interrupts the program, and say so in the trace."""
+        if self.stopped_for_limit or self.failed:
+            return
+        self.stopped_for_limit = True
+        self.active = False
+        self._disable_hooks()
+        time.sleep(0.02)  # an in-flight callback on the traced thread finishes its append
+        self._emit("gap", "observed", reason="timeout", scope="events", from_seq=len(self.ev),
+                   detail=f"timeout={seconds}s (opt-in execution policy) expired")
+
+    def checkpoint(self) -> None:
+        objs = []
+        for entry in list(self.reg.values()):
+            obj = entry[1]
+            t = type(obj)
+            objs.append({"oid": entry[0], "gen": 1, "type": _typeref(t),
+                         "snap": self._snapshot(obj, entry[2], 0)})
+        frames = [{"fr": st.fr, "fn": {"name": st.info.name, "qualname": st.info.qualname, "fid": st.info.fid,
+                                        "line": st.info.firstline},
+                   "locals": [{"name": k, "v": v} for k, v in st.vals.items()]} for st in self.frames.values()]
+        self._emit("checkpoint", "reconstructed", objects=objs, lanes=[{"lane": 0, "frames": frames}])
+        self.next_checkpoint_at = len(self.ev) + self.checkpoint_every
+        self.next_checkpoint = min(self.next_checkpoint_at, len(self.ev) + self.LIMIT_STRIDE)

@@ -27,6 +27,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** Layers that must stay algorithm-agnostic. */
 const SCANNED_DIRS = [
   "packages/trace/src",
+  "studio/src",
   "packages/core/src",
   "packages/scene/src",
   "packages/player-embed/src",

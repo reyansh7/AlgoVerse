@@ -1,6 +1,14 @@
 # Roadmap M2-M8: dependency contracts and acceptance criteria
 
-**Status:** Accepted direction (2026-11-29 approval). M0 and M1 are done; M2+ are not started.
+**Status:** Accepted direction (2026-11-29 approval). M0 and M1 are done. M2 is
+implemented on `architecture/v1` with evidence in `m2-evidence/` (see its README
+for which criteria are met, measured numbers and open gaps). M3+ not started.
+
+**Product modules (ADR-0015):** one product, internal modules with contracts:
+Trace (C1/C2), Adapters (Python now; JS/C++/Java later via the adapter
+contract), Diagnostics (`diag` records), Core = local hub (C3; Rust deferred,
+ADR-0012), Semantics (C4/C5), Motion (C6), Studio, CLI (C8). No module is a
+separate service.
 Targets marked *(target)* are proposals until measured; baselines come from
 `benchmarks/m1-baseline/` (current code, M1 laptop).
 
@@ -87,6 +95,15 @@ Acceptance criteria (all required):
    both workloads, recorded on the M1 laptop with the same method as
    `benchmarks/m1-baseline`. *(Targets: first rendered step ≤ 1 s after
    first event; bubble sort n=200 `detail="structure"` slowdown ≤ 50x.)*
+
+Additional M2 requirements (added 2026-11-29, all evidenced in `m2-evidence/`):
+exceptions (IndexError, ZeroDivisionError examples) reach the user unchanged
+with an Algoverse diagnostic and an inspectable failed session; a generic
+fallback scene for unseen algorithms; semantics independent of identifier
+names (renamed-BFS test); the browser is requested during execution through
+`webbrowser.open`; the runtime needs no Node/npm/Vite; limits stop recording
+(never the program) and `timeout=` is a separate opt-in policy; universal
+`diag` schema and adapter contract (ADR-0015).
 
 Out of scope for M2: 3.11 parity, threads/async observation, heaps/trees/DP views, export.
 

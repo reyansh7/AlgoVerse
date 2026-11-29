@@ -1,10 +1,17 @@
 """Differential harness: run the SAME function untraced and traced.
 
-``TRACERS`` lists every existing public entry point that instruments a call.
-Today that is ``visualize`` (the documented API) and
-``InstrumentationSession.run`` (exported, lower level, no TraceArray). The
-proposed ``algoverse.trace`` API (docs/architecture/api.md) is added here when
-it exists; until then it is reported as missing, not simulated.
+``TRACERS`` lists every public entry point that instruments a call:
+``visualize`` (deprecated 0.2 API), ``InstrumentationSession.run`` (exported,
+lower level) and, since M2, ``trace`` (``algoverse.trace``, the
+``sys.monitoring`` observation-first tracer, ADR-0001).
+
+For ``trace`` the recording is IR v1 (NDJSON events). The honesty/scope tests
+were written against the v0.x document shape (``{"events": [{"type", "data"}]}``),
+so ``trace_doc()`` returns a TEST-ONLY projection of the real IR events
+(``legacy_view``): one entry per IR event, ``frame.enter`` -> ``call``,
+``frame.exit(return)`` -> ``return``, ``var.set`` -> ``assign``,
+``compare`` -> ``compare``, ``exc.raise`` -> ``exception`` (never ``error``).
+Nothing is synthesised: every projected entry corresponds to exactly one IR event.
 """
 
 from __future__ import annotations
@@ -13,7 +20,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Callable
 
-TRACERS = ("visualize", "session")
+TRACERS = ("visualize", "session", "trace")
 
 
 class TracedCall:
@@ -29,10 +36,23 @@ class TracedCall:
             self._wrapped = visualize(write=False, open_player=False)(fn)
         elif tracer == "session":
             self._wrapped = None
+        elif tracer == "trace":
+            from algoverse import trace
+
+            self._wrapped = trace(open=False)(fn)
         else:  # pragma: no cover
             raise ValueError(tracer)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        if self.tracer == "trace":
+            from algoverse import trace
+
+            before = trace.last
+            try:
+                return self._wrapped(*args, **kwargs)
+            finally:
+                if trace.last is not before:
+                    self.last_trace = trace.last
         if self.tracer == "visualize":
             try:
                 return self._wrapped(*args, **kwargs)
@@ -52,7 +72,46 @@ class TracedCall:
 
     def trace_doc(self) -> dict[str, Any]:
         assert self.last_trace is not None, "tracer produced no trace"
+        if self.tracer == "trace":
+            return legacy_view(list(self.last_trace.events()))
         return self.last_trace.to_dict()
+
+
+def _plain(v: dict | None) -> Any:
+    if not v:
+        return None
+    return v.get("v") if v.get("t") in ("int", "bool", "float", "str") else v
+
+
+def legacy_view(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """TEST-ONLY projection of IR v1 events onto the v0.x event-list shape (see module doc)."""
+    names: dict[int, str] = {}
+    out: list[dict[str, Any]] = []
+    outcome = "return"
+    for e in events:
+        k = e["k"]
+        if k == "frame.enter":
+            names[e["fr"]] = e["fn"]["name"]
+            out.append({"type": "call", "seq": e["seq"], "data": {"frame": e["fn"]["name"]}})
+        elif k == "frame.exit":
+            typ = "return" if e["how"] == "return" else f"frame.{e['how']}"
+            out.append({"type": typ, "seq": e["seq"],
+                        "data": {"frame": names.get(e["fr"]), "value": _plain(e.get("v"))}})
+        elif k == "var.set":
+            out.append({"type": "assign", "seq": e["seq"], "data": {"name": e["name"]}})
+        elif k == "compare":
+            out.append({"type": "compare", "seq": e["seq"], "data": {"l": e["l"], "r": e["r"]}})
+        elif k == "exc.raise":
+            out.append({"type": "exception", "seq": e["seq"], "data": {"exc": e["exc"]["type"]}})
+        elif k == "session.end":
+            outcome = e["outcome"]
+            out.append({"type": "program.end", "seq": e["seq"], "data": {}})
+        elif k in ("session", "source", "checkpoint"):
+            continue
+        else:
+            out.append({"type": k, "seq": e["seq"], "data": {}})
+    status = "success" if outcome == "return" else outcome
+    return {"version": "ir-1.0", "events": out, "outcome": {"status": status}}
 
 
 def traced(tracer: str, fn: Callable[..., Any]) -> TracedCall:

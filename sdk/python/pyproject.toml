@@ -20,7 +20,7 @@ where = ["."]
 include = ["algoverse*"]
 
 [tool.setuptools.package-data]
-algoverse = ["viewer/dist/**/*"]
+algoverse = ["viewer/dist/**/*", "_studio/**/*"]
 
 [project.scripts]
 algoverse-viewer = "algoverse.viewer.__main__:main"

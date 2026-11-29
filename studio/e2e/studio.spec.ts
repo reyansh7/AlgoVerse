@@ -1,0 +1,146 @@
+/**
+ * M2 end-to-end per workload: real Python program -> real hub -> built Studio
+ * served by the hub (no Vite/Node server at runtime).
+ */
+import { test, expect, type Page } from "@playwright/test";
+import { join } from "node:path";
+import { EVIDENCE, openRun, root, stopHub } from "./helpers";
+
+async function shoot(page: Page, name: string) {
+  await page.mouse.move(2, 2);
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: join(EVIDENCE, `${name}.png`) });
+}
+
+async function setTheme(page: Page, theme: "dark" | "light") {
+  const cur = await page.evaluate(() => document.documentElement.dataset.theme);
+  if (cur !== theme) await page.getByTestId("theme").click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+}
+
+async function stepTo(page: Page, idx: number) {
+  await page.getByTestId("scrubber").fill(String(idx));
+  await expect(page.getByTestId("stage")).toHaveAttribute("data-step", String(idx));
+  await expect(page.getByTestId("stage")).toHaveAttribute("data-p", String(idx));
+}
+
+interface Workload { name: string; script: string; title: RegExp; done: RegExp; exit: number; check: (page: Page) => Promise<void> }
+const WORKLOADS: Workload[] = [
+  { name: "bubble", script: "examples/m2/bubble_sort.py", title: /Bubble sort/, done: /Done · list is sorted/, exit: 0,
+    check: async (page) => {
+      await expect(page.locator("[data-bar-id]")).toHaveCount(20);
+      await expect(page.locator('[data-role="settled"]')).toHaveCount(20);
+    } },
+  { name: "bfs", script: "examples/m2/bfs_grid.py", title: /Shortest path/, done: /Done · path 0 → 29 \(10 nodes\)/, exit: 0,
+    check: async (page) => {
+      await expect(page.locator("[data-node]")).toHaveCount(24);
+      await expect(page.locator('[data-role="path"]')).toHaveCount(10);
+    } },
+  { name: "failure", script: "examples/m2/failing_index.py", title: /Pairwise gaps/, done: /IndexError: list index out of range · line 15/, exit: 1,
+    check: async (page) => {
+      await expect(page.getByTestId("stage")).toHaveAttribute("data-tone", "error");
+      await expect(page.locator(".code-line.on.err")).toHaveAttribute("data-line", "15");
+      await expect(page.locator("[data-bar-id]")).toHaveCount(4); // the four gaps computed before the failure
+      await expect(page.getByTestId("title")).toContainText("raised an exception");
+    } },
+  { name: "generic", script: "examples/m2/run_length.py", title: /Squeeze/, done: /^Return \(/, exit: 0,
+    check: async (page) => {
+      await page.keyboard.press("ArrowLeft");
+      await expect(page.getByTestId("generic-stage")).toBeVisible();
+      await expect(page.locator('[data-obj="runs"] .g-cell')).toHaveCount(7);
+      await expect(page.locator('[data-obj="longest"] .g-kv')).toHaveCount(5);
+      await page.keyboard.press("ArrowRight");
+    } },
+];
+
+for (const wl of WORKLOADS) {
+  test(`${wl.name}: real pipeline renders, seeks and finishes`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    const run = await openRun(page, join(root, wl.script));
+    try {
+      // the token is moved out of the address bar immediately
+      await expect.poll(() => page.url()).not.toContain("token=");
+      await expect(page.getByTestId("title")).toHaveText(wl.title);
+      expect(await run.exited).toBe(wl.exit);
+      if (wl.exit !== 0) {
+        const err = run.out.join("");
+        expect(err).toContain("Traceback (most recent call last):");
+        expect(err).toMatch(/algoverse: .* raised IndexError: list index out of range/);
+      }
+      await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
+      const counter = page.getByTestId("counter");
+      await expect(counter).toHaveText(/Step \d+ \/ \d+$/);
+      const total = Number((await counter.textContent())!.match(/\/ (\d+)/)![1]);
+      expect(total).toBeGreaterThan(4);
+      await page.getByTestId("play").click(); // pause autoplay
+      await page.keyboard.press("End");
+      await expect(page.getByTestId("sentence")).toHaveText(wl.done);
+      await wl.check(page);
+      if (wl.exit !== 0) {
+        // the program is gone; the Studio (hub) is still up: reload and inspect the whole history again
+        await page.reload();
+        await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
+        await page.getByTestId("play").click();
+        await page.keyboard.press("End");
+        await expect(page.getByTestId("sentence")).toHaveText(wl.done);
+        await page.getByTestId("inspector-toggle").click();
+        await expect(page.locator(".vars th", { hasText: "gaps" })).toBeVisible();
+        await expect(page.locator(".vars td").first()).toBeVisible();
+        await expect(page.locator(".vars tr", { hasText: "gaps" })).toContainText("[5, 1, 6, 7]");
+        await setTheme(page, "dark");
+        await shoot(page, "failure-inspector-dark");
+        await page.getByTestId("inspector-toggle").click();
+      }
+      // keyboard: Home / ArrowRight / ArrowLeft
+      await page.keyboard.press("Home");
+      await expect(page.getByTestId("stage")).toHaveAttribute("data-step", "0");
+      await page.keyboard.press("ArrowRight");
+      await expect(page.getByTestId("stage")).toHaveAttribute("data-step", "1");
+      const ln = await page.getByTestId("stage").getAttribute("data-line");
+      if (ln) await expect(page.locator(".code-line.on")).toHaveAttribute("data-line", ln);
+      else await expect(page.locator(".code-line.on")).toHaveCount(0);
+      await page.keyboard.press("ArrowLeft");
+      await expect(page.getByTestId("stage")).toHaveAttribute("data-step", "0");
+      // random seek equals linear playback (rendered DOM of the stage)
+      const mid = Math.floor(total / 2);
+      await stepTo(page, mid);
+      const seekHtml = await page.getByTestId("stage").innerHTML();
+      const seekSentence = await page.getByTestId("sentence").textContent();
+      await stepTo(page, mid - 1);
+      await page.keyboard.press("ArrowRight");
+      await expect(page.getByTestId("stage")).toHaveAttribute("data-p", String(mid));
+      await page.waitForTimeout(1500);
+      await expect.poll(() => page.getByTestId("stage").innerHTML()).toBe(seekHtml);
+      expect(await page.getByTestId("sentence").textContent()).toBe(seekSentence);
+      // inspector shows variables
+      await page.getByTestId("inspector-toggle").click();
+      await expect(page.locator(".vars th").first()).toBeVisible();
+      await page.getByTestId("inspector-toggle").click();
+      // evidence screenshots
+      const points: [string, number][] = [["start", wl.name === "generic" ? 2 : 0], ["middle", mid], ["end", total - 1]];
+      if (wl.name === "bubble") {
+        // a swap step for the middle shot, as in the design
+        for (let k = mid; k < total; k++) {
+          await stepTo(page, k);
+          if (/^Swap/.test((await page.getByTestId("sentence").textContent()) ?? "")) {
+            points[1] = ["middle", k];
+            break;
+          }
+        }
+      }
+      for (const theme of ["dark", "light"] as const) {
+        await setTheme(page, theme);
+        for (const [label, idx] of points) {
+          await stepTo(page, idx);
+          await shoot(page, `${wl.name}-${label}-${theme}`);
+        }
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      stopHub(run);
+    }
+  });
+}
+

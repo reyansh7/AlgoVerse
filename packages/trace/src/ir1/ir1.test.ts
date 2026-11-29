@@ -1,0 +1,305 @@
+/**
+ * IR v1 consumer tests. Real traces come from `studio/scripts/gen-fixtures.mjs`
+ * (the actual Python tracer on the M2 examples). The small inline streams
+ * marked SIMULATED are unit-test fixtures only.
+ */
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { IrStream } from "./stream";
+import { Replay, valueKey } from "./replay";
+import { analyse, type ArrayStep, type GraphStep } from "./semantics";
+import { Timeline, frameAt, interpolateArray, layoutGraph, type ArrayScene } from "./scene";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const FIX = join(here, "..", "..", "..", "..", "studio", ".fixtures");
+
+function load(name: string): IrStream {
+  const p = join(FIX, name);
+  if (!existsSync(p)) throw new Error(`missing real fixture ${p}: run "npm run fixtures" in studio/`);
+  const s = new IrStream();
+  assert.ok(s.pushText(readFileSync(p, "utf8")), s.problems.join("; "));
+  return s;
+}
+
+/** Deterministic PRNG for property tests (no Math.random). */
+function rng(seed: number) {
+  let x = seed >>> 0 || 1;
+  return () => ((x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+}
+
+// ----------------------------------------------------------------- reader
+test("reader: real bubble trace is complete, contiguous, no producer inferred events", () => {
+  const s = load("bubble10.avtrace");
+  assert.equal(s.header?.version, "1.0");
+  assert.ok(s.complete);
+  assert.equal(s.end?.events, s.events.length + 1);
+  assert.deepEqual(s.problems, []);
+  assert.equal(s.events.filter((e) => (e as { p: string }).p === "inferred").length, 0);
+});
+
+test("reader: SIMULATED discontinuity and inferred producer events are flagged", () => {
+  const s = new IrStream();
+  s.push(JSON.stringify({ seq: 0, k: "session", schema: "algoverse.ir", version: "1.0", session: "x", created: "", producer: {}, clock: {} }));
+  assert.ok(s.push(JSON.stringify({ seq: 1, k: "diag", t: 0, p: "inferred", level: "info", code: "c", message: "m" })));
+  assert.equal(s.problems.length, 1);
+  assert.equal(s.push(JSON.stringify({ seq: 5, k: "diag", t: 0, p: "observed", level: "info", code: "c", message: "m" })), false);
+  assert.ok(s.corrupt);
+});
+
+test("reader: duplicate delivery after reconnect is ignored", () => {
+  const s = load("bubble10.avtrace");
+  const n = s.events.length;
+  assert.ok(s.push(s.events[3] as never));
+  assert.equal(s.events.length, n);
+});
+
+test("reader: refuses major version 2 and unknown requires", () => {
+  const a = new IrStream();
+  assert.equal(a.push({ seq: 0, k: "session", schema: "algoverse.ir", version: "2.0" } as never), false);
+  const b = new IrStream();
+  assert.equal(b.push({ seq: 0, k: "session", schema: "algoverse.ir", version: "1.3", requires: ["x-zip"] } as never), false);
+});
+
+// ----------------------------------------------------------------- replay
+test("replay: seek(end) reconstructs the sorted list; seek is order independent", () => {
+  const s = load("bubble10.avtrace");
+  const r = new Replay(s.events, 64);
+  const end = r.seek(s.events.length);
+  const arg = (s.events.find((e) => e.k === "frame.enter") as { args: { v: { oid: number } }[] }).args[0].v.oid;
+  const items = end.objects.get(arg)!.items.map((v) => (v as { v: number }).v);
+  assert.deepEqual(items, [5, 11, 12, 22, 25, 34, 47, 64, 73, 90]);
+  const rand = rng(7);
+  const fresh = new Replay(s.events, 64);
+  for (let k = 0; k < 40; k++) {
+    const q = Math.floor(rand() * s.events.length);
+    const a = JSON.stringify([...fresh.seek(q).objects.entries()]);
+    const b = JSON.stringify([...new Replay(s.events, 1_000_000).seek(q).objects.entries()]);
+    assert.equal(a, b, `seek(${q}) differs from linear replay`);
+  }
+});
+
+// ----------------------------------------------------------------- semantics
+test("semantics: bubble trace -> array scene, swaps grouped from two reconstructed writes", () => {
+  const s = load("bubble10.avtrace");
+  const a = analyse(s);
+  assert.equal(a.scene, "array");
+  const swaps = a.steps.filter((x) => x.tone === "swap") as ArrayStep[];
+  assert.ok(swaps.length > 0);
+  for (const sw of swaps) {
+    assert.equal(sw.evidence.length, 2, "a swap groups exactly two obj.mut events");
+    for (const q of sw.evidence) {
+      const ev = s.at(q)!;
+      assert.equal(ev.k, "obj.mut");
+      assert.equal((ev as { p: string }).p, "reconstructed");
+    }
+  }
+  assert.ok(a.array?.sortedAtEnd);
+  assert.ok(a.array?.settledFrom);
+  assert.equal(a.steps[a.steps.length - 1].tone, "done");
+});
+
+test("semantics: every step is inferred with evidence; compares only from branch evidence", () => {
+  for (const name of ["bubble10.avtrace", "bfs-grid.avtrace", "bubble40-reversed.avtrace"]) {
+    const s = load(name);
+    const a = analyse(s);
+    for (const st of a.steps) {
+      assert.equal(st.p, "inferred");
+      assert.ok(st.confidence > 0 && st.confidence <= 1);
+      if (st.i > 0) assert.ok(st.evidence.length > 0, `step ${st.i} has no evidence`);
+      for (const q of st.evidence) assert.ok(s.at(q), `evidence seq ${q} missing`);
+      if (st.tone === "compare") {
+        const kinds = st.evidence.map((q) => s.at(q)!.k);
+        assert.ok(kinds.includes("branch") || kinds.includes("compare"), `compare step ${st.i} without compare/branch evidence`);
+      }
+    }
+  }
+});
+
+test("semantics: SIMULATED paired reads without a branch never become a compare", () => {
+  const s = new IrStream();
+  const lines = [
+    { seq: 0, k: "session", schema: "algoverse.ir", version: "1.0", session: "s", created: "", producer: {}, clock: {} },
+    { seq: 1, k: "source", t: 0, p: "observed", fid: 1, path: "x.py", sha256: "", lang: "python", text: "def f(a):\n    s = a[0] + a[1]\n    if a[0] > a[1]:\n        pass\n" },
+    { seq: 2, k: "obj.new", t: 0, p: "observed", oid: 1, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", items: [{ t: "int", v: 2 }, { t: "int", v: 1 }], len: 2 } },
+    { seq: 3, k: "frame.enter", t: 0, p: "observed", lane: 0, fr: 1, fn: { name: "f", fid: 1, line: 1 }, args: [{ name: "a", v: { t: "ref", oid: 1 } }] },
+    { seq: 4, k: "line", t: 0, p: "observed", lane: 0, fr: 1, loc: { f: 1, l: 2 } },
+    { seq: 5, k: "line", t: 0, p: "observed", lane: 0, fr: 1, loc: { f: 1, l: 3 } },
+    { seq: 6, k: "frame.exit", t: 0, p: "observed", lane: 0, fr: 1, how: "return", v: { t: "none" } },
+    { seq: 7, k: "session.end", t: 0, p: "observed", outcome: "return", complete: true, events: 8, dropped: 0 },
+  ];
+  for (const l of lines) assert.ok(s.push(l as never));
+  const a = analyse(s);
+  assert.equal(a.steps.filter((x) => x.tone === "compare").length, 0);
+});
+
+test("semantics: compare operands agree with the observed branch outcome", () => {
+  const s = load("bubble10.avtrace");
+  const a = analyse(s);
+  const tl = new Timeline(a);
+  const cmps = a.steps.filter((x) => x.tone === "compare") as ArrayStep[];
+  assert.ok(cmps.length > 0);
+  for (const c of cmps) {
+    const scene = tl.sceneAt(c.i - 1) as ArrayScene;
+    const vals = c.active.map((q) => scene.bars[q].value);
+    if (vals.length === 2) assert.equal(vals[0] > vals[1], c.result, c.sentence);
+  }
+});
+
+test("semantics: BFS trace -> graph scene with frontier/visited/current from mutations", () => {
+  const s = load("bfs-grid.avtrace");
+  const a = analyse(s);
+  assert.equal(a.scene, "graph");
+  assert.ok(a.graph && a.graph.nodes.length === 24);
+  const visits = a.steps.filter((x) => x.tone === "visit") as GraphStep[];
+  assert.ok(visits.length > 0);
+  for (const v of visits) {
+    const ev = s.at(v.evidence[0])!;
+    assert.equal(ev.k, "obj.mut");
+    assert.ok(["delete", "pop"].includes((ev as { op: string }).op));
+    assert.equal(v.current, v.focus);
+  }
+  const last = a.steps[a.steps.length - 1] as GraphStep;
+  assert.equal(last.tone, "done");
+  assert.match(last.sentence, /path 0 → 29 \(10 nodes\)/);
+  assert.deepEqual(last.trail, ["i:0", "i:1", "i:2", "i:3", "i:4", "i:5", "i:11", "i:17", "i:23", "i:29"]);
+});
+
+// ----------------------------------------------------------------- timeline / animation
+function sceneJSON(tl: Timeline, i: number) {
+  return JSON.stringify(tl.sceneAt(i));
+}
+
+for (const name of ["bubble10.avtrace", "bubble40-reversed.avtrace", "bfs-grid.avtrace"]) {
+  test(`timeline property (${name}): random seek sequences equal linear playback`, () => {
+    const s = load(name);
+    const a = analyse(s);
+    const tl = new Timeline(a, 16);
+    const linear: string[] = [];
+    for (let i = 0; i < tl.length; i++) linear.push(sceneJSON(tl, i));
+    for (let seed = 1; seed <= 25; seed++) {
+      const rand = rng(seed);
+      const fresh = new Timeline(a, 16);
+      for (let k = 0; k < 30; k++) {
+        const i = Math.floor(rand() * tl.length);
+        assert.equal(sceneJSON(fresh, i), linear[i], `seed ${seed}: seek ${i} != linear`);
+        // frames are a pure function of p: forward and reverse traversal agree
+        const p = rand() * (tl.length - 1);
+        assert.deepEqual(frameAt(fresh, p), frameAt(tl, p));
+      }
+    }
+  });
+}
+
+test("animation: transition endpoints equal scene states; reverse is t 1 -> 0", () => {
+  const s = load("bubble10.avtrace");
+  const tl = new Timeline(analyse(s));
+  const swapIdx = tl.steps.findIndex((x) => x.tone === "swap");
+  const a = tl.sceneAt(swapIdx - 1) as ArrayScene;
+  const b = tl.sceneAt(swapIdx) as ArrayScene;
+  const at0 = interpolateArray(a, b, 0);
+  const at1 = interpolateArray(a, b, 1);
+  for (const bar of at0.bars) assert.equal(bar.x, a.bars.findIndex((q) => q.id === bar.id));
+  for (const bar of at1.bars) assert.equal(bar.x, b.bars.findIndex((q) => q.id === bar.id));
+  const mid = interpolateArray(a, b, 0.5);
+  const moving = mid.bars.filter((q) => !Number.isInteger(q.x));
+  assert.equal(moving.length, 2, "exactly the two swapped bars move");
+  assert.deepEqual(frameAt(tl, swapIdx - 0.25), frameAt(tl, swapIdx - 0.25));
+});
+
+test("layout: deterministic; integer grid graph laid out as a lattice", () => {
+  const a = analyse(load("bfs-grid.avtrace"));
+  const p1 = layoutGraph(a.graph!);
+  const p2 = layoutGraph(a.graph!);
+  assert.deepEqual([...p1.entries()], [...p2.entries()]);
+  assert.deepEqual(p1.get("i:7"), { x: 1, y: 1 });
+  assert.deepEqual(p1.get("i:29"), { x: 5, y: 4 });
+});
+
+test("layout: SIMULATED non-lattice graph uses deterministic stress layout", () => {
+  const meta = {
+    oid: 1, directed: false,
+    nodes: ["a", "b", "c", "d", "e"].map((k) => ({ key: `s:${k}`, label: k })),
+    edges: [["s:a", "s:b"], ["s:b", "s:c"], ["s:c", "s:d"], ["s:d", "s:e"], ["s:e", "s:a"]] as [string, string][],
+  };
+  const p1 = layoutGraph(meta);
+  const p2 = layoutGraph(meta);
+  assert.deepEqual([...p1.entries()], [...p2.entries()]);
+  const pts = [...p1.values()];
+  const d = (u: { x: number; y: number }, v: { x: number; y: number }) => Math.hypot(u.x - v.x, u.y - v.y);
+  assert.ok(pts.every((u, i) => pts.every((v, j) => i === j || d(u, v) > 0.3)), "nodes overlap");
+});
+
+test("valueKey distinguishes int 1, bool True, str '1'", () => {
+  assert.notEqual(valueKey({ t: "int", v: 1 }), valueKey({ t: "bool", v: true }));
+  assert.notEqual(valueKey({ t: "int", v: 1 }), valueKey({ t: "str", v: "1" }));
+});
+
+// ----------------------------------------------------------------- universality (no names, no catalog)
+test("universality: BFS with every identifier renamed gives the same graph steps", () => {
+  const a = analyse(load("bfs-grid.avtrace"));
+  const b = analyse(load("bfs-renamed.avtrace"));
+  assert.equal(b.scene, "graph");
+  assert.equal(b.graph!.nodes.length, a.graph!.nodes.length);
+  assert.deepEqual(b.steps.map((s) => s.tone), a.steps.map((s) => s.tone));
+  const strip = (s: string) => s.replace(/\b(path|r)\b/g, "_");
+  assert.deepEqual(b.steps.map((s) => strip(s.sentence)), a.steps.map((s) => strip(s.sentence)));
+  for (const st of b.steps as GraphStep[]) {
+    assert.deepEqual(st.frontier, (a.steps[st.i] as GraphStep).frontier);
+    assert.deepEqual(st.visited, (a.steps[st.i] as GraphStep).visited);
+  }
+});
+
+test("universality: list-as-queue + set-visited BFS is recognised from mutations alone", () => {
+  const a = analyse(load("bfs-listqueue.avtrace"));
+  assert.equal(a.scene, "graph");
+  assert.equal(a.graph!.nodes.length, 6);
+  const visits = a.steps.filter((s) => s.tone === "visit").map((s) => s.sentence);
+  assert.deepEqual(visits, [1, 2, 3, 4, 5, 6].map((k) => `Dequeue ${k} and visit it`));
+});
+
+test("generic fallback: an unseen algorithm gets object/mutation steps, not a blank stage", () => {
+  const s = load("generic-squeeze.avtrace");
+  const a = analyse(s);
+  assert.equal(a.scene, "generic");
+  assert.ok(a.steps.length > 20);
+  const muts = a.steps.filter((st) => st.evidence.some((q) => s.at(q)?.k === "obj.mut"));
+  assert.ok(muts.length >= 10, "mutations of runs/longest become steps");
+  assert.ok(a.steps.some((st) => st.sentence === `Append ("e", 1) to runs`));
+  assert.ok(a.steps.some((st) => st.sentence === `Set longest["d"] = 4`));
+  assert.ok(a.steps.filter((st) => st.i > 0).every((st) => st.line !== undefined || st.sentence.startsWith("Call") || st.sentence.startsWith("Return")));
+});
+
+for (const [name, type, msg, line] of [
+  ["fail-index.avtrace", "IndexError", "list index out of range", 15],
+  ["fail-zero.avtrace", "ZeroDivisionError", "division by zero", 19],
+] as const) {
+  test(`failure (${type}): final step shows the exception at its line and keeps the last state`, () => {
+    const s = load(name);
+    assert.equal(s.end?.outcome, "exception");
+    const a = analyse(s);
+    const last = a.steps[a.steps.length - 1];
+    assert.equal(last.tone, "error");
+    assert.equal(last.sentence, `${type}: ${msg} · line ${line}`);
+    assert.equal(last.line, line);
+    assert.ok(last.evidence.every((q) => ["exc.raise", "frame.exit"].includes(s.at(q)!.k)));
+    const tl = new Timeline(a);
+    assert.deepEqual(JSON.stringify((tl.sceneAt(a.steps.length - 1) as ArrayScene).bars), JSON.stringify((tl.sceneAt(a.steps.length - 2) as ArrayScene).bars));
+  });
+}
+
+for (const name of ["bfs-renamed.avtrace", "bfs-listqueue.avtrace", "fail-index.avtrace", "fail-zero.avtrace", "generic-squeeze.avtrace"]) {
+  test(`timeline property (${name}): random seeks equal linear playback`, () => {
+    const a = analyse(load(name));
+    const tl = new Timeline(a, 4);
+    const linear = Array.from({ length: tl.length }, (_, i) => sceneJSON(tl, i));
+    const rand = rng(99);
+    const fresh = new Timeline(a, 4);
+    for (let k = 0; k < 200; k++) {
+      const i = Math.floor(rand() * tl.length);
+      assert.equal(sceneJSON(fresh, i), linear[i]);
+    }
+  });
+}

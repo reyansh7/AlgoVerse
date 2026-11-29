@@ -1,0 +1,77 @@
+/// <reference lib="webworker" />
+/**
+ * Semantics worker: owns the IR stream, replay and the semantics pass so the
+ * UI thread only renders (ADR-0005). Re-analysis is throttled while live.
+ */
+import { IrStream } from "@ir1/stream";
+import { Replay } from "@ir1/replay";
+import { analyse } from "@ir1/semantics";
+import type { FromWorker, ToWorker } from "./protocol";
+
+const ctx = self as unknown as DedicatedWorkerGlobalScope;
+const stream = new IrStream();
+let replay: Replay | null = null;
+let replayLen = -1;
+let timer: ReturnType<typeof setTimeout> | null = null;
+let lastPost = 0;
+
+function post(m: FromWorker) {
+  ctx.postMessage(m);
+}
+
+function snapshot() {
+  timer = null;
+  lastPost = performance.now();
+  const analysis = analyse(stream);
+  post({
+    type: "snapshot",
+    snap: {
+      analysis,
+      header: stream.header,
+      sources: [...stream.sources.values()],
+      received: stream.events.length + (stream.header ? 1 : 0),
+      complete: stream.complete,
+      corrupt: stream.corrupt,
+      problems: stream.problems.slice(0, 20),
+    },
+  });
+}
+
+function schedule() {
+  if (timer) return;
+  const n = stream.events.length;
+  const gap = stream.complete ? 0 : n > 50_000 ? 1500 : n > 5_000 ? 500 : 120;
+  const wait = Math.max(0, gap - (performance.now() - lastPost));
+  timer = setTimeout(snapshot, wait);
+}
+
+function getReplay(): Replay {
+  if (!replay || replayLen !== stream.events.length) {
+    replay = new Replay(stream.events, 2048);
+    replayLen = stream.events.length;
+  }
+  return replay;
+}
+
+ctx.onmessage = (ev: MessageEvent<ToWorker>) => {
+  const m = ev.data;
+  if (m.type === "lines") {
+    for (const l of m.lines) if (!stream.push(l)) break;
+    if (stream.complete && timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    schedule();
+  } else if (m.type === "state") {
+    const s = getReplay().seek(m.seq);
+    const evidence = (m.evidence ?? []).map((q) => stream.at(q)).filter((e) => e !== undefined);
+    post({ type: "state", id: m.id, state: { seq: s.seq, evidence: evidence as never, frames: s.frames, objects: [...s.objects.entries()] } });
+  } else if (m.type === "events") {
+    const out = [];
+    for (let q = Math.max(1, m.from); q <= m.to; q++) {
+      const e = stream.at(q);
+      if (e) out.push(e);
+    }
+    post({ type: "events", id: m.id, events: out as never });
+  }
+};

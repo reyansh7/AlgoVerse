@@ -107,7 +107,16 @@ K["Gap"] = kind("gap", ["reason", "scope"], {
     "scope": {"enum": ["events", "values", "objects", "lanes"]},
     "from_seq": {"type": "integer", "minimum": 0}, "dropped_events": {"type": "integer", "minimum": 0}, "detail": {"type": "string"}},
     p=ref("ProducerProvenance"))
-K["Diag"] = kind("diag", ["level", "code", "message"], {"level": {"enum": ["info", "warning", "error"]}, "code": {"type": "string"}, "message": {"type": "string"}})
+K["Diag"] = kind("diag", ["level", "code", "message"], {
+    "level": {"enum": ["info", "warning", "error"]},
+    "code": {"type": "string", "description": "stable machine code, snake_case, e.g. limit_max_events"},
+    "message": {"type": "string", "description": "one human sentence, no stack traces"},
+    "component": {"enum": ["trace", "adapter", "hub", "semantics", "motion", "studio", "cli", "core"],
+                  "description": "product module that raised it (ADR-0015)"},
+    "hint": {"type": "string", "description": "actionable next step for the user"},
+    "loc": ref("Loc"), "fr": {"type": "integer", "minimum": 1},
+    "exc": ref("ExcRef"),
+    "data": {"type": "object", "description": "structured, language-agnostic details"}})
 K["Extension"] = {"type": "object", "required": ["seq", "k", "t", "p"], "properties": {"k": {"type": "string", "pattern": "^x-"}}}
 D.update(K)
 schema = {

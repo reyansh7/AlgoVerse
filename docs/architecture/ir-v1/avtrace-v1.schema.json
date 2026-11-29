@@ -1398,10 +1398,43 @@
           ]
         },
         "code": {
-          "type": "string"
+          "type": "string",
+          "description": "stable machine code, snake_case, e.g. limit_max_events"
         },
         "message": {
-          "type": "string"
+          "type": "string",
+          "description": "one human sentence, no stack traces"
+        },
+        "component": {
+          "enum": [
+            "trace",
+            "adapter",
+            "hub",
+            "semantics",
+            "motion",
+            "studio",
+            "cli",
+            "core"
+          ],
+          "description": "product module that raised it (ADR-0015)"
+        },
+        "hint": {
+          "type": "string",
+          "description": "actionable next step for the user"
+        },
+        "loc": {
+          "$ref": "#/$defs/Loc"
+        },
+        "fr": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "exc": {
+          "$ref": "#/$defs/ExcRef"
+        },
+        "data": {
+          "type": "object",
+          "description": "structured, language-agnostic details"
         },
         "p": {
           "$ref": "#/$defs/ProducerProvenance"

@@ -1,0 +1,32 @@
+{
+  "name": "@algoverse/studio",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Algoverse Studio: the single viewer (ADR-0007). Built with Vite and bundled into the Python package.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build && node scripts/check-dist.mjs && node scripts/copy-to-python.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "fixtures": "node scripts/gen-fixtures.mjs",
+    "e2e:evidence": "playwright test",
+    "test": "node scripts/gen-fixtures.mjs && tsx --test ../packages/trace/src/ir1/*.test.ts",
+    "test:trace-v0": "tsx --test ../packages/trace/src/*.test.ts",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.62.1",
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5.1.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5",
+    "vite": "^7.2.0"
+  }
+}

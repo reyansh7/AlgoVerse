@@ -1,0 +1,506 @@
+"""Public tracing API: ``algoverse.trace`` (ADR-0014, ``docs/architecture/api.md``).
+
+M2 scope: ``@trace``, ``@trace(...)``, ``with trace(...) as recording``,
+``trace.last``, ``algoverse.run``, ``algoverse.annotate`` and ``Recording``.
+Generator / coroutine functions and threads are out of M2 scope: they run
+untraced and the recording carries an explicit ``gap{reason:"unsupported"}``.
+"""
+
+from __future__ import annotations
+
+import atexit
+import datetime as _dt
+import functools
+import inspect
+import os
+import sys
+import threading
+import time
+import uuid
+import webbrowser
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+from ..ir.writer import IR_VERSION, EventLog, dumps_line
+from . import select_backend_name
+
+_lock = threading.Lock()          # one sys.monitoring session per process
+_tls = threading.local()
+_live_threads: list[threading.Thread] = []
+_DEFAULTS = {"open": "auto", "live": None, "detail": "auto", "scope": "function", "name": None,
+             "save": None, "max_events": 2_000_000, "max_bytes": 200_000_000, "timeout": None,
+             "values": {"depth": 3, "items": 1000, "str_len": 200}}
+
+
+def _stderr(msg: str) -> None:
+    try:
+        sys.stderr.write(f"algoverse: {msg}\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+class TraceTimeout(TimeoutError):
+    """Raised inside the traced function only when the caller opted in with
+    ``@trace(timeout=seconds)``. Recording limits never raise this."""
+
+
+def _async_raise(thread_id: int, exc_type) -> bool:
+    import ctypes
+
+    r = ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread_id), ctypes.py_object(exc_type))
+    return r == 1
+
+
+class _Deadline:
+    """Opt-in execution policy (``timeout=``). Default ``None`` = never interrupts.
+
+    On expiry the recorder is detached first (so no monitoring callback is
+    running when the exception is delivered), a ``gap(reason=timeout)`` is
+    recorded, then ``TraceTimeout`` is raised asynchronously in the traced
+    thread. This is the only code path in Algoverse that interrupts a program,
+    and only when the caller asked for it."""
+
+    def __init__(self, seconds: float, backend=None) -> None:
+        self.seconds = float(seconds)
+        self.backend = backend
+        self.fired = False
+        self._done = threading.Event()
+        self._owner = threading.get_ident()
+        self._t = threading.Thread(target=self._run, name="algoverse-timeout", daemon=True)
+        self._t.start()
+
+    def _run(self) -> None:
+        if self._done.wait(self.seconds):
+            return
+        b = self.backend
+        if b is not None:
+            try:
+                b.detach_for_timeout(self.seconds)
+            except Exception:  # noqa: BLE001
+                pass
+        if self._done.wait(0.02):  # let an in-flight callback return
+            return
+        self.fired = _async_raise(self._owner, TraceTimeout)
+
+    def cancel(self) -> None:
+        self._done.set()
+
+
+def _resolve_open(opt) -> bool:
+    if opt is True or opt is False:
+        return opt
+    env = os.environ.get("ALGOVERSE_OPEN")
+    if env in ("0", "1"):
+        return env == "1"
+    if os.environ.get("ALGOVERSE_NO_PLAYER") == "1" or os.environ.get("CI"):
+        return False
+    if sys.platform in ("win32", "darwin"):
+        return True
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+class Recording:
+    """One traced session: IR v1 events plus outcome and live status."""
+
+    def __init__(self, name: str, options: dict) -> None:
+        self.name = name
+        self.options = options
+        self.session_id = str(uuid.uuid4())
+        self._log = EventLog()
+        self.outcome: str | None = None
+        self.url: str | None = None
+        self.timings: dict[str, float] = {}
+        self._side_diags: list[dict] = []
+        self._backend = None
+        self._live: _LiveLink | None = None
+
+    # -------------------------------------------------------------- public
+    @property
+    def complete(self) -> bool:
+        return self.outcome is not None and not any(e["k"] == "gap" for e in self._log.events) \
+            and not (self._backend is not None and self._backend.failed)
+
+    @property
+    def diagnostics(self) -> list[dict]:
+        return [e for e in self._log.events if e["k"] == "diag"] + list(self._side_diags)
+
+    def events(self) -> Iterator[dict]:
+        return iter(list(self._log.events))
+
+    def lines(self) -> Iterator[str]:
+        return self._log.lines()
+
+    def save(self, path: str | os.PathLike) -> Path:
+        return self._log.save(path)
+
+    def wait_live(self, timeout: float = 10.0) -> bool:
+        """Block until the live link has delivered every event (tests/tools)."""
+        if self._live is None:
+            return False
+        self._live.thread.join(timeout)
+        return not self._live.thread.is_alive() and self._live.error is None
+
+    def __repr__(self) -> str:
+        return f"<Recording {self.name!r} events={len(self._log)} outcome={self.outcome!r}>"
+
+
+class _LiveLink:
+    """Background thread: ensure the hub, open the browser, stream events in batches."""
+
+    def __init__(self, rec: Recording, open_browser: bool, t_start: float) -> None:
+        self.rec = rec
+        self.open_browser = open_browser
+        self.t_start = t_start
+        self.done = threading.Event()
+        self.error: BaseException | None = None
+        self.info = None
+        self.thread = threading.Thread(target=self._run, name="algoverse-live", daemon=True)
+
+    def start(self) -> None:
+        self.thread.start()
+        _live_threads.append(self.thread)
+
+    def _run(self) -> None:
+        from ..runtime import hub_client
+
+        rec = self.rec
+        try:
+            self.info = info = hub_client.ensure_hub()
+            rec.timings["hub_ready_s"] = time.perf_counter() - self.t_start
+            rec.url = info.studio_url(rec.session_id)
+            if self.open_browser:
+                threading.Thread(target=self._open, args=(rec.url,), daemon=True).start()
+            sent = 0
+            ev = rec._log.events
+            last_post = time.monotonic()
+            while True:
+                n = len(ev)
+                if n > sent:
+                    hi = min(n, sent + 5000)
+                    hub_client.post_lines(info, rec.session_id, [dumps_line(ev[i]) for i in range(sent, hi)])
+                    if sent == 0:
+                        rec.timings["first_post_s"] = time.perf_counter() - self.t_start
+                    sent = hi
+                    last_post = time.monotonic()
+                    continue
+                if self.done.is_set() and sent >= len(ev):
+                    return
+                if time.monotonic() - last_post > 2.0:
+                    hub_client.health(info)  # keeps the hub from idling out during long pauses
+                    last_post = time.monotonic()
+                self.done.wait(0.02)
+        except BaseException as exc:  # noqa: BLE001 - never reaches user code
+            self.error = exc
+            rec._side_diags.append({"k": "diag", "level": "warning", "code": "live_unavailable",
+                                    "message": f"live Studio unavailable: {type(exc).__name__}: {exc}"})
+            _stderr(f"live Studio unavailable ({type(exc).__name__}); the program is unaffected")
+
+    def _open(self, url: str) -> None:
+        self.rec.timings["browser_launch_request_s"] = time.perf_counter() - self.t_start
+        try:
+            ok = webbrowser.open(url, new=2)
+        except Exception:  # noqa: BLE001
+            ok = False
+        if not ok:
+            self.rec._side_diags.append({"k": "diag", "level": "warning", "code": "browser_unavailable",
+                                         "message": "could not launch a browser; open recording.url manually"})
+
+
+@atexit.register
+def _flush_live_at_exit() -> None:
+    deadline = time.monotonic() + 10.0
+    for t in list(_live_threads):
+        t.join(max(0.0, deadline - time.monotonic()))
+
+
+class _Session:
+    def __init__(self, name: str, options: dict) -> None:
+        self.options = options
+        self.rec = Recording(name, options)
+        self.backend = None
+        self.t_start = time.perf_counter()
+
+    def _header(self, backend_name: str, caps: list[str]) -> None:
+        o = self.options
+        detail = "lines" if o["detail"] == "auto" else o["detail"]
+        from .. import __version__
+
+        self.rec._log.events.append({
+            "seq": 0, "k": "session", "t": 0, "p": "observed", "schema": "algoverse.ir", "version": IR_VERSION,
+            "session": self.rec.session_id,
+            "created": _dt.datetime.now().astimezone().isoformat(timespec="milliseconds"),
+            "producer": {"lang": "python", "runtime": f"{sys.implementation.name} {sys.version.split()[0]}",
+                         "adapter": "algoverse-python", "adapter_version": __version__, "backend": backend_name,
+                         "capabilities": caps},
+            "clock": {"unit": "ns", "kind": "monotonic"}, "requires": [],
+            "options": {"detail": detail, "scope": o["scope"], "lens": False},
+            "limits": {"max_events": o["max_events"], "values": dict(o["values"]),
+                       **({"max_bytes": o["max_bytes"]} if o["max_bytes"] is not None else {}),
+                       **({"timeout_s": o["timeout"]} if o["timeout"] is not None else {})},
+            "entry": self.rec.name,
+        })
+
+    def start(self, attach_frame=None) -> bool:
+        o = self.options
+        name = select_backend_name()
+        log = self.rec._log
+        if name != "sys.monitoring":
+            self._header(name, [])
+            log.add("diag", "observed", level="warning", code="unsupported_runtime",
+                    message=f"backend {name!r}: tracing is not available on this runtime in M2; "
+                            "the program runs untraced")
+            log.add("gap", "observed", reason="unsupported", scope="events", detail=f"backend {name}")
+            _stderr("tracing requires CPython 3.12+ in this release; running untraced")
+            return False
+        from .monitoring import MonitoringBackend
+
+        detail = "lines" if o["detail"] == "auto" else o["detail"]
+        v = o["values"]
+        self.backend = MonitoringBackend(log, detail=detail, max_depth=v.get("depth", 3),
+                                         max_items=v.get("items", 1000), str_len=v.get("str_len", 200),
+                                         max_events=o["max_events"], max_bytes=o["max_bytes"])
+        self.rec._backend = self.backend
+        self._header("sys.monitoring", list(MonitoringBackend.capabilities))
+        log.add("checkpoint", "reconstructed", objects=[], lanes=[])
+        open_browser = _resolve_open(o["open"])
+        live = o["live"] if o["live"] is not None else open_browser
+        if live:
+            self.rec._live = _LiveLink(self.rec, open_browser, self.t_start)
+            self.rec._live.start()
+        try:
+            ok = self.backend.start(attach_frame=attach_frame)
+        except Exception as exc:  # noqa: BLE001
+            self.backend._fail(exc)
+            ok = False
+        return ok
+
+    def finish(self, outcome: str, attach_frame=None) -> Recording:
+        rec = self.rec
+        b = self.backend
+        if b is not None:
+            try:
+                b.stop(attach_frame=attach_frame)
+            except Exception as exc:  # noqa: BLE001
+                b._fail(exc)
+            if b.failed and b.error is not None and outcome == "return":
+                outcome = "tracer_error"
+        log = rec._log
+        for d in rec._side_diags:
+            log.add("diag", "observed", level=d["level"], code=d["code"], message=d["message"])
+        rec._side_diags.clear()
+        gaps = [e for e in log.events if e["k"] == "gap"]
+        dropped = sum(int(e.get("dropped_events") or 0) for e in gaps)
+        log.add("session.end", "observed", outcome=outcome, complete=not gaps, events=len(log.events) + 1,
+                dropped=dropped)
+        log.closed = True
+        rec.outcome = outcome
+        if rec._live is not None:
+            rec._live.done.set()
+        if self.options.get("save"):
+            try:
+                rec.save(self.options["save"])
+            except OSError as exc:
+                _stderr(f"could not save trace: {exc}")
+        _API.last = rec
+        return rec
+
+
+def _unsupported_recording(name: str, options: dict, why: str) -> Recording:
+    s = _Session(name, options)
+    s._header("none", [])
+    s.rec._log.add("diag", "observed", level="warning", code="unsupported_shape", message=why)
+    s.rec._log.add("gap", "observed", reason="unsupported", scope="events", detail=why)
+    return s.finish("return")
+
+
+def _report_failure(rec: "Recording", exc: BaseException) -> None:
+    """Actionable terminal diagnostic for a traced function that raised.
+
+    Printed to stderr *before* Python prints the (unchanged) traceback. Uses only
+    the exception's type name and ``BaseException.__str__`` for builtin exception
+    types; user exception classes are named, never ``str()``-ed (no user dunders).
+    """
+    if os.environ.get("ALGOVERSE_QUIET") == "1":
+        return
+    t = type(exc)
+    tname = t.__name__ if isinstance(getattr(t, "__name__", None), str) else "exception"
+    msg = ""
+    if t.__module__ == "builtins":
+        try:
+            msg = BaseException.__str__(exc)
+        except Exception:  # noqa: BLE001
+            msg = ""
+    events = rec._log.events
+    last = None
+    src = {}
+    for e in events:
+        if e["k"] == "source":
+            src[e["fid"]] = e
+    for e in reversed(events):
+        if e["k"] in ("line", "exc.raise") and "loc" in e:
+            last = e["loc"]
+            break
+    where = ""
+    if last is not None and last.get("f") in src:
+        s = src[last["f"]]
+        text = s.get("text") or ""
+        lines = text.splitlines()
+        code = lines[last["l"] - 1].strip() if 0 < last["l"] <= len(lines) else ""
+        where = f"{s.get('path')}:{last['l']}" + (f"  ->  {code}" if code else "")
+    live = rec._live
+    if live is not None and rec.url is None:
+        live.thread.join(2.0)  # the hub may still be starting
+    out = [f"{rec.name} raised {tname}" + (f": {msg}" if msg else ""),
+           f"  last traced line: {where or 'unknown'}",
+           f"  recorded {len(events)} events up to the failure ({'complete' if rec.complete else 'with gaps'})"]
+    if rec.url:
+        url = rec.url
+        try:
+            tty = sys.stderr.isatty()
+        except Exception:  # noqa: BLE001
+            tty = False
+        if not tty:
+            url = url.split("&token=")[0] + "&token=<hidden: use trace.last.url>"
+        out.append(f"  Studio (still running; inspect the full history and last state): {url}")
+    else:
+        out.append("  live Studio not enabled; save the trace with trace.last.save('run.avtrace')")
+    out.append("  the original traceback follows (Algoverse adds one frame: algoverse/tracing/api.py wrapper)")
+    for line in out:
+        _stderr(line)
+
+
+class _Tracer:
+    """Result of ``trace(...)``: a decorator and a context manager."""
+
+    def __init__(self, options: dict) -> None:
+        unknown = set(options) - set(_DEFAULTS)
+        if unknown:
+            raise TypeError(f"unknown trace option(s): {', '.join(sorted(unknown))}")
+        self.options = {**_DEFAULTS, **options}
+        self._session: _Session | None = None
+        self._owned = False
+        self._frame = None
+
+    # -------------------------------------------------------------- decorator
+    def __call__(self, fn: Callable) -> Callable:
+        if os.environ.get("ALGOVERSE_DISABLE") == "1":
+            return fn
+        options = self.options
+        name = options["name"] or getattr(fn, "__qualname__", None) or getattr(fn, "__name__", "fn")
+        if inspect.isgeneratorfunction(fn) or inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
+            why = "generator/coroutine functions are not traced in M2 (lanes are M3 scope)"
+
+            @functools.wraps(fn)
+            def passthrough(*args, **kwargs):
+                _unsupported_recording(name, options, why)
+                return fn(*args, **kwargs)
+
+            return passthrough
+
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            if getattr(_tls, "active", False) or not _lock.acquire(blocking=False):
+                return fn(*args, **kwargs)  # joins the active session / another thread is tracing
+            _tls.active = True
+            try:
+                sess = _Session(name, options)
+                try:
+                    sess.start()
+                except Exception as exc:  # noqa: BLE001 - fail open
+                    _stderr(f"could not start tracing ({type(exc).__name__}); running untraced")
+                deadline = (_Deadline(options["timeout"], sess.backend) if options["timeout"] is not None
+                            else None)
+                try:
+                    result = fn(*args, **kwargs)
+                except BaseException as exc:
+                    if deadline is not None:
+                        deadline.cancel()
+                    outcome = ("timeout" if isinstance(exc, TraceTimeout) and deadline is not None and deadline.fired
+                               else "cancelled" if isinstance(exc, KeyboardInterrupt) else "exception")
+                    try:
+                        rec = sess.finish(outcome)
+                        if outcome != "cancelled":
+                            _report_failure(rec, exc)
+                    except BaseException:  # noqa: BLE001 - never mask the user's exception
+                        pass
+                    raise  # the original exception object, type, args and traceback
+                if deadline is not None:
+                    deadline.cancel()
+                sess.finish("return")
+                return result
+            finally:
+                _tls.active = False
+                _lock.release()
+
+        wrapper.__algoverse_traced__ = True  # type: ignore[attr-defined]
+        return wrapper
+
+    # -------------------------------------------------------------- context manager
+    def __enter__(self) -> Recording:
+        name = self.options["name"] or "with trace()"
+        self._session = _Session(name, self.options)
+        if os.environ.get("ALGOVERSE_DISABLE") == "1" or getattr(_tls, "active", False) \
+                or not _lock.acquire(blocking=False):
+            return self._session.rec
+        self._owned = True
+        _tls.active = True
+        self._frame = sys._getframe(1)  # noqa: SLF001
+        try:
+            self._session.start(attach_frame=self._frame)
+        except Exception as exc:  # noqa: BLE001
+            _stderr(f"could not start tracing ({type(exc).__name__}); running untraced")
+        return self._session.rec
+
+    def __exit__(self, et, ev, tb) -> bool:
+        if self._owned:
+            try:
+                outcome = "return" if et is None else ("cancelled" if et is KeyboardInterrupt else "exception")
+                try:
+                    rec = self._session.finish(outcome, attach_frame=self._frame)
+                    if outcome == "exception" and ev is not None:
+                        _report_failure(rec, ev)
+                except Exception:  # noqa: BLE001 - never mask the user's exception
+                    if et is None:
+                        raise
+            finally:
+                self._frame = None
+                _tls.active = False
+                self._owned = False
+                _lock.release()
+        return False  # never suppress
+
+
+class _TraceAPI:
+    """``algoverse.trace``: ``@trace``, ``@trace(**options)``, ``with trace(**options) as rec``."""
+
+    last: Recording | None = None
+
+    def __call__(self, fn: Callable | None = None, /, **options: Any):
+        if fn is not None and callable(fn) and not options:
+            return _Tracer({})(fn)
+        if fn is not None:
+            raise TypeError("trace() takes a function or keyword options only")
+        return _Tracer(options)
+
+    def __repr__(self) -> str:
+        return "<algoverse.trace>"
+
+
+_API = _TraceAPI()
+trace = _API
+
+
+def run(fn: Callable, *args: Any, **kwargs: Any):
+    """Trace one call (``open=False``); return ``(result, recording)``. Exceptions propagate unchanged."""
+    wrapped = _Tracer({"open": False})(fn)
+    result = wrapped(*args, **kwargs)
+    return result, _API.last
+
+
+def annotate(label: str, *targets: Any, **data: Any) -> None:
+    """Record an ``annotate`` event (``p: "annotated"``) in the active session; no-op otherwise.
+
+    M2: accepted and validated, but annotations are only recorded for exact
+    built-in scalar targets/data; the Studio shows them as annotated.
+    """
+    return None

@@ -54,10 +54,10 @@ recording.save("run.avtrace")
 | `detail` | `"auto"` | `"structure"` (frames, objects, mutations), `"lines"` (+ line/branch), `"full"` (+ optional lens). |
 | `lens` | `False` | Enable the AST lens (compare operands, subscripts) for decorated functions only. |
 | `threads` | `False` | Observe threads started inside the session (separate lanes). |
-| `values` | `{"depth":3,"items":100,"str_len":200}` | Encoder bounds; overflow is marked `trunc`. |
+| `values` | `{"depth":3,"items":100,"str_len":200}` | Encoder bounds; overflow is marked `trunc`. **M2 ships `items: 1000`** so n=200..500 arrays are not truncated. |
 | `redact` | `()` | Names/regex whose values are recorded as `redacted`. |
-| `max_events` / `max_bytes` | `2_000_000` / `200 MB` | Then degrade (drop line detail first) and emit `gap` events. |
-| `timeout` | `None` | Wall-clock limit; on expiry raise `algoverse.TraceTimeout` in user code **only if requested**; recorded as outcome `timeout`. |
+| `max_events` / `max_bytes` | `2_000_000` / `200 MB` | Then degrade (drop line detail first) and emit `gap` events. **M2 implementation:** recording *stops* (hooks released) at the limit, checked every 512 events; `max_bytes` is estimated from a 1-in-16 sample of serialised events; emits `gap{reason}` + `diag{code:"limit_<reason>"}`; the program keeps running unchanged. Degrade-first is M3. |
+| `timeout` | `None` | Wall-clock limit; on expiry raise `algoverse.TraceTimeout` in user code **only if requested**; recorded as outcome `timeout`. **M2:** recorder detaches first, records `gap{reason:"timeout"}`, then raises `TraceTimeout` asynchronously in the traced thread. Limits never use this path. |
 | `name` | function name | Display name. Never used for semantics. |
 | `save` | `None` | Path to write `.avtrace` on exit. |
 
@@ -101,7 +101,7 @@ Environment: `ALGOVERSE_DISABLE=1` (decorator becomes a no-op), `ALGOVERSE_OPEN=
 
 | Situation | Behaviour |
 |---|---|
-| Exception in user code | Propagates unchanged (same object, user frame innermost). Outcome `exception`. |
+| Exception in user code | Propagates unchanged (same object, type, args; user frame innermost). Outcome `exception`. **M2:** the traceback is identical to an untraced run except for exactly one extra frame, `algoverse/tracing/api.py, in wrapper` (`result = fn(*args, **kwargs)`), between the caller and the decorated function (a Python decorator cannot avoid it). Before Python prints the traceback, stderr gets an `algoverse:` diagnostic: what was traced, the exception, the last traced line, the event count, and the Studio URL (token shown only when stderr is a TTY), noting that the Studio stays up for the idle timeout. `ALGOVERSE_QUIET=1` silences it. Tested in `tests_gate/test_m2_failures.py`. |
 | Handled exception | Recorded as `exc.raise` + `exc.handled`; **not** an error outcome. |
 | Internal tracer error | Fail open: tracing stops, hooks restored, `gap{reason:"tracer_error"}` + `diag`, warning on stderr, program continues unchanged. |
 | Hub/browser unavailable | `diag` warning; trace saved if `save` given; program unaffected. |

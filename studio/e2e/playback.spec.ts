@@ -1,0 +1,148 @@
+/**
+ * Playback verification against the real pipeline (recorded):
+ * linear stepping, smooth in-between frames, reverse stepping, random seeks
+ * equal to linear playback, play/pause, and source highlighting that matches
+ * each step's evidence location in the raw IR (fetched from the hub).
+ */
+import { test, expect, type Page } from "@playwright/test";
+import { join } from "node:path";
+import { EVIDENCE, openRun, root, stopHub } from "./helpers";
+
+test.use({ video: { mode: "on", size: { width: 1440, height: 900 } } });
+
+function rng(seed: number) {
+  let x = seed >>> 0 || 1;
+  return () => ((x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+}
+
+/** Wait until the playback position rests exactly on step i (animation finished). */
+async function settled(page: Page, i: number) {
+  await expect(page.getByTestId("stage")).toHaveAttribute("data-step", String(i));
+  await expect(page.getByTestId("stage")).toHaveAttribute("data-p", String(i));
+  let prev = "";
+  for (let k = 0; k < 40; k++) {
+    const html = await page.getByTestId("stage").innerHTML();
+    if (html === prev) return html;
+    prev = html;
+    await page.waitForTimeout(60);
+  }
+  return prev;
+}
+
+/**
+ * Expected source line for a step, computed independently from the raw NDJSON:
+ * the line that produced the step's last evidence event (its own loc, or the
+ * most recent `line` event of the same frame before it).
+ */
+function expectedLine(events: Record<string, unknown>[], evidence: number[]): number | null {
+  if (!evidence.length) return null;
+  const e = events[evidence[evidence.length - 1]] as { loc?: { l: number }; fr?: number; seq: number };
+  if (e.loc) return e.loc.l;
+  for (let q = e.seq; q >= 0; q--) {
+    const x = events[q] as { k: string; fr?: number; loc?: { l: number } };
+    if (x.k === "line" && x.fr === e.fr) return x.loc!.l;
+  }
+  return null;
+}
+
+for (const wl of [
+  { name: "bubble", script: "examples/m2/bubble_sort.py", K: 48 },
+  { name: "bfs", script: "examples/m2/bfs_grid.py", K: 60 },
+]) {
+  test(`${wl.name}: smooth, exact, reversible playback with synced source`, async ({ page }) => {
+    const run = await openRun(page, join(root, wl.script));
+    try {
+      expect(await run.exited).toBe(0);
+      await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
+      await page.getByTestId("play").click(); // pause autoplay
+      await page.getByTestId("speed").selectOption("4");
+      const events: Record<string, unknown>[] = await page.evaluate(async () => {
+        const token = sessionStorage.getItem("algoverse.token")!;
+        const sid = new URLSearchParams(location.hash.slice(1)).get("session")!;
+        const r = await fetch(`/v1/sessions/${sid}/events`, { headers: { "X-Algoverse-Token": token } });
+        return (await r.text()).trim().split("\n").map((l) => JSON.parse(l));
+      });
+      const total = Number((await page.getByTestId("counter").textContent())!.match(/\/ (\d+)/)![1]);
+      const K = Math.min(wl.K, total - 1);
+
+      // 1. linear forward stepping; record the rendered scene per step; check source sync
+      await page.keyboard.press("Home");
+      const linear: string[] = [await settled(page, 0)];
+      for (let i = 1; i <= K; i++) {
+        await page.keyboard.press("ArrowRight");
+        linear[i] = await settled(page, i);
+        const stage = page.getByTestId("stage");
+        const ev = ((await stage.getAttribute("data-evidence")) ?? "").split(",").filter(Boolean).map(Number);
+        const want = expectedLine(events, ev);
+        if (want !== null) {
+          await expect(stage).toHaveAttribute("data-line", String(want));
+          await expect(page.locator(".code-line.on")).toHaveAttribute("data-line", String(want));
+        }
+      }
+
+      // 2. smoothness: sample positions/colours during one animated step
+      const target = wl.name === "bubble"
+        ? await (async () => {
+            for (let i = 1; i <= K; i++) {
+              await page.getByTestId("scrubber").fill(String(i));
+              if (/^Swap/.test((await page.getByTestId("sentence").textContent()) ?? "")) return i;
+            }
+            return 1;
+          })()
+        : 5;
+      await page.getByTestId("scrubber").fill(String(target - 1));
+      await settled(page, target - 1);
+      const samples: string[] = await page.evaluate(async (kind) => {
+        const out: string[] = [];
+        const read = () => kind === "bubble"
+          ? [...document.querySelectorAll("[data-bar-id] rect")].map((r) => Number(r.getAttribute("x")).toFixed(2)).join(",")
+          : [...document.querySelectorAll("[data-node] circle.node")].map((c) => `${c.getAttribute("fill")}:${c.getAttribute("opacity") ?? 1}`).join(",");
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+        const t0 = performance.now();
+        await new Promise<void>((res) => {
+          const tick = () => {
+            out.push(read());
+            if (performance.now() - t0 < 600) requestAnimationFrame(tick);
+            else res();
+          };
+          requestAnimationFrame(tick);
+        });
+        return out;
+      }, wl.name);
+      const distinct = new Set(samples);
+      expect(distinct.size, "intermediate frames rendered during the transition").toBeGreaterThanOrEqual(4);
+      await settled(page, target);
+
+      // 3. reverse stepping returns exactly to the recorded linear states
+      await page.getByTestId("scrubber").fill(String(K));
+      await settled(page, K);
+      for (let i = K - 1; i >= Math.max(0, K - 20); i--) {
+        await page.keyboard.press("ArrowLeft");
+        expect(await settled(page, i)).toBe(linear[i]);
+      }
+
+      // 4. random seeks equal linear playback
+      const rand = rng(2026);
+      for (let k = 0; k < 25; k++) {
+        const i = Math.floor(rand() * (K + 1));
+        await page.getByTestId("scrubber").fill(String(i));
+        expect(await settled(page, i)).toBe(linear[i]);
+        const want = expectedLine(events, ((await page.getByTestId("stage").getAttribute("data-evidence")) ?? "").split(",").filter(Boolean).map(Number));
+        if (want !== null) await expect(page.locator(".code-line.on")).toHaveAttribute("data-line", String(want));
+      }
+
+      // 5. play, then pause: the paused scene equals the linear scene for that step
+      await page.keyboard.press("Home");
+      await page.getByTestId("play").click();
+      await expect.poll(async () => Number(await page.getByTestId("stage").getAttribute("data-step")), { timeout: 20_000 }).toBeGreaterThanOrEqual(8);
+      await page.getByTestId("play").click();
+      const at = Number(await page.getByTestId("stage").getAttribute("data-step"));
+      if (at <= K) expect(await settled(page, at)).toBe(linear[at]);
+    } finally {
+      const video = page.video();
+      await page.close();
+      if (video) await video.saveAs(join(EVIDENCE, `playback-verify-${wl.name}.webm`));
+      stopHub(run);
+    }
+  });
+}

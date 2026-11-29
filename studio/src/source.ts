@@ -1,0 +1,129 @@
+/**
+ * Where events come from: the local hub (SSE over fetch so the token travels in
+ * a header, never a query string; resumes with Last-Event-ID) or a dropped
+ * .avtrace file. The token arrives in the URL fragment, is moved to
+ * sessionStorage for this tab and stripped from the address bar.
+ */
+export type LinkStatus = "idle" | "connecting" | "live" | "reconnecting" | "complete" | "offline" | "denied" | "file";
+
+export interface HubParams { session: string | null; token: string | null }
+
+export function readParams(): HubParams {
+  const h = new URLSearchParams(location.hash.replace(/^#/, ""));
+  let token = h.get("token");
+  let session = h.get("session");
+  if (token) {
+    try {
+      sessionStorage.setItem("algoverse.token", token);
+    } catch {
+      /* storage disabled: keep in memory */
+    }
+  } else {
+    try {
+      token = sessionStorage.getItem("algoverse.token");
+    } catch {
+      token = null;
+    }
+  }
+  if (h.has("token")) {
+    const keep = new URLSearchParams();
+    if (session) keep.set("session", session);
+    history.replaceState(null, "", `${location.pathname}${location.search}${keep.toString() ? "#" + keep : ""}`);
+  }
+  if (!session) session = null;
+  return { session, token };
+}
+
+export async function latestSession(token: string): Promise<string | null> {
+  const r = await fetch("/v1/sessions", { headers: { "X-Algoverse-Token": token }, cache: "no-store" });
+  if (!r.ok) return null;
+  const body = (await r.json()) as { sessions?: { id: string; created?: number; updated?: number }[] };
+  const list = body.sessions ?? [];
+  if (!list.length) return null;
+  return list[list.length - 1].id;
+}
+
+/**
+ * Follow a session's event stream until `event: end`. Calls onLines with raw
+ * NDJSON lines (the worker validates them). Reconnects with Last-Event-ID.
+ */
+export async function follow(
+  session: string,
+  token: string,
+  onLines: (lines: string[]) => void,
+  onStatus: (s: LinkStatus) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  let last = -1;
+  let failures = 0;
+  onStatus("connecting");
+  while (!signal.aborted) {
+    try {
+      const headers: Record<string, string> = { "X-Algoverse-Token": token, Accept: "text/event-stream" };
+      if (last >= 0) headers["Last-Event-ID"] = String(last);
+      const res = await fetch(`/v1/sessions/${encodeURIComponent(session)}/stream`, { headers, cache: "no-store", signal });
+      if (res.status === 401 || res.status === 403) {
+        onStatus("denied");
+        return;
+      }
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      onStatus("live");
+      failures = 0;
+      const reader = res.body.getReader();
+      const dec = new TextDecoder("utf-8");
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const batch: string[] = [];
+        let cut: number;
+        let ended = false;
+        while ((cut = buf.indexOf("\n\n")) >= 0) {
+          const block = buf.slice(0, cut);
+          buf = buf.slice(cut + 2);
+          let id: string | null = null;
+          let event = "message";
+          const data: string[] = [];
+          for (const ln of block.split("\n")) {
+            if (ln.startsWith("id:")) id = ln.slice(3).trim();
+            else if (ln.startsWith("event:")) event = ln.slice(6).trim();
+            else if (ln.startsWith("data:")) data.push(ln.slice(5).replace(/^ /, ""));
+          }
+          if (event === "end") {
+            ended = true;
+            break;
+          }
+          if (event !== "message" || !data.length) continue;
+          batch.push(data.join("\n"));
+          if (id !== null && /^\d+$/.test(id)) last = Number(id);
+        }
+        if (batch.length) onLines(batch);
+        if (ended) {
+          onStatus("complete");
+          reader.cancel().catch(() => undefined);
+          return;
+        }
+      }
+      throw new Error("stream closed");
+    } catch {
+      if (signal.aborted) return;
+      failures++;
+      onStatus(failures > 20 ? "offline" : "reconnecting");
+      if (failures > 20) return;
+      await new Promise((r) => setTimeout(r, Math.min(3000, 250 * failures)));
+    }
+  }
+}
+
+export async function readFile(file: File, onLines: (lines: string[]) => void): Promise<void> {
+  let text: string;
+  if (file.name.endsWith(".gz") && "DecompressionStream" in window) {
+    const ds = file.stream().pipeThrough(new DecompressionStream("gzip"));
+    text = await new Response(ds).text();
+  } else {
+    text = await file.text();
+  }
+  const lines = text.split("\n");
+  for (let q = 0; q < lines.length; q += 5000) onLines(lines.slice(q, q + 5000));
+}
