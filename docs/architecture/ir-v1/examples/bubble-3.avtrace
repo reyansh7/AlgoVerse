@@ -1,0 +1,22 @@
+{"seq":0,"k":"session","schema":"algoverse.ir","version":"1.0","session":"6f1c2a52-6a0e-4c43-9a43-2b1d1f8a9e01","created":"2026-11-29T17:00:00+05:30","producer":{"lang":"python","runtime":"CPython 3.13.11","adapter":"algoverse","adapter_version":"0.3.0.dev0","backend":"monitoring","capabilities":["frames","lines","branches","containers"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"scope":"function","detail":"auto"},"limits":{"max_events":2000000,"max_bytes":209715200,"depth":3,"items":100,"str_len":200},"entry":"bubble_sort"}
+{"seq":1,"k":"source","t":0,"p":"observed","fid":1,"path":"example.py","sha256":"0000000000000000000000000000000000000000000000000000000000000000","lang":"python","text":"def bubble_sort(a):\n    for i in range(len(a)):\n        for j in range(len(a) - i - 1):\n            if a[j] > a[j + 1]:\n                a[j], a[j + 1] = a[j + 1], a[j]\n    return a\n"}
+{"seq":2,"k":"lane.start","t":0,"p":"observed","lane":0,"kind":"main","name":"MainThread"}
+{"seq":3,"k":"frame.enter","t":1200,"p":"observed","lane":0,"fr":1,"fn":{"name":"bubble_sort","qualname":"bubble_sort","fid":1,"line":1},"args":[{"name":"a","v":{"t":"ref","oid":1}}]}
+{"seq":4,"k":"obj.new","t":1300,"p":"observed","lane":0,"fr":1,"oid":1,"gen":1,"type":{"name":"list","module":"builtins","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":3},{"t":"int","v":1},{"t":"int","v":2}],"len":3}}
+{"seq":5,"k":"checkpoint","t":1400,"p":"reconstructed","objects":[{"oid":1,"gen":1,"type":{"name":"list","module":"builtins","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":3},{"t":"int","v":1},{"t":"int","v":2}],"len":3}}],"lanes":[{"lane":0,"frames":[{"fr":1,"fn":{"name":"bubble_sort","fid":1,"line":1},"locals":[{"name":"a","v":{"t":"ref","oid":1}}]}]}]}
+{"seq":6,"k":"line","t":2000,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":2}}
+{"seq":7,"k":"var.set","t":2100,"p":"observed","lane":0,"fr":1,"scope":"local","name":"i","v":{"t":"int","v":0}}
+{"seq":8,"k":"line","t":2300,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":3}}
+{"seq":9,"k":"var.set","t":2400,"p":"observed","lane":0,"fr":1,"scope":"local","name":"j","v":{"t":"int","v":0}}
+{"seq":10,"k":"line","t":2600,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":4}}
+{"seq":11,"k":"branch","t":2700,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":4},"dir":"taken"}
+{"seq":12,"k":"line","t":2900,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":5}}
+{"seq":13,"k":"obj.mut","t":3100,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":5},"oid":1,"op":"set","path":[0],"v":{"t":"int","v":1},"old":{"t":"int","v":3}}
+{"seq":14,"k":"obj.mut","t":3100,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":5},"oid":1,"op":"set","path":[1],"v":{"t":"int","v":3},"old":{"t":"int","v":1}}
+{"seq":15,"k":"annotate","t":3200,"p":"annotated","lane":0,"fr":1,"label":"pass-done","targets":[0]}
+{"seq":16,"k":"gap","t":3300,"p":"observed","lane":0,"reason":"redacted","scope":"events","from_seq":16,"dropped_events":0,"detail":"Illustrative only: the remaining iterations are elided from this hand-written example."}
+{"seq":17,"k":"checkpoint","t":9000,"p":"reconstructed","objects":[{"oid":1,"gen":1,"type":{"name":"list","module":"builtins","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":1},{"t":"int","v":2},{"t":"int","v":3}],"len":3}}],"lanes":[{"lane":0,"frames":[{"fr":1,"fn":{"name":"bubble_sort","fid":1,"line":1},"locals":[{"name":"a","v":{"t":"ref","oid":1}},{"name":"i","v":{"t":"int","v":2}}]}]}]}
+{"seq":18,"k":"line","t":9100,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":6}}
+{"seq":19,"k":"frame.exit","t":9200,"p":"observed","lane":0,"fr":1,"how":"return","v":{"t":"ref","oid":1}}
+{"seq":20,"k":"lane.end","t":9300,"p":"observed","lane":0}
+{"seq":21,"k":"session.end","t":9400,"p":"observed","outcome":"return","complete":false,"events":22,"dropped":0}
