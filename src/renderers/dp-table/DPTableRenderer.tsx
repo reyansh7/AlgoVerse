@@ -31,7 +31,7 @@ export function DPTableRenderer({ state, speed = 1 }: Props) {
   useLayoutEffect(() => {
     if (!ref.current || step === undefined) return;
     const active = ref.current.querySelectorAll<HTMLElement>(
-      "[data-active='true']",
+      "[data-active='true']"
     );
     if (!active.length) return;
 
@@ -50,7 +50,7 @@ export function DPTableRenderer({ state, speed = 1 }: Props) {
         yoyo: true,
         repeat: 1,
         overwrite: "auto",
-      },
+      }
     );
     return () => {
       gsap.killTweensOf(active);
@@ -119,7 +119,7 @@ export function DPTableRenderer({ state, speed = 1 }: Props) {
                   data-active={active ? "true" : "false"}
                   className={cn(
                     "flex h-10 w-10 items-center justify-center rounded-lg border font-mono text-xs tabular-nums will-change-transform",
-                    "transition-[background-color,border-color,color] duration-300",
+                    "transition-[background-color,border-color,color] duration-300"
                   )}
                   style={
                     active
@@ -130,12 +130,12 @@ export function DPTableRenderer({ state, speed = 1 }: Props) {
                           boxShadow: `0 0 16px ${activeColor}55`,
                         }
                       : filled
-                        ? {
-                            borderColor: "rgba(52,211,153,0.25)",
-                            backgroundColor: "rgba(52,211,153,0.08)",
-                            color: "#e8eef7",
-                          }
-                        : undefined
+                      ? {
+                          borderColor: "rgba(52,211,153,0.25)",
+                          backgroundColor: "rgba(52,211,153,0.08)",
+                          color: "#e8eef7",
+                        }
+                      : undefined
                   }
                 >
                   {cell ?? "·"}

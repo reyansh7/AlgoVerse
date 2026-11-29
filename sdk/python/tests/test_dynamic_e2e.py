@@ -70,7 +70,7 @@ class DynamicSortE2E(unittest.TestCase):
         tr = bubble_sort.last_trace
         assert tr is not None
         doc = tr.to_dict()
-        self.assertIn(doc["version"], ("0.1", "0.2"))
+        self.assertIn(doc["version"], ("0.1", "0.2", "0.3"))
         self.assertEqual(_reduce_array(doc), [2, 3, 4, 5])
         types = {e["type"] for e in doc["events"]}
         self.assertTrue({"compare", "swap"} & types or "write" in types)

@@ -1,0 +1,51 @@
+{
+  "version": "0.3",
+  "language": "python",
+  "algorithm": "array_traversal",
+  "source": {
+    "path": "program1.py",
+    "code": "arr = [5, 2, 8]\nfor i in range(len(arr)):\n    print(arr[i])\n"
+  },
+  "runtime": { "name": "cpython", "version": "3.11" },
+  "metadata": {
+    "initial": { "array": [5, 2, 8], "output": [] },
+    "presentation": { "primaryStructure": "array", "views": ["array", "output", "source"] }
+  },
+  "outcome": { "status": "success", "durationMs": 0.9 },
+  "events": [
+    { "type": "program.start", "timestamp": 0, "line": 1, "data": { "entry": "<module>" } },
+    {
+      "type": "scope.enter",
+      "timestamp": 1,
+      "line": 1,
+      "data": { "id": "s0", "kind": "module", "name": "<module>" }
+    },
+    {
+      "type": "loop.enter",
+      "timestamp": 2,
+      "line": 2,
+      "source": { "path": "program1.py", "line": 2, "column": 0, "endLine": 3, "endColumn": 17 },
+      "data": { "id": "L1", "kind": "for", "label": "i in range(len(arr))" }
+    },
+    { "type": "loop.iteration", "timestamp": 3, "line": 2, "data": { "id": "L1", "n": 0, "value": 0 } },
+    { "type": "assign", "timestamp": 4, "line": 2, "data": { "name": "i", "value": 0 } },
+    { "type": "index.read", "timestamp": 5, "line": 3, "data": { "i": 0, "value": 5, "structure": "array" } },
+    { "type": "struct", "timestamp": 6, "line": 3, "data": { "name": "output", "value": [5] } },
+    { "type": "loop.iteration", "timestamp": 7, "line": 2, "data": { "id": "L1", "n": 1, "value": 1 } },
+    { "type": "assign", "timestamp": 8, "line": 2, "data": { "name": "i", "value": 1 } },
+    { "type": "index.read", "timestamp": 9, "line": 3, "data": { "i": 1, "value": 2, "structure": "array" } },
+    { "type": "struct", "timestamp": 10, "line": 3, "data": { "name": "output", "value": [5, 2] } },
+    { "type": "loop.iteration", "timestamp": 11, "line": 2, "data": { "id": "L1", "n": 2, "value": 2 } },
+    { "type": "assign", "timestamp": 12, "line": 2, "data": { "name": "i", "value": 2 } },
+    { "type": "index.read", "timestamp": 13, "line": 3, "data": { "i": 2, "value": 8, "structure": "array" } },
+    { "type": "struct", "timestamp": 14, "line": 3, "data": { "name": "output", "value": [5, 2, 8] } },
+    {
+      "type": "loop.exit",
+      "timestamp": 15,
+      "line": 2,
+      "data": { "id": "L1", "iterations": 3, "reason": "normal" }
+    },
+    { "type": "scope.exit", "timestamp": 16, "line": 3, "data": { "id": "s0" } },
+    { "type": "program.end", "timestamp": 17, "line": 3, "data": { "status": "success" } }
+  ]
+}

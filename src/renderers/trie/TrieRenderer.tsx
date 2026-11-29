@@ -20,7 +20,10 @@ export function TrieRenderer({ state, speed = 1 }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const trie = state.structures.trie as TrieShape | undefined;
   const nodes = trie?.nodes ?? [];
-  const hot = useMemo(() => new Set(state.highlights.nodes), [state.highlights.nodes]);
+  const hot = useMemo(
+    () => new Set(state.highlights.nodes),
+    [state.highlights.nodes]
+  );
 
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -31,7 +34,7 @@ export function TrieRenderer({ state, speed = 1 }: Props) {
     gsap.fromTo(
       els,
       { scale: 1.12 },
-      { scale: 1, duration: Math.min(0.3, budget * 0.4), ease: "power2.out" },
+      { scale: 1, duration: Math.min(0.3, budget * 0.4), ease: "power2.out" }
     );
     return () => {
       gsap.killTweensOf(els);
@@ -50,7 +53,9 @@ export function TrieRenderer({ state, speed = 1 }: Props) {
               key={n.id}
               data-hot={hot.has(n.id) ? "1" : "0"}
               className="rounded-lg border border-white/10 bg-violet-500/15 px-3 py-2 font-mono text-sm"
-              style={{ outline: hot.has(n.id) ? "2px solid #a78bfa" : undefined }}
+              style={{
+                outline: hot.has(n.id) ? "2px solid #a78bfa" : undefined,
+              }}
             >
               {String(n.value ?? n.id)}
             </div>

@@ -2,18 +2,65 @@
 InstrumentationSession — owns a Trace and a scoped sys.settrace hook.
 
 Registers structure plugins (e.g. TraceArray) for line stamping and flush-on-stop.
+
+Two instrumentation layers
+--------------------------
+
+``sys.settrace`` (always on) observes calls, returns, lines and local-variable
+deltas. It sees *what line ran*, which is enough for a source highlight but
+not enough to know that a condition was false or which loop iteration this is.
+
+AST rewriting (opt-in via ``control_flow=True``) adds exactly those facts as
+v0.3 control-flow events. The two layers compose: the rewritten function is
+still traced by ``settrace``, so enabling control flow adds events rather
+than replacing any.
+
+When a rewrite is not possible the session records why in
+:attr:`InstrumentationSession.control_flow` and continues on the settrace
+path alone. It never synthesises control-flow events it did not observe.
 """
 
 from __future__ import annotations
 
 import copy
 import sys
+import time
 import types
 from typing import Any, Callable, MutableMapping, Optional, TypeVar
 
-from algoverse.recorder import Trace, TraceError
+from algoverse.emit import bind_trace
+from algoverse.instrument.rewrite import RewriteUnsupported, rewrite_function
+from algoverse.recorder import Trace, TraceError, has_structure_bootstrap
 
 R = TypeVar("R")
+
+
+class ControlFlowStatus:
+    """Whether AST control-flow instrumentation applied, and what it missed.
+
+    Exposed so callers can tell "this program had no branches" apart from
+    "we could not instrument this program" — a distinction that silently
+    disappears if the trace just lacks branch events.
+    """
+
+    __slots__ = ("requested", "applied", "reason", "skipped_nested")
+
+    def __init__(self) -> None:
+        self.requested = False
+        self.applied = False
+        self.reason: Optional[str] = None
+        self.skipped_nested: list[str] = []
+
+    def as_dict(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"requested": self.requested, "applied": self.applied}
+        if self.reason:
+            out["reason"] = self.reason
+        if self.skipped_nested:
+            out["skippedNested"] = list(self.skipped_nested)
+        return out
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"ControlFlowStatus({self.as_dict()})"
 
 _SKIP_LOCAL_NAMES = frozenset(
     {
@@ -45,6 +92,8 @@ _SEMANTIC_LOCALS = frozenset(
         "pivot",
         "min_val",
         "max_val",
+        "min_value",
+        "max_value",
         "best",
         "smallest",
         "largest",
@@ -96,6 +145,14 @@ def _is_structure_proxy(value: Any) -> bool:
     return bool(getattr(type(value), "_algoverse_structure", False))
 
 
+def _unwrap_traced_value(value: Any) -> Any:
+    """Unwrap TracedValue to its underlying scalar value."""
+    from algoverse.instrument.structures.base import TracedValue
+    if isinstance(value, TracedValue):
+        return value._value
+    return value
+
+
 def _nested_code_objects(code: types.CodeType) -> set[types.CodeType]:
     """Outer function code plus every nested ``def`` / ``lambda`` code object."""
     found: set[types.CodeType] = {code}
@@ -112,6 +169,7 @@ def _snapshot_locals(frame: types.FrameType) -> dict[str, Any]:
             continue
         if _is_structure_proxy(value):
             continue
+        value = _unwrap_traced_value(value)
         if _is_jsonish(value):
             out[name] = copy.deepcopy(value)
     return out
@@ -142,6 +200,8 @@ class InstrumentationSession:
         source_code: Optional[str] = None,
         trace: Optional[Trace] = None,
         compact: bool = False,
+        control_flow: bool = False,
+        timeout: Optional[float] = None,
     ) -> None:
         if trace is not None:
             self._trace = trace
@@ -155,12 +215,22 @@ class InstrumentationSession:
                     "InstrumentationSession requires metadata={'initial': {'array': [...]}} "
                     "or an existing Trace instance"
                 )
+            # Two independent reasons to declare v0.3: control-flow events are
+            # v0.3, and a program that touches no visualizable structure can
+            # only bootstrap empty under v0.3. A program like
+            # `x = 10; if x > 5: x += 2` hits the second even with tracing off,
+            # and the alternative — demanding it declare an array it never had
+            # — would put a fabrication in the trace.
+            needs_v03 = control_flow or not has_structure_bootstrap(
+                metadata.get("initial")
+            )
             self._trace = Trace(
                 algorithm,
                 language=language,
                 source_path=source_path,
                 source_code=source_code,
                 metadata=metadata,
+                version="0.3" if needs_v03 else None,
             )
 
         self._compact = bool(compact)
@@ -170,10 +240,40 @@ class InstrumentationSession:
         self._allowed_codes: set[types.CodeType] = set()
         self._locals_by_frame: dict[int, dict[str, Any]] = {}
         self._structures: list[Any] = []
+        self._control_flow = ControlFlowStatus()
+        self._control_flow.requested = bool(control_flow)
+        self._timeout = float(timeout) if timeout is not None else None
+        self._deadline: Optional[float] = None
+        self._error_emitted = False
 
     @property
     def trace(self) -> Trace:
         return self._trace
+
+    @property
+    def control_flow(self) -> ControlFlowStatus:
+        """Report on AST control-flow instrumentation for the last run."""
+        return self._control_flow
+
+    def instrument(self, fn: Callable[..., R]) -> Callable[..., R]:
+        """Return the function this session should actually execute.
+
+        With ``control_flow=True`` that is an AST-rewritten copy emitting
+        v0.3 control-flow events; otherwise — or when the rewrite is not
+        possible — it is ``fn`` unchanged.
+        """
+        if not self._control_flow.requested:
+            return fn
+        try:
+            result = rewrite_function(fn, self._trace)
+        except RewriteUnsupported as exc:
+            self._control_flow.applied = False
+            self._control_flow.reason = str(exc)
+            return fn
+        self._control_flow.applied = True
+        self._control_flow.reason = None
+        self._control_flow.skipped_nested = list(result.skipped_nested)
+        return result.function  # type: ignore[return-value]
 
     @property
     def active(self) -> bool:
@@ -214,11 +314,65 @@ class InstrumentationSession:
         self._active = False
 
     def run(self, fn: Callable[..., R], /, *args: Any, **kwargs: Any) -> R:
-        self.start(fn)
+        # Rewrite before start(): settrace filters frames by code object, and
+        # the rewritten function has a different one.
+        target = self.instrument(fn)
+        bind_trace(self._trace)
+        self._error_emitted = False
+        self._deadline = (
+            time.monotonic() + self._timeout if self._timeout is not None else None
+        )
+        started = time.monotonic()
+        self.start(target)
         try:
-            return fn(*args, **kwargs)
+            if self._control_flow.requested:
+                self._trace.program_start(entry=getattr(fn, "__name__", None))
+            result = target(*args, **kwargs)
+            duration_ms = (time.monotonic() - started) * 1000
+            if self._control_flow.requested:
+                self._trace.program_end(status="success")
+            if self._trace.version >= "0.3" or self._control_flow.requested:
+                self._trace.set_outcome("success", duration_ms=duration_ms)
+            return result
+        except TimeoutError as exc:
+            self._record_failure(
+                "timeout",
+                str(exc) or "execution timed out",
+                name="TimeoutError",
+            )
+            raise
+        except Exception as exc:
+            self._record_failure(
+                "runtime_error",
+                str(exc) or type(exc).__name__,
+                name=type(exc).__name__,
+            )
+            raise
         finally:
             self.stop()
+            bind_trace(None)
+            self._deadline = None
+
+    def _record_failure(
+        self,
+        kind: str,
+        message: str,
+        *,
+        name: Optional[str] = None,
+        line: Optional[int] = None,
+    ) -> None:
+        if self._error_emitted:
+            return
+        self._error_emitted = True
+        try:
+            self._trace.error(kind, message, name=name, line=line)
+            self._trace.program_end(status=kind, line=line)
+            self._trace.set_outcome(
+                kind,
+                error={"kind": kind, "message": message, "name": name},
+            )
+        except Exception:
+            pass
 
     def __enter__(self) -> "InstrumentationSession":
         return self
@@ -245,6 +399,7 @@ class InstrumentationSession:
             return None
 
         if event == "call":
+            self._check_deadline(frame)
             if frame.f_code in self._allowed_codes:
                 self._emit_call(frame)
                 self._stamp_structures(frame.f_lineno)
@@ -257,6 +412,7 @@ class InstrumentationSession:
             return None
 
         if event == "line":
+            self._check_deadline(frame)
             self._stamp_structures(frame.f_lineno)
             if not self._compact:
                 self._trace.line(frame.f_lineno)
@@ -281,9 +437,31 @@ class InstrumentationSession:
             return self._on_trace
 
         if event == "exception":
+            exc_type, exc, _tb = arg if isinstance(arg, tuple) and len(arg) >= 2 else (None, None, None)
+            if exc_type is not None and not self._error_emitted:
+                self._record_failure(
+                    "runtime_error",
+                    str(exc) if exc is not None else getattr(exc_type, "__name__", "error"),
+                    name=getattr(exc_type, "__name__", None),
+                    line=frame.f_lineno,
+                )
             return self._on_trace
 
         return self._on_trace
+
+    def _check_deadline(self, frame: types.FrameType) -> None:
+        if self._deadline is None:
+            return
+        if time.monotonic() < self._deadline:
+            return
+        line = getattr(frame, "f_lineno", None)
+        self._record_failure(
+            "timeout",
+            f"execution exceeded {self._timeout}s",
+            name="TimeoutError",
+            line=line,
+        )
+        raise TimeoutError(f"AlgoVerse execution timed out after {self._timeout}s")
 
     def _emit_call(self, frame: types.FrameType) -> None:
         args: dict[str, Any] = {}
@@ -314,4 +492,8 @@ class InstrumentationSession:
             if only_semantic and name not in _SEMANTIC_LOCALS:
                 continue
             self._trace.assign(name, value, line=frame.f_lineno)
+            # Unwrap TracedValue in the actual frame locals so subsequent
+            # operations (e.g. comparisons) use the scalar value.
+            if name in frame.f_locals:
+                frame.f_locals[name] = value
         self._locals_by_frame[fid] = current

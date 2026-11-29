@@ -1,0 +1,109 @@
+{
+  "version": "0.2",
+  "language": "python",
+  "algorithm": "bst_insert",
+  "metadata": {
+    "initial": {
+      "tree": {
+        "root": null,
+        "nodes": []
+      }
+    }
+  },
+  "events": [
+    {
+      "type": "call",
+      "timestamp": 1,
+      "data": { "frame": "insert", "phase": "Begin" },
+      "description": "Insert into empty tree"
+    },
+    {
+      "type": "node",
+      "timestamp": 2,
+      "data": { "op": "create", "id": "n1", "value": 5, "structure": "tree", "phase": "Mutate" },
+      "description": "Create root 5"
+    },
+    {
+      "type": "node",
+      "timestamp": 3,
+      "data": {
+        "op": "create",
+        "id": "n2",
+        "value": 3,
+        "parent": "n1",
+        "structure": "tree",
+        "phase": "Mutate"
+      },
+      "description": "Insert 3 left of 5"
+    },
+    {
+      "type": "focus",
+      "timestamp": 4,
+      "data": { "entity": "n2", "structure": "tree", "phase": "Focus" },
+      "description": "Focus new node"
+    },
+    {
+      "type": "node",
+      "timestamp": 5,
+      "data": {
+        "op": "create",
+        "id": "n3",
+        "value": 8,
+        "parent": "n1",
+        "structure": "tree",
+        "phase": "Mutate"
+      },
+      "description": "Insert 8 right of 5"
+    },
+    {
+      "type": "focus",
+      "timestamp": 6,
+      "data": { "entity": "n3", "structure": "tree", "phase": "Focus" },
+      "description": "Focus new node"
+    },
+    {
+      "type": "node",
+      "timestamp": 7,
+      "data": {
+        "op": "create",
+        "id": "n4",
+        "value": 1,
+        "parent": "n2",
+        "structure": "tree",
+        "phase": "Mutate"
+      },
+      "description": "Insert 1 left of 3"
+    },
+    {
+      "type": "focus",
+      "timestamp": 8,
+      "data": { "entity": "n4", "structure": "tree", "phase": "Focus" },
+      "description": "Focus new node"
+    },
+    {
+      "type": "node",
+      "timestamp": 9,
+      "data": {
+        "op": "create",
+        "id": "n5",
+        "value": 4,
+        "parent": "n2",
+        "structure": "tree",
+        "phase": "Mutate"
+      },
+      "description": "Insert 4 right of 3"
+    },
+    {
+      "type": "focus",
+      "timestamp": 10,
+      "data": { "entity": "n5", "structure": "tree", "phase": "Focus" },
+      "description": "Focus new node"
+    },
+    {
+      "type": "return",
+      "timestamp": 11,
+      "data": { "frame": "insert", "phase": "Complete" },
+      "description": "Done"
+    }
+  ]
+}

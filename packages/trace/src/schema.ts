@@ -2,14 +2,19 @@
  * Trace document envelope — portable, language-independent unit of work.
  */
 
-import type { TraceEvent } from "./events";
+import type { TraceEvent, TraceErrorKind, TraceOutcomeStatus, TraceSourceSpan } from "./events";
 
 export const TRACE_VERSION_V01 = "0.1" as const;
 export const TRACE_VERSION_V02 = "0.2" as const;
+export const TRACE_VERSION_V03 = "0.3" as const;
 /** Latest IR version. */
-export const TRACE_VERSION = TRACE_VERSION_V02;
+export const TRACE_VERSION = TRACE_VERSION_V03;
 /** Accepted document versions (compat). */
-export const TRACE_VERSIONS = [TRACE_VERSION_V01, TRACE_VERSION_V02] as const;
+export const TRACE_VERSIONS = [
+  TRACE_VERSION_V01,
+  TRACE_VERSION_V02,
+  TRACE_VERSION_V03,
+] as const;
 
 export type TraceVersion = (typeof TRACE_VERSIONS)[number];
 
@@ -90,6 +95,27 @@ export interface TraceMetadata {
 }
 
 /**
+ * How a run terminated (v0.3).
+ *
+ * Absent means "unknown / not reported", which is what every v0.1 and v0.2
+ * document means. Absent does NOT mean success — consumers that need to know
+ * must check for presence.
+ */
+export interface TraceOutcome {
+  status: TraceOutcomeStatus;
+  error?: {
+    kind: TraceErrorKind;
+    message: string;
+    name?: string;
+    source?: TraceSourceSpan;
+    /** Index into `events` where the failure was observed. */
+    atEvent?: number;
+  };
+  /** Wall-clock milliseconds of the observed run, when measured. */
+  durationMs?: number;
+}
+
+/**
  * Canonical AlgoVerse Trace Document.
  *
  * `language` / `algorithm` are metadata only — renderers must ignore them.
@@ -102,6 +128,8 @@ export interface TraceDocument {
   runtime?: TraceRuntime;
   metadata: TraceMetadata;
   events: TraceEvent[];
+  /** v0.3: structured termination status. */
+  outcome?: TraceOutcome;
 }
 
 export interface FrameHighlights {
@@ -137,6 +165,40 @@ export interface FrameStructures {
   [key: string]: unknown;
 }
 
+/** One open loop, as reconstructed from loop.enter / loop.iteration (v0.3). */
+export interface FrameLoop {
+  id: string;
+  kind?: string;
+  label?: string;
+  /** 0-based index of the iteration currently executing; -1 before the first. */
+  iteration: number;
+}
+
+/** One open lexical scope, as reconstructed from scope.enter/exit (v0.3). */
+export interface FrameScope {
+  id: string;
+  kind?: string;
+  name?: string;
+}
+
+/**
+ * Execution state reconstructed from v0.3 control-flow events.
+ *
+ * Optional by design: documents that emit no v0.3 events produce frames with
+ * `execution` absent, so v0.1/v0.2 traces reduce byte-identically to before.
+ */
+export interface FrameExecution {
+  /** Open loops, outermost first. */
+  loops: FrameLoop[];
+  /** Open lexical scopes, outermost first. */
+  scopes: FrameScope[];
+  /** The most recent branch decision, if any. */
+  branch?: { taken: boolean; kind?: string; label?: string };
+  /** Set once program.end or error is observed. */
+  status?: TraceOutcomeStatus;
+  error?: { kind: TraceErrorKind; message: string; name?: string };
+}
+
 export interface Frame {
   step: number;
   line: number;
@@ -149,4 +211,6 @@ export interface Frame {
   operation: string;
   description: string;
   callStack: string[];
+  /** v0.3 control-flow state; absent for traces that emit no v0.3 events. */
+  execution?: FrameExecution;
 }

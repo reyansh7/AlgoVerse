@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Embedded Trace Player — vanilla DOM renderer over @algoverse/trace.
  */
 import { reduceTrace } from "@algoverse/trace";
@@ -69,309 +69,6 @@ function appendTextEl(parent, tag, text, className) {
   return node;
 }
 
-function clone(v) {
-  return JSON.parse(JSON.stringify(v));
-}
-
-function emptyFrame(algorithm, initial) {
-  const structures = {};
-  if (Array.isArray(initial?.array)) structures.array = clone(initial.array);
-  if (Array.isArray(initial?.heap)) structures.heap = clone(initial.heap);
-  if (Array.isArray(initial?.stack)) structures.stack = clone(initial.stack);
-  if (Array.isArray(initial?.queue)) structures.queue = clone(initial.queue);
-  if (Array.isArray(initial?.output)) structures.output = clone(initial.output);
-  if (initial?.graph && typeof initial.graph === "object") {
-    structures.graph = clone(initial.graph);
-  }
-  if (initial?.tree && typeof initial.tree === "object") {
-    structures.tree = clone(initial.tree);
-  }
-  if (initial?.list && typeof initial.list === "object") {
-    structures.list = clone(initial.list);
-  }
-  // Only invent an empty array when no other structure is present.
-  if (
-    !structures.array &&
-    !structures.heap &&
-    !structures.graph &&
-    !structures.tree &&
-    !structures.list &&
-    !structures.queue &&
-    !structures.stack
-  ) {
-    structures.array = [];
-  }
-  return {
-    step: -1,
-    line: 0,
-    algorithm,
-    variables: {},
-    structures,
-    highlights: { indices: [], indexKinds: {}, sorted: [], nodes: [], edges: [] },
-    links: {},
-    operation: "init",
-    description: "",
-    callStack: [],
-  };
-}
-
-function parseKinds(kinds) {
-  const out = {};
-  if (!kinds || typeof kinds !== "object") return out;
-  for (const [k, v] of Object.entries(kinds)) {
-    const i = Number(k);
-    if (!Number.isNaN(i)) out[i] = v;
-  }
-  return out;
-}
-
-/** Apply index mutation to every dense vector of sufficient length. */
-function mutateVectors(structures, i, j, mode, value) {
-  for (const key of ["array", "heap"]) {
-    const vec = structures[key];
-    if (!Array.isArray(vec)) continue;
-    if (mode === "write") {
-      if (i >= 0 && i < vec.length) vec[i] = value;
-    } else if (mode === "swap") {
-      if (i >= 0 && j >= 0 && i < vec.length && j < vec.length) {
-        const tmp = vec[i];
-        vec[i] = vec[j];
-        vec[j] = tmp;
-      }
-    }
-  }
-}
-
-function applyEvent(frame, event) {
-  const f = clone(frame);
-  f.operation = event.type;
-  if (typeof event.line === "number") f.line = event.line;
-  if (typeof event.description === "string") f.description = event.description;
-  else f.description = "";
-
-  const d = event.data || {};
-  switch (event.type) {
-    case "assign":
-      f.variables[d.name] = d.value;
-      break;
-    case "write": {
-      const i = Number(d.i);
-      mutateVectors(f.structures, i, null, "write", d.value);
-      f.highlights.indexKinds = { [i]: "write" };
-      f.highlights.indices = Number.isInteger(i) ? [i] : [];
-      if (!f.description) f.description = `Write ${String(d.value)} at [${i}]`;
-      break;
-    }
-    case "compare": {
-      f.variables.__compare = [d.i, d.j];
-      const kinds = d.kinds
-        ? parseKinds(d.kinds)
-        : { [d.i]: "comparing", [d.j]: "comparing" };
-      f.highlights.indexKinds = kinds;
-      f.highlights.indices =
-        Object.keys(kinds).map(Number).filter((n) => !Number.isNaN(n));
-      if (!f.highlights.indices.length) f.highlights.indices = [d.i, d.j];
-      if (!f.description) {
-        const vals = d.values;
-        f.description =
-          vals && vals.length >= 2
-            ? `Examined ${vals[0]} at [${d.i}] against ${vals[1]} at [${d.j}]`
-            : `Examined [${d.i}] and [${d.j}]`;
-      }
-      break;
-    }
-    case "swap": {
-      mutateVectors(f.structures, Number(d.i), Number(d.j), "swap");
-      f.highlights.indexKinds = { [d.i]: "swapped", [d.j]: "swapped" };
-      f.highlights.indices = [d.i, d.j];
-      if (!f.description) f.description = `Exchanged [${d.i}] and [${d.j}]`;
-      break;
-    }
-    case "call":
-      f.callStack = [...(f.callStack || []), d.frame];
-      if (d.args && typeof d.args === "object") {
-        for (const [k, v] of Object.entries(d.args)) f.variables[k] = v;
-      }
-      if (!f.description) f.description = `Enter ${d.frame}`;
-      break;
-    case "return":
-      f.callStack = (f.callStack || []).slice(0, -1);
-      if (d.value !== undefined) {
-        f.variables.__return = d.value;
-        f.variables.result = d.value;
-        if (Array.isArray(d.value)) f.structures.output = clone(d.value);
-      }
-      if (!f.description) f.description = `Return from ${d.frame}`;
-      break;
-    case "line":
-      f.line = d.line;
-      break;
-    case "highlight":
-      if (d.clear) {
-        f.highlights = {
-          indices: [],
-          indexKinds: {},
-          sorted: d.sorted || [],
-          nodes: [],
-          edges: [],
-        };
-      } else {
-        const kinds = parseKinds(d.kinds);
-        f.highlights.indexKinds = kinds;
-        f.highlights.indices = d.indices || Object.keys(kinds).map(Number);
-        if (d.sorted) f.highlights.sorted = d.sorted;
-        if (d.nodes) f.highlights.nodes = d.nodes;
-        if (d.edges) f.highlights.edges = d.edges;
-      }
-      break;
-    case "struct":
-      f.structures[d.name] = clone(d.value);
-      break;
-    case "focus":
-      f.focus = {
-        entity: d.entity,
-        structure: d.structure,
-        index: d.index,
-      };
-      if (typeof d.index === "number") {
-        f.highlights.indexKinds = { [d.index]: "focus" };
-        f.highlights.indices = [d.index];
-      } else if (d.entity) {
-        f.highlights.nodes = [d.entity];
-        f.highlights.edges = [];
-        f.highlights.indices = [];
-        f.highlights.indexKinds = {};
-      }
-      break;
-    case "node":
-    case "edge":
-    case "link": {
-      // Entity-structure mutations (tree / graph / list / pointers).
-      if (event.type === "node") {
-        const structure = d.structure || "tree";
-        const key =
-          structure === "graph" || structure === "list"
-            ? structure === "list"
-              ? "list"
-              : "graph"
-            : structure === "trie"
-              ? "trie"
-              : "tree";
-        if (key === "graph" || key === "list") {
-          if (!f.structures.graph) f.structures.graph = { nodes: [], edges: [] };
-          if (key === "list" && !f.structures.list) {
-            f.structures.list = { nodes: [], head: null };
-          }
-          const g = f.structures.graph;
-          if (d.op === "delete") {
-            g.nodes = (g.nodes || []).filter((n) => n.id !== d.id);
-            g.edges = (g.edges || []).filter(
-              (e) => e.from !== d.id && e.to !== d.id,
-            );
-          } else {
-            const existing = (g.nodes || []).find((n) => n.id === d.id);
-            if (existing) {
-              if (d.value !== undefined) existing.value = d.value;
-            } else {
-              (g.nodes || (g.nodes = [])).push({ id: d.id, value: d.value });
-            }
-          }
-          if (key === "list") {
-            f.structures.list.nodes = g.nodes;
-            if (!f.structures.list.head && g.nodes[0]) {
-              f.structures.list.head = g.nodes[0].id;
-            }
-          }
-        } else {
-          if (!f.structures[key]) f.structures[key] = { root: null, nodes: [] };
-          const t = f.structures[key];
-          if (d.op === "delete") {
-            t.nodes = (t.nodes || []).filter((n) => n.id !== d.id);
-            if (t.root === d.id) t.root = null;
-          } else {
-            const existing = (t.nodes || []).find((n) => n.id === d.id);
-            if (existing) {
-              if (d.value !== undefined) existing.value = d.value;
-            } else {
-              (t.nodes || (t.nodes = [])).push({
-                id: d.id,
-                value: d.value,
-                left: null,
-                right: null,
-              });
-              if (!t.root) t.root = d.id;
-              if (d.parent) {
-                const p = t.nodes.find((n) => n.id === d.parent);
-                if (p) {
-                  if (!p.left) p.left = d.id;
-                  else if (!p.right) p.right = d.id;
-                }
-              }
-            }
-          }
-        }
-        f.highlights.nodes = [d.id];
-        if (!f.description) f.description = `${d.op} node ${d.id}`;
-      } else if (event.type === "edge") {
-        if (!f.structures.graph) f.structures.graph = { nodes: [], edges: [] };
-        const g = f.structures.graph;
-        if (d.op === "delete") {
-          g.edges = (g.edges || []).filter((e) => e.id !== d.id);
-        } else {
-          const existing = (g.edges || []).find((e) => e.id === d.id);
-          if (existing) {
-            existing.from = d.from;
-            existing.to = d.to;
-            if (d.label !== undefined) existing.label = d.label;
-          } else {
-            (g.edges || (g.edges = [])).push({
-              id: d.id,
-              from: d.from,
-              to: d.to,
-              label: d.label,
-            });
-          }
-        }
-        if (d.structure === "tree" || d.structure === "trie") {
-          const key = d.structure === "trie" ? "trie" : "tree";
-          if (!f.structures[key]) f.structures[key] = { root: null, nodes: [] };
-          const t = f.structures[key];
-          const p = (t.nodes || []).find((n) => n.id === d.from);
-          if (p && d.op !== "delete") {
-            if (!p.left) p.left = d.to;
-            else if (!p.right) p.right = d.to;
-          }
-        }
-        f.highlights.edges = [d.id];
-        if (!f.description) {
-          f.description = `${d.op} edge ${d.from} → ${d.to}`;
-        }
-      } else {
-        if (!f.links) f.links = {};
-        f.links[d.name] = { from: d.from ?? null, to: d.to ?? null };
-        if (!f.description) {
-          f.description = `Link ${d.name}: ${String(d.from)} → ${String(d.to)}`;
-        }
-      }
-      break;
-    }
-    default:
-      break;
-  }
-  return f;
-}
-
-function unusedLegacyReduceTrace(doc) {
-  const initial = doc.metadata?.initial || {};
-  let cur = emptyFrame(doc.algorithm, initial);
-  const frames = [];
-  (doc.events || []).forEach((event, i) => {
-    cur = applyEvent(cur, event);
-    cur.step = i;
-    frames.push(clone(cur));
-  });
-  return frames;
-}
 
 function presentationOf(doc) {
   const p = doc?.metadata?.presentation;
@@ -392,9 +89,12 @@ function primaryStructure(doc, frame) {
   if (frame.structures.graph) return "graph";
   if (frame.structures.heap) return "heap";
   if (frame.structures.tree) return "tree";
+  if (frame.structures.trie) return "trie";
   if (frame.structures.list) return "list";
+  if (frame.structures.table) return "table";
   if (frame.structures.queue && !frame.structures.array) return "queue";
   if (frame.structures.stack && !frame.structures.array) return "stack";
+  if (frame.structures.map) return "map";
   if (frame.structures.array) return "array";
   return null;
 }
@@ -405,23 +105,26 @@ function viewsOf(doc, frame) {
   const primary = primaryStructure(doc, frame);
   const views = [];
   if (primary) views.push(primary);
-  if (frame.structures.graph && primary !== "graph") views.push("graph");
-  if (frame.structures.queue && !views.includes("queue")) views.push("queue");
-  if (frame.structures.array && primary !== "array") views.push("array");
-  if (frame.structures.output) views.push("output");
-  return views;
-}
-
-function unusedLegacyDetectSwap(prev, curr) {
-  if (!prev || !curr || prev.length !== curr.length) return null;
-  const diffs = [];
-  for (let i = 0; i < prev.length; i++) {
-    if (prev[i] !== curr[i]) diffs.push(i);
+  for (const key of [
+    "graph",
+    "tree",
+    "trie",
+    "list",
+    "heap",
+    "stack",
+    "queue",
+    "table",
+    "map",
+    "array",
+    "output",
+  ]) {
+    const present =
+      key === "output" || key === "stack" || key === "queue"
+        ? Array.isArray(frame.structures[key])
+        : Boolean(frame.structures[key]);
+    if (present && !views.includes(key)) views.push(key);
   }
-  if (diffs.length !== 2) return null;
-  const [a, b] = diffs;
-  if (prev[a] === curr[b] && prev[b] === curr[a]) return [a, b];
-  return null;
+  return views;
 }
 
 function titleFor(event) {
@@ -667,6 +370,258 @@ function renderQueue(frame) {
     );
     div.setAttribute("data-item", "");
   });
+}
+
+/** Children of an entity-tree node: left/right refs first, then extra children. */
+function entityChildren(node, byId) {
+  const out = [];
+  if (!node) return out;
+  if (node.left && byId.has(node.left)) out.push(byId.get(node.left));
+  if (Array.isArray(node.children)) {
+    for (const cid of node.children) {
+      const child = byId.get(cid);
+      if (child && !out.includes(child)) out.push(child);
+    }
+  }
+  if (node.right && byId.has(node.right) && !out.includes(byId.get(node.right))) {
+    out.push(byId.get(node.right));
+  }
+  return out;
+}
+
+/**
+ * Layout a flat entity tree ({ root, nodes[] }) into SVG space.
+ * In-order x assignment keeps stable nodes horizontally stable between frames.
+ */
+const TREE_W = 640;
+const TREE_H = 340;
+
+function layoutEntityTree(tree) {
+  const positions = new Map();
+  const nodes = Array.isArray(tree?.nodes) ? tree.nodes : [];
+  if (!nodes.length) return { positions, edges: [] };
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const xPos = new Map();
+  const depthOf = new Map();
+  const done = new Set();
+  let col = 0;
+
+  const assign = (id, depth) => {
+    if (!id || done.has(id) || !byId.has(id)) return;
+    done.add(id);
+    const kids = entityChildren(byId.get(id), byId);
+    depthOf.set(id, depth);
+    if (kids.length === 0) {
+      xPos.set(id, col++);
+      return;
+    }
+    // First child subtree, then this node, then remaining subtrees.
+    for (let k = 0; k < kids.length - 1; k++) assign(kids[k].id, depth + 1);
+    xPos.set(id, col++);
+    for (let k = kids.length - 1; k < kids.length; k++) assign(kids[k].id, depth + 1);
+  };
+
+  assign(tree.root ?? nodes[0].id, 0);
+  // Orphans (unreachable from root): keep visible instead of dropping state.
+  for (const n of nodes) {
+    if (!xPos.has(n.id)) {
+      xPos.set(n.id, col++);
+      depthOf.set(n.id, Math.max(1, depthOf.get(n.id) ?? 1));
+    }
+  }
+
+  const maxDepth = Math.max(...depthOf.values());
+  const padX = 44;
+  const padY = 34;
+  const cols = Math.max(col, 1);
+  for (const n of nodes) {
+    const cx =
+      cols <= 1
+        ? TREE_W / 2
+        : padX + (xPos.get(n.id) / (cols - 1)) * (TREE_W - padX * 2);
+    const cy =
+      maxDepth === 0
+        ? TREE_H / 2
+        : padY + (depthOf.get(n.id) / maxDepth) * (TREE_H - padY * 2);
+    positions.set(n.id, { cx, cy });
+  }
+
+  const edges = [];
+  for (const n of nodes) {
+    for (const child of entityChildren(n, byId)) {
+      edges.push({ from: n.id, to: child.id });
+    }
+  }
+  return { positions, edges };
+}
+
+/** Shared renderer for tree- and trie-shaped structures ({ root, nodes[] }). */
+function renderTreeLike(frame, key, svgId, panelId, label) {
+  const panel = $(panelId);
+  const svg = $(svgId);
+  if (!panel || !svg) return;
+  const tree = frame.structures[key];
+  if (!tree || !Array.isArray(tree.nodes) || !tree.nodes.length) {
+    panel.hidden = true;
+    svg.innerHTML = "";
+    return;
+  }
+  panel.hidden = false;
+  $("empty").style.display = "none";
+
+  const hotNodes = new Set(frame.highlights.nodes || []);
+  const visitedRaw = frame.variables.visited;
+  const visited = new Set(Array.isArray(visitedRaw) ? visitedRaw.map(String) : []);
+  const { positions, edges } = layoutEntityTree(tree);
+  const parts = [];
+
+  for (const e of edges) {
+    const a = positions.get(e.from);
+    const b = positions.get(e.to);
+    if (!a || !b) continue;
+    parts.push(
+      `<line class="tree-edge" x1="${a.cx}" y1="${a.cy}" x2="${b.cx}" y2="${b.cy}" />`,
+    );
+  }
+
+  for (const n of tree.nodes) {
+    const p = positions.get(n.id);
+    if (!p) continue;
+    const label2 = String(n.value ?? n.id);
+    const active = hotNodes.has(n.id);
+    const isVisited = visited.has(String(n.value ?? n.id)) || visited.has(n.id);
+    parts.push(
+      `<g class="tree-node${active ? " active" : ""}${isVisited ? " visited" : ""}">` +
+        `<circle cx="${p.cx}" cy="${p.cy}" r="20" />` +
+        `<text x="${p.cx}" y="${p.cy + 5}" text-anchor="middle">${escapeHtml(label2)}</text>` +
+        `</g>`,
+    );
+  }
+  void label;
+  svg.setAttribute("aria-label", `${key} visualization`);
+  svg.innerHTML = parts.join("");
+}
+
+function renderList(frame) {
+  const panel = $("list-panel");
+  const lane = $("list-lane");
+  if (!panel || !lane) return;
+  const list = frame.structures.list;
+  if (!list || !Array.isArray(list.nodes) || !list.nodes.length) {
+    panel.hidden = true;
+    clearChildren(lane);
+    return;
+  }
+  panel.hidden = false;
+  $("empty").style.display = "none";
+  clearChildren(lane);
+  const hot = new Set(frame.highlights.nodes || []);
+  list.nodes.forEach((n, i) => {
+    if (i > 0) appendTextEl(lane, "span", "→", "list-arrow");
+    const chip = appendTextEl(
+      lane,
+      "div",
+      String(n.value ?? n.id),
+      `list-node${i === 0 ? " head" : ""}${hot.has(n.id) ? " active" : ""}`,
+    );
+    chip.title = n.id;
+  });
+}
+
+function renderStack(frame, prevFrame) {
+  const panel = $("stack-panel");
+  const lane = $("stack-lane");
+  if (!panel || !lane) return;
+  const stack = frame.structures.stack;
+  if (!Array.isArray(stack)) {
+    panel.hidden = true;
+    clearChildren(lane);
+    return;
+  }
+  panel.hidden = false;
+  $("empty").style.display = "none";
+  clearChildren(lane);
+  if (!stack.length) {
+    appendTextEl(lane, "span", "empty", "queue-empty");
+    return;
+  }
+  const grew =
+    Array.isArray(prevFrame?.structures.stack) &&
+    stack.length > prevFrame.structures.stack.length;
+  // Top of stack renders first; the most recent push gets entrance emphasis.
+  [...stack].reverse().forEach((item, i) => {
+    const fresh = grew && i === 0;
+    const chip = appendTextEl(
+      lane,
+      "div",
+      String(item),
+      `stack-item${i === 0 ? " top" : ""}${fresh ? " fresh" : ""}`,
+    );
+    chip.setAttribute("data-item", "");
+  });
+}
+
+function renderTable(frame, prevFrame) {
+  const panel = $("table-panel");
+  const grid = $("table-grid");
+  if (!panel || !grid) return;
+  const table = frame.structures.table;
+  if (!Array.isArray(table) || !table.length) {
+    panel.hidden = true;
+    clearChildren(grid);
+    return;
+  }
+  panel.hidden = false;
+  $("empty").style.display = "none";
+  clearChildren(grid);
+  const prev = Array.isArray(prevFrame?.structures.table)
+    ? prevFrame.structures.table
+    : null;
+  const cols = Math.max(...table.map((r) => (Array.isArray(r) ? r.length : 1)));
+  grid.style.gridTemplateColumns = `repeat(${cols + 1}, minmax(2.4rem, 1fr))`;
+  const cell = (cls, text) => {
+    const d = document.createElement("div");
+    d.className = cls;
+    d.textContent = text;
+    grid.appendChild(d);
+  };
+  cell("table-corner", "");
+  for (let c = 0; c < cols; c++) cell("table-head", String(c));
+  table.forEach((row, r) => {
+    cell("table-head", String(r));
+    const len = Array.isArray(row) ? row.length : 1;
+    for (let c = 0; c < cols; c++) {
+      const v = c < len ? (Array.isArray(row) ? row[c] : row) : "";
+      const changed =
+        prev && !(prev[r] && Array.isArray(prev[r]) && prev[r][c] === v);
+      cell(`table-cell${changed ? " changed" : ""}`, String(v));
+    }
+  });
+}
+
+function renderMap(frame) {
+  const panel = $("map-panel");
+  const lane = $("map-lane");
+  if (!panel || !lane) return;
+  const map = frame.structures.map;
+  if (!map || typeof map !== "object") {
+    panel.hidden = true;
+    clearChildren(lane);
+    return;
+  }
+  const entries = Object.entries(map);
+  panel.hidden = false;
+  $("empty").style.display = "none";
+  clearChildren(lane);
+  if (!entries.length) {
+    appendTextEl(lane, "span", "empty", "queue-empty");
+    return;
+  }
+  for (const [k, v] of entries) {
+    const chip = appendTextEl(lane, "div", "", "map-item");
+    appendTextEl(chip, "span", String(k), "map-key");
+    appendTextEl(chip, "span", String(v), "map-value");
+  }
 }
 
 function renderHeap(frame) {
@@ -939,6 +894,80 @@ function render() {
     views.includes("array") ||
     (primary === "array" && Array.isArray(frame.structures.array));
   const showOutput = views.includes("output") || Array.isArray(frame.structures.output);
+  const showTree = Boolean(frame.structures.tree);
+  const showTrie = Boolean(frame.structures.trie);
+  const showList = Boolean(
+    frame.structures.list &&
+      frame.structures.list.nodes &&
+      frame.structures.list.nodes.length,
+  );
+  const showStack = Array.isArray(frame.structures.stack);
+  const showTable = Array.isArray(frame.structures.table) && frame.structures.table.length > 0;
+  const showMap = Boolean(
+    frame.structures.map && Object.keys(frame.structures.map).length,
+  );
+
+  if (showTree) {
+    renderTreeLike(frame, "tree", "tree-svg", "tree-panel");
+  } else {
+    const tp = $("tree-panel");
+    if (tp) {
+      tp.hidden = true;
+      const ts = $("tree-svg");
+      if (ts) ts.innerHTML = "";
+    }
+  }
+
+  if (showTrie) {
+    renderTreeLike(frame, "trie", "trie-svg", "trie-panel");
+  } else {
+    const tp = $("trie-panel");
+    if (tp) {
+      tp.hidden = true;
+      const ts = $("trie-svg");
+      if (ts) ts.innerHTML = "";
+    }
+  }
+
+  if (showList) renderList(frame);
+  else {
+    const lp = $("list-panel");
+    if (lp) {
+      lp.hidden = true;
+      const ll = $("list-lane");
+      if (ll) clearChildren(ll);
+    }
+  }
+
+  if (showStack) renderStack(frame, prevFrame);
+  else {
+    const sp = $("stack-panel");
+    if (sp) {
+      sp.hidden = true;
+      const sl = $("stack-lane");
+      if (sl) clearChildren(sl);
+    }
+  }
+
+  if (showTable) renderTable(frame, prevFrame);
+  else {
+    const bp = $("table-panel");
+    if (bp) {
+      bp.hidden = true;
+      const bg = $("table-grid");
+      if (bg) clearChildren(bg);
+    }
+  }
+
+  if (showMap) renderMap(frame);
+  else {
+    const mp = $("map-panel");
+    if (mp) {
+      mp.hidden = true;
+      const ml = $("map-lane");
+      if (ml) clearChildren(ml);
+    }
+  }
 
   if (showGraph) renderGraph(frame);
   else {
@@ -973,7 +1002,17 @@ function render() {
     renderBars(frame, prevFrame, animate);
   } else {
     $("empty").style.display =
-      showHeap || showGraph || showQueue ? "none" : "block";
+      showHeap ||
+      showGraph ||
+      showQueue ||
+      showTree ||
+      showTrie ||
+      showList ||
+      showStack ||
+      showTable ||
+      showMap
+        ? "none"
+        : "block";
     state.lastStep = frame.step;
   }
 
@@ -992,11 +1031,16 @@ function render() {
   $("op").textContent = titleFor(event);
   $("desc").textContent = frame.description || "Execution advanced one step.";
 
-  const changed = [];
-  if (event?.type === "compare")
-    changed.push(`[${event.data.i}] vs [${event.data.j}]`);
+const changed = [];
+  if (event?.type === "compare") {
+    if (event.data.j === -1) {
+      changed.push(`arr[${event.data.i}] (${event.data.values?.[0]}) vs max (${event.data.values?.[1]})`);
+    } else {
+      changed.push(`[${event.data.i}] vs [${event.data.j}]`);
+    }
+  }
   if (event?.type === "swap")
-    changed.push(`[${event.data.i}] ↔ [${event.data.j}]`);
+    changed.push(`[${event.data.i}] ← [${event.data.j}]`);
   if (event?.type === "write")
     changed.push(`[${event.data.i}] ← ${JSON.stringify(event.data.value)}`);
   if (event?.type === "assign")
@@ -1007,6 +1051,26 @@ function render() {
     if (Array.isArray(event.data?.value))
       changed.push(`output ← ${JSON.stringify(event.data.value)}`);
   }
+  if (event?.type === "struct")
+    changed.push(`${event.data.name} ← ${JSON.stringify(event.data.value).slice(0, 80)}`);
+  if (event?.type === "node")
+    changed.push(
+      `${event.data.op} node ${event.data.id}` +
+        (event.data.structure ? ` (${event.data.structure})` : ""),
+    );
+  if (event?.type === "edge")
+    changed.push(`${event.data.op} edge ${event.data.from} → ${event.data.to}`);
+  if (event?.type === "link")
+    changed.push(`link ${event.data.name}: ${String(event.data.from)} → ${String(event.data.to)}`);
+  if (event?.type === "focus")
+    changed.push(
+      `focus ` +
+        (event.data.entity
+          ? event.data.entity
+          : typeof event.data.index === "number"
+            ? `[${event.data.index}]`
+            : ""),
+    );
   const changedEl = $("changed");
   clearChildren(changedEl);
   for (const c of changed) {
@@ -1022,7 +1086,7 @@ function render() {
   $("step-label").textContent = `Step ${state.step + 1} / ${frames.length}`;
   $("scrub").max = Math.max(frames.length - 1, 0);
   $("scrub").value = state.step;
-  $("btn-play").textContent = state.playing ? "❚❚" : "▶";
+  $("btn-play").textContent = state.playing ? "\u23F8\u23F8" : "\u25B6";
 }
 
 function jump(i, { animate = true } = {}) {

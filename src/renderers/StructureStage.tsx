@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ExecutionState } from "@/core/types/execution";
 import { diffStates } from "@/core/animation/diff";
 import { planAnimation } from "@/core/animation/orchestrator";
@@ -32,14 +32,14 @@ interface Props {
 
 function viewsFor(
   state: ExecutionState,
-  metadata?: Record<string, unknown> | null,
+  metadata?: Record<string, unknown> | null
 ): string[] {
   const presentation =
     state.presentation ?? presentationFromMetadata(metadata ?? null);
   if (presentation?.views?.length) return presentation.views;
   const primary = resolvePrimaryStructure(
     state.structures as unknown as Record<string, unknown>,
-    presentation,
+    presentation
   );
   const views: string[] = [];
   if (primary) views.push(primary);
@@ -63,6 +63,81 @@ export function StructureStage(props: Props) {
   );
 }
 
+/**
+ * Renders children only when the measured region is at least `minPx` tall.
+ * SSR and the first client render show children (no hydration mismatch);
+ * secondary views (e.g. heap storage strip) collapse rather than clip.
+ */
+function useTallEnough(
+  minPx: number
+): [React.RefObject<HTMLDivElement | null>, boolean] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [tall, setTall] = useState(true);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      setTall(entries[0].contentRect.height >= minPx);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [minPx]);
+  return [ref, tall];
+}
+
+/** Heap primary view + optional storage-array strip and result lane. */
+function HeapStageView({
+  state,
+  previous,
+  speed,
+  plan,
+  showArray,
+  showOutput,
+  outputLabel,
+  focusChrome,
+}: {
+  state: ExecutionState;
+  previous: ExecutionState | null;
+  speed: number;
+  plan: ReturnType<typeof planAnimation>;
+  showArray: boolean;
+  showOutput: boolean;
+  outputLabel: string;
+  focusChrome: React.ReactNode;
+}) {
+  // The storage strip needs ~340px of stage height to render bars without
+  // clipping; below that it collapses in favor of the primary tree.
+  const [wrapRef, stripFits] = useTallEnough(340);
+  return (
+    <div ref={wrapRef} className="flex h-full min-h-0 flex-col gap-2">
+      {focusChrome}
+      <div className="min-h-0 flex-[3_1_160px]">
+        <HeapRenderer
+          state={state}
+          previous={previous}
+          speed={speed}
+          plan={plan}
+        />
+      </div>
+      {showArray && stripFits ? (
+        <div className="flex min-h-0 flex-[2_1_150px] flex-col border-t border-white/10 pt-2">
+          <p className="mb-1 shrink-0 text-center text-[10px] uppercase tracking-wide text-text-muted">
+            Storage · array
+          </p>
+          <div className="min-h-0 flex-1">
+            <ArrayRenderer state={state} previous={previous} speed={speed} />
+          </div>
+        </div>
+      ) : null}
+      {showOutput ? (
+        <div className="flex h-14 shrink-0 border-t border-white/10">
+          <OutputRegion state={state} label={outputLabel} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function StructureStageInner({
   state,
   previous,
@@ -71,7 +146,7 @@ function StructureStageInner({
 }: Props) {
   const plan = useMemo(
     () => planAnimation(diffStates(previous, state)),
-    [previous, state],
+    [previous, state]
   );
   const focus = useMemo(() => focusFromState(state), [state]);
 
@@ -84,11 +159,10 @@ function StructureStageInner({
   }
 
   const { structures } = state;
-  const presentation =
-    state.presentation ?? presentationFromMetadata(metadata);
+  const presentation = state.presentation ?? presentationFromMetadata(metadata);
   const primary = resolvePrimaryStructure(
     structures as unknown as Record<string, unknown>,
-    presentation,
+    presentation
   );
   const views = viewsFor(state, metadata);
 
@@ -164,7 +238,9 @@ function StructureStageInner({
   if (
     primary &&
     primary !== "array" &&
-    !views.some((v) => v !== primary && structures[v as keyof typeof structures])
+    !views.some(
+      (v) => v !== primary && structures[v as keyof typeof structures]
+    )
   ) {
     return (
       <div className="flex h-full min-h-0 flex-col">
@@ -178,33 +254,20 @@ function StructureStageInner({
     const showArray = views.includes("array") && Boolean(structures.array);
     const showOutput = views.includes("output") || Boolean(structures.output);
     return (
-      <div className="flex h-full min-h-0 flex-col gap-2">
-        {focusChrome}
-        <div className="min-h-0 flex-[3]">
-          <HeapRenderer
-            state={state}
-            previous={previous}
-            speed={speed}
-            plan={plan}
-          />
-        </div>
-        {showArray ? (
-          <div className="h-36 shrink-0 border-t border-white/10 pt-2">
-            <p className="mb-1 text-center text-[10px] uppercase tracking-wide text-text-muted">
-              Storage · array
-            </p>
-            <ArrayRenderer state={state} previous={previous} speed={speed} />
-          </div>
-        ) : null}
-        {showOutput ? (
-          <div className="h-20 shrink-0 border-t border-white/10">
-            <OutputRegion
-              state={state}
-              label={presentation?.roles?.output === "destination" ? "Destination" : "Result"}
-            />
-          </div>
-        ) : null}
-      </div>
+      <HeapStageView
+        state={state}
+        previous={previous}
+        speed={speed}
+        plan={plan}
+        showArray={showArray}
+        showOutput={showOutput}
+        outputLabel={
+          presentation?.roles?.output === "destination"
+            ? "Destination"
+            : "Result"
+        }
+        focusChrome={focusChrome}
+      />
     );
   }
 

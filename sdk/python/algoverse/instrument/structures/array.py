@@ -4,8 +4,8 @@ TraceArray — Array Plugin Core (v0.3).
 Scoped to operations needed for the six canonical teaching sorts
 (bubble, selection, insertion, merge, quick, heap) — not a full list clone.
 
-Trace v0.1: only ``swap`` mutates Player structures; other mutations use
-``assign`` / ``compare`` / ``highlight``.
+Trace v0.3: ``swap`` and ``write`` mutate Player structures. ``assign`` is
+variables only and never seeds or mutates ``structures``.
 """
 
 from __future__ import annotations
@@ -13,8 +13,13 @@ from __future__ import annotations
 from collections.abc import Iterable, MutableSequence, Sequence
 from typing import Any, Iterator, Optional, Union, overload
 
-from algoverse.instrument.structures.base import TraceStructure
+from algoverse.instrument.structures.base import TraceStructure, TracedValue
 from algoverse.recorder import Trace, TraceError
+
+
+def _unwrap(value: Any) -> Any:
+    """Unwrap TracedValue to its underlying scalar value."""
+    return value._value if isinstance(value, TracedValue) else value
 
 
 class TraceArray(TraceStructure, MutableSequence[Any]):
@@ -226,10 +231,14 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
     def _flush_pending_write(self) -> None:
         if self._pending_write is None:
             return
+        index, _old, new = self._pending_write
         self._pending_write = None
-        self._emit_assign(self._data.copy())
+        self._trace.write(index, new, line=self._line)
+        if self._sync_assign:
+            self._emit_assign(self._data.copy())
 
     def _complete_or_pend_write(self, index: int, old: Any, new: Any) -> None:
+        new = _unwrap(new)
         if self._pending_write is not None:
             pj, p_old, p_new = self._pending_write
             if index != pj and new == p_old and old == p_new:
@@ -294,7 +303,7 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
         i = self._norm_index(index)
         value = self._data[i]
         self._record_read(i, value)
-        return value
+        return self._wrap_value(value, i)
 
     @overload
     def __setitem__(self, index: int, value: Any) -> None: ...
@@ -305,14 +314,14 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
     def __setitem__(self, index: Union[int, slice], value: Any) -> None:
         if isinstance(index, slice):
             self._flush_pending_write()
-            self._data[index] = value
+            self._data[index] = [_unwrap(v) for v in value]
             self._emit_assign(self._data.copy())
             self._reads.clear()
             return
 
         i = self._norm_index(index)
         old = self._data[i]
-        self._complete_or_pend_write(i, old, value)
+        self._complete_or_pend_write(i, old, _unwrap(value))
 
     def __delitem__(self, index: Union[int, slice]) -> None:
         self._flush_pending_write()
@@ -326,7 +335,7 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
     def insert(self, index: int, value: Any) -> None:
         self._flush_pending_write()
         # list.insert allows index beyond ends; match list semantics.
-        self._data.insert(index, value)
+        self._data.insert(index, _unwrap(value))
         n = len(self._data)
         hi = n - 1
         at = index if index >= 0 else index + n
@@ -337,7 +346,7 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
 
     def append(self, value: Any) -> None:
         self._flush_pending_write()
-        self._data.append(value)
+        self._data.append(_unwrap(value))
         idx = len(self._data) - 1
         self._emit_assign(self._data.copy())
         self._emit_highlight(indices=[idx], kinds={idx: "write"})
@@ -346,7 +355,7 @@ class TraceArray(TraceStructure, MutableSequence[Any]):
     def extend(self, values: Iterable[Any]) -> None:
         self._flush_pending_write()
         start = len(self._data)
-        self._data.extend(values)
+        self._data.extend(_unwrap(v) for v in values)
         end = len(self._data)
         self._emit_assign(self._data.copy())
         if end > start:

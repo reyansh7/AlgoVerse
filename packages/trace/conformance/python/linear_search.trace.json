@@ -1,0 +1,138 @@
+{
+  "algorithm": "linear_search",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "arr": [
+            4,
+            7,
+            9
+          ],
+          "target": 9
+        },
+        "frame": "linear_search"
+      },
+      "line": 54,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S54c0",
+        "kind": "function",
+        "name": "linear_search"
+      },
+      "line": 54,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "id": "L55c4",
+        "kind": "for",
+        "label": "i in range(len(arr))"
+      },
+      "line": 55,
+      "timestamp": 3,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L55c4",
+        "n": 0,
+        "value": 0
+      },
+      "line": 55,
+      "timestamp": 4,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "arr[i] == target",
+        "taken": false
+      },
+      "line": 56,
+      "timestamp": 5,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L55c4",
+        "n": 1,
+        "value": 1
+      },
+      "line": 55,
+      "timestamp": 6,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "arr[i] == target",
+        "taken": false
+      },
+      "line": 56,
+      "timestamp": 7,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L55c4",
+        "n": 2,
+        "value": 2
+      },
+      "line": 55,
+      "timestamp": 8,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "arr[i] == target",
+        "taken": true
+      },
+      "line": 56,
+      "timestamp": 9,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L55c4",
+        "iterations": 3
+      },
+      "line": 55,
+      "timestamp": 10,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "S54c0"
+      },
+      "line": 54,
+      "timestamp": 11,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "linear_search",
+        "value": 2
+      },
+      "line": 58,
+      "timestamp": 12,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {
+      "array": [
+        4,
+        7,
+        9
+      ]
+    }
+  },
+  "version": "0.3"
+}

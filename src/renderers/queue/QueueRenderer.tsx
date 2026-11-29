@@ -30,12 +30,12 @@ export function QueueStackRenderer({
   const ref = useRef<HTMLDivElement>(null);
   const items =
     mode === "queue"
-      ? (state?.structures.queue ?? [])
-      : (state?.structures.stack ?? []);
+      ? state?.structures.queue ?? []
+      : state?.structures.stack ?? [];
   const prevItems =
     mode === "queue"
-      ? (previous?.structures.queue ?? [])
-      : (previous?.structures.stack ?? []);
+      ? previous?.structures.queue ?? []
+      : previous?.structures.stack ?? [];
   const step = state?.step;
   const grew = items.length > prevItems.length;
   const shrank = items.length < prevItems.length;
@@ -84,7 +84,7 @@ export function QueueStackRenderer({
         stagger: grew || shrank ? 0 : 0.03,
         ease: MOTION.easeDefault,
         overwrite: "auto",
-      },
+      }
     );
     return () => {
       gsap.killTweensOf(els);
@@ -108,7 +108,7 @@ export function QueueStackRenderer({
           "flex gap-2",
           mode === "stack"
             ? "flex-col-reverse items-stretch"
-            : "flex-row flex-wrap items-center",
+            : "flex-row flex-wrap items-center"
         )}
       >
         {items.length === 0 && (

@@ -1,0 +1,332 @@
+{
+  "input": [
+    5,
+    1,
+    4,
+    2,
+    8,
+    0,
+    3
+  ],
+  "measurements": [
+    {
+      "algorithm": "bubble_sort",
+      "story": "off",
+      "correct": true,
+      "events": 35,
+      "eventTypes": {
+        "call": 1,
+        "compare": 21,
+        "return": 1,
+        "swap": 12
+      },
+      "described": 0,
+      "describedPct": 0.0,
+      "phased": 0,
+      "distinctPhases": [],
+      "profile": null
+    },
+    {
+      "algorithm": "bubble_sort",
+      "story": "auto",
+      "correct": true,
+      "events": 42,
+      "eventTypes": {
+        "call": 1,
+        "compare": 21,
+        "highlight": 7,
+        "return": 1,
+        "swap": 12
+      },
+      "described": 42,
+      "describedPct": 100.0,
+      "phased": 42,
+      "distinctPhases": [
+        "Begin",
+        "Complete",
+        "Pass 1: Bubble larger values right",
+        "Pass 1: Finalize",
+        "Pass 2: Bubble larger values right",
+        "Pass 2: Finalize",
+        "Pass 3: Bubble larger values right",
+        "Pass 3: Finalize",
+        "Pass 4: Bubble larger values right",
+        "Pass 4: Finalize",
+        "Pass 5: Bubble larger values right",
+        "Pass 5: Finalize",
+        "Pass 6: Bubble larger values right",
+        "Pass 6: Finalize"
+      ],
+      "profile": "bubble"
+    },
+    {
+      "algorithm": "selection_sort",
+      "story": "off",
+      "correct": true,
+      "events": 30,
+      "eventTypes": {
+        "call": 1,
+        "compare": 24,
+        "return": 1,
+        "swap": 4
+      },
+      "described": 0,
+      "describedPct": 0.0,
+      "phased": 0,
+      "distinctPhases": [],
+      "profile": null
+    },
+    {
+      "algorithm": "selection_sort",
+      "story": "auto",
+      "correct": true,
+      "events": 33,
+      "eventTypes": {
+        "call": 1,
+        "compare": 20,
+        "highlight": 7,
+        "return": 1,
+        "swap": 4
+      },
+      "described": 33,
+      "describedPct": 100.0,
+      "phased": 33,
+      "distinctPhases": [
+        "Begin",
+        "Complete",
+        "Pass 1: Find the minimum",
+        "Pass 1: Place minimum",
+        "Pass 2: Find the minimum",
+        "Pass 2: Place minimum",
+        "Pass 3: Find the minimum",
+        "Pass 3: Place minimum",
+        "Pass 4: Find the minimum",
+        "Pass 4: Place minimum",
+        "Pass 5: Find the minimum",
+        "Pass 5: Place minimum",
+        "Pass 6: Find the minimum",
+        "Pass 6: Place minimum"
+      ],
+      "profile": "selection"
+    },
+    {
+      "algorithm": "insertion_sort",
+      "story": "off",
+      "correct": true,
+      "events": 62,
+      "eventTypes": {
+        "assign": 21,
+        "call": 1,
+        "compare": 16,
+        "highlight": 22,
+        "return": 1,
+        "swap": 1
+      },
+      "described": 38,
+      "describedPct": 61.3,
+      "phased": 22,
+      "distinctPhases": [
+        "Inspect"
+      ],
+      "profile": null
+    },
+    {
+      "algorithm": "insertion_sort",
+      "story": "auto",
+      "correct": true,
+      "events": 70,
+      "eventTypes": {
+        "assign": 6,
+        "call": 1,
+        "compare": 16,
+        "highlight": 28,
+        "return": 1,
+        "swap": 1,
+        "write": 17
+      },
+      "described": 70,
+      "describedPct": 100.0,
+      "phased": 70,
+      "distinctPhases": [
+        "Begin",
+        "Complete",
+        "Pass 1: Compare with key",
+        "Pass 1: Pick key",
+        "Pass 1: Shift and insert",
+        "Pass 1: Sorted prefix",
+        "Pass 2: Compare with key",
+        "Pass 2: Pick key",
+        "Pass 2: Shift and insert",
+        "Pass 2: Sorted prefix",
+        "Pass 3: Compare with key",
+        "Pass 3: Pick key",
+        "Pass 3: Shift and insert",
+        "Pass 3: Sorted prefix",
+        "Pass 4: Compare with key",
+        "Pass 4: Pick key",
+        "Pass 4: Shift and insert",
+        "Pass 4: Sorted prefix"
+      ],
+      "profile": "insertion"
+    },
+    {
+      "algorithm": "quick_sort",
+      "story": "off",
+      "correct": true,
+      "events": 74,
+      "eventTypes": {
+        "assign": 4,
+        "call": 14,
+        "compare": 19,
+        "highlight": 15,
+        "return": 14,
+        "swap": 8
+      },
+      "described": 26,
+      "describedPct": 35.1,
+      "phased": 15,
+      "distinctPhases": [
+        "Inspect"
+      ],
+      "profile": null
+    },
+    {
+      "algorithm": "quick_sort",
+      "story": "auto",
+      "correct": true,
+      "events": 68,
+      "eventTypes": {
+        "assign": 8,
+        "call": 9,
+        "compare": 11,
+        "highlight": 24,
+        "return": 8,
+        "swap": 8
+      },
+      "described": 68,
+      "describedPct": 100.0,
+      "phased": 68,
+      "distinctPhases": [
+        "Begin",
+        "Choose pivot",
+        "Complete",
+        "Conquer",
+        "Conquer [0..2]",
+        "Conquer [0..6]",
+        "Conquer [1..2]",
+        "Conquer [4..6]",
+        "Inspect",
+        "Partition [0..2]",
+        "Partition [0..6]",
+        "Partition [1..2]",
+        "Partition [4..6]",
+        "Partition around pivot",
+        "Pivot fixed"
+      ],
+      "profile": "quick"
+    },
+    {
+      "algorithm": "heap_sort",
+      "story": "off",
+      "correct": true,
+      "events": 91,
+      "eventTypes": {
+        "assign": 25,
+        "call": 10,
+        "compare": 32,
+        "return": 10,
+        "swap": 14
+      },
+      "described": 0,
+      "describedPct": 0.0,
+      "phased": 0,
+      "distinctPhases": [],
+      "profile": null
+    },
+    {
+      "algorithm": "heap_sort",
+      "story": "auto",
+      "correct": true,
+      "events": 17,
+      "eventTypes": {
+        "call": 1,
+        "return": 2,
+        "swap": 14
+      },
+      "described": 17,
+      "describedPct": 100.0,
+      "phased": 17,
+      "distinctPhases": [
+        "Begin",
+        "Complete",
+        "Extract min",
+        "Heap restored",
+        "Sift swap"
+      ],
+      "profile": "heap"
+    },
+    {
+      "algorithm": "merge_sort",
+      "story": "off",
+      "correct": true,
+      "events": 62,
+      "eventTypes": {
+        "assign": 19,
+        "call": 14,
+        "compare": 8,
+        "highlight": 7,
+        "return": 14
+      },
+      "described": 7,
+      "describedPct": 11.3,
+      "phased": 7,
+      "distinctPhases": [
+        "Inspect"
+      ],
+      "profile": null
+    },
+    {
+      "algorithm": "merge_sort",
+      "story": "auto",
+      "correct": true,
+      "events": 53,
+      "eventTypes": {
+        "call": 14,
+        "highlight": 7,
+        "return": 7,
+        "write": 25
+      },
+      "described": 53,
+      "describedPct": 100.0,
+      "phased": 53,
+      "distinctPhases": [
+        "Begin",
+        "Complete",
+        "Conquer [0..1)",
+        "Conquer [0..3)",
+        "Conquer [0..7)",
+        "Conquer [1..2)",
+        "Conquer [1..3)",
+        "Conquer [2..3)",
+        "Conquer [3..4)",
+        "Conquer [3..5)",
+        "Conquer [3..7)",
+        "Conquer [4..5)",
+        "Conquer [5..6)",
+        "Conquer [5..7)",
+        "Conquer [6..7)",
+        "Divide [0..3)",
+        "Divide [0..7)",
+        "Divide [1..3)",
+        "Divide [3..5)",
+        "Divide [3..7)",
+        "Divide [5..7)",
+        "Merge [0..3)",
+        "Merge [3..7)",
+        "Merge [4..5)",
+        "Merge [5..7)"
+      ],
+      "profile": "merge"
+    }
+  ]
+}

@@ -1,0 +1,175 @@
+{
+  "algorithm": "insertion_sort",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "arr": [
+            3,
+            1,
+            2
+          ]
+        },
+        "frame": "insertion_sort"
+      },
+      "line": 80,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S80c0",
+        "kind": "function",
+        "name": "insertion_sort"
+      },
+      "line": 80,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "id": "L82c4",
+        "kind": "for",
+        "label": "i in range(1, len(a))"
+      },
+      "line": 82,
+      "timestamp": 3,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L82c4",
+        "n": 0,
+        "value": 1
+      },
+      "line": 82,
+      "timestamp": 4,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "key",
+        "value": 1
+      },
+      "line": 84,
+      "timestamp": 5,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L85c8",
+        "kind": "while",
+        "label": "j >= 0 and a[j] > key"
+      },
+      "line": 85,
+      "timestamp": 6,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L85c8",
+        "n": 0
+      },
+      "line": 85,
+      "timestamp": 7,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L85c8",
+        "iterations": 1
+      },
+      "line": 85,
+      "timestamp": 8,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L82c4",
+        "n": 1,
+        "value": 2
+      },
+      "line": 82,
+      "timestamp": 9,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "key",
+        "value": 2
+      },
+      "line": 84,
+      "timestamp": 10,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L85c8",
+        "kind": "while",
+        "label": "j >= 0 and a[j] > key"
+      },
+      "line": 85,
+      "timestamp": 11,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L85c8",
+        "n": 0
+      },
+      "line": 85,
+      "timestamp": 12,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L85c8",
+        "iterations": 1
+      },
+      "line": 85,
+      "timestamp": 13,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L82c4",
+        "iterations": 2
+      },
+      "line": 82,
+      "timestamp": 14,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "S80c0"
+      },
+      "line": 80,
+      "timestamp": 15,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "insertion_sort",
+        "value": [
+          1,
+          2,
+          3
+        ]
+      },
+      "line": 89,
+      "timestamp": 16,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {
+      "array": [
+        3,
+        1,
+        2
+      ]
+    }
+  },
+  "version": "0.3"
+}

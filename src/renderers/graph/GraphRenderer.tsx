@@ -37,12 +37,12 @@ export function GraphRenderer({ state, speed = 1, plan = null }: Props) {
   const highlightNodes = useMemo(
     () => new Set(state?.highlights.nodes ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [step],
+    [step]
   );
   const highlightEdges = useMemo(
     () => new Set(state?.highlights.edges ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [step],
+    [step]
   );
   const visited = useMemo(() => {
     const raw = state?.variables.visited;
@@ -58,18 +58,19 @@ export function GraphRenderer({ state, speed = 1, plan = null }: Props) {
     return raw as Record<string, number | string>;
   }, [step, state?.variables.dist]);
 
-  const layout = useMemo(
-    () => (graph ? project(graph.nodes) : null),
-    [graph],
-  );
+  const layout = useMemo(() => (graph ? project(graph.nodes) : null), [graph]);
 
   const hasQueue = Array.isArray(state?.structures.queue);
   const hasStack = Array.isArray(state?.structures.stack);
 
   useLayoutEffect(() => {
     if (!svgRef.current || step < 0) return;
-    const activeNodes = svgRef.current.querySelectorAll("[data-node-active='true']");
-    const activeEdges = svgRef.current.querySelectorAll("[data-edge-active='true']");
+    const activeNodes = svgRef.current.querySelectorAll(
+      "[data-node-active='true']"
+    );
+    const activeEdges = svgRef.current.querySelectorAll(
+      "[data-edge-active='true']"
+    );
 
     gsap.killTweensOf(activeNodes);
     gsap.killTweensOf(activeEdges);
@@ -97,7 +98,7 @@ export function GraphRenderer({ state, speed = 1, plan = null }: Props) {
           repeat: 1,
           ease: MOTION.easePulse,
           overwrite: "auto",
-        },
+        }
       );
     }
     if (activeEdges.length) {
@@ -109,7 +110,7 @@ export function GraphRenderer({ state, speed = 1, plan = null }: Props) {
           duration: pulse + settle,
           ease: MOTION.easeDefault,
           overwrite: "auto",
-        },
+        }
       );
     }
   }, [step, speed, plan]);
@@ -126,11 +127,11 @@ export function GraphRenderer({ state, speed = 1, plan = null }: Props) {
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col">
-      <div className="flex flex-1 items-center justify-center p-4">
+      <div className="relative min-h-0 flex-1">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${VB_W} ${VB_H}`}
-          className="h-full max-h-[480px] w-full max-w-3xl"
+          className="absolute inset-0 h-full w-full"
           role="img"
           aria-label="Graph visualization"
         >
@@ -244,8 +245,8 @@ export function GraphRenderer({ state, speed = 1, plan = null }: Props) {
             const stroke = active
               ? "#eafff7"
               : isVisited
-                ? "#34d399"
-                : "#3a4a63";
+              ? "#34d399"
+              : "#3a4a63";
             const dist = distances ? String(distances[node.id] ?? "") : "";
 
             return (

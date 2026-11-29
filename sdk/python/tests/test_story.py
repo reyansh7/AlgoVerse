@@ -109,7 +109,7 @@ class StoryLayerTests(unittest.TestCase):
         self.assertNotIn("value is 5", desc)
 
     def test_selection_live_visualize_semantics(self) -> None:
-        @visualize(open_player=False, write=False)
+        @visualize(open_player=False, write=False, story="auto", control_flow=False)
         def selection_sort(arr):
             n = len(arr)
             for i in range(n):
@@ -259,7 +259,7 @@ class StoryLayerTests(unittest.TestCase):
     def test_merge_story_shows_divide_conquer_merge(self) -> None:
         from algoverse import visualize
 
-        @visualize(open_player=False, write=False)
+        @visualize(open_player=False, write=False, story="auto", control_flow=False)
         def merge_sort(arr):
             def sort_range(lo, hi):
                 if hi - lo <= 1:
@@ -321,7 +321,7 @@ class StoryLayerTests(unittest.TestCase):
     def test_quick_story_shows_pivot_partition_conquer(self) -> None:
         from algoverse import visualize
 
-        @visualize(open_player=False, write=False)
+        @visualize(open_player=False, write=False, story="auto", control_flow=False)
         def quick_sort(arr):
             def partition(lo, hi):
                 pivot = arr[hi]

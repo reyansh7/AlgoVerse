@@ -1,0 +1,250 @@
+{
+  "algorithm": "factorial",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "n": 5
+        },
+        "frame": "factorial"
+      },
+      "line": 142,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S142c0",
+        "kind": "function",
+        "name": "factorial"
+      },
+      "line": 142,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "n <= 1",
+        "taken": false
+      },
+      "line": 143,
+      "timestamp": 3,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "args": {
+          "n": 4
+        },
+        "frame": "factorial"
+      },
+      "line": 142,
+      "timestamp": 4,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S142c0",
+        "kind": "function",
+        "name": "factorial"
+      },
+      "line": 142,
+      "timestamp": 5,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "n <= 1",
+        "taken": false
+      },
+      "line": 143,
+      "timestamp": 6,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "args": {
+          "n": 3
+        },
+        "frame": "factorial"
+      },
+      "line": 142,
+      "timestamp": 7,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S142c0",
+        "kind": "function",
+        "name": "factorial"
+      },
+      "line": 142,
+      "timestamp": 8,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "n <= 1",
+        "taken": false
+      },
+      "line": 143,
+      "timestamp": 9,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "args": {
+          "n": 2
+        },
+        "frame": "factorial"
+      },
+      "line": 142,
+      "timestamp": 10,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S142c0",
+        "kind": "function",
+        "name": "factorial"
+      },
+      "line": 142,
+      "timestamp": 11,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "n <= 1",
+        "taken": false
+      },
+      "line": 143,
+      "timestamp": 12,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "args": {
+          "n": 1
+        },
+        "frame": "factorial"
+      },
+      "line": 142,
+      "timestamp": 13,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S142c0",
+        "kind": "function",
+        "name": "factorial"
+      },
+      "line": 142,
+      "timestamp": 14,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "n <= 1",
+        "taken": true
+      },
+      "line": 143,
+      "timestamp": 15,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "S142c0"
+      },
+      "line": 142,
+      "timestamp": 16,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "factorial",
+        "value": 1
+      },
+      "line": 145,
+      "timestamp": 17,
+      "type": "return"
+    },
+    {
+      "data": {
+        "id": "S142c0"
+      },
+      "line": 142,
+      "timestamp": 18,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "factorial",
+        "value": 2
+      },
+      "line": 145,
+      "timestamp": 19,
+      "type": "return"
+    },
+    {
+      "data": {
+        "id": "S142c0"
+      },
+      "line": 142,
+      "timestamp": 20,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "factorial",
+        "value": 6
+      },
+      "line": 145,
+      "timestamp": 21,
+      "type": "return"
+    },
+    {
+      "data": {
+        "id": "S142c0"
+      },
+      "line": 142,
+      "timestamp": 22,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "factorial",
+        "value": 24
+      },
+      "line": 145,
+      "timestamp": 23,
+      "type": "return"
+    },
+    {
+      "data": {
+        "id": "S142c0"
+      },
+      "line": 142,
+      "timestamp": 24,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "factorial",
+        "value": 120
+      },
+      "line": 145,
+      "timestamp": 25,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {}
+  },
+  "version": "0.3"
+}

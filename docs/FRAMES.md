@@ -1,5 +1,8 @@
 # Frame contract (renderers)
 
+> Elevated into the authoritative [`contracts/RENDERER_API.md`](./contracts/RENDERER_API.md).
+> This document remains accurate as a quick reference.
+
 Renderers **never** read Trace events. They paint absolute frames produced by `reduceTrace`.
 
 ## Shape

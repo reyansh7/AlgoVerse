@@ -1,17 +1,18 @@
 """
-@visualize — public automatic visualization API (Milestone 3).
+@visualize — public automatic visualization API.
 
-Composition (no AST / bytecode; Trace v0.1 unchanged)::
+Composition::
 
     @visualize
-        → InstrumentationSession
+        → InstrumentationSession  (AST rewrite + sys.settrace)
         → TraceArray (auto-wrap list/tuple args)
-        → TraceRecorder (Trace)
-        → TraceDocument
+        → TraceRecorder (Trace IR v0.3)
         → Visualization Service (embedded player)  [open_player=True]
         → optional .trace.json                     [write=True]
 
-Manual :class:`~algoverse.Trace` APIs continue to work unchanged.
+The default path records what executed. Pass ``story="auto"`` only to opt
+into the legacy name-based teaching rewrite. Manual :class:`~algoverse.Trace`
+APIs continue to work unchanged.
 """
 
 from __future__ import annotations
@@ -189,33 +190,32 @@ def _run_visualized(
     assign_after_swap = not compact if opts.get("assign_after_swap") is None else bool(
         opts["assign_after_swap"]
     )
+    story_opt = opts.get("story") if opts.get("story") is not None else "off"
 
-    from algoverse.story import resolve_profile
+    if story_opt not in (None, "off"):
+        from algoverse.story import resolve_profile
 
-    story_opt = opts.get("story") or "auto"
-    resolved_story = (
-        "off"
-        if story_opt == "off"
-        else (resolve_profile(algorithm) if story_opt == "auto" else story_opt)
-    )
-    # Scan-style algorithms (XOR fold): no false compares; highlight each visit.
+        resolved_story = (
+            resolve_profile(algorithm) if story_opt == "auto" else story_opt
+        )
+    else:
+        resolved_story = "off"
+
     emit_compare = True if opts.get("emit_compare") is None else bool(opts["emit_compare"])
     highlight_reads = (
         False if opts.get("highlight_reads") is None else bool(opts["highlight_reads"])
     )
-    if resolved_story == "single_number":
+    if story_opt not in (None, "off") and resolved_story == "single_number":
         if opts.get("emit_compare") is None:
             emit_compare = False
         if opts.get("highlight_reads") is None:
             highlight_reads = True
-    elif resolved_story == "binary_search":
-        # Probes are single-index reads vs a scalar target — not index pairs.
+    elif story_opt not in (None, "off") and resolved_story == "binary_search":
         if opts.get("emit_compare") is None:
             emit_compare = False
         if opts.get("highlight_reads") is None:
             highlight_reads = True
-    elif resolved_story == "merge":
-        # Half-copy reads (``left = [arr[i] for …]``) are not merge decisions.
+    elif story_opt not in (None, "off") and resolved_story == "merge":
         if opts.get("emit_compare") is None:
             emit_compare = False
 
@@ -284,7 +284,12 @@ def _run_visualized(
         arrays.append(arr)
         bound.arguments[param_name] = arr
 
-    session = InstrumentationSession(trace=tr, compact=compact)
+    session = InstrumentationSession(
+        trace=tr,
+        compact=compact,
+        control_flow=bool(opts.get("control_flow", True)),
+        timeout=opts.get("timeout"),
+    )
     for a in arrays:
         session.register_structure(a)
 
@@ -329,7 +334,7 @@ def _run_visualized(
     owner.last_player_url = None
 
     n_frames = len(doc.get("events") or [])
-    print(f"[algoverse] Story ready ({n_frames} teaching frames)", flush=True)
+    print(f"[algoverse] Trace ready ({n_frames} events)", flush=True)
 
     structure_ops = {
         "compare",
@@ -395,7 +400,9 @@ def visualize(
     sync_assign: bool = True,
     compact: bool = True,
     assign_after_swap: Optional[bool] = None,
-    story: str = "auto",
+    story: str = "off",
+    control_flow: bool = True,
+    timeout: Optional[float] = None,
     emit_compare: Optional[bool] = None,
     highlight_reads: Optional[bool] = None,
     source_path: Optional[str] = None,
@@ -418,7 +425,9 @@ def visualize(
     sync_assign: bool = True,
     compact: bool = True,
     assign_after_swap: Optional[bool] = None,
-    story: str = "auto",
+    story: str = "off",
+    control_flow: bool = True,
+    timeout: Optional[float] = None,
     emit_compare: Optional[bool] = None,
     highlight_reads: Optional[bool] = None,
     source_path: Optional[str] = None,
@@ -453,15 +462,24 @@ def visualize(
     sync_assign:
         Forwarded to :class:`TraceArray` — emit ``assign`` after non-swap writes.
     compact:
-        When True (default), suppress execution noise before the story layer
-        (no ``line`` spam, no loop-counter assigns).
+        When True (default), suppress execution noise (no ``line`` spam, no
+        loop-counter assigns). Structure events and control-flow events remain.
     assign_after_swap:
         If None, defaults to ``not compact``. When False, skip bookkeeping
         ``assign`` after ``swap``.
     story:
-        Algorithm Story profile: ``\"auto\"`` (default, infer from name),
-        ``\"bubble\"``, ``\"selection\"``, ``\"single_number\"``, ``\"generic\"``,
-        or ``\"off\"`` to skip the educational rewrite.
+        Educational rewrite profile. Default ``\"off\"`` — the trace records
+        what executed. Pass ``\"auto\"`` or a named profile (``\"bubble\"``, …)
+        to opt into the legacy name-based story layer. That layer is scheduled
+        for removal; new code should use :func:`algoverse.emit` instead.
+    control_flow:
+        When True (default), AST-rewrite the function so branch / loop / scope
+        events are recorded. Falls back to ``sys.settrace`` alone if rewrite
+        is not possible.
+    timeout:
+        Wall-clock seconds after which execution is aborted with a ``timeout``
+        error event. ``None`` (default) means no limit. This is in-process and
+        is not a sandbox.
     emit_compare / highlight_reads:
         TraceArray options. For ``single_number``, defaults become
         ``emit_compare=False`` and ``highlight_reads=True``.
@@ -494,6 +512,8 @@ def visualize(
         "compact": compact,
         "assign_after_swap": assign_after_swap,
         "story": story,
+        "control_flow": control_flow,
+        "timeout": timeout,
         "emit_compare": emit_compare,
         "highlight_reads": highlight_reads,
         "source_path": source_path,

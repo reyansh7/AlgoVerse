@@ -1,6 +1,6 @@
 {
   "name": "@algoverse/player-embed",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Vanilla DOM Trace player bundle for the Python SDK wheel.",
   "type": "module",
   "main": "./dist/player.js",

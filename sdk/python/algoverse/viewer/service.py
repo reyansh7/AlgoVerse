@@ -246,12 +246,36 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
     def _send_json(self, code: int, payload: dict[str, Any]) -> None:
         raw = json.dumps(payload).encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(raw)
+
+    def send_head(self):
+        """Override to add charset to text-based responses."""
+        path = self.translate_path(self.path)
+        try:
+            f = open(path, "rb")
+        except OSError:
+            self.send_error(404, "File not found")
+            return None
+        
+        try:
+            fs = os.fstat(f.fileno())
+            content_type = self.guess_type(path)
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            if content_type and content_type.startswith("text/"):
+                self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+            self.send_header("Content-Length", str(fs.st_size))
+            self.send_header("Last-Modified", self.date_time_string(fs.st_mtime))
+            self.end_headers()
+            return f
+        except OSError:
+            f.close()
+            raise
 
     def do_OPTIONS(self) -> None:  # noqa: N802
         self.send_response(204)

@@ -127,9 +127,11 @@ def run_heap() -> None:
 # ---------------------------------------------------------------------------
 
 
-# The embedded player ships renderers for these views only; tree/list/stack/
-# table/trie traces reduce correctly but draw an empty stage.
-EMBED_RENDERABLE = frozenset({"array", "graph", "queue", "heap", "output"})
+# The embedded player renders every structure the canonical reducer emits:
+# array, graph, tree, trie, list, heap, stack, queue, table, map, output.
+EMBED_RENDERABLE = frozenset(
+    {"array", "graph", "tree", "trie", "list", "heap", "stack", "queue", "table", "map", "output"}
+)
 
 
 def _viewer_port() -> int:

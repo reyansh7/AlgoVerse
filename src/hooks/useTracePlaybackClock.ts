@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useRef, useCallback } from "react";
 import { usePlayerStore } from "@/store/playerStore";
 import { useTraceStore } from "@/store/traceStore";
 import { frameToExecutionState } from "@/engine/state";
@@ -15,6 +15,7 @@ export function useTracePlaybackClock() {
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const speed = usePlayerStore((s) => s.speed);
   const frameCount = usePlayerStore((s) => s.frames.length);
+  const animationFrameRef = useRef<Promise<void> | null>(null);
 
   const adapter = useMemo(
     () => ({
@@ -54,6 +55,20 @@ export function useTracePlaybackClock() {
       },
       next: () => usePlayerStore.getState().next(),
       pause: () => usePlayerStore.getState().pause(),
+      onStepComplete: async () => {
+        // Wait for the animation frame to complete
+        // This gives renderers time to run their GSAP animations
+        await new Promise((resolve) => {
+          requestAnimationFrame(() => {
+            // Small delay to ensure GSAP has started
+            setTimeout(resolve, 16);
+          });
+        });
+        
+        // Wait for any pending GSAP tweens to complete
+        const { gsap } = await import("@/lib/gsap");
+        await gsap.globalTimeline.empty();
+      },
     }),
     [isPlaying, speed, frameCount],
   );

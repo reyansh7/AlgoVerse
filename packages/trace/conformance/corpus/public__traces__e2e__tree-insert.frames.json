@@ -1,0 +1,601 @@
+{
+  "algorithm": "bst_insert",
+  "eventCount": 11,
+  "frameCount": 11,
+  "frames": [
+    {
+      "algorithm": "bst_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Insert into empty tree",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "call",
+      "step": 0,
+      "structures": {
+        "tree": {
+          "nodes": [],
+          "root": null
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ]
+      }
+    },
+    {
+      "algorithm": "bst_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Create root 5",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n1"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "node",
+      "step": 1,
+      "structures": {
+        "tree": {
+          "nodes": [
+            {
+              "id": "n1",
+              "left": null,
+              "right": null,
+              "value": 5
+            }
+          ],
+          "root": "n1"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ]
+      }
+    },
+    {
+      "algorithm": "bst_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Insert 3 left of 5",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n2"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "node",
+      "step": 2,
+      "structures": {
+        "tree": {
+          "nodes": [
+            {
+              "id": "n1",
+              "left": "n2",
+              "right": null,
+              "value": 5
+            },
+            {
+              "id": "n2",
+              "left": null,
+              "right": null,
+              "value": 3
+            }
+          ],
+          "root": "n1"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ]
+      }
+    },
+    {
+      "algorithm": "bst_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Focus new node",
+      "focus": {
+        "entity": "n2",
+        "structure": "tree"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n2"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "focus",
+      "step": 3,
+      "structures": {
+        "tree": {
+          "nodes": [
+            {
+              "id": "n1",
+              "left": "n2",
+              "right": null,
+              "value": 5
+            },
+            {
+              "id": "n2",
+              "left": null,
+              "right": null,
+              "value": 3
+            }
+          ],
+          "root": "n1"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ]
+      }
+    },
+    {
+      "algorithm": "bst_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Insert 8 right of 5",
+      "focus": {
+        "entity": "n2",
+        "structure": "tree"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n3"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "node",
+      "step": 4,
+      "structures": {
+        "tree": {
+          "nodes": [
+            {
+              "id": "n1",
+              "left": "n2",
+              "right": "n3",
+              "value": 5
+            },
+            {
+              "id": "n2",
+              "left": null,
+              "right": null,
+              "value": 3
+            },
+            {
+              "id": "n3",
+              "left": null,
+              "right": null,
+              "value": 8
+            }
+          ],
+          "root": "n1"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ]
+      }
+    },
+    {
+      "algorithm": "bst_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Focus new node",
+      "focus": {
+        "entity": "n3",
+        "structure": "tree"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n3"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "focus",
+      "step": 5,
+      "structures": {
+        "tree": {
+          "nodes": [
+            {
+              "id": "n1",
+              "left": "n2",
+              "right": "n3",
+              "value": 5
+            },
+            {
+              "id": "n2",
+              "left": null,
+              "right": null,
+              "value": 3
+            },
+            {
+              "id": "n3",
+              "left": null,
+              "right": null,
+              "value": 8
+            }
+          ],
+          "root": "n1"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ]
+      }
+    },
+    {
+      "algorithm": "bst_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Insert 1 left of 3",
+      "focus": {
+        "entity": "n3",
+        "structure": "tree"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n4"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "node",
+      "step": 6,
+      "structures": {
+        "tree": {
+          "nodes": [
+            {
+              "id": "n1",
+              "left": "n2",
+              "right": "n3",
+              "value": 5
+            },
+            {
+              "id": "n2",
+              "left": "n4",
+              "right": null,
+              "value": 3
+            },
+            {
+              "id": "n3",
+              "left": null,
+              "right": null,
+              "value": 8
+            },
+            {
+              "id": "n4",
+              "left": null,
+              "right": null,
+              "value": 1
+            }
+          ],
+          "root": "n1"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ]
+      }
+    },
+    {
+      "algorithm": "bst_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Focus new node",
+      "focus": {
+        "entity": "n4",
+        "structure": "tree"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n4"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "focus",
+      "step": 7,
+      "structures": {
+        "tree": {
+          "nodes": [
+            {
+              "id": "n1",
+              "left": "n2",
+              "right": "n3",
+              "value": 5
+            },
+            {
+              "id": "n2",
+              "left": "n4",
+              "right": null,
+              "value": 3
+            },
+            {
+              "id": "n3",
+              "left": null,
+              "right": null,
+              "value": 8
+            },
+            {
+              "id": "n4",
+              "left": null,
+              "right": null,
+              "value": 1
+            }
+          ],
+          "root": "n1"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ]
+      }
+    },
+    {
+      "algorithm": "bst_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Insert 4 right of 3",
+      "focus": {
+        "entity": "n4",
+        "structure": "tree"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n5"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "node",
+      "step": 8,
+      "structures": {
+        "tree": {
+          "nodes": [
+            {
+              "id": "n1",
+              "left": "n2",
+              "right": "n3",
+              "value": 5
+            },
+            {
+              "id": "n2",
+              "left": "n4",
+              "right": "n5",
+              "value": 3
+            },
+            {
+              "id": "n3",
+              "left": null,
+              "right": null,
+              "value": 8
+            },
+            {
+              "id": "n4",
+              "left": null,
+              "right": null,
+              "value": 1
+            },
+            {
+              "id": "n5",
+              "left": null,
+              "right": null,
+              "value": 4
+            }
+          ],
+          "root": "n1"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ]
+      }
+    },
+    {
+      "algorithm": "bst_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Focus new node",
+      "focus": {
+        "entity": "n5",
+        "structure": "tree"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n5"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "focus",
+      "step": 9,
+      "structures": {
+        "tree": {
+          "nodes": [
+            {
+              "id": "n1",
+              "left": "n2",
+              "right": "n3",
+              "value": 5
+            },
+            {
+              "id": "n2",
+              "left": "n4",
+              "right": "n5",
+              "value": 3
+            },
+            {
+              "id": "n3",
+              "left": null,
+              "right": null,
+              "value": 8
+            },
+            {
+              "id": "n4",
+              "left": null,
+              "right": null,
+              "value": 1
+            },
+            {
+              "id": "n5",
+              "left": null,
+              "right": null,
+              "value": 4
+            }
+          ],
+          "root": "n1"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ]
+      }
+    },
+    {
+      "algorithm": "bst_insert",
+      "callStack": [],
+      "description": "Done",
+      "focus": {
+        "entity": "n5",
+        "structure": "tree"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n5"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "return",
+      "step": 10,
+      "structures": {
+        "tree": {
+          "nodes": [
+            {
+              "id": "n1",
+              "left": "n2",
+              "right": "n3",
+              "value": 5
+            },
+            {
+              "id": "n2",
+              "left": "n4",
+              "right": "n5",
+              "value": 3
+            },
+            {
+              "id": "n3",
+              "left": null,
+              "right": null,
+              "value": 8
+            },
+            {
+              "id": "n4",
+              "left": null,
+              "right": null,
+              "value": 1
+            },
+            {
+              "id": "n5",
+              "left": null,
+              "right": null,
+              "value": 4
+            }
+          ],
+          "root": "n1"
+        }
+      },
+      "variables": {
+        "__callStack": []
+      }
+    }
+  ],
+  "language": "python",
+  "stats": {
+    "accesses": 0,
+    "assignments": 0,
+    "calls": 1,
+    "comparisons": 0,
+    "duration": 10,
+    "eventCount": 11,
+    "maxDepth": 1,
+    "returns": 1,
+    "swaps": 0
+  },
+  "version": "0.2"
+}

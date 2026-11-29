@@ -27,6 +27,18 @@ _STRUCTURE_KEYS = (
     "output",
 )
 
+_ERROR_KINDS = (
+    "syntax_error",
+    "compile_error",
+    "runtime_error",
+    "timeout",
+    "memory_limit",
+    "recursion_limit",
+    "cancelled",
+)
+
+_OUTCOME_STATUSES = ("success",) + _ERROR_KINDS
+
 _BOOTSTRAP_HINT = (
     'Trace requires metadata={"initial": {...}} with at least one structure key '
     f"({', '.join(_STRUCTURE_KEYS)}). "
@@ -41,12 +53,26 @@ class TraceError(ValueError):
     """Raised for AlgoVerse Python SDK usage / export errors."""
 
 
-def _validate_bootstrap(metadata: Mapping[str, Any]) -> None:
-    """Ensure metadata.initial has at least one structure bootstrap key."""
+def has_structure_bootstrap(initial: Any) -> bool:
+    """True when ``metadata.initial`` names at least one visualizable structure.
+
+    Callers use this to decide whether a trace needs the v0.3 envelope, which
+    is the only version that permits a run with no structure at all.
+    """
+    return isinstance(initial, Mapping) and any(k in initial for k in _STRUCTURE_KEYS)
+
+
+def _validate_bootstrap(metadata: Mapping[str, Any], version: str = "0.1") -> None:
+    """Ensure metadata.initial has at least one structure bootstrap key.
+
+    v0.3 relaxes this to "initial must exist": a program like
+    ``x = 10; if x > 5: x += 2`` touches no visualizable structure, and
+    forcing it to declare an array it never had would be fabrication.
+    """
     initial = metadata.get("initial")
     if not isinstance(initial, Mapping):
         raise TraceError(_BOOTSTRAP_HINT)
-    if not any(k in initial for k in _STRUCTURE_KEYS):
+    if version < "0.3" and not has_structure_bootstrap(initial):
         raise TraceError(_BOOTSTRAP_HINT)
     if "array" in initial and not isinstance(initial["array"], list):
         raise TraceError(
@@ -70,12 +96,18 @@ class Trace:
         source_path: Optional[str] = None,
         source_code: Optional[str] = None,
         metadata: Optional[MutableMapping[str, Any]] = None,
+        version: Optional[str] = None,
     ) -> None:
         if not algorithm or not isinstance(algorithm, str):
             raise TraceError('Trace requires a non-empty algorithm id, e.g. algorithm="bubble_sort"')
+        if version is not None and version not in ("0.1", "0.2", "0.3"):
+            raise TraceError(f'Trace version must be "0.1", "0.2" or "0.3" (got {version!r})')
 
         meta = dict(metadata or {})
-        _validate_bootstrap(meta)
+        # The floor is a promise about what this trace may contain, so it also
+        # decides how strict the bootstrap rule is.
+        self._version_floor = version or "0.1"
+        _validate_bootstrap(meta, self._version_floor)
 
         self.algorithm = algorithm
         self.language = language
@@ -84,6 +116,7 @@ class Trace:
         self.metadata: MutableMapping[str, Any] = meta
         self._events: list[dict[str, Any]] = []
         self._t = 0
+        self.outcome: Optional[dict[str, Any]] = None
         # Emit 0.1 when only array is bootstrapped; else 0.2.
         initial = meta.get("initial") if isinstance(meta.get("initial"), Mapping) else {}
         only_array = (
@@ -91,11 +124,23 @@ class Trace:
             and "array" in initial
             and not any(k in initial for k in _STRUCTURE_KEYS if k != "array")
         )
-        self.version = "0.1" if only_array else "0.2"
+        derived = "0.1" if only_array else "0.2"
+        self.version = max(derived, self._version_floor)
 
     def _next_ts(self) -> int:
         self._t += 1
         return self._t
+
+    def _require_version(self, version: str) -> None:
+        """Raise the declared version to at least ``version``, never lower it.
+
+        The declared version is a floor on what the document may contain, so
+        it can only move up. Assigning it directly would let a v0.2 emitter
+        called after a v0.3 one silently produce a document whose header
+        undersells its contents — which the TS validator rejects.
+        """
+        if version > self.version:
+            self.version = version
 
     def _push(
         self,
@@ -244,10 +289,10 @@ class Trace:
             data["clear"] = True
         if nodes is not None:
             data["nodes"] = list(nodes)
-            self.version = "0.2"
+            self._require_version("0.2")
         if edges is not None:
             data["edges"] = list(edges)
-            self.version = "0.2"
+            self._require_version("0.2")
         if phase is not None:
             data["phase"] = phase
         return self._push("highlight", data, line=line, description=description)
@@ -273,7 +318,7 @@ class Trace:
             data["parent"] = parent
         if phase is not None:
             data["phase"] = phase
-        self.version = "0.2"
+        self._require_version("0.2")
         return self._push("node", data, line=line, description=description)
 
     def edge(
@@ -296,7 +341,7 @@ class Trace:
             data["label"] = label
         if phase is not None:
             data["phase"] = phase
-        self.version = "0.2"
+        self._require_version("0.2")
         return self._push("edge", data, line=line, description=description)
 
     def link(
@@ -312,7 +357,7 @@ class Trace:
         data: dict[str, Any] = {"name": name, "from": from_id, "to": to_id}
         if phase is not None:
             data["phase"] = phase
-        self.version = "0.2"
+        self._require_version("0.2")
         return self._push("link", data, line=line, description=description)
 
     def focus(
@@ -334,7 +379,7 @@ class Trace:
             data["index"] = index
         if phase is not None:
             data["phase"] = phase
-        self.version = "0.2"
+        self._require_version("0.2")
         return self._push("focus", data, line=line, description=description)
 
     def struct(
@@ -349,8 +394,285 @@ class Trace:
         data: dict[str, Any] = {"name": name, "value": value}
         if phase is not None:
             data["phase"] = phase
-        self.version = "0.2"
+        self._require_version("0.2")
         return self._push("struct", data, line=line, description=description)
+
+    # ----------------------------------------------------------- v0.3 ---
+    #
+    # Execution semantics. Where v0.1/v0.2 events say *what changed*, these
+    # say *what the program did* — the control flow that previously had to be
+    # guessed from variable movement.
+    #
+    # Every one of these bumps the document to v0.3, because a reader that
+    # only understands v0.2 must be told it is missing meaning rather than
+    # silently dropping it.
+
+    def _push_v03(
+        self,
+        type_: str,
+        data: Mapping[str, Any],
+        *,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        self._require_version("0.3")
+        return self._push(type_, data, line=line, description=description)
+
+    def program_start(
+        self,
+        *,
+        entry: Optional[str] = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        data: dict[str, Any] = {}
+        if entry is not None:
+            data["entry"] = entry
+        return self._push_v03("program.start", data, line=line, description=description)
+
+    def program_end(
+        self,
+        *,
+        status: Optional[str] = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        data: dict[str, Any] = {}
+        if status is not None:
+            data["status"] = status
+        return self._push_v03("program.end", data, line=line, description=description)
+
+    def branch(
+        self,
+        taken: bool,
+        *,
+        kind: Optional[str] = None,
+        label: Optional[str] = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        """Record an *observed* condition outcome. Never an assumed one."""
+        data: dict[str, Any] = {"taken": bool(taken)}
+        if kind is not None:
+            data["kind"] = kind
+        if label is not None:
+            data["label"] = label
+        return self._push_v03("branch", data, line=line, description=description)
+
+    def loop_enter(
+        self,
+        loop_id: str,
+        *,
+        kind: Optional[str] = None,
+        label: Optional[str] = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        data: dict[str, Any] = {"id": loop_id}
+        if kind is not None:
+            data["kind"] = kind
+        if label is not None:
+            data["label"] = label
+        return self._push_v03("loop.enter", data, line=line, description=description)
+
+    def loop_iteration(
+        self,
+        loop_id: str,
+        n: int,
+        *,
+        value: Any = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        data: dict[str, Any] = {"id": loop_id, "n": int(n)}
+        if value is not None:
+            data["value"] = value
+        return self._push_v03("loop.iteration", data, line=line, description=description)
+
+    def loop_exit(
+        self,
+        loop_id: str,
+        *,
+        iterations: Optional[int] = None,
+        reason: Optional[str] = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        data: dict[str, Any] = {"id": loop_id}
+        if iterations is not None:
+            data["iterations"] = int(iterations)
+        if reason is not None:
+            data["reason"] = reason
+        return self._push_v03("loop.exit", data, line=line, description=description)
+
+    def loop_break(
+        self,
+        *,
+        loop_id: Optional[str] = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        data: dict[str, Any] = {}
+        if loop_id is not None:
+            data["loopId"] = loop_id
+        return self._push_v03("break", data, line=line, description=description)
+
+    def loop_continue(
+        self,
+        *,
+        loop_id: Optional[str] = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        data: dict[str, Any] = {}
+        if loop_id is not None:
+            data["loopId"] = loop_id
+        return self._push_v03("continue", data, line=line, description=description)
+
+    def scope_enter(
+        self,
+        scope_id: str,
+        *,
+        kind: Optional[str] = None,
+        name: Optional[str] = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        data: dict[str, Any] = {"id": scope_id}
+        if kind is not None:
+            data["kind"] = kind
+        if name is not None:
+            data["name"] = name
+        return self._push_v03("scope.enter", data, line=line, description=description)
+
+    def scope_exit(
+        self,
+        scope_id: str,
+        *,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        return self._push_v03("scope.exit", {"id": scope_id}, line=line, description=description)
+
+    def variable_read(
+        self,
+        name: str,
+        *,
+        value: Any = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        data: dict[str, Any] = {"name": name}
+        if value is not None:
+            data["value"] = value
+        return self._push_v03("variable.read", data, line=line, description=description)
+
+    def variable_delete(
+        self,
+        name: str,
+        *,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        return self._push_v03(
+            "variable.delete", {"name": name}, line=line, description=description
+        )
+
+    def index_read(
+        self,
+        i: int,
+        *,
+        value: Any = None,
+        structure: Optional[str] = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        data: dict[str, Any] = {"i": i}
+        if value is not None:
+            data["value"] = value
+        if structure is not None:
+            data["structure"] = structure
+        return self._push_v03("index.read", data, line=line, description=description)
+
+    def semantic(
+        self,
+        op: str,
+        *,
+        targets: Optional[Sequence[Any]] = None,
+        structure: Optional[str] = None,
+        values: Optional[Sequence[Any]] = None,
+        note: Optional[str] = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        """Attach an explicit semantic label.
+
+        This *annotates*; it does not mutate. ``semantic("swap", targets=[i, j])``
+        does not move data — emit the real ``swap`` as well, or the reducer
+        would be shown a transition that never happened.
+        """
+        if not op or not isinstance(op, str):
+            raise TraceError('semantic() requires a non-empty op string, e.g. op="visit"')
+        data: dict[str, Any] = {"op": op}
+        if targets is not None:
+            data["targets"] = list(targets)
+        if structure is not None:
+            data["structure"] = structure
+        if values is not None:
+            data["values"] = list(values)
+        if note is not None:
+            data["note"] = note
+        return self._push_v03("semantic", data, line=line, description=description)
+
+    def error(
+        self,
+        kind: str,
+        message: str,
+        *,
+        name: Optional[str] = None,
+        stack: Optional[Sequence[str]] = None,
+        line: Optional[int] = None,
+        description: Optional[str] = None,
+    ) -> "Trace":
+        if kind not in _ERROR_KINDS:
+            raise TraceError(
+                f"error() kind must be one of {', '.join(_ERROR_KINDS)} (got {kind!r})"
+            )
+        data: dict[str, Any] = {"kind": kind, "message": str(message)}
+        if name is not None:
+            data["name"] = name
+        if stack is not None:
+            data["stack"] = list(stack)
+        return self._push_v03("error", data, line=line, description=description)
+
+    def set_outcome(
+        self,
+        status: str,
+        *,
+        error: Optional[Mapping[str, Any]] = None,
+        duration_ms: Optional[float] = None,
+    ) -> "Trace":
+        """Record how the run terminated (v0.3 envelope).
+
+        A non-success status without an ``error`` is rejected: a failure that
+        does not say what failed is not a structured failure.
+        """
+        if status not in _OUTCOME_STATUSES:
+            raise TraceError(
+                f"set_outcome() status must be one of {', '.join(_OUTCOME_STATUSES)} (got {status!r})"
+            )
+        if status != "success" and not error:
+            raise TraceError(
+                f'set_outcome("{status}") requires error={{"kind": ..., "message": ...}}'
+            )
+        outcome: dict[str, Any] = {"status": status}
+        if error is not None:
+            outcome["error"] = dict(error)
+        if duration_ms is not None:
+            outcome["durationMs"] = float(duration_ms)
+        self.outcome = outcome
+        self._require_version("0.3")
+        return self
 
     def replace_events(self, events: Sequence[Mapping[str, Any]]) -> "Trace":
         """Replace the event list (used by the Algorithm Story layer).
@@ -369,8 +691,8 @@ class Trace:
         return self
 
     def to_dict(self) -> dict[str, Any]:
-        """Build a TraceDocument-compatible dict (v0.1 or v0.2)."""
-        _validate_bootstrap(self.metadata)
+        """Build a TraceDocument-compatible dict (v0.1, v0.2 or v0.3)."""
+        _validate_bootstrap(self.metadata, self.version)
 
         doc: dict[str, Any] = {
             "version": self.version,
@@ -379,6 +701,8 @@ class Trace:
             "metadata": dict(self.metadata),
             "events": list(self._events),
         }
+        if self.outcome is not None:
+            doc["outcome"] = dict(self.outcome)
         if self.source_path or self.source_code:
             source: dict[str, str] = {}
             if self.source_path:

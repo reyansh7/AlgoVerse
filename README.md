@@ -59,7 +59,7 @@ Open [http://localhost:3000](http://localhost:3000) — Learn, Explore, or **Tra
 |------|----------------|
 | [`packages/trace`](packages/trace) | Schema, validate, reduce, player — **zero React** |
 | [`sdk/python`](sdk/python) | Python Trace recorder (manual instrumentation) |
-| [`cli`](cli) | `algoverse run <script.py>` |
+| [`cli`](cli) | `algoverse run|inspect|verify|play` |
 | [`examples`](examples) | Instrumented demos |
 | [`src/app/trace`](src/app/trace) | Web Trace Player |
 | [`src/renderers`](src/renderers) | Structure views from frames only |
@@ -97,7 +97,9 @@ Contracts: [`docs/TRACE.md`](docs/TRACE.md) · [`docs/FRAMES.md`](docs/FRAMES.md
 
 | Doc | Contents |
 |-----|----------|
-| [`docs/TRACE.md`](docs/TRACE.md) | Trace format |
+| [`docs/MASTER_SPEC.md`](docs/MASTER_SPEC.md) | **Authoritative architecture & invariants** |
+| [`docs/contracts/`](docs/contracts/) | Trace / Renderer / Plugin / CLI contracts |
+| [`docs/TRACE.md`](docs/TRACE.md) | Trace format (emitter tutorial) |
 | [`docs/TRACE_PLAYER.md`](docs/TRACE_PLAYER.md) | Web binding |
 | [`docs/MIGRATION.md`](docs/MIGRATION.md) | Trace-first migration |
 | [`docs/SPRINT2.md`](docs/SPRINT2.md) | Sprint 2 polish roadmap |

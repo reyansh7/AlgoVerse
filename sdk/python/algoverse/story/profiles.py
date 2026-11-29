@@ -2322,6 +2322,8 @@ def transform_generic(events: list[Event], ctx: dict[str, Any]) -> list[Event]:
     """Algorithm-agnostic teaching layer when no named story fits."""
     out: list[Event] = []
     array_state = list(ctx.get("array") or [])
+    # Track variable values for assign descriptions
+    var_values: dict[str, Any] = {}
     for e in events:
         et = e.get("type")
         data = e.get("data") or {}
@@ -2329,6 +2331,7 @@ def transform_generic(events: list[Event], ctx: dict[str, Any]) -> list[Event]:
             continue
         if et == "assign":
             name = str(data.get("name") or "")
+            value = data.get("value")
             if name == "array":
                 out.extend(
                     _array_writes(
@@ -2366,11 +2369,17 @@ def transform_generic(events: list[Event], ctx: dict[str, Any]) -> list[Event]:
             }
             if name in _BOOKKEEPING and name not in teaching_bounds:
                 continue
+            # Build description showing the change
+            prev = var_values.get(name)
+            var_values[name] = value
+            if prev is not None and prev != value:
+                desc = f"Update {name}: {prev} → {value}"
+            else:
+                desc = f"Set {name} = {value}"
             out.append(
                 _copy_event(
                     e,
-                    description=e.get("description")
-                    or f"Update {name}  -  this value matters for the next decision.",
+                    description=e.get("description") or desc,
                 )
             )
             continue
@@ -2397,11 +2406,29 @@ def transform_generic(events: list[Event], ctx: dict[str, Any]) -> list[Event]:
         if et == "compare":
             i, j = data.get("i"), data.get("j")
             vals = data.get("values")
+            is_scalar_compare = j == -1
             if isinstance(vals, list) and len(vals) >= 2:
-                desc = (
-                    f"Decision: compare {vals[0]} and {vals[1]} "
-                    f"(positions [{i}] and [{j}]). Which path should we take?"
-                )
+                left_val, right_val = vals[0], vals[1]
+                if is_scalar_compare:
+                    # Scalar comparison: arr[i] vs scalar
+                    # Determine operator from description or default to ">"
+                    op = ">"
+                    if "with <" in (e.get("description") or ""):
+                        op = "<"
+                    elif "with <=" in (e.get("description") or ""):
+                        op = "<="
+                    elif "with >=" in (e.get("description") or ""):
+                        op = ">="
+                    elif "with ==" in (e.get("description") or ""):
+                        op = "=="
+                    elif "with !=" in (e.get("description") or ""):
+                        op = "!="
+                    desc = f"Compare arr[{i}] ({left_val}) {op} {right_val} (current max)"
+                else:
+                    desc = (
+                        f"Decision: compare {left_val} and {right_val} "
+                        f"(positions [{i}] and [{j}]). Which path should we take?"
+                    )
             else:
                 desc = f"Decision: compare positions [{i}] and [{j}]."
             out.append(_copy_event(e, description=e.get("description") or desc))

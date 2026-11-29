@@ -1,0 +1,335 @@
+{
+  "algorithm": "grid_paths",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "cols": 3,
+          "rows": 3
+        },
+        "frame": "grid_paths"
+      },
+      "line": 227,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S227c0",
+        "kind": "function",
+        "name": "grid_paths"
+      },
+      "line": 227,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "id": "L229c4",
+        "kind": "for",
+        "label": "r in range(rows)"
+      },
+      "line": 229,
+      "timestamp": 3,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L229c4",
+        "n": 0,
+        "value": 0
+      },
+      "line": 229,
+      "timestamp": 4,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "kind": "for",
+        "label": "c in range(cols)"
+      },
+      "line": 230,
+      "timestamp": 5,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "n": 0,
+        "value": 0
+      },
+      "line": 230,
+      "timestamp": 6,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "r == 0 or c == 0",
+        "taken": true
+      },
+      "line": 231,
+      "timestamp": 7,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "n": 1,
+        "value": 1
+      },
+      "line": 230,
+      "timestamp": 8,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "r == 0 or c == 0",
+        "taken": true
+      },
+      "line": 231,
+      "timestamp": 9,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "n": 2,
+        "value": 2
+      },
+      "line": 230,
+      "timestamp": 10,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "r == 0 or c == 0",
+        "taken": true
+      },
+      "line": 231,
+      "timestamp": 11,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "iterations": 3
+      },
+      "line": 230,
+      "timestamp": 12,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L229c4",
+        "n": 1,
+        "value": 1
+      },
+      "line": 229,
+      "timestamp": 13,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "kind": "for",
+        "label": "c in range(cols)"
+      },
+      "line": 230,
+      "timestamp": 14,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "n": 0,
+        "value": 0
+      },
+      "line": 230,
+      "timestamp": 15,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "r == 0 or c == 0",
+        "taken": true
+      },
+      "line": 231,
+      "timestamp": 16,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "n": 1,
+        "value": 1
+      },
+      "line": 230,
+      "timestamp": 17,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "r == 0 or c == 0",
+        "taken": false
+      },
+      "line": 231,
+      "timestamp": 18,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "n": 2,
+        "value": 2
+      },
+      "line": 230,
+      "timestamp": 19,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "r == 0 or c == 0",
+        "taken": false
+      },
+      "line": 231,
+      "timestamp": 20,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "iterations": 3
+      },
+      "line": 230,
+      "timestamp": 21,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L229c4",
+        "n": 2,
+        "value": 2
+      },
+      "line": 229,
+      "timestamp": 22,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "kind": "for",
+        "label": "c in range(cols)"
+      },
+      "line": 230,
+      "timestamp": 23,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "n": 0,
+        "value": 0
+      },
+      "line": 230,
+      "timestamp": 24,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "r == 0 or c == 0",
+        "taken": true
+      },
+      "line": 231,
+      "timestamp": 25,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "n": 1,
+        "value": 1
+      },
+      "line": 230,
+      "timestamp": 26,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "r == 0 or c == 0",
+        "taken": false
+      },
+      "line": 231,
+      "timestamp": 27,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "n": 2,
+        "value": 2
+      },
+      "line": 230,
+      "timestamp": 28,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "r == 0 or c == 0",
+        "taken": false
+      },
+      "line": 231,
+      "timestamp": 29,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L230c8",
+        "iterations": 3
+      },
+      "line": 230,
+      "timestamp": 30,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L229c4",
+        "iterations": 3
+      },
+      "line": 229,
+      "timestamp": 31,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "S227c0"
+      },
+      "line": 227,
+      "timestamp": 32,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "grid_paths",
+        "value": 6
+      },
+      "line": 235,
+      "timestamp": 33,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {}
+  },
+  "version": "0.3"
+}

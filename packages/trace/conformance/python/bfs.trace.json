@@ -1,0 +1,397 @@
+{
+  "algorithm": "bfs",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "graph": {
+            "a": [
+              "b",
+              "c"
+            ],
+            "b": [
+              "d"
+            ],
+            "c": [
+              "d"
+            ],
+            "d": []
+          },
+          "start": "a"
+        },
+        "frame": "bfs"
+      },
+      "line": 162,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S162c0",
+        "kind": "function",
+        "name": "bfs"
+      },
+      "line": 162,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "name": "frontier",
+        "value": []
+      },
+      "line": 166,
+      "timestamp": 3,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L166c4",
+        "kind": "while",
+        "label": "frontier"
+      },
+      "line": 166,
+      "timestamp": 4,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L166c4",
+        "n": 0
+      },
+      "line": 166,
+      "timestamp": 5,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "frontier",
+        "value": [
+          "b"
+        ]
+      },
+      "line": 168,
+      "timestamp": 6,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": "a"
+      },
+      "line": 168,
+      "timestamp": 7,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "kind": "for",
+        "label": "neighbour in graph.get(node, [])"
+      },
+      "line": 169,
+      "timestamp": 8,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "n": 0,
+        "value": "b"
+      },
+      "line": 169,
+      "timestamp": 9,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "neighbour not in visited",
+        "taken": true
+      },
+      "line": 170,
+      "timestamp": 10,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "name": "frontier",
+        "value": [
+          "b",
+          "c"
+        ]
+      },
+      "line": 169,
+      "timestamp": 11,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "n": 1,
+        "value": "c"
+      },
+      "line": 169,
+      "timestamp": 12,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "neighbour not in visited",
+        "taken": true
+      },
+      "line": 170,
+      "timestamp": 13,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "name": "frontier",
+        "value": [
+          "c"
+        ]
+      },
+      "line": 169,
+      "timestamp": 14,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "iterations": 2
+      },
+      "line": 169,
+      "timestamp": 15,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L166c4",
+        "n": 1
+      },
+      "line": 166,
+      "timestamp": 16,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "frontier",
+        "value": [
+          "c",
+          "d"
+        ]
+      },
+      "line": 168,
+      "timestamp": 17,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": "b"
+      },
+      "line": 168,
+      "timestamp": 18,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "kind": "for",
+        "label": "neighbour in graph.get(node, [])"
+      },
+      "line": 169,
+      "timestamp": 19,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "n": 0,
+        "value": "d"
+      },
+      "line": 169,
+      "timestamp": 20,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "neighbour not in visited",
+        "taken": true
+      },
+      "line": 170,
+      "timestamp": 21,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "name": "frontier",
+        "value": [
+          "d"
+        ]
+      },
+      "line": 169,
+      "timestamp": 22,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "iterations": 1
+      },
+      "line": 169,
+      "timestamp": 23,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L166c4",
+        "n": 2
+      },
+      "line": 166,
+      "timestamp": 24,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "frontier",
+        "value": []
+      },
+      "line": 168,
+      "timestamp": 25,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": "c"
+      },
+      "line": 168,
+      "timestamp": 26,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "kind": "for",
+        "label": "neighbour in graph.get(node, [])"
+      },
+      "line": 169,
+      "timestamp": 27,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "n": 0,
+        "value": "d"
+      },
+      "line": 169,
+      "timestamp": 28,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "neighbour not in visited",
+        "taken": false
+      },
+      "line": 170,
+      "timestamp": 29,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "iterations": 1
+      },
+      "line": 169,
+      "timestamp": 30,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L166c4",
+        "n": 3
+      },
+      "line": 166,
+      "timestamp": 31,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "frontier",
+        "value": []
+      },
+      "line": 168,
+      "timestamp": 32,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": "d"
+      },
+      "line": 168,
+      "timestamp": 33,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "kind": "for",
+        "label": "neighbour in graph.get(node, [])"
+      },
+      "line": 169,
+      "timestamp": 34,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L169c8",
+        "iterations": 0
+      },
+      "line": 169,
+      "timestamp": 35,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L166c4",
+        "iterations": 4
+      },
+      "line": 166,
+      "timestamp": 36,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "S162c0"
+      },
+      "line": 162,
+      "timestamp": 37,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "bfs",
+        "value": [
+          "a",
+          "b",
+          "c",
+          "d"
+        ]
+      },
+      "line": 173,
+      "timestamp": 38,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {}
+  },
+  "version": "0.3"
+}

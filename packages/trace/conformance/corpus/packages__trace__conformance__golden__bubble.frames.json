@@ -1,0 +1,580 @@
+{
+  "algorithm": "bubble_sort",
+  "eventCount": 14,
+  "frameCount": 14,
+  "frames": [
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "call",
+      "step": 0,
+      "structures": {
+        "array": [
+          5,
+          4,
+          3,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ]
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "comparing",
+          "1": "comparing"
+        },
+        "indices": [
+          0,
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "compare",
+      "step": 1,
+      "structures": {
+        "array": [
+          5,
+          4,
+          3,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 0,
+          "j": 1
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "swapped",
+          "1": "swapped"
+        },
+        "indices": [
+          0,
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "swap",
+      "step": 2,
+      "structures": {
+        "array": [
+          4,
+          5,
+          3,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 0,
+          "j": 1
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "comparing",
+          "2": "comparing"
+        },
+        "indices": [
+          1,
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "compare",
+      "step": 3,
+      "structures": {
+        "array": [
+          4,
+          5,
+          3,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 1,
+          "j": 2
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "swapped",
+          "2": "swapped"
+        },
+        "indices": [
+          1,
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "swap",
+      "step": 4,
+      "structures": {
+        "array": [
+          4,
+          3,
+          5,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 1,
+          "j": 2
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "2": "comparing",
+          "3": "comparing"
+        },
+        "indices": [
+          2,
+          3
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "compare",
+      "step": 5,
+      "structures": {
+        "array": [
+          4,
+          3,
+          5,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 2,
+          "j": 3
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "2": "swapped",
+          "3": "swapped"
+        },
+        "indices": [
+          2,
+          3
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "swap",
+      "step": 6,
+      "structures": {
+        "array": [
+          4,
+          3,
+          2,
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 2,
+          "j": 3
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "comparing",
+          "1": "comparing"
+        },
+        "indices": [
+          0,
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "compare",
+      "step": 7,
+      "structures": {
+        "array": [
+          4,
+          3,
+          2,
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 0,
+          "j": 1
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "swapped",
+          "1": "swapped"
+        },
+        "indices": [
+          0,
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "swap",
+      "step": 8,
+      "structures": {
+        "array": [
+          3,
+          4,
+          2,
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 0,
+          "j": 1
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "comparing",
+          "2": "comparing"
+        },
+        "indices": [
+          1,
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "compare",
+      "step": 9,
+      "structures": {
+        "array": [
+          3,
+          4,
+          2,
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 1,
+          "j": 2
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "swapped",
+          "2": "swapped"
+        },
+        "indices": [
+          1,
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "swap",
+      "step": 10,
+      "structures": {
+        "array": [
+          3,
+          2,
+          4,
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 1,
+          "j": 2
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "comparing",
+          "1": "comparing"
+        },
+        "indices": [
+          0,
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "compare",
+      "step": 11,
+      "structures": {
+        "array": [
+          3,
+          2,
+          4,
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 0,
+          "j": 1
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [
+        "bubble_sort"
+      ],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "swapped",
+          "1": "swapped"
+        },
+        "indices": [
+          0,
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "swap",
+      "step": 12,
+      "structures": {
+        "array": [
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bubble_sort"
+        ],
+        "__compare": {
+          "i": 0,
+          "j": 1
+        }
+      }
+    },
+    {
+      "algorithm": "bubble_sort",
+      "callStack": [],
+      "description": "Call bubble_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "swapped",
+          "1": "swapped"
+        },
+        "indices": [
+          0,
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "return",
+      "step": 13,
+      "structures": {
+        "array": [
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": [],
+        "__compare": {
+          "i": 0,
+          "j": 1
+        }
+      }
+    }
+  ],
+  "language": "conformance",
+  "stats": {
+    "accesses": 0,
+    "assignments": 0,
+    "calls": 1,
+    "comparisons": 6,
+    "duration": 13,
+    "eventCount": 14,
+    "maxDepth": 1,
+    "returns": 1,
+    "swaps": 6
+  },
+  "version": "0.1"
+}

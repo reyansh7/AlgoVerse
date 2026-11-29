@@ -64,8 +64,9 @@ function displayState(state: ExecutionState | null): ExecutionState | null {
 
 function structuresPresent(state: ExecutionState | null): string[] {
   if (!state) return [];
-  return (Object.keys(state.structures) as (keyof ExecutionState["structures"])[])
-    .filter((k) => state.structures[k] != null);
+  return (
+    Object.keys(state.structures) as (keyof ExecutionState["structures"])[]
+  ).filter((k) => state.structures[k] != null);
 }
 
 export function TraceWorkspace() {
@@ -77,16 +78,10 @@ export function TraceWorkspace() {
   const [showIntro, setShowIntro] = useState(true);
   const [codeOpen, setCodeOpen] = useState(true);
   const [textMode, setTextMode] = useState(false);
-  const [onboarding, setOnboarding] = useState(() => {
-    try {
-      return (
-        typeof window !== "undefined" &&
-        !window.localStorage.getItem("algoverse.trace.onboarded")
-      );
-    } catch {
-      return false;
-    }
-  });
+  // Must stay `false` during SSR and the first client render — reading
+  // localStorage inside the state initializer causes a hydration mismatch
+  // (server renders no banner, client render would show one).
+  const [onboarding, setOnboarding] = useState(false);
 
   const document = useTraceStore((s) => s.document);
   const error = useTraceStore((s) => s.error);
@@ -123,15 +118,16 @@ export function TraceWorkspace() {
           e instanceof TraceValidationError
             ? e.message
             : e instanceof Error
-              ? e.message
-              : "Invalid trace";
+            ? e.message
+            : "Invalid trace";
         setError(msg);
       }
     },
-    [setDocument, loadPlayer, selectEvent, setError],
+    [setDocument, loadPlayer, selectEvent, setError]
   );
 
   useEffect(() => {
+    // Post-hydration only: safe to touch localStorage here.
     if (loadedOnce.current) return;
     loadedOnce.current = true;
 
@@ -140,6 +136,15 @@ export function TraceWorkspace() {
 
     (async () => {
       setLoading(true);
+      // Post-hydration only: safe to touch localStorage here (never in render
+      // — a server/client branch there causes a hydration mismatch).
+      try {
+        if (!window.localStorage.getItem("algoverse.trace.onboarded")) {
+          setOnboarding(true);
+        }
+      } catch {
+        /* ignore */
+      }
       try {
         if (src) {
           const data = params.get("data");
@@ -152,7 +157,7 @@ export function TraceWorkspace() {
           }
           if (!isAllowedTraceSrc(src)) {
             throw new Error(
-              "Trace ?src= must be a same-origin path under /traces/ or /samples/.",
+              "Trace ?src= must be a same-origin path under /traces/ or /samples/."
             );
           }
           const url = src.includes("?")
@@ -161,7 +166,7 @@ export function TraceWorkspace() {
           const res = await fetch(url);
           if (!res.ok) {
             throw new Error(
-              `Could not fetch ${src} (${res.status}). Is the file in public/traces?`,
+              `Could not fetch ${src} (${res.status}). Is the file in public/traces?`
             );
           }
           const text = await res.text();
@@ -170,7 +175,7 @@ export function TraceWorkspace() {
           }
           if (!text.trim()) {
             throw new Error(
-              `Trace file at ${src} is empty. Re-run: npm run algoverse -- run examples/bubble.py`,
+              `Trace file at ${src} is empty. Re-run: npm run algoverse -- run examples/bubble.py`
             );
           }
           applyJson(text, src);
@@ -194,24 +199,24 @@ export function TraceWorkspace() {
   const presentation = useMemo(
     () =>
       presentationFromMetadata(
-        (document?.metadata as Record<string, unknown> | undefined) ?? null,
+        (document?.metadata as Record<string, unknown> | undefined) ?? null
       ),
-    [document],
+    [document]
   );
 
   const state = useMemo(
     () =>
       displayState(
-        frameToExecutionState(frames[currentStep] ?? null, presentation),
+        frameToExecutionState(frames[currentStep] ?? null, presentation)
       ),
-    [frames, currentStep, presentation],
+    [frames, currentStep, presentation]
   );
   const previous = useMemo(
     () =>
       currentStep > 0
         ? frameToExecutionState(frames[currentStep - 1] ?? null, presentation)
         : null,
-    [frames, currentStep, presentation],
+    [frames, currentStep, presentation]
   );
 
   const diff = useMemo(() => diffStates(previous, state), [previous, state]);
@@ -219,7 +224,7 @@ export function TraceWorkspace() {
   const event = document?.events[currentStep];
   const lesson = useMemo(
     () => explainStep(event, state, diff),
-    [event, state, diff],
+    [event, state, diff]
   );
 
   const legend = useMemo(() => collectLegend(document), [document]);
@@ -228,12 +233,12 @@ export function TraceWorkspace() {
 
   const intro = useMemo(
     () => buildTraceIntro(document, structureKinds),
-    [document, structureKinds],
+    [document, structureKinds]
   );
 
   const summary = useMemo(
     () => buildTraceSummary(document, structureKinds),
-    [document, structureKinds],
+    [document, structureKinds]
   );
 
   const atEnd =
@@ -263,7 +268,10 @@ export function TraceWorkspace() {
   };
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-7xl flex-col gap-2 overflow-hidden px-5 pb-2 pt-20">
+    <div
+      className="mx-auto flex h-full w-full max-w-7xl flex-col gap-2 overflow-hidden px-5 pb-2 pt-20"
+      data-testid={frames.length > 0 ? "trace-ready" : "trace-loading"}
+    >
       <a
         href="#structure-stage"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-white focus:px-3 focus:py-2 focus:text-black"
@@ -381,7 +389,7 @@ export function TraceWorkspace() {
           <div
             className={cn(
               "glass relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl p-3",
-              dragOver && "ring-2 ring-accent/50",
+              dragOver && "ring-2 ring-accent/50"
             )}
             onDragOver={(e) => {
               e.preventDefault();
@@ -416,7 +424,10 @@ export function TraceWorkspace() {
                       : "Story moment"}
                   </span>
                 </div>
-                <div id="structure-stage" className="min-h-0 flex-1 overflow-auto">
+                <div
+                  id="structure-stage"
+                  className="min-h-0 flex-1 overflow-auto"
+                >
                   {textMode ? (
                     <div className="h-full overflow-auto p-4 font-mono text-sm leading-relaxed text-text-primary">
                       <p className="mb-2 text-xs uppercase tracking-wide text-text-muted">
@@ -437,8 +448,9 @@ export function TraceWorkspace() {
                       previous={previous}
                       speed={speed}
                       metadata={
-                        (document?.metadata as Record<string, unknown> | undefined) ??
-                        null
+                        (document?.metadata as
+                          | Record<string, unknown>
+                          | undefined) ?? null
                       }
                     />
                   )}
@@ -492,14 +504,10 @@ export function TraceWorkspace() {
               <div
                 className={cn(
                   "min-h-0 overflow-hidden",
-                  codeOpen ? "basis-[40%] flex-1" : "flex-1",
+                  codeOpen ? "basis-[40%] flex-1" : "flex-1"
                 )}
               >
-                <VariablesPanel
-                  state={state}
-                  previous={previous}
-                  compact
-                />
+                <VariablesPanel state={state} previous={previous} compact />
               </div>
             </div>
           </div>

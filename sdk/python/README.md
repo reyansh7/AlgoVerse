@@ -1,23 +1,23 @@
 # AlgoVerse Python SDK
 
-Emit [Trace v0.1](../../docs/TRACE.md) JSON from Python.
+Emit [Trace IR](../../docs/TRACE_IR.md) JSON from Python.
 
-This package is a language adapter. It does not visualize, parse your AST, or
-rewrite your code. Manual `Trace` methods and the additive auto layer both
-write the same portable `.trace.json`.
+This package is a language adapter. `@visualize` instruments a function,
+executes it, and writes a portable `.trace.json`. The default path records
+what the program did. It does not guess the algorithm from the function name.
 
 ```text
 @visualize
-  → InstrumentationSession → TraceArray → Trace
-  → Algorithm Story (educational rewrite + validator)
+  → InstrumentationSession (AST rewrite + sys.settrace)
+  → TraceArray
+  → Trace IR v0.3
   → Visualization Service (embedded player on :3210)
 ```
 
-- **Manual `Trace`:** fully supported  
-- **`@visualize`:** auto capture → **Algorithm Story** (teach, don't debug) → player  
-- **Story profiles:** `bubble`, `selection`, `generic` (`story=\"auto\"` infers from name)  
-- **Not a debugger:** no line spam, no loop-counter assigns, every frame must teach  
-
+- **Manual `Trace`:** fully supported
+- **`@visualize`:** auto capture of execution events, optional `algoverse.emit`
+- **Story profiles:** opt-in only (`story="auto"` or a named profile). Scheduled for removal.
+- **Not a sandbox:** `timeout=` is an in-process deadline, not isolation
 
 ---
 
@@ -130,9 +130,24 @@ All event methods return `self` for chaining. Optional kwargs on every event:
 | `highlight(indices=…, kinds=…, sorted=…, clear=…)` | `highlight` | optional fields |
 
 Public exports: `Trace`, `TraceError`, `InstrumentationSession`, `TraceArray`,
-`TraceStructure`, `visualize`, `VisualizedFunction`, `__version__`.
+`TraceStructure`, `visualize`, `VisualizedFunction`, `emit`, `__version__`.
 
 `return_` is named that way because `return` is a Python keyword.
+
+### Explicit semantic events
+
+```python
+from algoverse import emit, visualize
+
+@visualize(open_player=False)
+def walk(arr):
+    emit("visit", targets=[0])
+    return arr[0]
+```
+
+`emit` writes a `semantic` event into the active Trace. It does not mutate
+reconstructed state. Calling it outside `@visualize` / `InstrumentationSession.run`
+raises `TraceError`. Unknown `op` values are valid labels — never algorithm names.
 
 ### Highlights
 

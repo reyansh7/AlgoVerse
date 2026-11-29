@@ -1,5 +1,6 @@
-"""AlgoVerse Python SDK — emit Trace v0.1 JSON from instrumented algorithms."""
+"""AlgoVerse Python SDK — emit Trace IR JSON from instrumented programs."""
 
+from .emit import emit
 from .instrument import (
     InstrumentationSession,
     TraceArray,
@@ -18,8 +19,9 @@ __all__ = [
     "TraceStructure",
     "VisualizedFunction",
     "visualize",
+    "emit",
     "apply_story",
     "validate_story",
     "__version__",
 ]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

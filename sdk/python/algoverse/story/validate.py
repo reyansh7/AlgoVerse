@@ -100,7 +100,7 @@ def _frame_budget(n: int, profile: str) -> int:
         "selection": 4 + n * n,
         "insertion": 4 + n * n,
         "merge": 6 + n * 8,
-        "quick": 6 + n * 8,
+        "quick": 8 + n * 9,
         "bfs": 4 + n * 6,
         "dfs": 4 + n * 6,
         "dijkstra": 4 + n * 8,

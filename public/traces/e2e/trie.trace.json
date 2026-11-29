@@ -1,0 +1,142 @@
+{
+  "version": "0.2",
+  "language": "python",
+  "algorithm": "trie_insert",
+  "metadata": {
+    "initial": {
+      "trie": {
+        "root": null,
+        "nodes": []
+      }
+    }
+  },
+  "events": [
+    {
+      "type": "call",
+      "timestamp": 1,
+      "data": {
+        "frame": "insert",
+        "args": {
+          "word": "cat"
+        }
+      },
+      "description": "Insert \"cat\""
+    },
+    {
+      "type": "node",
+      "timestamp": 2,
+      "data": {
+        "op": "create",
+        "id": "n-c",
+        "structure": "trie",
+        "value": "c"
+      },
+      "description": "Root child 'c'"
+    },
+    {
+      "type": "node",
+      "timestamp": 3,
+      "data": {
+        "op": "create",
+        "id": "n-a",
+        "structure": "trie",
+        "value": "a",
+        "parent": "n-c"
+      },
+      "description": "Child 'a'"
+    },
+    {
+      "type": "node",
+      "timestamp": 4,
+      "data": {
+        "op": "create",
+        "id": "n-t",
+        "structure": "trie",
+        "value": "t",
+        "parent": "n-a"
+      },
+      "description": "Terminal 't'"
+    },
+    {
+      "type": "focus",
+      "timestamp": 5,
+      "data": {
+        "entity": "n-t",
+        "structure": "trie"
+      },
+      "description": "\"cat\" complete"
+    },
+    {
+      "type": "return",
+      "timestamp": 6,
+      "data": {
+        "frame": "insert"
+      }
+    },
+    {
+      "type": "call",
+      "timestamp": 7,
+      "data": {
+        "frame": "insert",
+        "args": {
+          "word": "car"
+        }
+      },
+      "description": "Insert \"car\""
+    },
+    {
+      "type": "highlight",
+      "timestamp": 8,
+      "data": {
+        "kinds": {
+          "n-c": "visited"
+        },
+        "nodes": [
+          "n-c"
+        ]
+      },
+      "description": "Walk 'c'"
+    },
+    {
+      "type": "highlight",
+      "timestamp": 9,
+      "data": {
+        "kinds": {
+          "n-a": "visited"
+        },
+        "nodes": [
+          "n-a"
+        ]
+      },
+      "description": "Walk 'a'"
+    },
+    {
+      "type": "node",
+      "timestamp": 10,
+      "data": {
+        "op": "create",
+        "id": "n-r",
+        "structure": "trie",
+        "value": "r",
+        "parent": "n-a"
+      },
+      "description": "Branch 'r'"
+    },
+    {
+      "type": "focus",
+      "timestamp": 11,
+      "data": {
+        "entity": "n-r",
+        "structure": "trie"
+      },
+      "description": "\"car\" complete"
+    },
+    {
+      "type": "return",
+      "timestamp": 12,
+      "data": {
+        "frame": "insert"
+      }
+    }
+  ]
+}

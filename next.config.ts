@@ -7,6 +7,10 @@ const nextConfig: NextConfig = {
     "@algoverse/scene",
     "@algoverse/react",
   ],
+  // Playwright (and some embeds) hit the dev server via 127.0.0.1; Next 16
+  // otherwise blocks dev resources (incl. the HMR socket) for that origin,
+  // which silently prevents client hydration.
+  allowedDevOrigins: ["127.0.0.1", "localhost"],
 };
 
 export default nextConfig;

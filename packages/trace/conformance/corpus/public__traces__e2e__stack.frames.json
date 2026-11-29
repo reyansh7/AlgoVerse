@@ -1,0 +1,208 @@
+{
+  "algorithm": "stack_ops",
+  "eventCount": 6,
+  "frameCount": 6,
+  "frames": [
+    {
+      "algorithm": "stack_ops",
+      "callStack": [
+        "stack_ops"
+      ],
+      "description": "Push two, then pop one",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "call",
+      "step": 0,
+      "structures": {
+        "stack": []
+      },
+      "variables": {
+        "__callStack": [
+          "stack_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "stack_ops",
+      "callStack": [
+        "stack_ops"
+      ],
+      "description": "Push 7",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 1,
+      "structures": {
+        "stack": [
+          7
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "stack_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "stack_ops",
+      "callStack": [
+        "stack_ops"
+      ],
+      "description": "Push 3",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 2,
+      "structures": {
+        "stack": [
+          7,
+          3
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "stack_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "stack_ops",
+      "callStack": [
+        "stack_ops"
+      ],
+      "description": "Peek top",
+      "focus": {
+        "index": 1,
+        "structure": "stack"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "focus"
+        },
+        "indices": [
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "focus",
+      "step": 3,
+      "structures": {
+        "stack": [
+          7,
+          3
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "stack_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "stack_ops",
+      "callStack": [
+        "stack_ops"
+      ],
+      "description": "Pop 3",
+      "focus": {
+        "index": 1,
+        "structure": "stack"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "focus"
+        },
+        "indices": [
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 4,
+      "structures": {
+        "stack": [
+          7
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "stack_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "stack_ops",
+      "callStack": [],
+      "description": "Pop 3",
+      "focus": {
+        "index": 1,
+        "structure": "stack"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "focus"
+        },
+        "indices": [
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "return",
+      "step": 5,
+      "structures": {
+        "stack": [
+          7
+        ]
+      },
+      "variables": {
+        "__callStack": []
+      }
+    }
+  ],
+  "language": "python",
+  "stats": {
+    "accesses": 0,
+    "assignments": 0,
+    "calls": 1,
+    "comparisons": 0,
+    "duration": 5,
+    "eventCount": 6,
+    "maxDepth": 1,
+    "returns": 1,
+    "swaps": 0
+  },
+  "version": "0.2"
+}

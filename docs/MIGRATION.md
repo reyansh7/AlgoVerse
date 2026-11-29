@@ -197,15 +197,15 @@ Long-term: Learn solutions become Trace producers (directly or via a thin adapte
 
 **Goal:** New capability lands on Trace. Learn can optionally produce Trace without rewriting solutions.
 
-- [ ] Freeze `ExecutionEvent` vocabulary — no new event types.
-- [ ] Add `src/engine/trace/learn-events-to-trace.ts` (name flexible): `ExecutionEvent[]` + problem meta → `TraceDocument` for the **subset** that maps cleanly to Trace v0.1 (array/sort-like first).
-- [ ] Unmapped Learn events (`setStructure`, `visitNode`, queue/stack, …) either:  
-  - stay on Learn path until Trace v0.2 structure events exist, or  
-  - map into `metadata` / future Trace events only when those events are specified.
-- [ ] Optional: Learn “export trace” or dual-run behind a flag for one curated problem (e.g. bubble-sort) to prove the adapter.
-- [ ] Do **not** change `ReferenceSolution.execute` return type yet.
+- [x] Freeze `ExecutionEvent` vocabulary — no new event types. Enforced by the compile-time guard in `src/core/events/vocabulary.freeze.test.ts` (any vocabulary drift fails `tsc`/`next build`).
+- [x] Add `src/engine/trace/learn-to-trace.ts` (`learnEventsToTrace`): `ExecutionEvent[]` + problem meta → `TraceDocument`. Array/sort-like events map 1:1; queue/stack/tree/graph events map onto Trace v0.2 `struct`/`node`/`highlight`; truly unmappable ops degrade to `assign` markers instead of being invented.
+- [x] Unmapped Learn events (`setStructure`, `visitNode`, queue/stack, …): mapped onto Trace v0.2 structure events where the semantics match; no fabricated transitions.
+- [x] Dual-run proof: `runSolution` prefers `learnEventsToTrace → reduceTrace → frameToExecutionState` and falls back to the legacy reducer only on conversion failure. Proven by `src/engine/trace/learn-to-trace.test.ts` (bubble-sort → valid TraceDocument → sorted end state, deterministic bytes).
+- [x] Do **not** change `ReferenceSolution.execute` return type yet. (Still returns `ExecutionEvent[]`.)
 
-**Exit:** A Learn array problem can produce a valid TraceDocument via adapter. Catalog still runs on ExecutionEvent.
+**Exit:** ✅ A Learn array problem can produce a valid TraceDocument via adapter. Catalog still runs on ExecutionEvent.
+
+**Completed:** Phase 3 implemented — adapter seam + freeze guard + proof test. Next: Phase 4 (opportunistic per-touch Learn migration).
 
 ---
 
@@ -391,4 +391,4 @@ Do **not** rewrite or delete in early phases. Touch only with a Trace-adaptation
 
 ## Next implementation step
 
-**Phase 3** — Freeze `ExecutionEvent`; add Learn→Trace adapter seam for array subset (optional proof on one curated problem).
+**Phase 4** — Opportunistic Learn migration: when a Learn solution is touched, prefer Trace emission (start with curated sorting/array problems that already mirror Trace events).

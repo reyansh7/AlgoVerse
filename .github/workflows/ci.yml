@@ -17,6 +17,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: npm ci
+      # Pure text scan — runs before the build so an architecture violation
+      # fails in seconds rather than after a full Next.js compile.
+      - name: Architecture gate (no algorithm branching)
+        run: npm run test:architecture
       - run: python -m pip install -e sdk/python
       - name: Build packages
         run: npm run build:packages
@@ -26,6 +30,12 @@ jobs:
         run: npm run lint
       - name: Unit tests
         run: npm test
+      - name: Trace schema contract
+        run: npm run test:schemas
+      - name: Trace back-compatibility corpus
+        run: npm run test:corpus
+      - name: Python instrumentation corpus is current
+        run: npm run test:pycorpus
       - name: Next.js build
         run: npm run build
       - name: Publint
@@ -44,6 +54,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install chromium --with-deps
-      - name: Visual regression
+      # Advisory, not a gate. Committed snapshots are Windows-generated
+      # (`*-chromium-win32.png`); this runner is Linux, so Playwright has no
+      # baseline to compare against and would always fail. Making this blocking
+      # requires committing Linux baselines (or generating them in CI) first.
+      # The semantic assertion in the same spec does not depend on snapshots.
+      - name: Visual regression (advisory)
         run: npm run test:e2e
         continue-on-error: true

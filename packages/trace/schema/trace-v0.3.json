@@ -1,0 +1,255 @@
+{
+  "$id": "https://algoverse.dev/schemas/trace-v0.3.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AlgoVerse Trace Document v0.3",
+  "description": "Superset of v0.2. Adds execution-lifecycle, control-flow, scope, variable-observation, semantic-annotation and error events, plus a structured `outcome` envelope. v0.1 and v0.2 documents validate unchanged.",
+  "type": "object",
+  "required": ["version", "language", "algorithm", "events", "metadata"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "enum": ["0.1", "0.2", "0.3"] },
+    "language": { "type": "string", "minLength": 1 },
+    "algorithm": { "type": "string", "minLength": 1 },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "code": { "type": "string" },
+        "locations": { "type": "array", "items": { "$ref": "#/$defs/SourceSpan" } }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      }
+    },
+    "outcome": { "$ref": "#/$defs/Outcome" },
+    "metadata": {
+      "type": "object",
+      "required": ["initial"],
+      "properties": {
+        "initial": {
+          "type": "object",
+          "description": "v0.3 permits an empty object: a program may touch no visualizable structure at all.",
+          "properties": {
+            "array": { "type": "array", "items": { "type": ["number", "string"] } },
+            "list": { "type": "object" },
+            "stack": { "type": "array" },
+            "queue": { "type": "array" },
+            "map": { "type": "object" },
+            "tree": { "type": "object" },
+            "heap": { "type": "array" },
+            "graph": { "type": "object" },
+            "trie": { "type": "object" },
+            "table": { "type": "array" },
+            "output": { "type": "array", "items": { "type": ["number", "string"] } }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "events": { "type": "array", "items": { "$ref": "#/$defs/TraceEvent" } }
+  },
+  "$defs": {
+    "SourceSpan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "line": { "type": "integer", "minimum": 0 },
+        "column": { "type": "integer", "minimum": 0 },
+        "endLine": { "type": "integer", "minimum": 0 },
+        "endColumn": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ErrorKind": {
+      "enum": [
+        "syntax_error",
+        "compile_error",
+        "runtime_error",
+        "timeout",
+        "memory_limit",
+        "recursion_limit",
+        "cancelled"
+      ]
+    },
+    "OutcomeStatus": {
+      "enum": [
+        "success",
+        "syntax_error",
+        "compile_error",
+        "runtime_error",
+        "timeout",
+        "memory_limit",
+        "recursion_limit",
+        "cancelled"
+      ]
+    },
+    "Outcome": {
+      "type": "object",
+      "required": ["status"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "$ref": "#/$defs/OutcomeStatus" },
+        "durationMs": { "type": "number", "minimum": 0 },
+        "error": {
+          "type": "object",
+          "required": ["kind", "message"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "$ref": "#/$defs/ErrorKind" },
+            "message": { "type": "string" },
+            "name": { "type": "string" },
+            "source": { "$ref": "#/$defs/SourceSpan" },
+            "atEvent": { "type": "integer", "minimum": 0 }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "comment": "A non-success status must say what went wrong.",
+          "if": {
+            "properties": { "status": { "const": "success" } },
+            "required": ["status"]
+          },
+          "else": { "required": ["error"] }
+        }
+      ]
+    },
+    "TraceEvent": {
+      "type": "object",
+      "required": ["type", "timestamp", "data"],
+      "properties": {
+        "type": {
+          "enum": [
+            "assign",
+            "write",
+            "compare",
+            "swap",
+            "call",
+            "return",
+            "line",
+            "highlight",
+            "node",
+            "edge",
+            "link",
+            "focus",
+            "struct",
+            "program.start",
+            "program.end",
+            "branch",
+            "loop.enter",
+            "loop.iteration",
+            "loop.exit",
+            "break",
+            "continue",
+            "scope.enter",
+            "scope.exit",
+            "variable.read",
+            "variable.delete",
+            "index.read",
+            "semantic",
+            "error"
+          ]
+        },
+        "timestamp": { "type": "number" },
+        "line": { "type": "integer" },
+        "description": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceSpan" },
+        "data": { "type": "object" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "branch" } }, "required": ["type"] },
+          "then": {
+            "properties": {
+              "data": { "type": "object", "required": ["taken"], "properties": { "taken": { "type": "boolean" } } }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "enum": ["loop.enter", "loop.exit", "scope.enter", "scope.exit"] } },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "data": { "type": "object", "required": ["id"], "properties": { "id": { "type": "string", "minLength": 1 } } }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "loop.iteration" } }, "required": ["type"] },
+          "then": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": ["id", "n"],
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "n": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "enum": ["variable.read", "variable.delete"] } },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "data": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string", "minLength": 1 } } }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "index.read" } }, "required": ["type"] },
+          "then": {
+            "properties": {
+              "data": { "type": "object", "required": ["i"], "properties": { "i": { "type": "number" } } }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "semantic" } }, "required": ["type"] },
+          "then": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": ["op"],
+                "properties": {
+                  "op": { "type": "string", "minLength": 1 },
+                  "targets": { "type": "array", "items": { "type": ["number", "string"] } }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "error" } }, "required": ["type"] },
+          "then": {
+            "properties": {
+              "data": {
+                "type": "object",
+                "required": ["kind", "message"],
+                "properties": {
+                  "kind": { "$ref": "#/$defs/ErrorKind" },
+                  "message": { "type": "string" },
+                  "name": { "type": "string" },
+                  "stack": { "type": "array", "items": { "type": "string" } }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

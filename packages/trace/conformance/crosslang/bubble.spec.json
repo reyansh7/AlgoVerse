@@ -1,0 +1,26 @@
+{
+  "$comment": "Cross-language semantic conformance: bubble sort. Producers are independent programs; they need not emit identical event sequences. The contract is: valid TraceDocument of the given algorithm id, containing the required generic event types, whose reduced final array equals the sorted bootstrap array. See docs/contracts/LANGUAGE_ADAPTER_SPEC.md.",
+  "name": "bubble",
+  "algorithmId": "bubble_sort",
+  "kind": "sort",
+  "requiredEventTypes": ["compare", "swap"],
+  "minEvents": 4,
+  "producers": {
+    "python": {
+      "language": "python",
+      "program": "examples/bubble.py"
+    },
+    "cpp": {
+      "language": "cpp",
+      "program": "sdk/cpp/examples/bubble.cpp",
+      "workdir": "sdk/cpp/examples",
+      "trace": "sdk/cpp/examples/bubble_cpp.trace.json"
+    },
+    "java": {
+      "language": "java",
+      "program": "sdk/java/examples/BubbleSort.java",
+      "workdir": "sdk/java",
+      "trace": "sdk/java/bubble_java.trace.json"
+    }
+  }
+}

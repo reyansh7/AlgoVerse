@@ -1,25 +1,19 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gsap } from "@/lib/gsap";
 import type { ExecutionState } from "@/core/types/execution";
 import { diffStates } from "@/core/animation/diff";
-import {
-  phaseDurationSec,
-  planAnimation,
-} from "@/core/animation/orchestrator";
+import { phaseDurationSec, planAnimation } from "@/core/animation/orchestrator";
 import { barColor } from "@/lib/highlight-colors";
+import { cn } from "@/lib/cn";
 import {
   HIGHLIGHT_COLORS,
   MOTION,
   prefersReducedMotion,
   stepBudgetSec,
 } from "@/lib/visual-language";
-import {
-  detectSwap,
-  nextBarIdentities,
-  type ArrayValue,
-} from "./barIdentity";
+import { detectSwap, nextBarIdentities, type ArrayValue } from "./barIdentity";
 
 interface Props {
   state: ExecutionState | null;
@@ -42,23 +36,49 @@ interface IdentityState {
 
 const GAP = 6;
 const TRACK_H = 260;
+/** Vertical chrome around the track: value label, index chip, pointer row. */
+const TRACK_CHROME_H = 110;
+const MIN_TRACK_H = 48;
 
 export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const cellRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const pointerRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const mounted = useRef(false);
   const lastStep = useRef<number | null>(null);
-  const [idState, setIdState] = useState<IdentityState>({ step: null, ids: [] });
+  const [idState, setIdState] = useState<IdentityState>({
+    step: null,
+    ids: [],
+  });
+  // Adaptive track height — compact strips (heap storage, split views) get a
+  // proportionally shorter track instead of clipped bars.
+  const [trackH, setTrackH] = useState(TRACK_H);
+  const [cramped, setCramped] = useState(false);
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const contentH = entries[0].contentRect.height;
+      setCramped(contentH < 220);
+      const available = contentH - (contentH < 220 ? 12 : 56) - TRACK_CHROME_H;
+      setTrackH(
+        Math.max(MIN_TRACK_H, Math.min(TRACK_H, Math.floor(available)))
+      );
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const array = useMemo(
     () => (state?.structures.array ?? []) as ArrayValue[],
-    [state],
+    [state]
   );
   const kinds = state?.highlights.indexKinds ?? {};
   const sorted = useMemo(
     () => state?.highlights.sorted ?? [],
-    [state?.highlights.sorted],
+    [state?.highlights.sorted]
   );
   const sortedSet = useMemo(() => new Set(sorted), [sorted]);
   const variables = state?.variables ?? {};
@@ -69,10 +89,8 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
     typeof variables[key] === "number" ? (variables[key] as number) : null;
   // Search / partition bounds — accept both lo/hi and left/right aliases.
   // Ignore non-numeric left/right (e.g. merge half-array copies).
-  const leftBound =
-    num("lo") ?? num("low") ?? num("start") ?? num("left");
-  const rightBound =
-    num("hi") ?? num("high") ?? num("end") ?? num("right");
+  const leftBound = num("lo") ?? num("low") ?? num("start") ?? num("left");
+  const rightBound = num("hi") ?? num("high") ?? num("end") ?? num("right");
   const mid = num("mid");
   const iVar = num("i");
   const jVar = num("j");
@@ -134,12 +152,12 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
         value,
         index,
       })),
-    [array, identities],
+    [array, identities]
   );
 
   const heightFor = (value: number | string) => {
     if (typeof value !== "number") return 56;
-    return Math.max((value / maxValue) * (TRACK_H - 36), 12);
+    return Math.max((value / maxValue) * (trackH - 36), 12);
   };
 
   const pointers = useMemo(() => {
@@ -213,17 +231,31 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
     const instant = first || reduced || jumpScrub;
     const budget = stepBudgetSec(speed);
     // Orchestrator phases drive timing — ArrayRenderer is the reference consumer.
-    const actionDur = instant ? 0 : phaseDurationSec(plan, "action", budget) || budget * 0.5;
+    const actionDur = instant
+      ? 0
+      : phaseDurationSec(plan, "action", budget) || budget * 0.5;
     const highlightDur = instant
       ? 0
       : phaseDurationSec(plan, "highlight", budget) || budget * 0.35;
-    const settleDur = instant ? 0 : phaseDurationSec(plan, "settle", budget) || budget * 0.2;
-    const colorDur = instant ? 0 : Math.min(0.28, highlightDur || budget * 0.45);
+    const settleDur = instant
+      ? 0
+      : phaseDurationSec(plan, "settle", budget) || budget * 0.2;
+    const colorDur = instant
+      ? 0
+      : Math.min(0.28, highlightDur || budget * 0.45);
     const moveDur = instant ? 0 : Math.min(0.42, actionDur || budget * 0.7);
     const swapLift = instant ? 0 : Math.min(0.18, settleDur || budget * 0.28);
     const swapSlide = instant ? 0 : Math.min(0.36, actionDur || budget * 0.55);
-    const pulseDur = instant ? 0 : Math.min(0.16, highlightDur || budget * 0.22);
-    const pulseOps = new Set(["compare", "highlight", "swap", "write", "focus"]);
+    const pulseDur = instant
+      ? 0
+      : Math.min(0.16, highlightDur || budget * 0.22);
+    const pulseOps = new Set([
+      "compare",
+      "highlight",
+      "swap",
+      "write",
+      "focus",
+    ]);
 
     const prevArr = previous?.structures.array as ArrayValue[] | undefined;
     const swap = plan.swap ?? detectSwap(prevArr, array);
@@ -273,7 +305,9 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
         });
       }
 
-      const swapping = Boolean(swap && (index === swap[0] || index === swap[1]));
+      const swapping = Boolean(
+        swap && (index === swap[0] || index === swap[1])
+      );
 
       if (instant) {
         gsap.killTweensOf(el);
@@ -298,7 +332,7 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
           .to(
             el,
             { x: targetX, duration: swapSlide, ease: MOTION.easeSwap },
-            "<0.04",
+            "<0.04"
           )
           .to(el, {
             y: 0,
@@ -333,7 +367,7 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
             ease: MOTION.easePulse,
             overwrite: false,
             delay: colorDur * 0.35,
-          },
+          }
         );
       }
     }
@@ -350,7 +384,7 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
         overwrite: "auto",
       });
     }
-    // heightFor is a pure closure over maxValue — listed via maxValue instead.
+    // heightFor is a pure closure over maxValue/trackH — listed via maxValue instead.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional step-driven animation
   }, [
     step,
@@ -368,6 +402,7 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
     cellW,
     maxValue,
     speed,
+    trackH,
   ]);
 
   if (!array.length) {
@@ -379,32 +414,40 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-3 overflow-x-auto px-4 pb-4 pt-10">
+    <div
+      ref={rootRef}
+      className={cn(
+        "flex h-full min-h-0 w-full flex-col items-center justify-center gap-3 overflow-x-auto px-4",
+        cramped ? "py-1" : "pb-4 pt-10"
+      )}
+    >
       <div
         ref={trackRef}
         className="relative shrink-0"
-        style={{ width: trackWidth, height: TRACK_H + 110 }}
+        style={{ width: trackWidth, height: trackH + TRACK_CHROME_H }}
       >
         {hasRange &&
           leftBound !== null &&
           rightBound !== null &&
-          (rangeExclusive ? rightBound > leftBound : rightBound >= leftBound) && (
-          <div
-            className="pointer-events-none absolute rounded-xl border border-sky-400/25 bg-sky-400/10 transition-all duration-500"
-            style={{
-              left: leftBound * slot - 4,
-              width:
-                (rangeExclusive
-                  ? Math.max(rightBound - leftBound, 1)
-                  : rightBound - leftBound) *
-                  slot +
-                cellW +
-                8,
-              top: 0,
-              height: TRACK_H + 8,
-            }}
-          />
-        )}
+          (rangeExclusive
+            ? rightBound > leftBound
+            : rightBound >= leftBound) && (
+            <div
+              className="pointer-events-none absolute rounded-xl border border-sky-400/25 bg-sky-400/10 transition-all duration-500"
+              style={{
+                left: leftBound * slot - 4,
+                width:
+                  (rangeExclusive
+                    ? Math.max(rightBound - leftBound, 1)
+                    : rightBound - leftBound) *
+                    slot +
+                  cellW +
+                  8,
+                top: 0,
+                height: trackH + 8,
+              }}
+            />
+          )}
 
         {items.map((item) => {
           const { value, index } = item;
@@ -422,7 +465,7 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
                 else cellRefs.current.delete(item.id);
               }}
               className="absolute top-0 flex flex-col items-center will-change-transform"
-              style={{ width: cellW, left: 0, height: TRACK_H + 28 }}
+              style={{ width: cellW, left: 0, height: trackH + 28 }}
             >
               <span
                 data-val
@@ -460,7 +503,7 @@ export function ArrayRenderer({ state, previous, speed = 1 }: Props) {
           );
         })}
 
-        <div className="absolute left-0" style={{ top: TRACK_H + 40 }}>
+        <div className="absolute left-0" style={{ top: trackH + 40 }}>
           {pointers.map((p, order) => (
             <div
               key={p.key}

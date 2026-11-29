@@ -1,0 +1,73 @@
+{
+  "version": "0.2",
+  "language": "python",
+  "algorithm": "stack_ops",
+  "metadata": {
+    "initial": {
+      "stack": []
+    }
+  },
+  "events": [
+    {
+      "type": "call",
+      "timestamp": 1,
+      "data": {
+        "frame": "stack_ops"
+      },
+      "description": "Push two, then pop one"
+    },
+    {
+      "type": "struct",
+      "timestamp": 2,
+      "data": {
+        "name": "stack",
+        "value": [
+          7
+        ],
+        "phase": "push"
+      },
+      "description": "Push 7"
+    },
+    {
+      "type": "struct",
+      "timestamp": 3,
+      "data": {
+        "name": "stack",
+        "value": [
+          7,
+          3
+        ],
+        "phase": "push"
+      },
+      "description": "Push 3"
+    },
+    {
+      "type": "focus",
+      "timestamp": 4,
+      "data": {
+        "structure": "stack",
+        "index": 1
+      },
+      "description": "Peek top"
+    },
+    {
+      "type": "struct",
+      "timestamp": 5,
+      "data": {
+        "name": "stack",
+        "value": [
+          7
+        ],
+        "phase": "pop"
+      },
+      "description": "Pop 3"
+    },
+    {
+      "type": "return",
+      "timestamp": 6,
+      "data": {
+        "frame": "stack_ops"
+      }
+    }
+  ]
+}

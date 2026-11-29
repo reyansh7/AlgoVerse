@@ -1,8 +1,4 @@
-export {
-  detectPairSwap,
-  swapIdentities,
-  freshIdentities,
-} from "./identity";
+export { detectPairSwap, swapIdentities, freshIdentities } from "./identity";
 
 export {
   indexTreeFromVector,

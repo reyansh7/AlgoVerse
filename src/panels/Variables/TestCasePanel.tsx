@@ -26,18 +26,26 @@ export function TestCasePanel({ problem, onRun }: Props) {
     [cases, activeId],
   );
 
-  const [draft, setDraft] = useState("");
+  // Draft mirrors the active case. Reset it during render when the active
+  // case changes (React's recommended alternative to setState-in-effect),
+  // so switching cases never keeps a stale JSON buffer.
+  const [draftSourceId, setDraftSourceId] = useState<string | null>(
+    active?.id ?? null,
+  );
+  const [draft, setDraft] = useState(() =>
+    active ? JSON.stringify(active.input, null, 2) : "",
+  );
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     ensureDefaults(problem.slug);
   }, [ensureDefaults, problem.slug]);
 
-  useEffect(() => {
-    if (!active) return;
-    setDraft(JSON.stringify(active.input, null, 2));
+  if ((active?.id ?? null) !== draftSourceId) {
+    setDraftSourceId(active?.id ?? null);
+    setDraft(active ? JSON.stringify(active.input, null, 2) : "");
     setError(null);
-  }, [active]);
+  }
 
   const applyDraft = () => {
     if (!active) return;

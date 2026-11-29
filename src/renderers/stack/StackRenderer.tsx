@@ -57,7 +57,7 @@ export function StackRenderer({
         stagger: grew ? 0 : 0.04,
         ease: "power2.out",
         overwrite: "auto",
-      },
+      }
     );
     return () => {
       gsap.killTweensOf(cells);
