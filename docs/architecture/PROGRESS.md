@@ -50,7 +50,7 @@ case passes. Next: M4 (semantic intelligence).
 | cc86896 | M3 slice 2: slot-hint diff + int fast paths (structure 323x -> 165x), user-object attribute capture (`kind:"object"`, attr.set/attr.del, weakref only, dunder-free), deep nesting + child-container bug fixes, degrade-before-stop limits, legacy session timeout hang fix (+ un-skipped test), hub lifecycle test, Studio object cards, m3-evidence |
 | 1e55672 | M3 slice 3: `tracing/settrace.py` (3.11, same IR; re-raise `reconstructed`), C2 frozen (`backend-interface.md`, interface test), monitoring exception fidelity (handled at the except line, cleanup-handler noise dropped), statement-index cache (binary_search 2232x -> 383x), hub drains rejected POST bodies (Windows 10053 flake), nested list/dict visuals inside object cards, generic "current operation" labels, tests on 3.11 + 3.13 |
 | 3309900 | PROGRESS SHA record + preservation check |
-| (slice 4) | M3 slice 4: overhead (structure n=200 216 ms -> 79 ms on the same machine, same 59,924 events), compact tuple events + `EventLog` readers, structure-mode silent-line DISABLE with ordered implicit-dunder flush, `_ANALYSIS`/`_SOURCES` caches, swap-pair fast path, settrace thread probe -> `lanes` gap, tests |
+| aa34cda | M3 slice 4: overhead (structure n=200 216 ms -> 79 ms on the same machine, same 59,924 events), compact tuple events + `EventLog` readers, structure-mode silent-line DISABLE with ordered implicit-dunder flush, `_ANALYSIS`/`_SOURCES` caches, swap-pair fast path, settrace thread probe -> `lanes` gap, tests |
 
 ## How to run (laptop worktree)
 
@@ -184,7 +184,7 @@ at 19:22 (slice 2 run: 194 ms / 165x). Hub 235-268 ms, first rendered step
 
 ## Remaining work - next exact steps
 
-1. (done) M2 e7dc4a5; M3 slices 1-4 (c2d3998, cc86896, 1e55672, slice 4).
+1. (done) M2 e7dc4a5; M3 slices 1-4 (c2d3998, cc86896, 1e55672, aa34cda).
 2. NEXT: M4 semantic intelligence per roadmap.md. Recognise structures and
    operations with evidence, build a labelled corpus of >= 60 independent
    programs, and report precision/recall. Then M5 (animation grammar).
