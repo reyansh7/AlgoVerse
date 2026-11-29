@@ -202,7 +202,7 @@ _PLAIN = frozenset({type(None), bool, int, float, str, bytes, complex})
 
 
 class _Line:
-    __slots__ = ("stores", "loads", "mut", "n_subscr", "other", "hint", "aug", "loc", "call")
+    __slots__ = ("stores", "loads", "mut", "n_subscr", "other", "hint", "aug", "loc", "call", "pair", "xl")
 
     def __init__(self) -> None:
         self.stores: list[tuple[str, str]] = []
@@ -215,11 +215,13 @@ class _Line:
         self.aug = False
         self.loc: dict | None = None  # shared {"f","l"} of this line (never mutated once built)
         self.call = False  # a call-like instruction on this line (settrace marks such lines dirty)
+        self.pair = False  # hint is exactly two slots of one container, not augmented (swap shape)
+        self.xl: tuple = ()  # loads other than the hinted containers
 
 
 class _Code:
     __slots__ = ("code", "fid", "lines", "jumps", "jump_if", "off_line", "for_iters", "argnames",
-                 "name", "qualname", "firstline", "fast", "handler_line", "cleanup")
+                 "name", "qualname", "firstline", "fast", "handler_line", "cleanup", "silent")
 
 
 class _Frame:
@@ -453,9 +455,16 @@ def _slot_hints(tree_index: dict, code, lines: dict) -> None:
         li.hint = [(c, f) for c, f, _ in hint]
         # `x[i] += v` on a container slot mutates the element in place: only scalars are hintable
         li.aug = isinstance(stmt, ast.AugAssign)
+        names = {c for c, _ in li.hint}
+        li.pair = len(li.hint) == 2 and len(names) == 1 and not li.aug
+        li.xl = tuple(nm for nm in li.loads if nm not in names)
 
 
 _STMT_CACHE: dict[str, dict] = {}
+# id(code) -> (weakref(code), fid, analysis tuple); validated by identity on use
+_ANALYSIS: dict[int, tuple] = {}
+# path -> ((path, mtime_ns, size), sha256, text)
+_SOURCES: dict[str, tuple] = {}
 
 
 def _cached_statement_index(text: str) -> dict:
@@ -488,6 +497,10 @@ def _statement_index(text: str) -> dict:
     for ln in dup:
         out.pop(ln, None)
     return out
+
+
+def _ipath(i: int) -> list:
+    return [i]
 
 
 _EXC_ARGS = BaseException.args.__get__  # C-level descriptor: never dispatches to user code
@@ -757,7 +770,7 @@ class MonitoringBackend:
                     enc = self.enc
                     for i in changed:
                         nv = obj[i]
-                        emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="set", path=[i],
+                        emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="set", path=_ipath(i),
                              v=enc(nv, 1), old=enc(old[i], 1))
                         old[i] = nv
                         tn = type(nv)
@@ -816,7 +829,7 @@ class MonitoringBackend:
                     emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="reorder", perm=perm)
                     return
             for i in changed:
-                emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="set", path=[i],
+                emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="set", path=_ipath(i),
                      v=enc(b[i], 1), old=enc(a[i], 1))
             return
         p = 0
@@ -832,15 +845,15 @@ class MonitoringBackend:
             if p + len(removed) == la:  # removed from the end
                 for k in range(len(removed) - 1, -1, -1):
                     emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="pop",
-                         path=[p + k], old=enc(removed[k], 1))
+                         path=_ipath(p + k), old=enc(removed[k], 1))
             else:
                 for x in removed:
                     emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="delete",
-                         path=[p], old=enc(x, 1))
+                         path=_ipath(p), old=enc(x, 1))
         elif not removed:
             op = "append" if p == la else "insert"
             for k, x in enumerate(added):
-                emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op=op, path=[p + k],
+                emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op=op, path=_ipath(p + k),
                      v=enc(x, 1))
         else:
             emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="replace",
@@ -897,6 +910,18 @@ class MonitoringBackend:
             self.files[fn] = fid
             self._emit_source(fid, fn)
         info.fid = fid
+        cached = _ANALYSIS.get(id(code))
+        if cached is not None and cached[0]() is code and cached[1] == fid:
+            # pure per-code analysis, reused across sessions (same code object, same fid)
+            (info.lines, info.jumps, info.jump_if, info.off_line, info.for_iters, info.argnames,
+             info.handler_line, info.cleanup, info.silent) = cached[2]
+            info.name = code.co_name
+            info.qualname = getattr(code, "co_qualname", code.co_name)
+            info.firstline = code.co_firstlineno
+            info.fast = None
+            self.codes[code] = info
+            self._arm(code)
+            return info
         info.lines, info.jumps, info.jump_if, info.off_line, info.for_iters = _analyse(code)
         try:
             # parse the file only if some line can carry a hint; the index is
@@ -920,6 +945,19 @@ class MonitoringBackend:
         info.firstline = code.co_firstlineno
         info.fast = None
         info.handler_line, info.cleanup = _exception_layout(code)
+        # lines that store nothing, mutate nothing and call nothing: in structure
+        # mode their LINE event carries no information (the previous line is
+        # flushed at the next informative line instead), so it is disabled.
+        info.silent = frozenset(ln for ln, li in info.lines.items()
+                                if not li.stores and not li.mut and not li.call and li.hint is None)
+        try:
+            if len(_ANALYSIS) >= 1024:
+                _ANALYSIS.pop(next(iter(_ANALYSIS)))
+            _ANALYSIS[id(code)] = (_weakref.ref(code), fid, (
+                info.lines, info.jumps, info.jump_if, info.off_line, info.for_iters, info.argnames,
+                info.handler_line, info.cleanup, info.silent))
+        except TypeError:  # not weak-referenceable: no cache
+            pass
         self.codes[code] = info
         self._arm(code)
         return info
@@ -945,11 +983,20 @@ class MonitoringBackend:
         text = None
         sha = ""
         try:
-            with open(path, "rb") as fh:
-                raw = fh.read(2_000_001)
-            sha = hashlib.sha256(raw).hexdigest()
-            if len(raw) <= 2_000_000:
-                text = raw.decode("utf-8", errors="replace")
+            stt = os.stat(path)
+            key = (path, stt.st_mtime_ns, stt.st_size)
+            hit = _SOURCES.get(path)
+            if hit is not None and hit[0] == key:
+                sha, text = hit[1], hit[2]
+            else:
+                with open(path, "rb") as fh:
+                    raw = fh.read(2_000_001)
+                sha = hashlib.sha256(raw).hexdigest()
+                if len(raw) <= 2_000_000:
+                    text = raw.decode("utf-8", errors="replace")
+                if len(_SOURCES) >= 64:
+                    _SOURCES.pop(next(iter(_SOURCES)))
+                _SOURCES[path] = (key, sha, text)
         except OSError:
             pass
         ev = {"fid": fid, "path": path, "sha256": sha, "lang": "python"}
@@ -1025,8 +1072,7 @@ class MonitoringBackend:
                     ev = {"t": "int", "v": v}
                     st.vals[nm] = ev
                     evl = self.ev
-                    evl.append({"seq": len(evl), "k": "var.set", "t": _now() - self.t0, "p": "reconstructed",
-                                "lane": 0, "fr": st.fr, "loc": loc, "scope": scope, "name": nm, "v": ev})
+                    evl.append((2, len(evl), _now() - self.t0, st.fr, loc["f"], loc["l"], scope, nm, v))
                     continue
                 if v is _MISSING:
                     if old is not _MISSING:
@@ -1081,6 +1127,8 @@ class MonitoringBackend:
     def _hinted(self, li, fl, fr: int, loc: dict) -> bool:
         """Exact slot diff for a hinted line; False -> caller runs the full diff."""
         reg = self.reg
+        if li.pair and self._hinted_pair(li, fl, fr, loc):
+            return True
         work = []
         for cname, fn in li.hint:
             c = fl.get(cname, _MISSING)
@@ -1139,14 +1187,76 @@ class MonitoringBackend:
                 continue
             tn = type(nv)
             # may register a new child first (its obj.new must precede this event)
-            v_enc = {"t": "int", "v": nv} if tn is int and -_MAX_SAFE <= nv <= _MAX_SAFE else enc(nv, 1)
-            o_enc = {"t": "int", "v": ov} if type(ov) is int and -_MAX_SAFE <= ov <= _MAX_SAFE else enc(ov, 1)
-            ev.append({"seq": len(ev), "k": "obj.mut", "t": _now() - t0, "p": "reconstructed", "lane": 0,
-                       "fr": fr, "loc": loc, "oid": entry[0], "op": "set", "path": [i],
-                       "v": v_enc, "old": o_enc})
+            if tn is int and type(ov) is int and -_MAX_SAFE <= nv <= _MAX_SAFE and -_MAX_SAFE <= ov <= _MAX_SAFE:
+                # compact GC-untracked form; expands to the identical obj.mut dict (ir.writer.expand)
+                ev.append((3, len(ev), _now() - t0, fr, loc["f"], loc["l"], entry[0], i, nv, ov))
+            else:
+                v_enc = {"t": "int", "v": nv} if tn is int and -_MAX_SAFE <= nv <= _MAX_SAFE else enc(nv, 1)
+                o_enc = {"t": "int", "v": ov} if type(ov) is int and -_MAX_SAFE <= ov <= _MAX_SAFE else enc(ov, 1)
+                ev.append({"seq": len(ev), "k": "obj.mut", "t": _now() - t0, "p": "reconstructed", "lane": 0,
+                           "fr": fr, "loc": loc, "oid": entry[0], "op": "set", "path": _ipath(i),
+                           "v": v_enc, "old": o_enc})
             old[i] = nv
             if tn is list or tn is dict or tn is set or tn is _deque:
                 entry[3] = True
+        return True
+
+    def _hinted_pair(self, li, fl, fr: int, loc: dict) -> bool:
+        """Fast path of ``_hinted`` for the swap shape ``a[i], a[j] = a[j], a[i]`` /
+        ``a[i] = a[j]`` with exact small ints in both slots. Emits exactly the
+        events ``_hinted`` would (same order, same fields; the two events of one
+        flush share one timestamp). False -> nothing was changed, use the general path."""
+        (cname, f0), (_, f1) = li.hint
+        c = fl.get(cname, _MISSING)
+        if type(c) is not list:
+            return False
+        entry = self.reg.get(id(c))
+        if entry is None or entry[1] is not c:
+            return False
+        old = entry[2]
+        n = len(c)
+        if len(old) != n:
+            return False
+        try:
+            i0 = f0(fl)
+            i1 = f1(fl)
+        except (LookupError, ArithmeticError):
+            return False
+        if i0 < 0:
+            i0 += n
+        if i1 < 0:
+            i1 += n
+        if not (0 <= i0 < n and 0 <= i1 < n):
+            return False
+        n0 = c[i0]
+        o0 = old[i0]
+        n1 = c[i1]
+        o1 = old[i1]
+        if not (type(n0) is int and type(o0) is int and type(n1) is int and type(o1) is int
+                and -_MAX_SAFE <= n0 <= _MAX_SAFE and -_MAX_SAFE <= o0 <= _MAX_SAFE
+                and -_MAX_SAFE <= n1 <= _MAX_SAFE and -_MAX_SAFE <= o1 <= _MAX_SAFE):
+            return False
+        reg = self.reg
+        for nm in li.xl:  # other containers on the line are read-only; first sightings still register
+            v = fl.get(nm, _MISSING)
+            tv = type(v)
+            if tv is list or tv is dict or tv is set or tv is _deque:
+                e = reg.get(id(v))
+                if e is None or e[1] is not v:
+                    self.register(v)
+        if i0 > i1:
+            i0, i1, n0, o0, n1, o1 = i1, i0, n1, o1, n0, o0
+        ev = self.ev
+        t = _now() - self.t0
+        f = loc["f"]
+        ln = loc["l"]
+        oid = entry[0]
+        if n0 is not o0:
+            ev.append((3, len(ev), t, fr, f, ln, oid, i0, n0, o0))
+            old[i0] = n0
+        if i1 != i0 and n1 is not o1:
+            ev.append((3, len(ev), t, fr, f, ln, oid, i1, n1, o1))
+            old[i1] = n1
         return True
 
     def _attach(self, frame, code) -> _Frame | None:
@@ -1184,7 +1294,17 @@ class MonitoringBackend:
                     backend.foreign_lane_seen = True
                     return None
                 if backend.active:
-                    backend._enter(_getframe(1), info)
+                    frame = _getframe(1)
+                    if not lines_on[0]:
+                        # structure mode: the caller may be on a silent line (LINE disabled),
+                        # e.g. an operator calling a user dunder; settle its earlier stores
+                        # first so they precede this frame.enter, as in line mode
+                        caller = frame.f_back
+                        cst = frames.get(id(caller)) if caller is not None else None
+                        if cst is not None and cst.line is not None and caller.f_lineno != cst.line:
+                            backend._flush(cst, caller)
+                            cst.line = caller.f_lineno
+                    backend._enter(frame, info)
             except Exception as exc:  # noqa: BLE001 - fail open
                 backend._fail(exc)
             return None
@@ -1201,10 +1321,16 @@ class MonitoringBackend:
                         return None
                 elif st.line is not None:
                     backend._flush(st, frame)
-                st.line = ln
                 if lines_on[0]:
-                    ev_list.append({"seq": len(ev_list), "k": "line", "t": _now() - t0, "p": "observed",
-                                    "lane": 0, "fr": st.fr, "loc": {"f": st.info.fid, "l": ln}})
+                    st.line = ln
+                    ev_list.append((0, len(ev_list), _now() - t0, st.fr, st.info.fid, ln))
+                elif ln in st.info.silent:
+                    st.line = ln
+                    if len(ev_list) >= backend.next_checkpoint:
+                        backend._limits()
+                    return DISABLE
+                else:
+                    st.line = ln
                 if len(ev_list) >= backend.next_checkpoint:
                     backend._limits()
             except Exception as exc:  # noqa: BLE001
@@ -1224,13 +1350,8 @@ class MonitoringBackend:
                 st = frames.get(id(_getframe(1)))
                 if st is None:
                     return None
-                e = {"seq": len(ev_list), "k": "branch", "t": _now() - t0, "p": "observed", "lane": 0,
-                     "fr": st.fr, "loc": {"f": info.fid, "l": info.off_line.get(off, st.line or 1)},
-                     "dir": "taken" if dest == target else "not_taken"}
-                ji = info.jump_if.get(off)
-                if ji is not None:
-                    e["x"] = {"py": {"jump_if": ji}}
-                ev_list.append(e)
+                ev_list.append((1, len(ev_list), _now() - t0, st.fr, info.fid, info.off_line.get(off, st.line or 1),
+                                "taken" if dest == target else "not_taken", info.jump_if.get(off)))
             except Exception as exc:  # noqa: BLE001
                 backend._fail(exc)
             return None
@@ -1440,7 +1561,7 @@ class MonitoringBackend:
             return
         if self.foreign_lane_seen:
             self._emit("gap", "observed", reason="unsupported", scope="lanes",
-                       detail="in-scope code ran on another thread; threads are out of M2 scope")
+                       detail="in-scope code ran on another thread; only the calling thread is recorded")
         self._emit("lane.end", "observed", lane=0)
 
     def _fail(self, exc: BaseException) -> None:
@@ -1477,13 +1598,13 @@ class MonitoringBackend:
         reason = None
         b = None
         if self.max_bytes is not None:
-            from ..ir.writer import dumps_line
+            from ..ir.writer import approx_len
             ev = self.ev
             b = self.bytes_est
             # estimate from every 16th event (x16): bounded cost, documented as approximate
             start = self.measured_upto
             for i in range(start, n, 16):
-                b += (len(dumps_line(ev[i])) + 1) * 16
+                b += (approx_len(ev[i]) + 1) * 16
             self.bytes_est = b
             self.measured_upto = start + ((n - start + 15) // 16) * 16
         if n >= self.max_events:

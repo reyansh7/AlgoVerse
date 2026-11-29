@@ -294,6 +294,7 @@ def test_slot_hints_produce_exactly_the_same_events_as_the_full_diff(name, detai
 
     with_hints, hits = run()
     monkeypatch.setattr(monitoring, "_slot_hints", lambda *a, **k: None)
+    monkeypatch.setattr(monitoring, "_ANALYSIS", {})  # per-code analysis cache holds the hinted lines
     without, hits0 = run()
     assert hits0 == 0
     assert with_hints == without

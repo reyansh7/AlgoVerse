@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import dis
 import sys
+import threading
 
 from .monitoring import _MISSING, MonitoringBackend, _Frame, _get_ident, _now, is_user_file
 
@@ -101,7 +102,32 @@ class SettraceBackend(MonitoringBackend):
             attach_frame.f_trace_lines = True
         sys.settrace(self._global)
         self._installed = True
+        # threads started during the session: settrace is per-thread, so their user
+        # code would go unrecorded silently. A probe (threading.settrace) notices the
+        # first user-code call there, records it for a `gap`, and removes itself from
+        # that thread. Never installed over another tool's thread hook.
+        self._thread_probe_on = False
+        if threading.gettrace() is None:
+            threading.settrace(self._thread_probe)
+            self._thread_probe_on = True
         return True
+
+    def _thread_probe(self, frame, event, arg):
+        try:
+            if not self.active:
+                sys.settrace(None)
+            elif event == "call" and is_user_file(frame.f_code.co_filename):
+                self.foreign_lane_seen = True
+                sys.settrace(None)
+        except Exception:  # noqa: BLE001 - never reaches user code
+            pass
+        return None
+
+    def _remove_thread_probe(self) -> None:
+        if getattr(self, "_thread_probe_on", False):
+            self._thread_probe_on = False
+            if threading.gettrace() == self._thread_probe:
+                threading.settrace(None)
 
     def _disable_hooks(self) -> None:
         self.active = False
@@ -135,8 +161,12 @@ class SettraceBackend(MonitoringBackend):
                     self._fail(exc)
         self.active = False
         self._installed_force_off()
+        self._remove_thread_probe()
         if not was_active:
             return
+        if self.foreign_lane_seen:
+            self._emit("gap", "observed", reason="unsupported", scope="lanes",
+                       detail="in-scope code ran on another thread; only the calling thread is recorded")
         self._emit("lane.end", "observed", lane=0)
 
     def _installed_force_off(self) -> None:
@@ -176,13 +206,9 @@ class SettraceBackend(MonitoringBackend):
             target = info.jumps.get(off)
             if target is None:
                 return
-            e = {"seq": len(ev_list), "k": "branch", "t": _now() - t0, "p": "observed", "lane": 0,
-                 "fr": st.fr, "loc": {"f": info.fid, "l": info.off_line.get(off, st.line or 1)},
-                 "dir": "taken" if frame.f_lasti == target else "not_taken"}
-            ji = info.jump_if.get(off)
-            if ji is not None:
-                e["x"] = {"py": {"jump_if": ji}}
-            ev_list.append(e)
+            # compact form, expanded by ir.writer.expand (identical IR dict)
+            ev_list.append((1, len(ev_list), _now() - t0, st.fr, info.fid, info.off_line.get(off, st.line or 1),
+                            "taken" if frame.f_lasti == target else "not_taken", info.jump_if.get(off)))
 
         def local(frame, event, arg):
             if not backend.active:
@@ -214,8 +240,7 @@ class SettraceBackend(MonitoringBackend):
                     ln = frame.f_lineno
                     st.line = ln
                     if lines_on[0]:
-                        ev_list.append({"seq": len(ev_list), "k": "line", "t": _now() - t0, "p": "observed",
-                                        "lane": 0, "fr": st.fr, "loc": {"f": st.info.fid, "l": ln}})
+                        ev_list.append((0, len(ev_list), _now() - t0, st.fr, st.info.fid, ln))
                         frame.f_trace_opcodes = ln in jump_lines.get(frame.f_code, ())
                     elif frame.f_trace_opcodes:
                         frame.f_trace_opcodes = False

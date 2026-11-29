@@ -117,15 +117,15 @@ class Recording:
     # -------------------------------------------------------------- public
     @property
     def complete(self) -> bool:
-        return self.outcome is not None and not any(e["k"] == "gap" for e in self._log.events) \
+        return self.outcome is not None and not self._log.of_kind("gap") \
             and not (self._backend is not None and self._backend.failed)
 
     @property
     def diagnostics(self) -> list[dict]:
-        return [e for e in self._log.events if e["k"] == "diag"] + list(self._side_diags)
+        return self._log.of_kind("diag") + list(self._side_diags)
 
     def events(self) -> Iterator[dict]:
-        return iter(list(self._log.events))
+        return iter(list(self._log.dicts()))
 
     def lines(self) -> Iterator[str]:
         return self._log.lines()
@@ -291,7 +291,7 @@ class _Session:
         for d in rec._side_diags:
             log.add("diag", "observed", level=d["level"], code=d["code"], message=d["message"])
         rec._side_diags.clear()
-        gaps = [e for e in log.events if e["k"] == "gap"]
+        gaps = log.of_kind("gap")
         dropped = sum(int(e.get("dropped_events") or 0) for e in gaps)
         log.add("session.end", "observed", outcome=outcome, complete=not gaps, events=len(log.events) + 1,
                 dropped=dropped)
@@ -334,7 +334,7 @@ def _report_failure(rec: "Recording", exc: BaseException) -> None:
         tty = sys.stderr.isatty()
     except Exception:  # noqa: BLE001
         tty = False
-    for line in build_report(name=rec.name, exc=exc, events=rec._log.events, complete=rec.complete,
+    for line in build_report(name=rec.name, exc=exc, events=list(rec._log.dicts()), complete=rec.complete,
                              url=rec.url, tty=tty):
         _stderr(line)
 

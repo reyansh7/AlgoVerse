@@ -27,7 +27,7 @@ pytestmark = pytest.mark.skipif(sys.version_info < (3, 11), reason="tracing need
 # that one line (sys.monitoring LINE does not), so settrace flushes the loop
 # variable earlier: same facts, finer ordering. Its final state is compared below.
 SAME = ["list_ops", "dict_ops", "set_ops", "nested_and_alias", "recursion", "hinted_slots",
-        "deep_nesting", "generator_loop", "objects_loop"]
+        "deep_nesting", "generator_loop", "objects_loop", "silent_dunder"]
 PROGRAMS = dict(PROGRAMS)
 PROGRAMS["generator_loop"] = """
     def f(xs):
@@ -44,6 +44,27 @@ PROGRAMS["generator_loop"] = """
         xs.append(len(out))
         return out, seen, xs
     ARGS = ([3, 1, 2],)
+"""
+# structure mode disables LINE on silent lines (no store/mutation/call); a silent
+# line that runs a user dunder must still order the earlier store before the
+# dunder's frame.enter. settrace never disables lines, so equality proves it.
+PROGRAMS["silent_dunder"] = """
+    class V:
+        def __init__(self, x):
+            self.x = x
+        def __lt__(self, other):
+            return self.x < other.x
+
+    def f(xs):
+        n = len(xs)
+        best = xs[0]
+        i = 1
+        while i < n:
+            if xs[i] < best:
+                best = xs[i]
+            i += 1
+        return best.x
+    ARGS = ([V(3), V(1), V(2), V(0)],)
 """
 PROGRAMS["objects_loop"] = """
     class Node:
@@ -265,3 +286,46 @@ def test_backends_never_write_frame_namespaces():
             assert not bad.search(line), f"{p.name}:{n}: {line}"
             if p.name != "api.py":
                 assert not backend_only.search(line), f"{p.name}:{n}: {line}"
+
+
+_THREADS = """
+import threading
+
+def worker(out, k):
+    out.append(k * k)
+
+def f(out):
+    ts = [threading.Thread(target=worker, args=(out, k)) for k in range(3)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    return sorted(out)
+ARGS = ([],)
+"""
+
+
+@pytest.mark.parametrize("backend", ["native", "settrace"])
+def test_user_code_on_other_threads_is_a_recorded_gap(backend, tmp_path, monkeypatch):
+    """Only the calling thread is recorded, on both backends; user code running on
+    another thread must leave a `lanes` gap (never a silent omission), and the
+    program's result is unchanged."""
+    import threading
+
+    from algoverse import trace
+
+    if backend == "settrace":
+        _settrace_env(monkeypatch)
+    else:
+        monkeypatch.delenv("ALGOVERSE_BACKEND", raising=False)
+    path = tmp_path / "prog_thr.py"
+    path.write_text(_THREADS, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("prog_thr", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    hook = threading.gettrace()
+    assert trace(open=False)(mod.f)([]) == [0, 1, 4]
+    assert threading.gettrace() is hook
+    gaps = [e for e in trace.last.events() if e["k"] == "gap"]
+    assert any(g["scope"] == "lanes" for g in gaps), gaps
+    assert trace.last.complete is False

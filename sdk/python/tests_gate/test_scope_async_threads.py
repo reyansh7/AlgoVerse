@@ -61,8 +61,10 @@ def test_async_function_transparency(tracer):
     assert (got, under) == (expected, plain)
 
 
-@pytest.mark.xfail(strict=True, reason="UNSUPPORTED SCOPE (v0.2.0): coroutine bodies run after the "
-                   "session stops, so no events are observed. IR v1 requires task ids (docs/architecture/ir-v1).")
+@pytest.mark.xfail(strict=True, reason="UNSUPPORTED SCOPE: coroutine bodies run after the session stops "
+                   "(visualize/session v0.2.0; @trace M3: the session ends when the coroutine object is "
+                   "returned), so no body events are observed. Needs task lanes (IR v1 has `lane`; no backend "
+                   "populates task ids yet).")
 def test_async_body_is_observed(tracer):
     call = traced(tracer, async_compute)
     asyncio.run(call([1]))
@@ -96,8 +98,9 @@ def test_previous_trace_function_is_restored(tracer):
         sys.settrace(None)
 
 
-@pytest.mark.xfail(strict=True, reason="UNSUPPORTED SCOPE (v0.2.0): sys.settrace is per-thread and the "
-                   "trace format has no thread id; worker-thread frames are not observed.")
+@pytest.mark.xfail(strict=True, reason="UNSUPPORTED SCOPE: worker-thread frames are not observed "
+                   "(visualize/session v0.2.0: settrace is per-thread, no thread id; @trace M3: both backends "
+                   "record only the calling thread and mark other threads' user code with a gap).")
 def test_worker_thread_frames_are_observed_with_thread_ids(tracer):
     call = traced(tracer, threaded_fill)
     call([])
