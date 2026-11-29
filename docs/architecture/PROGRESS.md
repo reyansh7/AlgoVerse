@@ -22,8 +22,9 @@ Keep this file accurate; it is what the next agent reads first.
 
 ## Current milestone
 
-**M2 (walking skeleton): implemented and committed; one target missed
-(traced slowdown, see below).** Next: M3.
+**M2 (walking skeleton): implemented and committed at e7dc4a5; one target
+missed (traced slowdown, see below).** M3 started: slice 1 landed (replay
+fidelity tests). M3 is NOT done.
 
 ## Commits on architecture/v1 (local only, never pushed)
 
@@ -31,7 +32,8 @@ Keep this file accurate; it is what the next agent reads first.
 |---|---|
 | ef7cc1b | M2 walking skeleton: `algoverse.trace` on sys.monitoring, IR v1 writer, secure stdlib hub + SSE, Vite+React Studio source, failure diagnostics, limits/timeout policy, tests, docs (ADR-0015, hub-api.md, m2-licenses.md) |
 | 1be30fa | provenance = weakest evidence (hero pill removed, inspector Evidence tab), wrapped code lines, failure fault strip + approved terminal diagnostic, composed generic scene, `animate()`, first-step perf spec |
-| (next) | final-state view after return, AC9 structure-mode bench entry, laptop benchmark JSON, m2-evidence, PROGRESS.md |
+| e7dc4a5 | final-state view after return, AC9 structure-mode bench entry, laptop benchmark JSON, m2-evidence, PROGRESS.md (**M2 checkpoint**) |
+| (next) | M3 slice 1: `tests_gate/test_m3_reconstruction.py` (9 tests, all pass) |
 
 ## How to run (laptop worktree)
 
@@ -83,9 +85,20 @@ process spawn (target <= 1 s: met); bubble n=200 517x default / 323x
 
 ## Remaining work - next exact steps
 
-1. Commit the final M2 files (this file, m2-evidence, bench JSON) - done if the
-   commit table above shows a third SHA.
-2. M3 per roadmap + ADR-0001: freeze C2 backend interface; settrace backend for
+1. (done) M2 checkpoint e7dc4a5.
+2. (done) M3 slice 1: replay-fidelity suite `tests_gate/test_m3_reconstruction.py`
+   - list ops (append/extend/insert/pop/remove/sort/reverse/slice assign/
+   del slice/+=/*=/clear), dict ops (update/setdefault/pop/popitem/del/|=,
+   order checked), set ops (add/discard/update/|=/-=/^=/clear), nesting +
+   aliasing, forced address reuse (live objects never share an oid),
+   recursion (merge sort), generator + closure, handled exceptions. All 9
+   pass on the box (Linux 3.13.5) and the laptop. Found no reconstruction bug.
+3. M3 next exact step: attribute mutation (`obj.attr = v`, objects held in
+   attributes) - today user-class instances are `opaque`, so mutations through
+   attributes are not reconstructed (gap). Then the settrace backend for 3.11
+   (needs a 3.11 interpreter: none on the laptop; install via `uv python
+   install 3.11` on the box first, not on the laptop without approval).
+4. Remaining M3 per roadmap + ADR-0001: freeze C2 backend interface; settrace backend for
    3.11 emitting the same IR; identity without id() aliasing (generation
    counters, already `gen` in obj.new); list/dict/set mutation reconstruction
    coverage (sort/reverse/extend/slice assignment/setdefault/update/pop);
