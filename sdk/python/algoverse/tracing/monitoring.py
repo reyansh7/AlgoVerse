@@ -117,13 +117,103 @@ def _typeref(t: type) -> dict:
     return {"name": t.__name__, "module": "builtins", "kind": t.__name__}
 
 
+# ---------------------------------------------------------------- user objects
+# Instances of plain Python classes are captured as kind "object" by reading the
+# instance ``__dict__`` through CPython's own getset descriptor, and only when
+# that provably runs no user code (IR v1 section 6 producer rules): every class
+# in the MRO is a heap type (C bases other than ``object`` -> opaque), none
+# defines ``__slots__`` or replaces ``__dict__``. The descriptors below are read
+# from ``type`` itself, so no metaclass ``__getattribute__`` is involved. The
+# recorder keeps only a weak reference (no change to object lifetime or
+# ``__del__`` timing); classes without weakref support stay opaque.
+import weakref as _weakref
+
+_GETSET = type(type.__dict__["__dict__"])
+_TYPE_MRO = type.__dict__["__mro__"].__get__
+_TYPE_DICT = type.__dict__["__dict__"].__get__
+_TYPE_FLAGS = type.__dict__["__flags__"].__get__
+_TYPE_QUALNAME = type.__dict__["__qualname__"].__get__
+_OBJ_GETATTR = object.__getattribute__
+_HEAPTYPE = 1 << 9
+_obj_ok: dict[int, tuple] = {}  # id(cls) -> (cls, ok); keyed by id: hashing a class may run a metaclass __hash__
+
+
+def _object_capturable(t) -> bool:
+    hit = _obj_ok.get(id(t))
+    if hit is not None and hit[0] is t:
+        return hit[1]
+    ok = True
+    try:
+        mro = _TYPE_MRO(t)
+        if mro[-1] is not object:
+            ok = False
+        for c in mro[:-1]:
+            if not (_TYPE_FLAGS(c) & _HEAPTYPE):
+                ok = False
+                break
+            cd = _TYPE_DICT(c)
+            if "__slots__" in cd:
+                ok = False
+                break
+            d = cd.get("__dict__")
+            if d is not None and type(d) is not _GETSET:
+                ok = False
+                break
+        if ok and "__weakref__" not in _TYPE_DICT(mro[0]) and not any(
+                "__weakref__" in _TYPE_DICT(c) for c in mro[:-1]):
+            ok = False
+    except Exception:  # noqa: BLE001
+        ok = False
+    _obj_ok[id(t)] = (t, ok)
+    return ok
+
+
+def _obj_typeref(t) -> dict:
+    name = "object"
+    mod = None
+    try:
+        qn = _TYPE_QUALNAME(t)
+        if type(qn) is str:
+            name = qn
+        m = _TYPE_DICT(t).get("__module__")
+        if type(m) is str:
+            mod = m
+    except Exception:  # noqa: BLE001
+        pass
+    return {"name": name, **({"module": mod} if mod else {}), "kind": "object"}
+
+
+def _obj_attrs(obj):
+    """(names, values) of the instance dict, or None when not capturable now."""
+    try:
+        d = _OBJ_GETATTR(obj, "__dict__")
+    except Exception:  # noqa: BLE001
+        return None
+    if type(d) is not dict:
+        return None
+    ks = list(d)
+    for k in ks:
+        if type(k) is not str:
+            return None
+    return ks, list(d.values())
+
+
+_PLAIN = frozenset({type(None), bool, int, float, str, bytes, complex})
+
+
 class _Line:
-    __slots__ = ("stores", "loads", "mut")
+    __slots__ = ("stores", "loads", "mut", "n_subscr", "other", "hint", "aug", "loc")
 
     def __init__(self) -> None:
         self.stores: list[tuple[str, str]] = []
         self.loads: list[str] = []
         self.mut = False
+        self.n_subscr = 0      # STORE_SUBSCR instructions on this line
+        self.other = False     # any CALL / slice / delete / in-place op that could mutate unseen
+        # slot hint (see _slot_hints): [(container_name, index_fn)] or None
+        self.hint: list | None = None
+        self.aug = False
+        self.loc: dict | None = None  # shared {"f","l"} of this line (never mutated once built)
 
 
 class _Code:
@@ -192,17 +282,151 @@ def _analyse(code) -> tuple[dict[int, _Line], dict[int, int], dict[int, Any], di
                 key = (scope, nm)
                 if key not in li.stores:
                     li.stores.append(key)
+        if op in ("STORE_ATTR", "DELETE_ATTR"):
+            li.mut = True
         if op in _MUT_OPS:
             li.mut = True
+            if op == "STORE_SUBSCR":
+                li.n_subscr += 1
+            else:
+                li.other = True
         elif op == "BINARY_OP" and isinstance(ins.argrepr, str) and ins.argrepr.endswith("=") \
                 and ins.argrepr not in ("==", "!=", "<=", ">="):
             li.mut = True
+        if op.startswith("CALL") or op in ("BEFORE_WITH", "GET_ITER", "SEND", "YIELD_VALUE", "IMPORT_NAME",
+                                           "STORE_ATTR", "DELETE_ATTR"):
+            li.other = True
         if op.startswith("POP_JUMP_IF_") and isinstance(av, int):
             jumps[ins.offset] = av
             jump_if[ins.offset] = {"POP_JUMP_IF_TRUE": True, "POP_JUMP_IF_FALSE": False}.get(op)
         elif op == "FOR_ITER":
             for_iters.add(ins.offset)
     return lines, jumps, jump_if, off_line, for_iters
+
+
+# ---------------------------------------------------------------- slot hints
+# A "slot hint" lets the list diff check only the slots a statement can have
+# written, instead of an O(n) identity scan. It is used ONLY when it is provably
+# exact for that line: a single simple statement `c[idx] = ...` / `c[i], c[j] =
+# ...` / `c[idx] op= ...` whose targets are subscripts of plain local names with
+# index expressions built from local names, int constants and + - * // %; no
+# call, no slice, no delete, no attribute store anywhere on the line (bytecode
+# checked), and no target name used inside an index. At run time every index
+# name must hold an exact int and the container must be an exact, registered
+# list whose length did not change; otherwise the normal full diff runs.
+
+def _index_fn(node):
+    import ast
+
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        val = node.value
+        return lambda fl: val
+    if isinstance(node, ast.Name):
+        nm = node.id
+
+        def name(fl, nm=nm):
+            v = fl.get(nm, _MISSING)
+            if type(v) is not int:
+                raise LookupError
+            return v
+        return name
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        f = _index_fn(node.operand)
+        return None if f is None else (lambda fl: -f(fl))
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv, ast.Mod)):
+        a, b = _index_fn(node.left), _index_fn(node.right)
+        if a is None or b is None:
+            return None
+        op = node.op
+        if isinstance(op, ast.Add):
+            return lambda fl: a(fl) + b(fl)
+        if isinstance(op, ast.Sub):
+            return lambda fl: a(fl) - b(fl)
+        if isinstance(op, ast.Mult):
+            return lambda fl: a(fl) * b(fl)
+
+        def div(fl, floor=isinstance(op, ast.FloorDiv)):
+            d = b(fl)
+            if d == 0:
+                raise LookupError
+            return a(fl) // d if floor else a(fl) % d
+        return div
+    return None
+
+
+def _slot_hints(tree_index: dict, code, lines: dict) -> None:
+    import ast
+
+    for ln, li in lines.items():
+        if not li.mut or li.other or li.n_subscr == 0:
+            continue
+        stmt = tree_index.get(ln)
+        if stmt is None:
+            continue
+        if isinstance(stmt, ast.Assign):
+            targets = []
+            for t in stmt.targets:
+                targets.extend(t.elts if isinstance(t, ast.Tuple) else [t])
+        elif isinstance(stmt, ast.AugAssign):
+            targets = [stmt.target]
+        else:
+            continue
+        if any(isinstance(n, (ast.Call, ast.Await, ast.Yield, ast.YieldFrom, ast.NamedExpr, ast.Lambda,
+                              ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.Starred))
+               for n in ast.walk(stmt)):
+            continue
+        hint = []
+        names_stored = set()
+        ok = True
+        for t in targets:
+            if isinstance(t, ast.Name):
+                names_stored.add(t.id)
+                continue
+            if not (isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name)
+                    and not isinstance(t.slice, ast.Slice)):
+                ok = False
+                break
+            f = _index_fn(t.slice)
+            if f is None:
+                ok = False
+                break
+            used = {n.id for n in ast.walk(t.slice) if isinstance(n, ast.Name)}
+            hint.append((t.value.id, f, used))
+        if not ok or len(hint) != li.n_subscr:
+            continue
+        if any(used & names_stored for _, _, used in hint):
+            continue
+        if any(c in names_stored for c, _, _ in hint):
+            continue  # `a[0], a = ...` rebinds the container itself
+        order = {nm: q for q, nm in enumerate(li.loads)}
+        # pre-sorted like the full diff walks: containers in load order (stable)
+        hint.sort(key=lambda h: order.get(h[0], 1 << 30))
+        li.hint = [(c, f) for c, f, _ in hint]
+        # `x[i] += v` on a container slot mutates the element in place: only scalars are hintable
+        li.aug = isinstance(stmt, ast.AugAssign)
+
+
+def _statement_index(text: str) -> dict:
+    """line -> the single simple statement that starts and ends on it."""
+    import ast
+
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return {}
+    out: dict = {}
+    dup: set = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.stmt):
+            ln = node.lineno
+            if ln in out:
+                dup.add(ln)
+            out[ln] = node
+            if getattr(node, "end_lineno", ln) != ln:
+                dup.add(ln)
+    for ln in dup:
+        out.pop(ln, None)
+    return out
 
 
 _EXC_ARGS = BaseException.args.__get__  # C-level descriptor: never dispatches to user code
@@ -222,6 +446,9 @@ class MonitoringBackend:
         self.ev = log.events
         self.t0 = log.t0
         self.lines_detail = detail != "structure"
+        # mutable cell read by the LINE/BRANCH callbacks: limits may degrade it to False
+        self.lines_on = [self.lines_detail]
+        self.degraded = False
         self.max_depth = max_depth
         self.max_items = max_items
         self.str_len = str_len
@@ -238,9 +465,14 @@ class MonitoringBackend:
         self.codes: dict[Any, _Code] = {}
         self.frames: dict[int, _Frame] = {}
         self.reg: dict[int, list] = {}
+        # user objects: id -> [oid, weakref, names, values, has_children]
+        self.oreg: dict[int, list] = {}
         self.next_oid = 1
         self.next_fr = 1
         self.files: dict[str, int] = {}
+        self.src_text: dict[int, str] = {}
+        self.stmt_index: dict[int, dict] = {}
+        self.hint_hits = 0
         self.failed = False
         self.active = False
         self.foreign_lane_seen = False
@@ -293,6 +525,10 @@ class MonitoringBackend:
             if n > len(cut):
                 out["trunc"] = True
             return out
+        if depth <= self.max_depth and _object_capturable(t):
+            oid = self.register_obj(v, depth)
+            if oid is not None:
+                return {"t": "ref", "oid": oid}
         return {"t": "opaque", "type": _type_name(t)}
 
     def _snap_items(self, kind: str, seq, depth: int, total: int) -> dict:
@@ -336,8 +572,7 @@ class MonitoringBackend:
     def _has_children(base, t) -> bool:
         seq = base[1] if t is dict else base
         for x in seq:
-            tx = type(x)
-            if tx is list or tx is dict or tx is set or tx is _deque:
+            if type(x) not in _PLAIN:
                 return True
         return False
 
@@ -352,10 +587,88 @@ class MonitoringBackend:
         entry = [oid, obj, base, False]
         self.reg[id(obj)] = entry
         snap = self._snapshot(obj, base, depth)  # may register children first
-        if t is list or t is dict or t is set or t is _deque:
-            entry[3] = self._has_children(base, t)
+        entry[3] = self._has_children(base, t)
         self._emit("obj.new", "observed", oid=oid, gen=1, type=_typeref(t), snap=snap)
         return oid
+
+    def register_obj(self, obj, depth: int = 0):
+        e = self.oreg.get(id(obj))
+        if e is not None and e[1]() is obj:
+            return e[0]
+        attrs = _obj_attrs(obj)
+        if attrs is None:
+            return None
+        try:
+            ref = _weakref.ref(obj)
+        except TypeError:
+            return None
+        oid = self.next_oid
+        self.next_oid += 1
+        ks, vs = attrs
+        entry = [oid, ref, ks, vs, False]
+        self.oreg[id(obj)] = entry
+        snap = self._obj_snap(ks, vs, depth)
+        entry[4] = self._has_children(vs, list)
+        self._emit("obj.new", "observed", oid=oid, gen=1, type=_obj_typeref(type(obj)), snap=snap)
+        return oid
+
+    def _obj_snap(self, ks, vs, depth: int) -> dict:
+        n = min(len(ks), self.max_items)
+        s = {"kind": "object", "attrs": {ks[i]: self.enc(vs[i], depth + 1) for i in range(n)}, "len": len(ks)}
+        if len(ks) > n:
+            s["trunc"] = True
+        return s
+
+    def _diff_obj(self, entry, fr, loc, seen: set) -> None:
+        obj = entry[1]()
+        if obj is None or id(obj) in seen:
+            return
+        seen.add(id(obj))
+        attrs = _obj_attrs(obj)
+        if attrs is None:
+            return
+        nk, nv = attrs
+        ok, ov = entry[2], entry[3]
+        if not (len(ok) == len(nk) and all(map(_is, ok, nk)) and all(map(_is, ov, nv))):
+            enc = self.enc
+            oid = entry[0]
+            old = dict(zip(ok, ov))
+            for k, v in zip(nk, nv):
+                prev = old.pop(k, _MISSING)
+                if prev is _MISSING:
+                    self._emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="attr.set",
+                               path=[{"t": "str", "v": k}], v=enc(v, 1))
+                elif prev is not v:
+                    self._emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="attr.set",
+                               path=[{"t": "str", "v": k}], v=enc(v, 1), old=enc(prev, 1))
+            for k, prev in old.items():
+                self._emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="attr.del",
+                           path=[{"t": "str", "v": k}], old=enc(prev, 1))
+            entry[2], entry[3] = nk, nv
+            entry[4] = self._has_children(nv, list)
+        if entry[4]:
+            self._diff_children(entry[3], fr, loc, seen)
+
+    def _diff_children(self, seq, fr, loc, seen: set) -> None:
+        reg = self.reg
+        oreg = self.oreg
+        for x in seq:
+            tx = type(x)
+            if tx in _PLAIN:
+                continue
+            if tx is list or tx is dict or tx is set or tx is _deque or tx is tuple or tx is frozenset:
+                ce = reg.get(id(x))
+                if ce is not None and ce[1] is x:
+                    if id(x) not in seen:
+                        self._diff_tree(ce, fr, loc, seen)  # any depth, cycles stopped by `seen`
+                else:
+                    self.register(x, 1)  # new child container: first sighting
+            else:
+                oe = oreg.get(id(x))
+                if oe is not None and oe[1]() is x:
+                    self._diff_obj(oe, fr, loc, seen)
+                elif _object_capturable(tx):
+                    self.register_obj(x, 1)
 
     # ------------------------------------------------------------------ diffing
     def _diff(self, entry, fr: int, loc: dict) -> bool:
@@ -385,6 +698,9 @@ class MonitoringBackend:
                         emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="set", path=[i],
                              v=enc(nv, 1), old=enc(old[i], 1))
                         old[i] = nv
+                        tn = type(nv)
+                        if tn is list or tn is dict or tn is set or tn is _deque:
+                            entry[3] = True  # a container now lives in a slot: diff it as a child
                     return True
             new = list(obj)
             entry[2] = new
@@ -506,19 +822,7 @@ class MonitoringBackend:
         self._diff(entry, fr, loc)
         if entry[3]:
             base = entry[2]
-            seq = base[1] if type(entry[1]) is dict else base
-            reg = self.reg
-            for x in seq:
-                tx = type(x)
-                if tx is list or tx is dict or tx is set or tx is _deque:
-                    ce = reg.get(id(x))
-                    if ce is not None and ce[1] is x:
-                        if id(x) not in seen:
-                            seen.add(id(x))
-                            self._diff(ce, fr, loc)
-                    elif ce is None or ce[1] is not x:
-                        # new child container: first sighting
-                        self.register(x, 1)
+            self._diff_children(base[1] if type(entry[1]) is dict else base, fr, loc, seen)
 
     # ------------------------------------------------------------------ frames
     def _code_info(self, code) -> _Code:
@@ -532,6 +836,13 @@ class MonitoringBackend:
             self._emit_source(fid, fn)
         info.fid = fid
         info.lines, info.jumps, info.jump_if, info.off_line, info.for_iters = _analyse(code)
+        try:
+            idx = self.stmt_index.get(fid)
+            if idx is None:
+                idx = self.stmt_index[fid] = _statement_index(self.src_text.get(fid) or "")
+            _slot_hints(idx, code, info.lines)
+        except Exception:  # noqa: BLE001 - hints are an optimisation only
+            pass
         nargs = code.co_argcount + code.co_kwonlyargcount
         flags = code.co_flags
         if flags & 0x04:
@@ -546,7 +857,7 @@ class MonitoringBackend:
         self.codes[code] = info
         ev = (_mon.events.LINE | _mon.events.PY_RETURN | _mon.events.PY_YIELD | _mon.events.PY_RESUME
               | _mon.events.CALL)
-        if self.lines_detail:
+        if self.lines_on[0]:
             ev |= self._branch_events
         _mon.set_local_events(self.tool, code, ev)
         return info
@@ -565,6 +876,7 @@ class MonitoringBackend:
         ev = {"fid": fid, "path": path, "sha256": sha, "lang": "python"}
         if text is not None:
             ev["text"] = text
+            self.src_text[fid] = text
         self._emit("source", "observed", **ev)
 
     def _enter(self, frame, info: _Code, attached: bool = False) -> _Frame:
@@ -615,14 +927,28 @@ class MonitoringBackend:
         li = st.info.lines.get(st.line)
         if li is None:
             return
-        loc = {"f": st.info.fid, "l": st.line}
+        loc = li.loc
+        if loc is None:
+            loc = li.loc = {"f": st.info.fid, "l": st.line}
         fl = None
         if li.stores:
             fl = frame.f_locals
             g = frame.f_globals
+            keys = st.keys
             for scope, nm in li.stores:
                 v = g.get(nm, _MISSING) if scope == "global" else fl.get(nm, _MISSING)
-                old = st.keys.get(nm, _MISSING)
+                old = keys.get(nm, _MISSING)
+                if type(v) is int and -_MAX_SAFE <= v <= _MAX_SAFE:
+                    # hot path: exact small int (loop counters)
+                    if old is not _MISSING and old[0] is int and old[1] == v:
+                        continue
+                    keys[nm] = (int, v)
+                    ev = {"t": "int", "v": v}
+                    st.vals[nm] = ev
+                    evl = self.ev
+                    evl.append({"seq": len(evl), "k": "var.set", "t": _now() - self.t0, "p": "reconstructed",
+                                "lane": 0, "fr": st.fr, "loc": loc, "scope": scope, "name": nm, "v": ev})
+                    continue
                 if v is _MISSING:
                     if old is not _MISSING:
                         del st.keys[nm]
@@ -641,6 +967,12 @@ class MonitoringBackend:
                 e = {"seq": 0, "k": "var.set", "t": _now() - self.t0, "p": "reconstructed", "lane": 0,
                      "fr": st.fr, "loc": loc, "scope": scope, "name": nm, "v": ev}
                 self._add(e)
+        if li.hint is not None and not st.dirty:
+            if fl is None:
+                fl = frame.f_locals
+            if self._hinted(li, fl, st.fr, loc):
+                self.hint_hits += 1
+                return
         if li.mut or st.dirty:
             st.dirty = False
             if fl is None:
@@ -653,12 +985,90 @@ class MonitoringBackend:
                 if v is _MISSING:
                     v = g.get(nm, _MISSING)
                 tv = type(v)
-                if tv is list or tv is dict or tv is set or tv is _deque:
+                if tv in _PLAIN or v is _MISSING:
+                    continue
+                if tv is list or tv is dict or tv is set or tv is _deque or tv is tuple or tv is frozenset:
                     entry = reg.get(id(v))
                     if entry is None or entry[1] is not v:
-                        self.register(v)
+                        if tv is not tuple and tv is not frozenset:
+                            self.register(v)
                     else:
                         self._diff_tree(entry, st.fr, loc, seen)
+                else:
+                    oe = self.oreg.get(id(v))
+                    if oe is not None and oe[1]() is v:
+                        self._diff_obj(oe, st.fr, loc, seen)
+
+    def _hinted(self, li, fl, fr: int, loc: dict) -> bool:
+        """Exact slot diff for a hinted line; False -> caller runs the full diff."""
+        reg = self.reg
+        work = []
+        for cname, fn in li.hint:
+            c = fl.get(cname, _MISSING)
+            if type(c) is not list:
+                return False
+            entry = reg.get(id(c))
+            if entry is None or entry[1] is not c:
+                return False
+            old = entry[2]
+            n = len(c)
+            if len(old) != n:
+                return False
+            try:
+                i = fn(fl)
+            except (LookupError, ArithmeticError):
+                return False
+            if i < 0:
+                i += n
+            if not 0 <= i < n:
+                return False
+            if li.aug and type(c[i]) not in _SCALAR_TYPES:
+                return False
+            work.append((entry, i))
+        # every other loaded container on the line is read-only here; first sightings still register
+        for nm in li.loads:
+            v = fl.get(nm, _MISSING)
+            tv = type(v)
+            if tv is list or tv is dict or tv is set or tv is _deque:
+                e = reg.get(id(v))
+                if e is None or e[1] is not v:
+                    self.register(v)
+        if len(work) > 1:
+            # hints are pre-sorted by container; slots ascending within one container (stable sort)
+            if len(work) == 2:
+                (e0, i0), (e1, i1) = work
+                if e0 is e1:
+                    if i0 > i1:
+                        work.reverse()
+                    elif i0 == i1:
+                        del work[1]
+            else:
+                pos: dict = {}
+                for e, _ in work:
+                    pos.setdefault(id(e), len(pos))
+                uniq = {(pos[id(e)], i): (e, i) for e, i in work}
+                work = [uniq[k] for k in sorted(uniq)]
+        ev = self.ev
+        t0 = self.t0
+        enc = self.enc
+        for entry, i in work:
+            obj = entry[1]
+            old = entry[2]
+            nv = obj[i]
+            ov = old[i]
+            if nv is ov:
+                continue
+            tn = type(nv)
+            # may register a new child first (its obj.new must precede this event)
+            v_enc = {"t": "int", "v": nv} if tn is int and -_MAX_SAFE <= nv <= _MAX_SAFE else enc(nv, 1)
+            o_enc = {"t": "int", "v": ov} if type(ov) is int and -_MAX_SAFE <= ov <= _MAX_SAFE else enc(ov, 1)
+            ev.append({"seq": len(ev), "k": "obj.mut", "t": _now() - t0, "p": "reconstructed", "lane": 0,
+                       "fr": fr, "loc": loc, "oid": entry[0], "op": "set", "path": [i],
+                       "v": v_enc, "old": o_enc})
+            old[i] = nv
+            if tn is list or tn is dict or tn is set or tn is _deque:
+                entry[3] = True
+        return True
 
     def _attach(self, frame, code) -> _Frame | None:
         info = self.codes.get(code)
@@ -678,7 +1088,7 @@ class MonitoringBackend:
         codes = self.codes
         ev_list = self.ev
         t0 = self.t0
-        lines_detail = self.lines_detail
+        lines_on = self.lines_on
         backend = self
 
         def py_start(code, offset):
@@ -713,7 +1123,7 @@ class MonitoringBackend:
                 elif st.line is not None:
                     backend._flush(st, frame)
                 st.line = ln
-                if lines_detail:
+                if lines_on[0]:
                     ev_list.append({"seq": len(ev_list), "k": "line", "t": _now() - t0, "p": "observed",
                                     "lane": 0, "fr": st.fr, "loc": {"f": st.info.fid, "l": ln}})
                 if len(ev_list) >= backend.next_checkpoint:
@@ -725,7 +1135,7 @@ class MonitoringBackend:
         def branch(code, off, dest):
             try:
                 info = codes.get(code)
-                if info is None or off in info.for_iters:
+                if info is None or off in info.for_iters or not lines_on[0]:
                     return DISABLE
                 if _get_ident() != owner:
                     return None
@@ -983,10 +1393,8 @@ class MonitoringBackend:
         if self.stopped_for_limit:
             return
         reason = None
-        if n >= self.max_events:
-            reason = "max_events"
-            detail = f"max_events={self.max_events} reached; recording stopped, program continued"
-        elif self.max_bytes is not None:
+        b = None
+        if self.max_bytes is not None:
             from ..ir.writer import dumps_line
             ev = self.ev
             b = self.bytes_est
@@ -996,9 +1404,21 @@ class MonitoringBackend:
                 b += (len(dumps_line(ev[i])) + 1) * 16
             self.bytes_est = b
             self.measured_upto = start + ((n - start + 15) // 16) * 16
-            if b >= self.max_bytes:
-                reason = "max_bytes"
-                detail = f"max_bytes={self.max_bytes} reached (~{b} bytes); recording stopped, program continued"
+        if n >= self.max_events:
+            reason = "max_events"
+            detail = f"max_events={self.max_events} reached; recording stopped, program continued"
+        elif b is not None and b >= self.max_bytes:
+            reason = "max_bytes"
+            detail = f"max_bytes={self.max_bytes} reached (~{b} bytes); recording stopped, program continued"
+        elif self.lines_on[0] and not self.degraded:
+            # degrade before stopping: at 3/4 of a limit, drop line/branch detail first
+            why = None
+            if n >= self.max_events * 3 // 4:
+                why = "max_events"
+            elif b is not None and b >= self.max_bytes * 3 // 4:
+                why = "max_bytes"
+            if why is not None:
+                self._degrade(why, n)
         if reason is not None:
             self.stopped_for_limit = True
             self.active = False
@@ -1012,6 +1432,27 @@ class MonitoringBackend:
             self.checkpoint()
             self.next_checkpoint_at = len(self.ev) + self.checkpoint_every
         self.next_checkpoint = min(self.next_checkpoint_at, len(self.ev) + self.LIMIT_STRIDE)
+
+    def _degrade(self, why: str, n: int) -> None:
+        """First response to a recording limit: stop line/branch detail only.
+        Frames, variables, object mutations and exceptions keep recording; the
+        user's program is untouched. Declared with a gap + diag + checkpoint."""
+        self.degraded = True
+        self.lines_on[0] = False
+        no_branch = (_mon.events.LINE | _mon.events.PY_RETURN | _mon.events.PY_YIELD | _mon.events.PY_RESUME
+                     | _mon.events.CALL)
+        for code in list(self.codes):
+            try:
+                _mon.set_local_events(self.tool, code, no_branch)
+            except Exception:  # noqa: BLE001
+                pass
+        limit = self.max_events if why == "max_events" else self.max_bytes
+        detail = (f"degraded at 3/4 of {why}={limit}: line and branch events are no longer recorded; "
+                  "frames, variables, object mutations and exceptions continue")
+        self._emit("gap", "observed", reason=why, scope="events", from_seq=n, detail=detail)
+        self._emit("diag", "observed", level="warning", code=f"degrade_{why}", message=detail,
+                   component="trace", hint="raise the limit, or use detail=\"structure\" for long runs")
+        self.checkpoint()
 
     def detach_for_timeout(self, seconds: float) -> None:
         """Called from the opt-in timeout thread: stop recording before the
@@ -1032,6 +1473,12 @@ class MonitoringBackend:
             t = type(obj)
             objs.append({"oid": entry[0], "gen": 1, "type": _typeref(t),
                          "snap": self._snapshot(obj, entry[2], 0)})
+        for entry in list(self.oreg.values()):
+            obj = entry[1]()
+            if obj is None:
+                continue
+            objs.append({"oid": entry[0], "gen": 1, "type": _obj_typeref(type(obj)),
+                         "snap": self._obj_snap(entry[2], entry[3], 0)})
         frames = [{"fr": st.fr, "fn": {"name": st.info.name, "qualname": st.info.qualname, "fid": st.info.fid,
                                         "line": st.info.firstline},
                    "locals": [{"name": k, "v": v} for k, v in st.vals.items()]} for st in self.frames.values()]

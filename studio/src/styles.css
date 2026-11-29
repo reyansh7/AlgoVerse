@@ -258,8 +258,10 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .gx-tile.hot { border-color: var(--active); background: color-mix(in srgb, var(--active) 18%, var(--panel)); box-shadow: 0 0 0 5px var(--hl), 0 10px 26px -12px var(--active); transform: translateY(-4px); }
 .gx-tile.hot .gx-seg + .gx-seg { color: var(--active); border-left-color: color-mix(in srgb, var(--active) 45%, transparent); }
 .gx-more, .gx-empty { color: var(--faint); font-size: 13px; align-self: center; padding: 0 6px; }
-.gx-kvs { display: flex; flex-direction: column; gap: 8px; }
-.gx-kv { display: grid; grid-template-columns: minmax(44px, auto) 22px minmax(44px, auto); align-items: center; font-family: var(--mono); font-size: 15px; animation: gx-enter 0.5s cubic-bezier(.2,.8,.2,1); }
+/* one shared column grid (subgrid) so keys, separators and values line up across rows */
+.gx-kvs { display: grid; grid-template-columns: minmax(44px, max-content) 22px minmax(44px, max-content); row-gap: 8px; }
+.gx-kvs > .gx-empty { grid-column: 1 / -1; }
+.gx-kv { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; font-family: var(--mono); font-size: 15px; animation: gx-enter 0.5s cubic-bezier(.2,.8,.2,1); }
 .gx-k { padding: 8px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line-2); color: var(--muted); text-align: center; }
 .gx-arrow { text-align: center; color: var(--faint); }
 .gx-v { padding: 8px 14px; border-radius: 10px; font-weight: 700; text-align: center; color: var(--text); background: color-mix(in srgb, var(--idle) 14%, var(--panel)); border: 1.5px solid color-mix(in srgb, var(--idle) 45%, transparent); animation: gx-strike 0.55s ease-out; }

@@ -28,8 +28,16 @@ def decode(v: dict, objs: dict[int, Any]) -> Any:
     return ("opaque", v.get("type"))
 
 
+class Obj(dict):
+    """A replayed user object: attribute name -> value, plus its type name."""
+
+    def __init__(self, type_name: str, attrs: dict) -> None:
+        super().__init__(attrs)
+        self.type_name = type_name
+
+
 def replay(events: list[dict]) -> dict[int, Any]:
-    """oid -> python value (list/dict/set) with refs left as ('ref', oid)."""
+    """oid -> python value (list/dict/set/Obj) with refs left as ('ref', oid)."""
     objs: dict[int, Any] = {}
     for e in events:
         k = e["k"]
@@ -41,10 +49,23 @@ def replay(events: list[dict]) -> dict[int, Any]:
                 objs[e["oid"]] = {_hk(decode(a, objs)): decode(b, objs) for a, b in s["entries"]}
             elif s["kind"] in ("set", "frozenset"):
                 objs[e["oid"]] = {_hk(decode(x, objs)) for x in s["items"]}
+            elif s["kind"] == "object":
+                objs[e["oid"]] = Obj(e["type"]["name"], {a: decode(b, objs) for a, b in s["attrs"].items()})
+        elif k == "checkpoint":
+            for o in e["objects"]:
+                s = o["snap"]
+                if s["kind"] == "object":
+                    objs[o["oid"]] = Obj(o["type"]["name"], {a: decode(b, objs) for a, b in s["attrs"].items()})
         elif k == "obj.mut":
             o = objs[e["oid"]]
             op = e["op"]
-            if isinstance(o, list):
+            if isinstance(o, Obj):
+                name = e["path"][0]["v"]
+                if op == "attr.set":
+                    o[name] = decode(e["v"], objs)
+                elif op == "attr.del":
+                    del o[name]
+            elif isinstance(o, list):
                 i = e.get("path", [None])[0]
                 if op == "set":
                     o[i] = decode(e["v"], objs)
@@ -82,6 +103,8 @@ def materialise(objs: dict[int, Any], oid: int, depth: int = 4) -> Any:
             return materialise(objs, x[1], d - 1) if d > 0 else x
         return x
 
+    if isinstance(o, Obj):
+        return ("obj", o.type_name, {k: m(v, depth) for k, v in o.items()})
     if isinstance(o, list):
         return [m(x, depth) for x in o]
     if isinstance(o, dict):

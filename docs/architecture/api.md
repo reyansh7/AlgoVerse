@@ -56,13 +56,31 @@ recording.save("run.avtrace")
 | `threads` | `False` | Observe threads started inside the session (separate lanes). |
 | `values` | `{"depth":3,"items":100,"str_len":200}` | Encoder bounds; overflow is marked `trunc`. **M2 ships `items: 1000`** so n=200..500 arrays are not truncated. |
 | `redact` | `()` | Names/regex whose values are recorded as `redacted`. |
-| `max_events` / `max_bytes` | `2_000_000` / `200 MB` | Then degrade (drop line detail first) and emit `gap` events. **M2 implementation:** recording *stops* (hooks released) at the limit, checked every 512 events; `max_bytes` is estimated from a 1-in-16 sample of serialised events; emits `gap{reason}` + `diag{code:"limit_<reason>"}`; the program keeps running unchanged. Degrade-first is M3. |
+| `max_events` / `max_bytes` | `2_000_000` / `200 MB` | Recording limits; they never interrupt or change the program. **Degrade first (M3):** at 3/4 of a limit, line and branch events stop (frames, variables, object mutations and exceptions continue), declared by `gap{reason, detail:"degraded…"}` + `diag{code:"degrade_<reason>"}` + a checkpoint. At the limit itself recording stops (hooks released) with `gap{reason}` + `diag{code:"limit_<reason>"}`. Limits are checked every 512 events, so a limit below ~700 events stops without degrading first; `max_bytes` is estimated from a 1-in-16 sample of serialised events. |
 | `timeout` | `None` | Wall-clock limit; on expiry raise `algoverse.TraceTimeout` in user code **only if requested**; recorded as outcome `timeout`. **M2:** recorder detaches first, records `gap{reason:"timeout"}`, then raises `TraceTimeout` asynchronously in the traced thread. Limits never use this path. |
 | `name` | function name | Display name. Never used for semantics. |
 | `save` | `None` | Path to write `.avtrace` on exit. |
 
 Environment: `ALGOVERSE_DISABLE=1` (decorator becomes a no-op), `ALGOVERSE_OPEN=0|1`,
 `ALGOVERSE_HOME` (data dir), `ALGOVERSE_PORT` (fixed hub port), `ALGOVERSE_LOG=debug`.
+
+### What is captured (M3)
+
+- Exact built-in values (`int`, `float`, `str`, `bytes`, `bool`, `None`) and
+  containers (`list`, `dict`, `set`, `tuple`, `frozenset`, `deque`) at any
+  nesting depth up to `max_depth`; mutations are reconstructed by identity diff.
+- **Plain Python objects** (`kind: "object"`): attributes come from the
+  instance `__dict__`, read through CPython's own descriptor only when that
+  provably runs no user code (every class in the MRO is a Python class with no
+  `__slots__` and no replaced `__dict__`). `obj.attr = v`, `del obj.attr` and
+  containers held in attributes (`self.items.append(x)`) are reconstructed.
+  The recorder holds only a weak reference (object lifetime and `__del__`
+  timing are unchanged). One side effect, not semantic: on CPython 3.12+
+  reading `__dict__` materialises the instance dict of objects that used
+  inline attribute storage.
+- Everything else (C-extension types, subclasses of built-ins, `__slots__`
+  classes, exceptions, classes without weakref support) is recorded as
+  `opaque` with its type name: never read, never called.
 
 ## 3. `Recording` [proposed]
 

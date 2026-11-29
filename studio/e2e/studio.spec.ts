@@ -60,6 +60,16 @@ const WORKLOADS: Workload[] = [
       await expect(page.locator('[data-obj="longest"] .gx-kv')).toHaveCount(5);
       await page.keyboard.press("ArrowRight");
     } },
+  { name: "objects", script: "examples/m3/lru_cache.py", title: /Serve/, done: /^Return cache \(LRUCache object\)$/, exit: 0,
+    check: async (page) => {
+      // a plain class: attributes reconstructed from the instance dict, containers held in attributes
+      const card = page.locator('[data-obj="cache"]');
+      await expect(card).toContainText("LRUCache object");
+      await expect(card.locator(".gx-kv")).toHaveCount(5);
+      await expect(card.locator(".gx-kv", { hasText: ".hits" })).toContainText("1");
+      await expect(card.locator(".gx-kv", { hasText: ".misses" })).toContainText("7");
+      await expect(card.locator(".gx-kv", { hasText: ".order" })).toContainText('["b", "e", "a"]');
+    } },
 ];
 
 for (const wl of WORKLOADS) {

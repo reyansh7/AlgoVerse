@@ -109,7 +109,9 @@ function objFromSnap(oid: number, type: TypeRef, snap: Snapshot): ObjState {
     type,
     kind: snap.kind,
     items: (snap.items ?? []).slice(),
-    entries: (snap.entries ?? []).map((e) => [e[0], e[1]] as [Value, Value]),
+    entries: snap.kind === "object"
+      ? Object.entries(snap.attrs ?? {}).map(([k, v]) => [{ t: "str", v: k, len: k.length } as Value, v] as [Value, Value])
+      : (snap.entries ?? []).map((e) => [e[0], e[1]] as [Value, Value]),
     trunc: snap.trunc,
   };
 }
@@ -125,7 +127,17 @@ export function apply(s: State, e: IrEvent): void {
       const o = s.objects.get(e.oid);
       if (!o) break;
       const key = e.path?.[0];
-      if (o.kind === "dict") {
+      if (o.kind === "object") {
+        // attributes are kept as [name, value] entries in definition order
+        const kk = valueKey(key as Value);
+        const idx = o.entries.findIndex((en) => valueKey(en[0]) === kk);
+        if (e.op === "attr.set") {
+          if (idx >= 0) o.entries[idx] = [o.entries[idx][0], e.v as Value];
+          else o.entries.push([key as Value, e.v as Value]);
+        } else if (e.op === "attr.del" && idx >= 0) o.entries.splice(idx, 1);
+        else if (e.op === "replace" && e.snap)
+          o.entries = Object.entries(e.snap.attrs ?? {}).map(([k, v]) => [{ t: "str", v: k, len: k.length } as Value, v] as [Value, Value]);
+      } else if (o.kind === "dict") {
         const kk = valueKey(key as Value);
         const idx = o.entries.findIndex((en) => valueKey(en[0]) === kk);
         if (e.op === "set") {

@@ -31,6 +31,10 @@ from algoverse import trace
 b = load("bubble_sort")
 b.bubble_sort([64, 34, 25, 12, 22, 11, 90, 47, 5, 73]); trace.last.save(out / "bubble10.avtrace")
 b.bubble_sort(list(range(40, 0, -1))); trace.last.save(out / "bubble40-reversed.avtrace")
+# recording limit: degrade (line detail dropped) at 3/4, then stop; program unaffected
+lim = trace(open=False, max_events=2500)(b.bubble_sort.__wrapped__)(list(range(40, 0, -1)))
+assert lim == list(range(1, 41)), lim
+trace.last.save(out / "bubble40-limited.avtrace")
 g = load("bfs_grid")
 graph = g.grid_graph(g.WIDTH, g.HEIGHT, g.WALLS)
 g.shortest_path(graph, 0, g.WIDTH * g.HEIGHT - 1); trace.last.save(out / "bfs-grid.avtrace")
@@ -43,6 +47,10 @@ for name, call, f in (("failing_index", lambda m: m.pairwise_gaps([3, 8, 9, 15, 
         pass
     trace.last.save(out / f)
 load("run_length").squeeze("aaabccddddbbbaae"); trace.last.save(out / "generic-squeeze.avtrace")
+spec = importlib.util.spec_from_file_location("m3_lru", root / "examples" / "m3" / "lru_cache.py")
+lru = importlib.util.module_from_spec(spec); spec.loader.exec_module(lru)
+c = lru.serve(["a", "b", "a", "c", "d", "b", "e", "a"]); assert (c.hits, c.misses) == (1, 7), (c.hits, c.misses)
+trace.last.save(out / "objects-lru.avtrace")
 # Universality probes: the same BFS with every identifier renamed and no hint
 # in any name, and a variant whose frontier is a plain list used as a queue.
 spec = importlib.util.spec_from_file_location("probe_renamed", Path(sys.argv[3]))

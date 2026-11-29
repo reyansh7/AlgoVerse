@@ -93,6 +93,96 @@ PROGRAMS = {
             return out, seen, xs
         ARGS = ([3, 1, 2],)
     """,
+    "hinted_slots": """
+        class Idx(int):
+            pass
+        def f(a):
+            n = len(a)
+            b = a
+            for i in range(n - 1):
+                j = n - 1 - i
+                a[i], a[j] = a[j], a[i]
+                a[i], a[i] = a[i], a[i]
+                b[-1] += 1
+                a[(i * 3) % n] = -i
+            k = Idx(2)
+            a[k] = 99
+            a[0] = [5]
+            a[0].append(6)
+            m = 0
+            a[m], m = 7, 1
+            g = [0, 0]
+            g[m - 1] = a
+            h = [[1], [2]]
+            h[0] += [3]
+            h[1] *= 2
+            c = [1, 2]
+            d = [3, 4]
+            c[0], c = 8, d
+            return a, g, h, c, d
+        ARGS = ([1, 2, 3, 4, 5, 6],)
+    """,
+    "deep_nesting": """
+        def f(a):
+            a[0][0].append(2)
+            a[0][0][0] = 9
+            a[1]["k"]["z"] = [1]
+            a[1]["k"]["z"].append(3)
+            a[0][0].insert(0, {"q": 1})
+            a[0][0][0]["q"] = 2
+            return a
+        ARGS = ([[[1]], {"k": {"z": 0}}],)
+    """,
+    "attributes": """
+        class Node:
+            def __init__(self, val):
+                self.val = val
+                self.next = None
+
+        class Stack:
+            def __init__(self):
+                self.items = []
+
+            def push(self, x):
+                self.items.append(x)
+
+            def pop(self):
+                return self.items.pop()
+
+        class Slotted:
+            __slots__ = ("a",)
+
+            def __init__(self):
+                self.a = 1
+
+        def f(xs):
+            head = None
+            for x in xs:
+                n = Node(x)
+                n.next = head
+                head = n
+            head.val = 100
+            head.next.next.val = -1
+            s = Stack()
+            for x in xs:
+                s.push([x])
+            s.pop()
+            s.items[0].append(9)
+            s.label = "st"
+            del s.label
+            s.extra = {"k": [1]}
+            s.extra["k"].append(2)
+            head.next.tag = "t"
+            sl = Slotted()
+            sl.a = 5
+            boxes = [Node(i) for i in range(3)]
+            boxes[1].val = "one"
+            pair = (Node(0), [1])
+            pair[0].val = 7
+            pair[1].append(2)
+            return [head, s, sl, boxes, pair]
+        ARGS = ([1, 2, 3, 4],)
+    """,
     "handled_exception": """
         def f(xs):
             log = []
@@ -108,6 +198,15 @@ PROGRAMS = {
 
 
 def _norm(x):
+    t = type(x)
+    if t is tuple and len(x) == 3 and x[0] == "obj" and type(x[2]) is dict:  # replayed object
+        return ("obj", x[1], {k: _norm(v) for k, v in x[2].items()})
+    if t is tuple and len(x) == 2 and x[0] == "opaque":
+        return x
+    if t.__module__ not in ("builtins",) and not isinstance(x, (list, tuple, dict, set, frozenset)):
+        if hasattr(x, "__dict__") and not hasattr(t, "__slots__"):
+            return ("obj", t.__qualname__, {k: _norm(v) for k, v in vars(x).items()})
+        return ("opaque", f"{t.__module__}.{t.__qualname__}")
     if isinstance(x, (list, tuple)):
         return [_norm(v) for v in x]
     if isinstance(x, dict):
@@ -168,3 +267,135 @@ def test_live_objects_never_share_an_oid_under_address_reuse(tmp_path):
     assert len(set(oids)) == len(oids) == len(keep)
     for oid, real in zip(oids, keep):
         assert materialise(objs, oid) == real
+
+
+@pytest.mark.parametrize("name", ["hinted_slots", "list_ops", "nested_and_alias", "recursion"])
+@pytest.mark.parametrize("detail", ["lines", "structure"])
+def test_slot_hints_produce_exactly_the_same_events_as_the_full_diff(name, detail, tmp_path, monkeypatch):
+    """The O(1) slot-hint diff is an optimisation only: the IR must be identical
+    (ignoring timestamps) to the full identity diff, and it must actually fire."""
+    import copy
+
+    from algoverse import trace
+    from algoverse.tracing import monitoring
+
+    path = tmp_path / f"prog_h_{name}.py"
+    path.write_text(textwrap.dedent(PROGRAMS[name]), encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(f"prog_h_{name}", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+
+    def run():
+        trace(open=False, detail=detail)(mod.f)(*copy.deepcopy(mod.ARGS))
+        rec = trace.last
+        evs = [{k: v for k, v in e.items() if k not in ("t",)} for e in rec.events()
+               if e["k"] not in ("session", "session.end")]
+        return evs, rec._backend.hint_hits
+
+    with_hints, hits = run()
+    monkeypatch.setattr(monitoring, "_slot_hints", lambda *a, **k: None)
+    without, hits0 = run()
+    assert hits0 == 0
+    assert with_hints == without
+    if name == "hinted_slots":
+        assert hits > 0
+
+
+_DUNDER_PROBE = """
+CALLS = []
+
+class Loud:
+    def __init__(self):
+        self.x = 1
+        self.items = []
+
+    def __getattribute__(self, name):
+        if not name.startswith("__"):
+            CALLS.append(("getattribute", name))
+        return object.__getattribute__(self, name)
+
+    def __getattr__(self, name):
+        CALLS.append(("getattr", name))
+        raise AttributeError(name)
+
+    def __setattr__(self, name, value):
+        CALLS.append(("setattr", name))
+        object.__setattr__(self, name, value)
+
+    def __eq__(self, other):
+        CALLS.append(("eq",))
+        return self is other
+
+    def __hash__(self):
+        CALLS.append(("hash",))
+        return 1
+
+    def __repr__(self):
+        CALLS.append(("repr",))
+        return "Loud()"
+
+    def __len__(self):
+        CALLS.append(("len",))
+        return 0
+
+    def __bool__(self):
+        CALLS.append(("bool",))
+        return True
+
+
+class FakeDict:
+    @property
+    def __dict__(self):
+        CALLS.append(("fake __dict__",))
+        return {"secret": 1}
+
+
+class Meta(type):
+    def __getattribute__(cls, name):
+        if not name.startswith("__"):
+            CALLS.append(("meta", name))
+        return type.__getattribute__(cls, name)
+
+
+class WithMeta(metaclass=Meta):
+    def __init__(self):
+        self.v = [1]
+
+
+def f():
+    a = Loud()
+    a.x = 2
+    a.items.append(3)
+    b = FakeDict()
+    c = WithMeta()
+    c.v.append(2)
+    c.w = a
+    return a, b, c
+"""
+
+
+def test_attribute_capture_runs_no_user_code(tmp_path):
+    """Capturing objects must not call any user dunder, property or metaclass
+    hook: the program's own call log is identical traced and untraced."""
+    from algoverse import trace
+
+    path = tmp_path / "prog_dunder.py"
+    path.write_text(_DUNDER_PROBE, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("prog_dunder", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    mod.f()
+    plain = list(mod.CALLS)
+    mod.CALLS.clear()
+    trace(open=False)(mod.f)()
+    assert mod.CALLS == plain
+    ev = list(trace.last.events())
+    assert validate_lines(ev) == []
+    news = {e["type"]["name"]: e for e in ev if e["k"] == "obj.new" and e["type"]["kind"] == "object"}
+    assert "Loud" in news and "WithMeta" in news
+    assert "FakeDict" not in news  # replaced __dict__: opaque, never read
+    loud = news["Loud"]["oid"]
+    muts = [(e["op"], e["path"][0]["v"]) for e in ev if e["k"] == "obj.mut" and e["oid"] == loud]
+    assert ("attr.set", "x") in muts
+    objs = replay(ev)
+    assert objs[loud]["x"] == 2

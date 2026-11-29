@@ -1,0 +1,432 @@
+{
+  "label": "M2 measurements of algoverse.trace (sys.monitoring backend) - measured on this machine",
+  "method": "benchmarks/m2/bench_m2.py (reuses benchmarks/m1-baseline/bench_m1.py timing + workloads)",
+  "started_local": "2026-11-29T19:21:44+0530",
+  "command": "python.exe benchmarks\\m2\\bench_m2.py --out benchmarks\\m2\\results-2026-11-29-hp-omen16-r7-7840hs-m3.json --m1 benchmarks\\m1-baseline\\results-2026-11-29-hp-omen16-r7-7840hs.json",
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python": "3.13.11 (tags/v3.13.11:6278944, Dec  5 2025, 16:26:58) [MSC v.1944 64 bit (AMD64)]",
+    "implementation": "CPython",
+    "executable_is_venv": true,
+    "cpu_count_logical": 16,
+    "cpu": "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics",
+    "cores": 8,
+    "threads": 16,
+    "max_mhz": 3801,
+    "ram_gb": 15.3,
+    "model": "HP OMEN by HP Gaming Laptop 16-xd0xxx",
+    "gpus": [
+      "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "AMD Radeon(TM) Graphics"
+    ],
+    "os": "Microsoft Windows 11 Home Single Language 10.0.26300",
+    "battery_status": 2,
+    "battery_charge": 100,
+    "power_plan": "Power Scheme GUID: 44e15671-99ad-4be9-af0f-82de290af806  (Razer Cortex Power Plan)",
+    "on_ac_power": true
+  },
+  "algoverse_version": "0.2.0",
+  "import": {
+    "bare_python_ms": {
+      "n": 15,
+      "median": 62.73390003480017,
+      "min": 60.46269997023046,
+      "max": 65.96739997621626
+    },
+    "import_algoverse_warm_ms": {
+      "n": 15,
+      "median": 184.79079997632653,
+      "min": 179.0478000184521,
+      "max": 194.2215000744909
+    },
+    "from_algoverse_import_trace_warm_ms": {
+      "n": 15,
+      "median": 192.103200010024,
+      "min": 185.6489999918267,
+      "max": 208.5457999492064
+    },
+    "from_algoverse_import_trace_cold_pycache_miss_ms": {
+      "n": 5,
+      "median": 610.2968000341207,
+      "min": 602.8674999251962,
+      "max": 685.005099978298
+    },
+    "trace_import_overhead_median_ms": 129.36929997522384
+  },
+  "workloads": [
+    {
+      "workload": "M2 demo: examples/m2 bubble_sort n=20",
+      "api": "trace(open=False, detail='auto')",
+      "untraced_ms": {
+        "n": 21,
+        "median": 0.01095903320447178,
+        "min": 0.010751269542197406,
+        "max": 0.011702783183409338,
+        "calls_per_sample": 2048
+      },
+      "traced_ms": {
+        "n": 5,
+        "median": 2.9528000159189105,
+        "min": 2.279000007547438,
+        "max": 7.374800043180585
+      },
+      "slowdown_median_x": 269.43982747620794,
+      "serialize_ms": 2.436899929307401,
+      "events": 1110,
+      "outcome": "return",
+      "complete": true,
+      "trace_bytes_ndjson": 135484,
+      "trace_bytes_ndjson_gzip6": 12259,
+      "tracemalloc_peak_bytes": 2025514,
+      "events_per_second_capture": 375914.3843185629
+    },
+    {
+      "workload": "M2 demo: examples/m2 bfs_grid 6x5",
+      "api": "trace(open=False, detail='auto')",
+      "untraced_ms": {
+        "n": 21,
+        "median": 0.003976684567419397,
+        "min": 0.003873400885368028,
+        "max": 0.004188403309512978,
+        "calls_per_sample": 8192
+      },
+      "traced_ms": {
+        "n": 5,
+        "median": 2.634700038470328,
+        "min": 2.4630000116303563,
+        "max": 4.107900080271065
+      },
+      "slowdown_median_x": 662.5368428907279,
+      "serialize_ms": 1.4082000125199556,
+      "events": 640,
+      "outcome": "return",
+      "complete": true,
+      "trace_bytes_ndjson": 79461,
+      "trace_bytes_ndjson_gzip6": 8413,
+      "tracemalloc_peak_bytes": 2025290,
+      "events_per_second_capture": 242911.90293206036
+    },
+    {
+      "workload": "bubble_sort reversed n=50",
+      "api": "trace(open=False, detail='auto')",
+      "untraced_ms": {
+        "n": 21,
+        "median": 0.08289726565635647,
+        "min": 0.08240664055847446,
+        "max": 0.0896312499207852,
+        "calls_per_sample": 256
+      },
+      "traced_ms": {
+        "n": 3,
+        "median": 19.40300001297146,
+        "min": 18.90799996908754,
+        "max": 24.648800026625395
+      },
+      "slowdown_median_x": 234.06079632837276,
+      "serialize_ms": 22.873600013554096,
+      "events": 8740,
+      "outcome": "return",
+      "complete": true,
+      "trace_bytes_ndjson": 1130368,
+      "trace_bytes_ndjson_gzip6": 95232,
+      "tracemalloc_peak_bytes": 6563169,
+      "events_per_second_capture": 450445.80704824306
+    },
+    {
+      "workload": "bubble_sort reversed n=100",
+      "api": "trace(open=False, detail='auto')",
+      "untraced_ms": {
+        "n": 21,
+        "median": 0.3148953119307407,
+        "min": 0.3056867180930567,
+        "max": 0.3234476562283817,
+        "calls_per_sample": 128
+      },
+      "traced_ms": {
+        "n": 3,
+        "median": 79.8947000876069,
+        "min": 67.51249998342246,
+        "max": 94.3888999754563
+      },
+      "slowdown_median_x": 253.71829004929504,
+      "serialize_ms": 100.81329999957234,
+      "events": 34971,
+      "outcome": "return",
+      "complete": true,
+      "trace_bytes_ndjson": 4536508,
+      "trace_bytes_ndjson_gzip6": 364131,
+      "tracemalloc_peak_bytes": 25036123,
+      "events_per_second_capture": 437713.6400994467
+    },
+    {
+      "workload": "bubble_sort reversed n=200",
+      "api": "trace(open=False, detail='auto')",
+      "untraced_ms": {
+        "n": 21,
+        "median": 1.24135937585379,
+        "min": 1.1175687468494289,
+        "max": 1.2474937502702232,
+        "calls_per_sample": 32
+      },
+      "traced_ms": {
+        "n": 2,
+        "median": 324.6078999945894,
+        "min": 302.23769997246563,
+        "max": 346.97810001671314
+      },
+      "slowdown_median_x": 261.49389637576024,
+      "serialize_ms": 378.99080000352114,
+      "events": 139947,
+      "outcome": "return",
+      "complete": true,
+      "trace_bytes_ndjson": 18419427,
+      "trace_bytes_ndjson_gzip6": 1453020,
+      "tracemalloc_peak_bytes": 99978805,
+      "events_per_second_capture": 431126.29114181345
+    },
+    {
+      "workload": "bubble_sort reversed n=200 detail=\"structure\" (AC9 target <= 50x)",
+      "api": "trace(open=False, detail='structure')",
+      "untraced_ms": {
+        "n": 21,
+        "median": 1.1709499995049555,
+        "min": 1.1397687521821354,
+        "max": 1.2973312477697618,
+        "calls_per_sample": 32
+      },
+      "traced_ms": {
+        "n": 2,
+        "median": 193.58999998075888,
+        "min": 152.98869996331632,
+        "max": 234.19129999820143
+      },
+      "slowdown_median_x": 165.32729840095925,
+      "serialize_ms": 182.896799989976,
+      "events": 59924,
+      "outcome": "return",
+      "complete": true,
+      "trace_bytes_ndjson": 10148702,
+      "trace_bytes_ndjson_gzip6": 739351,
+      "tracemalloc_peak_bytes": 49852612,
+      "events_per_second_capture": 309540.7820959549
+    },
+    {
+      "workload": "bubble_sort reversed n=500",
+      "api": "trace(open=False, detail='auto')",
+      "untraced_ms": {
+        "n": 21,
+        "median": 8.022775000426918,
+        "min": 7.786375004798174,
+        "max": 8.494725014315918,
+        "calls_per_sample": 4
+      },
+      "traced_ms": {
+        "n": 1,
+        "median": 2467.4237000290304,
+        "min": 2467.4237000290304,
+        "max": 2467.4237000290304
+      },
+      "slowdown_median_x": 307.55239925059976,
+      "serialize_ms": 2601.5308999922127,
+      "events": 874976,
+      "outcome": "return",
+      "complete": true,
+      "trace_bytes_ndjson": 118127799,
+      "trace_bytes_ndjson_gzip6": 9271200,
+      "tracemalloc_peak_bytes": 637820536,
+      "events_per_second_capture": 354611.1679115774
+    },
+    {
+      "workload": "binary_search n=1000 (target present)",
+      "api": "trace(open=False, detail='auto')",
+      "untraced_ms": {
+        "n": 21,
+        "median": 0.0024629394630437673,
+        "min": 0.002428198243364932,
+        "max": 0.002879858399751356,
+        "calls_per_sample": 8192
+      },
+      "traced_ms": {
+        "n": 5,
+        "median": 5.498700076714158,
+        "min": 4.745000042021275,
+        "max": 209.63119994848967
+      },
+      "slowdown_median_x": 2232.5762200905724,
+      "serialize_ms": 0.7955000037327409,
+      "events": 109,
+      "outcome": "return",
+      "complete": true,
+      "trace_bytes_ndjson": 47970,
+      "trace_bytes_ndjson_gzip6": 10000,
+      "tracemalloc_peak_bytes": 2024802,
+      "events_per_second_capture": 19822.86694660655
+    },
+    {
+      "workload": "fib(15) recursive (no list argument)",
+      "api": "trace(open=False, detail='auto')",
+      "untraced_ms": {
+        "n": 21,
+        "median": 0.06326445304694062,
+        "min": 0.058616210935724666,
+        "max": 0.06710078127980523,
+        "calls_per_sample": 512
+      },
+      "traced_ms": {
+        "n": 3,
+        "median": 20.890400046482682,
+        "min": 20.42389998678118,
+        "max": 24.67149996664375
+      },
+      "slowdown_median_x": 330.2075500594708,
+      "serialize_ms": 18.83259997703135,
+      "events": 7899,
+      "outcome": "return",
+      "complete": true,
+      "trace_bytes_ndjson": 1066024,
+      "trace_bytes_ndjson_gzip6": 97376,
+      "tracemalloc_peak_bytes": 6243965,
+      "events_per_second_capture": 378116.26308850676
+    },
+    {
+      "workload": "bfs 15x15 grid dict graph",
+      "api": "trace(open=False, detail='auto')",
+      "untraced_ms": {
+        "n": 21,
+        "median": 0.05025937502978195,
+        "min": 0.04473144531402795,
+        "max": 0.05601191401183314,
+        "calls_per_sample": 512
+      },
+      "traced_ms": {
+        "n": 3,
+        "median": 30.649599968455732,
+        "min": 26.990800048224628,
+        "max": 31.046299962326884
+      },
+      "slowdown_median_x": 609.8285135916204,
+      "serialize_ms": 18.178199999965727,
+      "events": 6303,
+      "outcome": "return",
+      "complete": true,
+      "trace_bytes_ndjson": 849408,
+      "trace_bytes_ndjson_gzip6": 74336,
+      "tracemalloc_peak_bytes": 5204059,
+      "events_per_second_capture": 205647.05596441668
+    }
+  ],
+  "hub_startup": {
+    "ensure_hub_spawn_to_health_ms": {
+      "n": 5,
+      "median": 219.2697999998927,
+      "min": 217.80440001748502,
+      "max": 229.17160007636994
+    },
+    "errors": [],
+    "note": "owned (non-detached) child, terminated by the benchmark"
+  },
+  "live_pipeline": {
+    "workload": "examples/m2/bubble_sort.py (n=20), cold hub each run",
+    "hub_ready_ms_from_trace_start": {
+      "n": 5,
+      "median": 224.4002999505028,
+      "min": 215.84059996530414,
+      "max": 234.381299931556
+    },
+    "browser_launch_request_ms_from_trace_start": {
+      "n": 5,
+      "median": 224.6205999981612,
+      "min": 215.98889993038028,
+      "max": 234.5329999225214
+    },
+    "first_post_ms_from_trace_start": {
+      "n": 5,
+      "median": 237.23569989670068,
+      "min": 228.5181999905035,
+      "max": 255.4929000325501
+    },
+    "process_wall_ms": {
+      "n": 5,
+      "median": 540.6040000962093,
+      "min": 518.8703000312671,
+      "max": 570.8159999921918
+    },
+    "events": 1110,
+    "errors": []
+  },
+  "vs_m1": [
+    {
+      "workload": "bubble_sort reversed n=50",
+      "m2_trace_slowdown_x": 234.06079632837276,
+      "m2_events": 8740,
+      "m2_bytes_ndjson": 1130368,
+      "m2_tracemalloc_peak_bytes": 6563169,
+      "m1_visualize_slowdown_x": 1024.114166710506,
+      "m1_events": 5058,
+      "m1_bytes_compact_json": 440605,
+      "m1_tracemalloc_peak_bytes": 2207582
+    },
+    {
+      "workload": "bubble_sort reversed n=100",
+      "m2_trace_slowdown_x": 253.71829004929504,
+      "m2_events": 34971,
+      "m2_bytes_ndjson": 4536508,
+      "m2_tracemalloc_peak_bytes": 25036123,
+      "m1_visualize_slowdown_x": 982.5401342817715,
+      "m1_events": 20108,
+      "m1_bytes_compact_json": 1766114,
+      "m1_tracemalloc_peak_bytes": 8748302
+    },
+    {
+      "workload": "bubble_sort reversed n=200",
+      "m2_trace_slowdown_x": 261.49389637576024,
+      "m2_events": 139947,
+      "m2_bytes_ndjson": 18419427,
+      "m2_tracemalloc_peak_bytes": 99978805,
+      "m1_visualize_slowdown_x": 1116.5529092728973,
+      "m1_events": 80208,
+      "m1_bytes_compact_json": 7132114,
+      "m1_tracemalloc_peak_bytes": 34879031
+    },
+    {
+      "workload": "bubble_sort reversed n=500",
+      "m2_trace_slowdown_x": 307.55239925059976,
+      "m2_events": 874976,
+      "m2_bytes_ndjson": 118127799,
+      "m2_tracemalloc_peak_bytes": 637820536,
+      "m1_visualize_slowdown_x": 861.9350886389533,
+      "m1_events": 500508,
+      "m1_bytes_compact_json": 45350624,
+      "m1_tracemalloc_peak_bytes": 221183963
+    },
+    {
+      "workload": "binary_search n=1000 (target present)",
+      "m2_trace_slowdown_x": 2232.5762200905724,
+      "m2_events": 109,
+      "m2_bytes_ndjson": 47970,
+      "m2_tracemalloc_peak_bytes": 2024802,
+      "m1_visualize_slowdown_x": 796.4425977039361,
+      "m1_events": 96,
+      "m1_bytes_compact_json": 15204,
+      "m1_tracemalloc_peak_bytes": 122121
+    },
+    {
+      "workload": "fib(15) recursive (no list argument)",
+      "m2_trace_slowdown_x": 330.2075500594708,
+      "m2_events": 7899,
+      "m2_bytes_ndjson": 1066024,
+      "m2_tracemalloc_peak_bytes": 6243965,
+      "m1_visualize": "refused: TraceError: @visualize requires a list/tuple (or TraceArray) argument to track. Pass the array as the first list-like parameter, or set track='param_name'."
+    },
+    {
+      "workload": "bfs 15x15 grid dict graph",
+      "m2_trace_slowdown_x": 609.8285135916204,
+      "m2_events": 6303,
+      "m2_bytes_ndjson": 849408,
+      "m2_tracemalloc_peak_bytes": 5204059,
+      "m1_visualize": "refused: TraceError: @visualize requires a list/tuple (or TraceArray) argument to track. Pass the array as the first list-like parameter, or set track='param_name'."
+    }
+  ],
+  "finished_local": "2026-11-29T19:22:43+0530"
+}

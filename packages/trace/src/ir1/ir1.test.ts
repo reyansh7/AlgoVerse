@@ -329,3 +329,41 @@ test("failure evidence: the invalid access is located from observed columns and 
     { k: "zero", d: "counts[b]", t: "counts", i: 0, p: "inferred" },
   );
 });
+
+test("limits: a real limited trace shows the degrade gap in place and the stop gap last", () => {
+  const s = load("bubble40-limited.avtrace");
+  assert.deepEqual(s.problems, []);
+  assert.equal((s.end as { complete?: boolean } | undefined)?.complete, false);
+  const gaps = s.events.filter((e) => e.k === "gap");
+  assert.equal(gaps.length, 2);
+  const a = analyse(s);
+  const gs = a.steps.filter((x) => x.tone === "gap");
+  assert.equal(gs.length, 2);
+  // degrade: placed at its seq, honest about what is still recorded
+  assert.match(gs[0].sentence, /^Line-by-line detail no longer recorded \(max events\); data changes are still recorded$/);
+  assert.ok(a.steps.indexOf(gs[0]) < a.steps.length - 1);
+  assert.ok(a.steps.some((x, i) => i > a.steps.indexOf(gs[0]) && x.tone === "swap"), "swaps keep being recognised after the degrade");
+  assert.match(gs[1].sentence, /^Recording stopped \(max events\); the program kept running$/);
+  assert.equal(a.steps[a.steps.length - 1], gs[1]);
+  a.steps.forEach((x, i) => assert.equal(x.i, i));
+  for (let i = 1; i < a.steps.length; i++) assert.ok(a.steps[i].seq >= a.steps[i - 1].seq, `step order at ${i}`);
+});
+
+test("objects: a real class-based trace replays attributes and containers held in attributes", () => {
+  const s = load("objects-lru.avtrace");
+  assert.deepEqual(s.problems, []);
+  const end = new Replay(s.events).seek(s.events[s.events.length - 1].seq);
+  const caches = [...end.objects.values()].filter((o) => o.kind === "object" && o.type.name === "LRUCache");
+  assert.equal(caches.length, 1);
+  const attrs = Object.fromEntries(caches[0].entries.map(([k, v]) => [(k as { v: string }).v, v]));
+  assert.deepEqual(Object.keys(attrs), ["capacity", "order", "store", "hits", "misses"]);
+  assert.deepEqual([attrs.hits, attrs.misses, attrs.capacity].map((v) => (v as { v: number }).v), [1, 7, 3]);
+  const order = end.objects.get((attrs.order as { oid: number }).oid)!;
+  assert.deepEqual(order.items.map((v) => (v as { v: string }).v), ["b", "e", "a"]);
+  const store = end.objects.get((attrs.store as { oid: number }).oid)!;
+  assert.deepEqual(store.entries.map(([k, v]) => [(k as { v: string }).v, (v as { v: string }).v]), [["b", "B"], ["e", "E"], ["a", "A"]]);
+  const a = analyse(s);
+  assert.equal(a.scene, "generic");
+  assert.ok(a.steps.some((x) => x.sentence === "Set self.hits = 1"), a.steps.map((x) => x.sentence).slice(0, 40).join(" | "));
+  assert.ok(a.steps.some((x) => /^Append 'a' to self\.order$|^Append "a" to self\.order$/.test(x.sentence)));
+});

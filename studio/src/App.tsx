@@ -52,7 +52,7 @@ const TONE_LABEL: Record<Step["tone"], string> = {
   done: "Finished",
   note: "Step",
   error: "Exception",
-  gap: "Recording stopped",
+  gap: "Recording gap",
 };
 
 export function App() {

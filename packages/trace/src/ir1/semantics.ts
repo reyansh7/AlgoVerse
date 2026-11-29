@@ -219,8 +219,20 @@ function findArray(sc: Scan): number | null {
 
 function nameOf(state: State, fr: number | undefined, oid: number): string | undefined {
   const frames = fr ? state.frames.filter((f) => f.fr === fr) : state.frames.slice().reverse();
-  for (const f of frames.concat(state.frames.slice().reverse())) {
+  const order = frames.concat(state.frames.slice().reverse());
+  for (const f of order) {
     for (const [k, v] of Object.entries(f.locals)) if (v.t === "ref" && v.oid === oid) return k;
+  }
+  // one hop: an attribute of a local object (`self.order`) or a str-keyed dict entry
+  for (const f of order) {
+    for (const [k, v] of Object.entries(f.locals)) {
+      if (v.t !== "ref") continue;
+      const o = state.objects.get(v.oid);
+      if (!o || (o.kind !== "object" && o.kind !== "dict")) continue;
+      for (const [ek, ev] of o.entries)
+        if (ev.t === "ref" && ev.oid === oid && ek.t === "str")
+          return o.kind === "object" ? `${k}.${ek.v}` : `${k}[${JSON.stringify(ek.v)}]`;
+    }
   }
   return undefined;
 }
@@ -649,6 +661,12 @@ function preview(state: State, v: Value | undefined, depth = 0): string {
   if (v.t !== "ref") return display(v);
   const o = state.objects.get(v.oid);
   if (!o) return "object";
+  if (o.kind === "object") {
+    const tn = o.type?.name ?? "object";
+    if (depth > 1) return `${tn}(…)`;
+    const parts = o.entries.slice(0, 3).map(([k, x]) => `${k.t === "str" ? k.v : "?"}=${preview(state, x, depth + 1)}`);
+    return `${tn}(${parts.join(", ")}${o.entries.length > 3 ? ", …" : ""})`;
+  }
   if (depth > 1) return o.kind === "dict" ? "{…}" : o.type?.name === "tuple" ? "(…)" : "[…]";
   if (o.kind === "dict") {
     const parts = o.entries.slice(0, 4).map(([k, x]) => `${preview(state, k, depth + 1)}: ${preview(state, x, depth + 1)}`);
@@ -670,6 +688,7 @@ function describeReturn(state: State, v: Value, locals: Record<string, Value> | 
   const one = (x: Value): string => {
     if (x.t === "ref" && byOid.has(x.oid)) {
       const o = state.objects.get(x.oid);
+      if (o?.kind === "object") return `${byOid.get(x.oid)} (${o.type?.name ?? "object"} object)`;
       const n = o ? (o.kind === "dict" ? o.entries.length : o.items.length) : 0;
       return `${byOid.get(x.oid)} (${o?.type?.name ?? o?.kind ?? "object"} of ${n})`;
     }
@@ -699,6 +718,8 @@ function analyseGeneric(stream: IrStream): GenericStep[] {
       sentence =
         e.op === "append" ? `Append ${val} to ${who}` :
         e.op === "set" && sub ? `Set ${who}[${sub}] = ${val}` :
+        e.op === "attr.set" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Set ${who}.${(p0 as { v: string }).v} = ${val}` :
+        e.op === "attr.del" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Delete ${who}.${(p0 as { v: string }).v}` :
         e.op === "insert" ? `Insert ${val} into ${who}` :
         e.op === "delete" || e.op === "pop" ? `Remove from ${who}` :
         `${who}: ${e.op}${val ? " " + val : ""}`;
@@ -735,10 +756,28 @@ function terminalSteps(stream: IrStream, steps: Step[]): void {
     if (c.scene === "array") (c as ArrayStep).active = [];
     return c;
   };
+  const PROGRAM = new Set(["frame.enter", "frame.exit", "obj.new", "obj.mut", "var.set", "var.del", "line", "exc.raise", "exc.handled"]);
   for (const e of stream.events) {
     if (e.k !== "gap") continue;
-    steps.push({ ...carry(), i: steps.length, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq,
-      sentence: `Recording stopped (${e.reason.replace(/_/g, " ")}); the program kept running` });
+    const why = e.reason.replace(/_/g, " ");
+    // Evidence-based: if program events were still recorded after the gap, recording
+    // only lost some detail (e.g. a limit degraded line events); otherwise it stopped.
+    const partial = stream.events.some((x) => x.seq > e.seq && PROGRAM.has(x.k));
+    if (!partial) {
+      steps.push({ ...carry(), i: steps.length, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq,
+        sentence: `Recording stopped (${why}); the program kept running` });
+      continue;
+    }
+    const at = steps.findIndex((s) => s.seq > e.seq);
+    const pos = at < 0 ? steps.length : at;
+    const prev = steps[Math.max(0, pos - 1)];
+    const c = { ...prev } as Step & { delta?: unknown; arc?: unknown; focusEdge?: unknown; result?: unknown };
+    delete c.delta; delete c.arc; delete c.focusEdge; delete c.result;
+    if (c.scene === "array") (c as ArrayStep).active = [];
+    const lost = e.scope === "events" ? "Line-by-line detail" : `Some ${e.scope}`;
+    steps.splice(pos, 0, { ...c, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq,
+      sentence: `${lost} no longer recorded (${why}); data changes are still recorded` });
+    steps.forEach((s, i) => { s.i = i; });
   }
   const end = stream.end;
   if (end?.outcome !== "exception" && end?.outcome !== "timeout") return;

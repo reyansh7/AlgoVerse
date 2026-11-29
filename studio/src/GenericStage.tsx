@@ -24,8 +24,9 @@ export function GenericStage({ view }: { view: StateView | null }) {
   const containers = locals.filter(([, v]) => v.t === "ref" && objs.has(v.oid));
   const scalars = locals.filter(([, v]) => v.t !== "ref");
   if (!top) return <div className="generic-stage muted">The function has returned. Step back to inspect its state.</div>;
-  const seqs = containers.filter(([, v]) => objs.get((v as { oid: number }).oid)!.kind !== "dict");
-  const maps = containers.filter(([, v]) => objs.get((v as { oid: number }).oid)!.kind === "dict");
+  const keyed = (v: Value) => { const k = objs.get((v as { oid: number }).oid)!.kind; return k === "dict" || k === "object"; };
+  const seqs = containers.filter(([, v]) => !keyed(v));
+  const maps = containers.filter(([, v]) => keyed(v));
   return (
     <div className="gx" data-testid="generic-stage">
       {view.returned && <div className="gx-returned">final state · the function has returned</div>}
@@ -60,18 +61,18 @@ export function GenericStage({ view }: { view: StateView | null }) {
 }
 
 function Header({ name, o, hot, op }: { name: string; o: ObjState; hot: boolean; op?: string }) {
-  const n = o.kind === "dict" ? o.entries.length : o.items.length;
+  const n = o.kind === "dict" || o.kind === "object" ? o.entries.length : o.items.length;
   return (
     <div className="gx-head">
       <span className="gx-name">{name}</span>
-      <span className="gx-type">{o.type?.name ?? o.kind} · {n}</span>
+      <span className="gx-type">{o.kind === "object" ? `${o.type?.name ?? "object"} object` : `${o.type?.name ?? o.kind} · ${n}`}</span>
       {hot && op && <span className="gx-op">{opLabel(op)}</span>}
     </div>
   );
 }
 
 function opLabel(op: string): string {
-  return ({ append: "append", set: "update", insert: "insert", delete: "delete", pop: "pop", extend: "extend", reorder: "reorder", replace: "replace", add: "add", discard: "discard", clear: "clear" } as Record<string, string>)[op] ?? op;
+  return ({ "attr.set": "set attribute", "attr.del": "delete attribute", append: "append", set: "update", insert: "insert", delete: "delete", pop: "pop", extend: "extend", reorder: "reorder", replace: "replace", add: "add", discard: "discard", clear: "clear" } as Record<string, string>)[op] ?? op;
 }
 
 function Sequence({ name, o, objs, mut }: { name: string; o: ObjState; objs: Map<number, ObjState>; mut?: Mut }) {
@@ -123,17 +124,18 @@ function Tile({ v, objs, hot, k }: { v: Value; objs: Map<number, ObjState>; hot:
 function Mapping({ name, o, objs, mut }: { name: string; o: ObjState; objs: Map<number, ObjState>; mut?: Mut }) {
   const hot = !!mut && mut.oid === o.oid;
   const p0 = hot ? mut!.path?.[0] : undefined;
-  const hk = p0 !== undefined && typeof p0 !== "number" ? JSON.stringify(p0) : null;
+  const hk = p0 !== undefined && typeof p0 !== "number" ? valueKey(p0 as Value) : null;
+  const isObj = o.kind === "object";
   return (
     <section className={`gx-struct gx-map ${hot ? "hot" : ""}`} data-obj={name}>
       <Header name={name} o={o} hot={hot} op={mut?.op} />
       <div className="gx-kvs">
         {o.entries.slice(0, 24).map(([k, v]) => {
-          const isHot = !!hk && JSON.stringify(k) === hk;
+          const isHot = !!hk && valueKey(k) === hk;
           return (
             <div key={valueKey(k)} className={`gx-kv ${isHot ? "hot" : ""}`}>
-              <span className="gx-k">{short(k, objs)}</span>
-              <span className="gx-arrow" aria-hidden>→</span>
+              <span className="gx-k">{isObj && k.t === "str" ? `.${k.v}` : short(k, objs)}</span>
+              <span className="gx-arrow" aria-hidden>{isObj ? "=" : "→"}</span>
               <span key={valueKey(v)} className="gx-v">{short(v, objs)}</span>
             </div>
           );
@@ -148,6 +150,10 @@ function short(v: Value, objs: Map<number, ObjState>, depth = 0): string {
   if (v.t !== "ref") return display(v);
   const o = objs.get(v.oid);
   if (!o) return "…";
+  if (o.kind === "object") {
+    if (depth > 0) return `${o.type?.name ?? "object"}(…)`;
+    return `${o.type?.name ?? "object"}(${o.entries.slice(0, 3).map(([k, x]) => `${k.t === "str" ? k.v : "?"}=${short(x, objs, 1)}`).join(", ")}${o.entries.length > 3 ? ", …" : ""})`;
+  }
   if (depth > 0) return o.kind === "dict" ? "{…}" : o.type?.name === "tuple" ? "(…)" : "[…]";
   if (o.kind === "dict") return `{${o.entries.slice(0, 3).map(([k, x]) => `${short(k, objs, 1)}: ${short(x, objs, 1)}`).join(", ")}${o.entries.length > 3 ? ", …" : ""}}`;
   const inner = o.items.slice(0, 4).map((x) => short(x, objs, 1)).join(", ");

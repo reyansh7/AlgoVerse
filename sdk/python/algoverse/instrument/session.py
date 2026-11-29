@@ -399,8 +399,12 @@ class InstrumentationSession:
             return None
 
         if event == "call":
-            self._check_deadline(frame)
             if frame.f_code in self._allowed_codes:
+                # Deadline only inside user frames. A call event for one of our own
+                # helpers (e.g. ControlFlowEmitter.loop_test) runs inside its
+                # ``try/except Exception``: raising there was swallowed and CPython
+                # then dropped the trace hook, so ``while True`` ran forever.
+                self._check_deadline(frame)
                 self._emit_call(frame)
                 self._stamp_structures(frame.f_lineno)
                 self._locals_by_frame[id(frame)] = _snapshot_locals(frame)
