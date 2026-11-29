@@ -42,13 +42,19 @@ const WORKLOADS: Workload[] = [
       await expect(page.locator(".code-line.on.err")).toHaveAttribute("data-line", "15");
       await expect(page.locator("[data-bar-id]")).toHaveCount(4); // the four gaps computed before the failure
       await expect(page.getByTestId("title")).toContainText("raised an exception");
+      // the invalid access is marked: values[i + 1] -> ghost slot 5 beyond the 5 recorded items
+      await expect(page.getByTestId("fault")).toContainText("values[i + 1]");
+      await expect(page.getByTestId("fault")).toContainText("index 5");
+      await expect(page.getByTestId("fault-ghost")).toContainText("5");
+      await expect(page.getByTestId("stage")).toHaveAttribute("data-prov", "observed");
     } },
   { name: "generic", script: "examples/m2/run_length.py", title: /Squeeze/, done: /^Return \(/, exit: 0,
     check: async (page) => {
       await page.keyboard.press("ArrowLeft");
       await expect(page.getByTestId("generic-stage")).toBeVisible();
-      await expect(page.locator('[data-obj="runs"] .g-cell')).toHaveCount(7);
-      await expect(page.locator('[data-obj="longest"] .g-kv')).toHaveCount(5);
+      await expect(page.locator('[data-obj="runs"] .gx-tile')).toHaveCount(7);
+      await expect(page.locator('[data-obj="runs"] .gx-tile.seg').first()).toContainText('"a"');
+      await expect(page.locator('[data-obj="longest"] .gx-kv')).toHaveCount(5);
       await page.keyboard.press("ArrowRight");
     } },
 ];
@@ -67,7 +73,8 @@ for (const wl of WORKLOADS) {
       if (wl.exit !== 0) {
         const err = run.out.join("");
         expect(err).toContain("Traceback (most recent call last):");
-        expect(err).toMatch(/algoverse: .* raised IndexError: list index out of range/);
+        expect(err).toContain("algoverse: ERROR IndexError: list index out of range");
+        expect(err).toMatch(/algoverse: +heuristic .*index i \+ 1 == 5, but len\(values\) == 5/);
       }
       await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
       const counter = page.getByTestId("counter");
@@ -93,6 +100,13 @@ for (const wl of WORKLOADS) {
         await shoot(page, "failure-inspector-dark");
         await page.getByTestId("inspector-toggle").click();
       }
+      // provenance lives in the inspector, never as a pill on the hero sentence
+      await expect(page.getByTestId("sentence")).not.toContainText(/inferred|observed|reconstructed|%/);
+      await page.getByTestId("inspector-toggle").click();
+      await page.getByTestId("tab-step").click();
+      await expect(page.getByTestId("evidence")).toContainText(wl.exit !== 0 ? "observed" : /observed|reconstructed|inferred/);
+      await page.getByTestId("tab-vars").click();
+      await page.getByTestId("inspector-toggle").click();
       // keyboard: Home / ArrowRight / ArrowLeft
       await page.keyboard.press("Home");
       await expect(page.getByTestId("stage")).toHaveAttribute("data-step", "0");
@@ -101,6 +115,9 @@ for (const wl of WORKLOADS) {
       const ln = await page.getByTestId("stage").getAttribute("data-line");
       if (ln) await expect(page.locator(".code-line.on")).toHaveAttribute("data-line", ln);
       else await expect(page.locator(".code-line.on")).toHaveCount(0);
+      // every source line is fully readable: wrapped, never clipped horizontally
+      const clipped = await page.locator(".code").evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+      expect(clipped).toBe(false);
       await page.keyboard.press("ArrowLeft");
       await expect(page.getByTestId("stage")).toHaveAttribute("data-step", "0");
       // random seek equals linear playback (rendered DOM of the stage)

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Timeline, frameAt, stepIndexAt, type ArrayFrame, type GraphFrame } from "@ir1/scene";
 import type { Step } from "@ir1/semantics";
+import type { Fault } from "@ir1/fault";
 import { display } from "@ir1/replay";
 import type { IrEvent, Value } from "@ir1/types";
 import type { FromWorker, Snapshot, StateView, ToWorker } from "./protocol";
@@ -60,7 +61,7 @@ export function App() {
   const [status, setStatus] = useState<LinkStatus>("idle");
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [inspector, setInspector] = useState(false);
-  const [tab, setTab] = useState<"vars" | "stack" | "events">("vars");
+  const [tab, setTab] = useState<"vars" | "step" | "stack" | "events">("vars");
   const [help, setHelp] = useState(false);
   const [dragging, setDragging] = useState(false);
   const reduced = useReducedMotion();
@@ -124,6 +125,7 @@ export function App() {
   const pb = usePlayback(n, complete, autoplay);
   const si = timeline ? stepIndexAt(timeline, pb.p) : 0;
   const step = timeline?.steps[si];
+  const fault = step?.tone === "error" ? step.fault : undefined;
 
   const frame = useMemo(() => (timeline && n ? frameAt(timeline, pb.p) : null), [timeline, n, pb.p]);
   const lo = timeline && n ? frameAt(timeline, Math.floor(pb.p)) : null;
@@ -264,7 +266,8 @@ export function App() {
               <span className="panel-label">{live ? "Live visualization" : "Visualization"}</span>
               <Legend kind={a.scene} sorting={!!a.array?.settledFrom || !!a.array?.sortedAtEnd} />
             </div>
-            <div className="stage" data-testid="stage" data-step={si} data-p={pb.p} data-line={step?.line ?? ""} data-evidence={step?.evidence.join(",") ?? ""} data-tone={step?.tone}>
+            <div className={`stage ${fault ? "has-fault" : ""}`} data-testid="stage" data-step={si} data-p={pb.p} data-line={step?.line ?? ""} data-evidence={step?.evidence.join(",") ?? ""} data-tone={step?.tone} data-prov={step?.p}>
+              <div className="stage-main">
               {a.scene === "generic" ? (
                 <GenericStage view={stateView && stateView.seq === step?.seq ? stateView : null} />
               ) : reduced && lo && hi ? (
@@ -275,16 +278,13 @@ export function App() {
               ) : (
                 frame && <Stage f={frame} a={a} maxAbs={maxAbs} />
               )}
+              </div>
+              {fault && <FaultStrip fault={fault} />}
             </div>
             <div className="narration">
               <p className={`sentence ${step?.tone === "error" ? "err" : step?.tone === "gap" ? "warn" : ""}`} data-testid="sentence" aria-live="polite">
                 {step?.tone === "error" && <span className="err-dot" aria-hidden />}
                 {step?.sentence}
-                {step && step.i > 0 && (
-                  <span className="prov" title={`Inferred by the semantics pass from evidence seq ${step.evidence.join(", ")}`}>
-                    inferred · {Math.round(step.confidence * 100)}%
-                  </span>
-                )}
               </p>
               <span className="counter" data-testid="counter">
                 Step {si + 1} <span className="of">/ {n}{live ? "+" : ""}</span>
@@ -324,14 +324,15 @@ export function App() {
           {inspector && (
             <div className="drawer-body">
               <div className="tabs" role="tablist">
-                {(["vars", "stack", "events"] as const).map((k) => (
-                  <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)}>
-                    {k === "vars" ? "Variables" : k === "stack" ? "Call stack" : "Raw events"}
+                {(["vars", "step", "stack", "events"] as const).map((k) => (
+                  <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)} data-testid={`tab-${k}`}>
+                    {k === "vars" ? "Variables" : k === "step" ? "Evidence" : k === "stack" ? "Call stack" : "Raw events"}
                   </button>
                 ))}
               </div>
               <div className="tab-body">
                 {tab === "vars" && <Vars view={stateView} />}
+                {tab === "step" && step && <Evidence step={step} events={stateView?.evidence ?? []} />}
                 {tab === "stack" && <Stack view={stateView} />}
                 {tab === "events" && <Events events={events} evidence={step?.evidence ?? []} />}
               </div>
@@ -432,12 +433,85 @@ function Code({ text, entryLine, line, fileFid, error }: { text?: string; entryL
       {lines.slice(a - 1, b).map((l, q) => {
         const no = a + q;
         return (
-          <div key={no} className={`code-line ${no === line ? (error ? "on err" : "on") : ""}`} data-line={no}>
+          <div key={no} className={`code-line ${no === line ? (error ? "on err" : "on") : ""}`} data-line={no}
+            style={{ ["--ind" as string]: `${(l.match(/^\s*/)?.[0].length ?? 0) + 4}ch` }}>
             <span className="ln">{no}</span>
             <span className="src">{highlight(l)}</span>
           </div>
         );
       })}
+    </div>
+  );
+}
+
+const PROV_TEXT: Record<string, string> = {
+  observed: "seen directly by the runtime hooks (line, call, return, exception)",
+  reconstructed: "rebuilt exactly from recorded state changes (object diffs, replayed values)",
+  inferred: "an interpretation beyond the events (e.g. the role of a container); may be wrong",
+};
+
+function Evidence({ step, events }: { step: Step; events: IrEvent[] }) {
+  return (
+    <dl className="evid" data-testid="evidence">
+      <dt>Provenance</dt>
+      <dd><span className={`pbadge ${step.p}`}>{step.p}</span> <span className="muted">{PROV_TEXT[step.p]}</span></dd>
+      <dt>Confidence</dt>
+      <dd>{Math.round(step.confidence * 100)}%</dd>
+      <dt>Evidence seq</dt>
+      <dd>{step.evidence.length ? step.evidence.join(", ") : "none (scene start)"}</dd>
+      <dt>Events</dt>
+      <dd>{events.length ? events.map((e) => `${e.k}·${e.p}`).join("  ") : "–"}</dd>
+      {step.fault && (
+        <>
+          <dt>Failing access</dt>
+          <dd><span className="pbadge inferred">inferred</span> {step.fault.sentence} <span className="muted">(columns observed; values re-evaluated from replayed state)</span></dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
+function FaultStrip({ fault }: { fault: Fault }) {
+  const items = fault.items ?? [];
+  const len = fault.length ?? items.length;
+  const shownMax = 14;
+  const vis = items.slice(0, shownMax);
+  const out = fault.kind === "index" && fault.index !== undefined && fault.index >= len;
+  const neg = fault.kind === "index" && fault.index !== undefined && fault.index < -len;
+  return (
+    <div className="fault" data-testid="fault" role="note">
+      <div className="fault-title">
+        <span className="err-dot" aria-hidden />
+        <code>{fault.expr}</code>
+        <span>{fault.sentence.startsWith(fault.expr) ? fault.sentence.slice(fault.expr.length).trim() : fault.sentence}</span>
+      </div>
+      {items.length > 0 && (
+        <div className="fault-row" aria-label={fault.target}>
+          {neg && (
+            <>
+              <div className="fault-cell"><div className="fault-box ghost">?</div><span className="fault-idx bad">{fault.index}</span></div>
+              <span className="fault-gap">…</span>
+            </>
+          )}
+          {vis.map((v, q) => (
+            <div key={q} className="fault-cell">
+              <div className={`fault-box ${fault.kind === "zero" && q === fault.index ? "zero" : ""}`}>{display(v)}</div>
+              <span className={`fault-idx ${fault.kind === "zero" && q === fault.index ? "bad" : ""}`}>{q}</span>
+            </div>
+          ))}
+          {items.length > shownMax && <span className="fault-gap">… {items.length - shownMax} more</span>}
+          {out && (
+            <>
+              {fault.index! > len && <span className="fault-gap">…</span>}
+              <div className="fault-cell" data-testid="fault-ghost"><div className="fault-box ghost">?</div><span className="fault-idx bad">{fault.index}</span></div>
+            </>
+          )}
+        </div>
+      )}
+      <span className="fault-note">
+        {fault.target ? <><code>{fault.target}</code> as last recorded · </> : null}
+        location from the interpreter (observed) · values re-evaluated from the recording (inferred)
+      </span>
     </div>
   );
 }

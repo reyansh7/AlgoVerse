@@ -322,50 +322,17 @@ def _report_failure(rec: "Recording", exc: BaseException) -> None:
     """
     if os.environ.get("ALGOVERSE_QUIET") == "1":
         return
-    t = type(exc)
-    tname = t.__name__ if isinstance(getattr(t, "__name__", None), str) else "exception"
-    msg = ""
-    if t.__module__ == "builtins":
-        try:
-            msg = BaseException.__str__(exc)
-        except Exception:  # noqa: BLE001
-            msg = ""
-    events = rec._log.events
-    last = None
-    src = {}
-    for e in events:
-        if e["k"] == "source":
-            src[e["fid"]] = e
-    for e in reversed(events):
-        if e["k"] in ("line", "exc.raise") and "loc" in e:
-            last = e["loc"]
-            break
-    where = ""
-    if last is not None and last.get("f") in src:
-        s = src[last["f"]]
-        text = s.get("text") or ""
-        lines = text.splitlines()
-        code = lines[last["l"] - 1].strip() if 0 < last["l"] <= len(lines) else ""
-        where = f"{s.get('path')}:{last['l']}" + (f"  ->  {code}" if code else "")
+    from .failure import build_report
+
     live = rec._live
     if live is not None and rec.url is None:
         live.thread.join(2.0)  # the hub may still be starting
-    out = [f"{rec.name} raised {tname}" + (f": {msg}" if msg else ""),
-           f"  last traced line: {where or 'unknown'}",
-           f"  recorded {len(events)} events up to the failure ({'complete' if rec.complete else 'with gaps'})"]
-    if rec.url:
-        url = rec.url
-        try:
-            tty = sys.stderr.isatty()
-        except Exception:  # noqa: BLE001
-            tty = False
-        if not tty:
-            url = url.split("&token=")[0] + "&token=<hidden: use trace.last.url>"
-        out.append(f"  Studio (still running; inspect the full history and last state): {url}")
-    else:
-        out.append("  live Studio not enabled; save the trace with trace.last.save('run.avtrace')")
-    out.append("  the original traceback follows (Algoverse adds one frame: algoverse/tracing/api.py wrapper)")
-    for line in out:
+    try:
+        tty = sys.stderr.isatty()
+    except Exception:  # noqa: BLE001
+        tty = False
+    for line in build_report(name=rec.name, exc=exc, events=rec._log.events, complete=rec.complete,
+                             url=rec.url, tty=tty):
         _stderr(line)
 
 
@@ -495,6 +462,17 @@ def run(fn: Callable, *args: Any, **kwargs: Any):
     wrapped = _Tracer({"open": False})(fn)
     result = wrapped(*args, **kwargs)
     return result, _API.last
+
+
+def animate(fn: Callable, *args: Any, **kwargs: Any) -> Any:
+    """Run ``fn(*args, **kwargs)`` once under ``trace()`` with default options and
+    return its result unchanged (exceptions propagate unchanged).
+
+    Sugar for ``trace(fn)(*args, **kwargs)``: the Studio opens as for ``@trace``.
+    """
+    if not callable(fn):
+        raise TypeError("animate() needs a function as its first argument")
+    return _Tracer({})(fn)(*args, **kwargs)
 
 
 def annotate(label: str, *targets: Any, **data: Any) -> None:

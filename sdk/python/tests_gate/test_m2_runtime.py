@@ -154,3 +154,38 @@ def test_runtime_needs_no_node_and_serves_only_the_prebuilt_studio(tmp_path):
             assert _get(port, bad)[0] == 404
     finally:
         _kill_hub(home)
+
+
+def test_animate_is_a_thin_wrapper_over_trace(monkeypatch):
+    monkeypatch.setenv("ALGOVERSE_OPEN", "0")
+    import algoverse
+    from algoverse import animate, trace
+
+    def sort_in_place(xs):
+        for i in range(len(xs)):
+            for j in range(len(xs) - 1 - i):
+                if xs[j] > xs[j + 1]:
+                    xs[j], xs[j + 1] = xs[j + 1], xs[j]
+        return xs
+
+    data = [3, 1, 2]
+    out = animate(sort_in_place, data)
+    assert out is data and data == [1, 2, 3]  # same object, sorted in place
+    rec = trace.last
+    assert rec.outcome == "return" and rec.complete
+    assert any(e["k"] == "obj.mut" for e in rec.events())
+    assert "animate" in algoverse.__all__
+
+    class Boom(Exception):
+        pass
+
+    def bad():
+        raise Boom("x")
+
+    monkeypatch.setenv("ALGOVERSE_QUIET", "1")
+    try:
+        animate(bad)
+    except Boom as e:
+        assert e.args == ("x",)
+    else:  # pragma: no cover
+        raise AssertionError("exception must propagate")

@@ -9,6 +9,8 @@ export default defineConfig({
   outputDir: "test-results",
   use: {
     browserName: "chromium",
+    // PW_CHANNEL=msedge (or chrome) uses an installed browser instead of a downloaded one
+    ...(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}),
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 1,
   },

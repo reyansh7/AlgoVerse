@@ -129,9 +129,60 @@ def test_traceback_identical_to_untraced_except_one_documented_frame(name):
     assert b[:i] + b[j:] == a
     assert b[-1] == a[-1]
     head = traced.stderr.split("Traceback (most recent call last):")[0]
-    assert "raised " + a[-1].split(":")[0] in head
-    assert "last traced line:" in head and f"{name}.py:" in head
+    assert "algoverse: ERROR " + a[-1] in head  # e.g. "ERROR IndexError: list index out of range"
+    assert f'{name}.py", line ' in head and "^" in head
+    assert "confirmed (observed)" in head
     assert traced.stdout == plain.stdout
+
+
+EXPECT_REPORT = {
+    "failing_index": ("values[i + 1]: index i + 1 == 5, but len(values) == 5", "i = 4", 15),
+    "failing_zero": ("divisor counts[b] == 0", "counts = [0, 3, 0, 0, 3]", 19),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EXPECT_REPORT))
+def test_terminal_report_shape_caret_locals_and_labelled_heuristic(name):
+    hint, local, line = EXPECT_REPORT[name]
+    r = _run(ROOT / "examples" / "m2" / f"{name}.py", disable=False)
+    head = r.stderr.split("Traceback (most recent call last):")[0]
+    rows = head.splitlines()
+    assert all(x.startswith("algoverse: ") for x in rows)
+    assert "\x1b[" not in head  # non-TTY: no ANSI colour
+    assert any(f", line {line}, in " in x for x in rows)
+    src = next(k for k, x in enumerate(rows) if f"{line:>5} |" in x)
+    caret = rows[src + 1]
+    assert set(caret.split("|", 1)[1].strip()) == {"^"}
+    assert any("locals on this line (observed" in x and local in x for x in rows)
+    assert any(x.startswith("algoverse:   heuristic (") and hint in x for x in rows)
+    assert any("recording preserved" in x for x in rows)
+
+
+def test_terminal_report_never_calls_user_dunders(tmp_path):
+    script = tmp_path / "dunder_probe.py"
+    script.write_text(
+        "from algoverse import trace\n"
+        "class Loud:\n"
+        "    def __repr__(self): raise RuntimeError('repr called')\n"
+        "    def __str__(self): raise RuntimeError('str called')\n"
+        "    def __len__(self): raise RuntimeError('len called')\n"
+        "    def __eq__(self, o): raise RuntimeError('eq called')\n"
+        "    __hash__ = object.__hash__\n"
+        "class Boom(Exception):\n"
+        "    def __str__(self): raise RuntimeError('exc str called')\n"
+        "@trace\n"
+        "def f(xs):\n"
+        "    thing = Loud()\n"
+        "    raise Boom(thing, xs[0])\n"
+        "f([7])\n", encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(SDK), "ALGOVERSE_OPEN": "0", "PYTHONUTF8": "1", "NO_COLOR": "1"}
+    env.pop("ALGOVERSE_DISABLE", None)
+    env.pop("ALGOVERSE_QUIET", None)
+    r = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env, timeout=60)
+    head = r.stderr.split("Traceback (most recent call last):")[0]
+    assert "algoverse: ERROR Boom" in head
+    assert "thing = <Loud>" in head and "xs = [7]" in head
+    assert "called" not in head
 
 
 # ------------------------------------------------------------------ limits

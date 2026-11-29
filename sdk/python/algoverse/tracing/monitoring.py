@@ -840,9 +840,16 @@ class MonitoringBackend:
                         if type(args) is tuple:
                             ref["args"] = [backend.enc(a) for a in args[:4]]
                     info = st.info
-                    backend._emit(kind, "observed", lane=0, fr=st.fr,
-                                  loc={"f": info.fid, "l": info.off_line.get(off, st.line or info.firstline)},
-                                  exc=ref)
+                    loc = {"f": info.fid, "l": info.off_line.get(off, st.line or info.firstline)}
+                    if kind == "exc.raise":
+                        # exact failing sub-expression, as CPython reports it (rare event: cheap)
+                        try:
+                            pl, pel, pc, pec = list(code.co_positions())[off // 2]
+                            if pl == pel == loc["l"] and pc is not None and pec is not None and pec > pc:
+                                loc["c"], loc["ec"] = pc, pec
+                        except Exception:  # noqa: BLE001
+                            pass
+                    backend._emit(kind, "observed", lane=0, fr=st.fr, loc=loc, exc=ref)
                 except Exception as e:  # noqa: BLE001
                     backend._fail(e)
                 return None

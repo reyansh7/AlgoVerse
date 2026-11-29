@@ -1,8 +1,12 @@
 /**
  * Semantic engine v0 (ADR-0005): IR v1 events -> meaningful steps.
  *
- * Pure function of the event stream. Every step carries `p: "inferred"`, a
- * confidence and the `seq` ids of its evidence. Rules route on observed
+ * Pure function of the event stream. Every step carries a provenance `p`, a
+ * confidence and the `seq` ids of its evidence. `p` is the WEAKEST provenance
+ * the step actually rests on (observed > reconstructed > inferred): the
+ * provenance of each evidence event, and `inferred` only when the step claims
+ * more than the events say (a role interpretation such as "visit" or "add to
+ * the frontier", see `ROLE_TONES`). Rules route on observed
  * structure only (shapes of objects and mutations, branch evidence, source
  * text of the evidenced line); never on function or variable names.
  *
@@ -19,7 +23,10 @@
 import { IrStream } from "./stream";
 import { apply, display, emptyState, numeric, valueKey, type State } from "./replay";
 import type { IrEvent, Value } from "./types";
+import { findFault, type Fault } from "./fault";
+import { Replay } from "./replay";
 
+export type StepProvenance = "observed" | "reconstructed" | "inferred";
 export type SceneKind = "array" | "graph" | "generic";
 export type Tone = "start" | "compare" | "swap" | "write" | "structure" | "visit" | "discover" | "look" | "path" | "done" | "note" | "error" | "gap";
 
@@ -27,7 +34,7 @@ export interface StepBase {
   i: number;
   scene: SceneKind;
   tone: Tone;
-  p: "inferred";
+  p: StepProvenance;
   confidence: number;
   evidence: number[];
   seq: number;
@@ -35,6 +42,8 @@ export interface StepBase {
   fid?: number;
   line?: number;
   sentence: string;
+  /** error steps only: the failing access, re-evaluated (always inferred) */
+  fault?: Fault;
 }
 
 export type ArrayDelta =
@@ -316,7 +325,7 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
   const lastLineSeq = new Map<number, number>();
 
   const push = (s: Omit<ArrayStep, "i" | "scene" | "p">) => {
-    steps.push({ ...s, i: steps.length, scene: "array", p: "inferred" });
+    steps.push({ ...s, i: steps.length, scene: "array", p: "inferred" as StepProvenance });
   };
   push({ tone: "start", confidence: 1, evidence: [], seq: 0, sentence: `Start · ${initial.length} values`, active: [] });
   touched.push([]);
@@ -511,7 +520,7 @@ function analyseGraph(stream: IrStream, sc: Scan, gid: number): { steps: GraphSt
   const push = (s: Pick<GraphStep, "tone" | "confidence" | "evidence" | "seq" | "sentence"> & Partial<GraphStep>) => {
     const loc = s.line ? { fid: s.fid, line: s.line } : currentLine(state, s.fr);
     steps.push({
-      i: steps.length, scene: "graph", p: "inferred", fr: s.fr, fid: loc.fid, line: loc.line,
+      i: steps.length, scene: "graph", p: "inferred" as StepProvenance, fr: s.fr, fid: loc.fid, line: loc.line,
       frontier: keysOf(frontierOid), visited: keysOf(visitedOid), current, tree: tree.slice(), trail: trail.slice(),
       ...s,
     } as GraphStep);
@@ -656,7 +665,7 @@ function preview(state: State, v: Value | undefined, depth = 0): string {
 function analyseGeneric(stream: IrStream): GenericStep[] {
   const steps: GenericStep[] = [];
   const state = emptyState();
-  steps.push({ i: 0, scene: "generic", tone: "start", p: "inferred", confidence: 1, evidence: [], seq: 0, sentence: "Start" });
+  steps.push({ i: 0, scene: "generic", tone: "start", p: "inferred" as StepProvenance, confidence: 1, evidence: [], seq: 0, sentence: "Start" });
   for (const e of stream.events) {
     apply(state, e);
     let sentence: string | null = null;
@@ -678,7 +687,7 @@ function analyseGeneric(stream: IrStream): GenericStep[] {
     } else if (e.k === "frame.exit" && e.how === "return") sentence = `Return ${e.v ? preview(state, e.v) : ""}`.trim();
     if (sentence) {
       const fr = (e as { fr?: number }).fr;
-      steps.push({ i: steps.length, scene: "generic", tone: "note", p: "inferred", confidence: 1, evidence: [e.seq], seq: e.seq, fr,
+      steps.push({ i: steps.length, scene: "generic", tone: "note", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, fr,
         ...(e.loc ? { fid: e.loc.f, line: e.loc.l } : currentLine(state, fr)), sentence });
     }
     if (steps.length > 50_000) break;
@@ -707,12 +716,12 @@ function terminalSteps(stream: IrStream, steps: Step[]): void {
   };
   for (const e of stream.events) {
     if (e.k !== "gap") continue;
-    steps.push({ ...carry(), i: steps.length, tone: "gap", p: "inferred", confidence: 1, evidence: [e.seq], seq: e.seq,
+    steps.push({ ...carry(), i: steps.length, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq,
       sentence: `Recording stopped (${e.reason.replace(/_/g, " ")}); the program kept running` });
   }
   const end = stream.end;
   if (end?.outcome !== "exception" && end?.outcome !== "timeout") return;
-  let exc = null as (IrEvent & { k: "exc.raise"; exc: { type: string; args?: Value[] } }) | null;
+  let exc = null as (IrEvent & { k: "exc.raise"; fr?: number; exc: { type: string; args?: Value[] } }) | null;
   let exit: IrEvent | null = null;
   for (const e of stream.events) {
     if (e.k === "exc.raise") exc = e as typeof exc;
@@ -722,15 +731,50 @@ function terminalSteps(stream: IrStream, steps: Step[]): void {
   const arg0 = exc?.exc.args?.[0];
   const msg = arg0 && arg0.t === "str" ? `: ${arg0.v}` : "";
   const ev = [exc?.seq, exit?.seq].filter((q): q is number => typeof q === "number");
-  steps.push({ ...carry(), i: steps.length, tone: "error", p: "inferred", confidence: 1, evidence: ev.length ? ev : [end.seq],
+  let fault: Fault | null = null;
+  if (exc?.loc) {
+    const text = stream.sources.get(exc.loc.f)?.text;
+    const line = text?.replace(/\r\n?/g, "\n").split("\n")[exc.loc.l - 1];
+    try {
+      fault = findFault(name, line, exc.loc.c, exc.loc.ec, new Replay(stream.events).seek(exc.seq), exc.fr);
+    } catch {
+      fault = null; // failure evidence is optional; never break the analysis
+    }
+  }
+  steps.push({ ...carry(), i: steps.length, tone: "error", p: "inferred" as StepProvenance, confidence: 1, evidence: ev.length ? ev : [end.seq],
     seq: exc?.seq ?? end.seq, fid: exc?.loc?.f ?? last.fid, line: exc?.loc?.l ?? last.line,
-    sentence: `${name}${msg}${exc?.loc ? ` · line ${exc.loc.l}` : ""}` });
+    sentence: `${name}${msg}${exc?.loc ? ` · line ${exc.loc.l}` : ""}`, ...(fault ? { fault } : {}) });
 }
 
 export function analyse(stream: IrStream): Analysis {
   const a = analyseScenes(stream);
   terminalSteps(stream, a.steps);
+  assignProvenance(stream, a.steps);
   return a;
+}
+
+/** Tones whose sentence interprets a container's ROLE (frontier, visited,
+ * parent/path). The mutation is reconstructed; the role is a hypothesis. */
+const ROLE_TONES: ReadonlySet<Tone> = new Set<Tone>(["visit", "discover", "path"]);
+const RANK: Record<StepProvenance, number> = { observed: 2, reconstructed: 1, inferred: 0 };
+
+export function assignProvenance(stream: IrStream, steps: Step[]): void {
+  const bySeq = new Map<number, IrEvent>();
+  for (const e of stream.events) bySeq.set(e.seq, e);
+  for (const s of steps) {
+    let p: StepProvenance = "observed";
+    const weaker = (q: StepProvenance) => { if (RANK[q] < RANK[p]) p = q; };
+    for (const q of s.evidence) {
+      const e = bySeq.get(q);
+      if (!e) { weaker("inferred"); continue; }
+      weaker(e.p === "observed" ? "observed" : e.p === "reconstructed" ? "reconstructed" : "inferred");
+    }
+    if (s.scene === "graph" && ROLE_TONES.has(s.tone)) weaker("inferred");
+    // Operand values / sortedness are read from replayed (reconstructed) state.
+    if (s.scene === "array" && (s.tone === "compare" || s.tone === "done")) weaker("reconstructed");
+    // A step with no evidence (only the synthetic start of a scene) claims nothing.
+    s.p = p;
+  }
 }
 
 function analyseScenes(stream: IrStream): Analysis {

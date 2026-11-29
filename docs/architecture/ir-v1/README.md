@@ -41,7 +41,7 @@ Every line has:
 | `p` | enum | yes (except header) | Provenance: `observed`, `reconstructed`, `inferred`, `annotated` (§4). |
 | `lane` | int ≥ 0 | when applicable | Execution lane (thread or async task) declared by `lane.start`. Lane 0 is the main lane. |
 | `fr` | int ≥ 1 | when applicable | Frame id, unique in the session (never reused). |
-| `loc` | object | optional | Source location `{f, l, c?, el?, ec?}`: file id (from `source`), 1-based line, 0-based column, optional end line/column. |
+| `loc` | object | optional | Source location `{f, l, c?, el?, ec?}`: file id (from `source`), 1-based line, 0-based column, optional end line/column. Python columns are CPython `co_positions()` offsets (UTF-8 bytes; equal to characters for ASCII lines); `exc.raise` carries `c`/`ec` of the failing sub-expression when it lies on one line. |
 | `x` | object | optional | Namespaced producer extras, e.g. `{"py": {"code_flags": 3}}`. Readers MUST ignore unknown namespaces. |
 
 ## 4. Provenance

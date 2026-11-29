@@ -28,12 +28,13 @@ __all__ = [
     "annotate",
     "Recording",
     "TraceTimeout",
+    "animate",
 ]
 __version__ = "0.2.0"
 
 
 def __getattr__(name):  # PEP 562: keep `import algoverse` cost unchanged for the new API
-    if name in ("trace", "run", "annotate", "Recording", "TraceTimeout"):
+    if name in ("trace", "run", "animate", "annotate", "Recording", "TraceTimeout"):
         from .tracing import api as _api
 
         value = getattr(_api, name)

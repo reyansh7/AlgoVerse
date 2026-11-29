@@ -1,5 +1,11 @@
-"""Live-playback demo for the E2E recording: the same bubble sort, with a short
-sleep per pass so the Studio visibly follows a program that is still running."""
+"""TEST AID ONLY (E2E fixture, never shipped as an example).
+
+The same bubble sort as examples/m2/bubble_sort.py plus a 0.6 s sleep per pass,
+so live.spec.ts can prove that steps render WHILE the program is still running
+(a sub-millisecond sort would finish before the browser connects). Shipped
+examples never sleep; animation timing comes only from the Studio's playback
+clock and never depends on how fast the user's algorithm runs.
+"""
 
 import time
 

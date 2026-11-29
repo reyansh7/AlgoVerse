@@ -101,12 +101,21 @@ test("semantics: bubble trace -> array scene, swaps grouped from two reconstruct
   assert.equal(a.steps[a.steps.length - 1].tone, "done");
 });
 
-test("semantics: every step is inferred with evidence; compares only from branch evidence", () => {
-  for (const name of ["bubble10.avtrace", "bfs-grid.avtrace", "bubble40-reversed.avtrace"]) {
+const RANKP = { observed: 2, reconstructed: 1, inferred: 0 } as const;
+
+test("semantics: step provenance is the weakest evidence used; compares only from branch evidence", () => {
+  for (const name of ["bubble10.avtrace", "bfs-grid.avtrace", "bubble40-reversed.avtrace", "fail-index.avtrace", "generic-squeeze.avtrace"]) {
     const s = load(name);
     const a = analyse(s);
     for (const st of a.steps) {
-      assert.equal(st.p, "inferred");
+      // never claims stronger provenance than any evidence event
+      for (const q of st.evidence) {
+        const ep = s.at(q)!.p as keyof typeof RANKP;
+        assert.ok(RANKP[st.p] <= RANKP[ep], `${name} step ${st.i} (${st.tone}) claims ${st.p} over ${ep} evidence`);
+      }
+      if (st.tone === "swap" || st.tone === "write" || st.tone === "compare") assert.equal(st.p, "reconstructed", `${name} ${st.tone}`);
+      if (st.tone === "error") assert.equal(st.p, "observed", `${name} error step`);
+      if (st.scene === "graph" && (st.tone === "visit" || st.tone === "discover")) assert.equal(st.p, "inferred");
       assert.ok(st.confidence > 0 && st.confidence <= 1);
       if (st.i > 0) assert.ok(st.evidence.length > 0, `step ${st.i} has no evidence`);
       for (const q of st.evidence) assert.ok(s.at(q), `evidence seq ${q} missing`);
@@ -303,3 +312,20 @@ for (const name of ["bfs-renamed.avtrace", "bfs-listqueue.avtrace", "fail-index.
     }
   });
 }
+
+test("failure evidence: the invalid access is located from observed columns and re-evaluated (inferred)", () => {
+  const idx = analyse(load("fail-index.avtrace")).steps.at(-1)!;
+  assert.equal(idx.tone, "error");
+  assert.equal(idx.p, "observed");
+  assert.ok(idx.fault, "IndexError step carries a fault");
+  assert.deepEqual(
+    { k: idx.fault!.kind, e: idx.fault!.expr, t: idx.fault!.target, i: idx.fault!.index, n: idx.fault!.length, p: idx.fault!.p },
+    { k: "index", e: "values[i + 1]", t: "values", i: 5, n: 5, p: "inferred" },
+  );
+  const zero = analyse(load("fail-zero.avtrace")).steps.at(-1)!;
+  assert.ok(zero.fault, "ZeroDivisionError step carries a fault");
+  assert.deepEqual(
+    { k: zero.fault!.kind, d: zero.fault!.divisor, t: zero.fault!.target, i: zero.fault!.index, p: zero.fault!.p },
+    { k: "zero", d: "counts[b]", t: "counts", i: 0, p: "inferred" },
+  );
+});
