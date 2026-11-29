@@ -43,7 +43,7 @@ regression fixed, nested containers in object cards) landed. M3 is NOT done
 | c2d3998 | M3 slice 1: `tests_gate/test_m3_reconstruction.py` (9 tests, all pass) |
 | a1365e4 | PROGRESS SHA record |
 | cc86896 | M3 slice 2: slot-hint diff + int fast paths (structure 323x -> 165x), user-object attribute capture (`kind:"object"`, attr.set/attr.del, weakref only, dunder-free), deep nesting + child-container bug fixes, degrade-before-stop limits, legacy session timeout hang fix (+ un-skipped test), hub lifecycle test, Studio object cards, m3-evidence |
-| (see git log) | M3 slice 3: `tracing/settrace.py` (3.11, same IR; re-raise `reconstructed`), C2 frozen (`backend-interface.md`, interface test), monitoring exception fidelity (handled at the except line, cleanup-handler noise dropped), statement-index cache (binary_search 2232x -> 383x), hub drains rejected POST bodies (Windows 10053 flake), nested list/dict visuals inside object cards, generic "current operation" labels, tests on 3.11 + 3.13 |
+| 1e55672 | M3 slice 3: `tracing/settrace.py` (3.11, same IR; re-raise `reconstructed`), C2 frozen (`backend-interface.md`, interface test), monitoring exception fidelity (handled at the except line, cleanup-handler noise dropped), statement-index cache (binary_search 2232x -> 383x), hub drains rejected POST bodies (Windows 10053 flake), nested list/dict visuals inside object cards, generic "current operation" labels, tests on 3.11 + 3.13 |
 
 ## How to run (laptop worktree)
 
@@ -125,7 +125,7 @@ at 19:22 (slice 2 run: 194 ms / 165x). Hub 235-268 ms, first rendered step
 
 ## Remaining work - next exact steps
 
-1. (done) M2 checkpoint e7dc4a5; M3 slice 1 c2d3998; slice 2 cc86896; slice 3.
+1. (done) M2 checkpoint e7dc4a5; M3 slice 1 c2d3998; slice 2 cc86896; slice 3 1e55672. Preservation re-verified after 1e55672: main 7ced33d, index D8106C30...F65F814F, 206 lines, recovery 45be64c, no python processes left.
 2. NEXT overhead (structure 208x/165x vs target 20x): profile on the laptop
    (sys.monitoring callback cost per LINE vs per-event dict building); try
    skipping LINE events on lines with no stores/mutations/branches in
