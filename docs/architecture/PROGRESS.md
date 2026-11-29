@@ -63,7 +63,7 @@ see `corpus/REPORT.md`. Next: M5 (universal animation engine).
 | cc86896 | M3 slice 2: slot-hint diff + int fast paths (structure 323x -> 165x), user-object attribute capture (`kind:"object"`, attr.set/attr.del, weakref only, dunder-free), deep nesting + child-container bug fixes, degrade-before-stop limits, legacy session timeout hang fix (+ un-skipped test), hub lifecycle test, Studio object cards, m3-evidence |
 | 1e55672 | M3 slice 3: `tracing/settrace.py` (3.11, same IR; re-raise `reconstructed`), C2 frozen (`backend-interface.md`, interface test), monitoring exception fidelity (handled at the except line, cleanup-handler noise dropped), statement-index cache (binary_search 2232x -> 383x), hub drains rejected POST bodies (Windows 10053 flake), nested list/dict visuals inside object cards, generic "current operation" labels, tests on 3.11 + 3.13 |
 | 3309900 | PROGRESS SHA record + preservation check |
-| M4SHA | M4: evidence-only recogniser (`recognize.ts`), C5 frozen (ADR-0016, additive `SemanticOp`), gate covers semantic engine (required files + name-branching patterns), corpus (105 programs, TheAlgorithms/Python @ 30507bb, dev/held-out) + runner + evaluator + reports, structure scene (`structures.ts`, `StructureStage.tsx`), recognition tests (integrity, name independence via automatic renaming, generic fallback), M4 E2E + m4-evidence |
+| e36cb08 | M4: evidence-only recogniser (`recognize.ts`), C5 frozen (ADR-0016, additive `SemanticOp`), gate covers semantic engine (required files + name-branching patterns), corpus (105 programs, TheAlgorithms/Python @ 30507bb, dev/held-out) + runner + evaluator + reports, structure scene (`structures.ts`, `StructureStage.tsx`), recognition tests (integrity, name independence via automatic renaming, generic fallback), M4 E2E + m4-evidence |
 | aa34cda | M3 slice 4: overhead (structure n=200 216 ms -> 79 ms on the same machine, same 59,924 events), compact tuple events + `EventLog` readers, structure-mode silent-line DISABLE with ordered implicit-dunder flush, `_ANALYSIS`/`_SOURCES` caches, swap-pair fast path, settrace thread probe -> `lanes` gap, tests |
 
 ## How to run (laptop worktree)
@@ -246,7 +246,7 @@ evidence. One held-out label error found during diagnosis (check_cycle
 ## Remaining work - next exact steps
 
 1. (done) M2 e7dc4a5; M3 slices 1-4 (c2d3998, cc86896, 1e55672, aa34cda).
-2. (done) M4 at M4SHA (precision target missed on held-out; recorded).
+2. (done) M4 at e36cb08 (precision target missed on held-out; recorded).
 3. NEXT: M5 universal animation engine per roadmap.md: scene graph with stable
    ids, deterministic layouts, forward/reverse/random-seek equivalence,
    checkpointed seek target, SVG/Canvas fps budget; consume C5 ops.
