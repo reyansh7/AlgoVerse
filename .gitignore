@@ -81,3 +81,7 @@ sdk/python/*.egg-info/
 /studio/test-results/
 /studio/playwright-report/
 /sdk/python/algoverse/_studio/
+
+# M4 corpus traces (regenerate with corpus/run_corpus.py; never committed)
+/corpus/out*/
+/corpus/**/__pycache__/

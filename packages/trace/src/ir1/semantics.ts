@@ -25,9 +25,11 @@ import { apply, display, emptyState, numeric, valueKey, type State } from "./rep
 import type { IrEvent, Value } from "./types";
 import { findFault, type Fault } from "./fault";
 import { Replay } from "./replay";
+import { recognize, type Recognition } from "./recognize";
+import { buildStructureSteps, opRef, wantsStructureScene, type OpRef, type StructView } from "./structures";
 
 export type StepProvenance = "observed" | "reconstructed" | "inferred";
-export type SceneKind = "array" | "graph" | "generic";
+export type SceneKind = "array" | "graph" | "structures" | "generic";
 export type Tone = "start" | "compare" | "swap" | "write" | "structure" | "visit" | "discover" | "look" | "path" | "done" | "note" | "error" | "gap";
 
 export interface StepBase {
@@ -44,6 +46,8 @@ export interface StepBase {
   sentence: string;
   /** error steps only: the failing access, re-evaluated (always inferred) */
   fault?: Fault;
+  /** M4: recognised semantic ops (ADR-0016) whose evidence this step shares. Inspector only. */
+  ops?: OpRef[];
 }
 
 export type ArrayDelta =
@@ -79,7 +83,15 @@ export interface GenericStep extends StepBase {
   label?: string;
 }
 
-export type Step = ArrayStep | GraphStep | GenericStep;
+/** M4 structure scene: one step per recognised op, drawn from replayed state. */
+export interface StructureStep extends StepBase {
+  scene: "structures";
+  view: StructView;
+  /** short op name for the "current operation" box */
+  label?: string;
+}
+
+export type Step = ArrayStep | GraphStep | StructureStep | GenericStep;
 
 export interface ArrayMeta {
   oid: number;
@@ -112,6 +124,10 @@ export interface Analysis {
   events: number;
   gaps: number;
   problems: string[];
+  /** M4 recognition summary (inspector); every entry is inferred */
+  recognition?: { structures: { kind: string; oids: number[]; confidence: number; basis: string; why: string }[]; ops: number };
+  /** structure scene only: recognised ops not turned into steps because of the step cap */
+  omitted?: number;
 }
 
 const SCALAR = new Set(["int", "str", "bool", "float", "none"]);
@@ -703,7 +719,8 @@ function describeReturn(state: State, v: Value, locals: Record<string, Value> | 
   return one(v);
 }
 
-function analyseGeneric(stream: IrStream): GenericStep[] {
+/** The generic (fallback) narration, available for any trace. */
+export function analyseGeneric(stream: IrStream): GenericStep[] {
   const steps: GenericStep[] = [];
   const state = emptyState();
   steps.push({ i: 0, scene: "generic", tone: "start", p: "inferred" as StepProvenance, confidence: 1, evidence: [], seq: 0, sentence: "Start" });
@@ -817,10 +834,35 @@ function terminalSteps(stream: IrStream, steps: Step[]): void {
 }
 
 export function analyse(stream: IrStream): Analysis {
-  const a = analyseScenes(stream);
+  let rec: Recognition | null = null;
+  try {
+    rec = recognize(stream);
+  } catch {
+    rec = null; // recognition is optional; the evidence scenes never depend on it
+  }
+  const a = analyseScenes(stream, rec);
   terminalSteps(stream, a.steps);
   assignProvenance(stream, a.steps);
+  if (rec) {
+    attachOps(a.steps, rec);
+    a.recognition = { structures: rec.structures.map((x) => ({ kind: x.kind, oids: x.oids, confidence: x.confidence, basis: x.basis, why: x.why })), ops: rec.ops.length };
+  }
   return a;
+}
+
+/** Give each step the recognised ops that share its evidence (inspector only, max 6). */
+function attachOps(steps: Step[], rec: Recognition): void {
+  const bySeq = new Map<number, Recognition["ops"]>();
+  for (const o of rec.ops) for (const q of o.evidence) {
+    const l = bySeq.get(q);
+    if (l) l.push(o); else bySeq.set(q, [o]);
+  }
+  for (const s of steps) {
+    if (s.ops) continue;
+    const got = new Set<Recognition["ops"][number]>();
+    for (const q of s.evidence) for (const o of bySeq.get(q) ?? []) if (got.size < 6) got.add(o);
+    if (got.size) s.ops = [...got].map(opRef);
+  }
 }
 
 /** Tones whose sentence interprets a container's ROLE (frontier, visited,
@@ -840,6 +882,8 @@ export function assignProvenance(stream: IrStream, steps: Step[]): void {
       weaker(e.p === "observed" ? "observed" : e.p === "reconstructed" ? "reconstructed" : "inferred");
     }
     if (s.scene === "graph" && ROLE_TONES.has(s.tone)) weaker("inferred");
+    // A structure-scene step names a recognised op: an interpretation of its evidence.
+    if (s.scene === "structures" && s.ops?.length) weaker("inferred");
     // Operand values / sortedness are read from replayed (reconstructed) state.
     if (s.scene === "array" && (s.tone === "compare" || s.tone === "done")) weaker("reconstructed");
     // A step with no evidence (only the synthetic start of a scene) claims nothing.
@@ -847,7 +891,7 @@ export function assignProvenance(stream: IrStream, steps: Step[]): void {
   }
 }
 
-function analyseScenes(stream: IrStream): Analysis {
+function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
   const sc = scan(stream.events);
   const gaps = stream.events.filter((e) => e.k === "gap").length;
   const base = {
@@ -863,10 +907,44 @@ function analyseScenes(stream: IrStream): Analysis {
     const { steps, meta } = analyseGraph(stream, sc, gid);
     return { ...base, scene: "graph", steps, graph: meta };
   }
+  if (rec && wantsStructureScene(rec)) {
+    const steps = structureSteps(stream, rec);
+    if (steps.steps.length > 1) return { ...base, scene: "structures", steps: steps.steps, omitted: steps.omitted || undefined };
+  }
   const aid = findArray(sc);
   if (aid !== null) {
     const { steps, meta } = analyseArray(stream, sc, aid);
     return { ...base, scene: "array", steps, array: meta };
   }
   return { ...base, scene: "generic", steps: analyseGeneric(stream) };
+}
+
+const OP_TONE: Record<string, Tone> = { swap: "swap", compare: "compare", write: "write", cell_update: "write", relax: "write", visit: "visit" };
+
+function structureSteps(stream: IrStream, rec: Recognition): { steps: StructureStep[]; omitted: number } {
+  const built = buildStructureSteps(stream, rec);
+  const steps: StructureStep[] = [];
+  if (!built.steps.length) return { steps, omitted: 0 };
+  const strip = (v: StructView): StructView => ({
+    panels: v.panels.map((p) => ({ ...p, cells: p.cells?.map((c) => ({ key: c.key, label: c.label })), grid: p.grid?.map((r) => r.map((c) => ({ key: c.key, label: c.label }))),
+      nodes: p.nodes?.map((n) => ({ ...n, hl: undefined })), edges: p.edges?.map((e) => ({ ...e, hl: undefined })) })),
+  });
+  const first = built.steps[0];
+  steps.push({ i: 0, scene: "structures", tone: "start", p: "inferred", confidence: 1, evidence: [], seq: Math.max(0, first.op.seq - 1), fid: first.op.fid, line: first.op.line,
+    sentence: "Start", view: strip(first.view), label: "Start" });
+  for (const b of built.steps) {
+    const o = b.op;
+    steps.push({ i: steps.length, scene: "structures", tone: OP_TONE[o.op] ?? "structure", p: "inferred", confidence: o.confidence, evidence: o.evidence.slice(),
+      seq: Math.max(...o.evidence), fr: o.fr, fid: o.fid, line: o.line, sentence: b.sentence, view: b.view, label: b.label, ops: [opRef(o)] });
+  }
+  if (built.omitted) {
+    const last = steps[steps.length - 1];
+    steps.push({ ...last, i: steps.length, tone: "gap", ops: undefined, label: "More", evidence: [], view: strip(last.view),
+      sentence: `${built.omitted} further recognised operations are not drawn (step cap); the events and inspector still have them` });
+  }
+  if (stream.complete && stream.end?.outcome === "return") {
+    const last = steps[steps.length - 1];
+    steps.push({ ...last, i: steps.length, tone: "done", ops: undefined, label: "Done", evidence: stream.end ? [stream.end.seq] : [], seq: stream.end?.seq ?? last.seq, view: strip(last.view), sentence: "Finished" });
+  }
+  return { steps, omitted: built.omitted };
 }

@@ -1,0 +1,860 @@
+{
+ "split": "heldout",
+ "traces": "/tmp/m4/out313",
+ "python": "3.13.5",
+ "programs": 23,
+ "evaluated": 23,
+ "missing": [],
+ "granularity": "program",
+ "ops": {
+  "swap": {
+   "tp": 4,
+   "fp": 1,
+   "fn": 0,
+   "fpIds": [
+    "iterative_merge_sort"
+   ],
+   "fnIds": [],
+   "precision": 0.8,
+   "recall": 1
+  },
+  "compare": {
+   "tp": 12,
+   "fp": 0,
+   "fn": 2,
+   "fpIds": [],
+   "fnIds": [
+    "recursive_insertion_sort",
+    "iterative_merge_sort"
+   ],
+   "precision": 1,
+   "recall": 0.8571428571428571
+  },
+  "read": {
+   "tp": 16,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "write": {
+   "tp": 5,
+   "fp": 2,
+   "fn": 0,
+   "fpIds": [
+    "bfs_queue_class",
+    "dfs_topological_globals"
+   ],
+   "fnIds": [],
+   "precision": 0.7142857142857143,
+   "recall": 1
+  },
+  "push": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "linked_stack"
+   ],
+   "precision": null,
+   "recall": 0
+  },
+  "pop": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "linked_stack"
+   ],
+   "precision": null,
+   "recall": 0
+  },
+  "enqueue": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "dequeue": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "insert": {
+   "tp": 6,
+   "fp": 1,
+   "fn": 1,
+   "fpIds": [
+    "word_search"
+   ],
+   "fnIds": [
+    "check_cycle"
+   ],
+   "precision": 0.8571428571428571,
+   "recall": 0.8571428571428571
+  },
+  "delete": {
+   "tp": 2,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "check_cycle"
+   ],
+   "precision": 1,
+   "recall": 0.6666666666666666
+  },
+  "link": {
+   "tp": 5,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "unlink": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": null,
+   "recall": null
+  },
+  "visit": {
+   "tp": 2,
+   "fp": 1,
+   "fn": 2,
+   "fpIds": [
+    "minimum_partition"
+   ],
+   "fnIds": [
+    "dfs_topological_globals",
+    "word_search"
+   ],
+   "precision": 0.6666666666666666,
+   "recall": 0.5
+  },
+  "relax": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": null,
+   "recall": null
+  },
+  "cell_update": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "minimum_partition"
+   ],
+   "precision": 1,
+   "recall": 0.5
+  }
+ },
+ "structures": {
+  "array": {
+   "tp": 13,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "string": {
+   "tp": 3,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "matrix": {
+   "tp": 3,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "map": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "set": {
+   "tp": 3,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "linked_list": {
+   "tp": 3,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "stack": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "linked_stack"
+   ],
+   "precision": null,
+   "recall": 0
+  },
+  "queue": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "tree": {
+   "tp": 2,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "heap": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": null,
+   "recall": null
+  },
+  "graph": {
+   "tp": 2,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "dfs_topological_globals"
+   ],
+   "precision": 1,
+   "recall": 0.6666666666666666
+  },
+  "call_tree": {
+   "tp": 10,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  }
+ },
+ "microOps": {
+  "tp": 55,
+  "fp": 5,
+  "fn": 9,
+  "precision": 0.9166666666666666,
+  "recall": 0.859375
+ },
+ "microStructures": {
+  "tp": 41,
+  "fp": 0,
+  "fn": 2,
+  "precision": 1,
+  "recall": 0.9534883720930233
+ },
+ "integrity": {
+  "ops": 1284,
+  "observedOps": 0,
+  "basisMismatch": 0,
+  "missingEvidence": 0
+ },
+ "perProgram": [
+  {
+   "id": "recursive_insertion_sort",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "swap"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {
+     "read": 43,
+     "swap": 12
+    }
+   }
+  },
+  {
+   "id": "iterative_merge_sort",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "delete",
+     "insert",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 24,
+     "insert": 17,
+     "delete": 17,
+     "swap": 5,
+     "write": 2
+    }
+   }
+  },
+  {
+   "id": "quick_sort_3partition",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "swap"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {
+     "read": 45,
+     "compare": 28,
+     "swap": 12
+    }
+   }
+  },
+  {
+   "id": "quick_sort_lomuto",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "swap"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {
+     "read": 31,
+     "compare": 14,
+     "swap": 8
+    }
+   }
+  },
+  {
+   "id": "odd_even_sort",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "swap"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 40,
+     "compare": 28,
+     "swap": 12
+    }
+   }
+  },
+  {
+   "id": "shrink_shell_sort",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 60,
+     "compare": 27,
+     "write": 12
+    }
+   }
+  },
+  {
+   "id": "stalin_sort",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 16,
+     "compare": 7,
+     "insert": 5
+    }
+   }
+  },
+  {
+   "id": "double_linear_search",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 12,
+     "compare": 12
+    }
+   }
+  },
+  {
+   "id": "simple_binary_search",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {
+     "read": 7,
+     "compare": 5
+    }
+   }
+  },
+  {
+   "id": "linked_stack",
+   "labels": {
+    "structures": [
+     "linked_list",
+     "stack"
+    ],
+    "ops": [
+     "link",
+     "pop",
+     "push"
+    ]
+   },
+   "got": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": {
+     "link": 3
+    }
+   }
+  },
+  {
+   "id": "kth_from_end",
+   "labels": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": [
+     "link",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": {
+     "write": 6,
+     "link": 1
+    }
+   }
+  },
+  {
+   "id": "floyd_cycle",
+   "labels": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": [
+     "link"
+    ]
+   },
+   "got": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": {
+     "link": 4
+    }
+   }
+  },
+  {
+   "id": "bst_recursive",
+   "labels": {
+    "structures": [
+     "call_tree",
+     "tree"
+    ],
+    "ops": [
+     "compare",
+     "link"
+    ]
+   },
+   "got": {
+    "structures": [
+     "call_tree",
+     "tree"
+    ],
+    "ops": {
+     "link": 16,
+     "compare": 30
+    }
+   }
+  },
+  {
+   "id": "bst_inorder_2022",
+   "labels": {
+    "structures": [
+     "call_tree",
+     "tree"
+    ],
+    "ops": [
+     "compare",
+     "link"
+    ]
+   },
+   "got": {
+    "structures": [
+     "call_tree",
+     "tree"
+    ],
+    "ops": {
+     "link": 6,
+     "compare": 7
+    }
+   }
+  },
+  {
+   "id": "bfs_queue_class",
+   "labels": {
+    "structures": [
+     "graph",
+     "queue",
+     "set"
+    ],
+    "ops": [
+     "dequeue",
+     "enqueue",
+     "insert",
+     "read",
+     "visit"
+    ]
+   },
+   "got": {
+    "structures": [
+     "graph",
+     "queue",
+     "set"
+    ],
+    "ops": {
+     "insert": 6,
+     "read": 12,
+     "visit": 4,
+     "write": 4,
+     "enqueue": 4,
+     "dequeue": 4
+    }
+   }
+  },
+  {
+   "id": "check_cycle",
+   "labels": {
+    "structures": [
+     "call_tree",
+     "graph",
+     "set"
+    ],
+    "ops": [
+     "delete",
+     "insert",
+     "read",
+     "visit"
+    ]
+   },
+   "got": {
+    "structures": [
+     "call_tree",
+     "graph",
+     "set"
+    ],
+    "ops": {
+     "visit": 6,
+     "read": 3
+    }
+   }
+  },
+  {
+   "id": "dfs_topological_globals",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph"
+    ],
+    "ops": [
+     "insert",
+     "read",
+     "visit"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {
+     "read": 36,
+     "write": 9,
+     "insert": 8
+    }
+   }
+  },
+  {
+   "id": "rod_cutting_bottom_up",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "write": 7,
+     "read": 28
+    }
+   }
+  },
+  {
+   "id": "longest_common_substring",
+   "labels": {
+    "structures": [
+     "matrix",
+     "string"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "matrix",
+     "string"
+    ],
+    "ops": {
+     "read": 67,
+     "compare": 56,
+     "cell_update": 7
+    }
+   }
+  },
+  {
+   "id": "minimum_partition",
+   "labels": {
+    "structures": [
+     "array",
+     "matrix"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "matrix"
+    ],
+    "ops": {
+     "visit": 27,
+     "read": 258,
+     "compare": 92
+    }
+   }
+  },
+  {
+   "id": "palindrome_rearrange",
+   "labels": {
+    "structures": [
+     "map",
+     "string"
+    ],
+    "ops": [
+     "insert",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "map",
+     "string"
+    ],
+    "ops": {
+     "insert": 2,
+     "write": 2
+    }
+   }
+  },
+  {
+   "id": "generate_parentheses",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "insert"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {
+     "insert": 5
+    }
+   }
+  },
+  {
+   "id": "word_search",
+   "labels": {
+    "structures": [
+     "call_tree",
+     "matrix",
+     "set",
+     "string"
+    ],
+    "ops": [
+     "compare",
+     "delete",
+     "read",
+     "visit"
+    ]
+   },
+   "got": {
+    "structures": [
+     "call_tree",
+     "matrix",
+     "set",
+     "string"
+    ],
+    "ops": {
+     "read": 40,
+     "compare": 10,
+     "insert": 9,
+     "delete": 4
+    }
+   }
+  }
+ ]
+}

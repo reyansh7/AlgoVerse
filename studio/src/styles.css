@@ -326,3 +326,27 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .pbadge.reconstructed { color: var(--idle); border-color: color-mix(in srgb, var(--idle) 50%, transparent); }
 .pbadge.inferred { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
 .gx-kv > .gx-v { justify-self: start; }
+
+/* ---- M4 structure scene ---- */
+.struct-stage .s-title { fill: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.struct-stage .s-cell rect, .struct-stage .s-node circle, .struct-stage .s-node rect { fill: var(--node-idle); stroke: var(--idle); stroke-width: 1.4; transition: fill 220ms ease, stroke 220ms ease; }
+.struct-stage .s-cell, .struct-stage .s-node { transition: transform 320ms cubic-bezier(0.2, 0.7, 0.2, 1); }
+.struct-stage .s-cell text, .struct-stage .s-node text { fill: var(--text); font-family: var(--mono); font-weight: 600; pointer-events: none; }
+.struct-stage .s-idx { fill: var(--faint) !important; font-size: 11px; font-weight: 500 !important; }
+.struct-stage .hl rect, .struct-stage .hl circle { stroke-width: 2.4; }
+.struct-stage .hl-swap rect, .struct-stage .hl-swap circle, .struct-stage .hl-write rect, .struct-stage .hl-write circle { fill: var(--active); stroke: var(--active); }
+.struct-stage .hl-swap text, .struct-stage .hl-write text { fill: #0a0e13; }
+:root[data-theme="light"] .struct-stage .hl-swap text, :root[data-theme="light"] .struct-stage .hl-write text { fill: #ffffff; }
+.struct-stage .hl-compare rect, .struct-stage .hl-compare circle { stroke: var(--active); fill: var(--hl); }
+.struct-stage .hl-link rect, .struct-stage .hl-link circle { stroke: var(--node-path); }
+.struct-stage .hl-visit rect, .struct-stage .hl-visit circle { fill: var(--node-visited); stroke: var(--node-path); }
+.struct-stage .s-edge { stroke: var(--edge); stroke-width: 2; }
+.struct-stage .s-edge.hl { stroke: var(--node-path); stroke-width: 3; }
+.struct-stage .s-arrowhead { fill: var(--edge); }
+.struct-stage .s-arrowhead.hl { fill: var(--node-path); }
+.struct-stage .s-end { fill: var(--faint); font-size: 12px; font-family: var(--mono); }
+.struct-stage .s-empty { fill: var(--faint); font-size: 13px; }
+.struct-stage .s-well { fill: none; stroke: var(--line); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) { .struct-stage .s-cell, .struct-stage .s-node { transition: none; } }
+.app.reduced .struct-stage .s-cell, .app.reduced .struct-stage .s-node { transition: none; }
+.evid .rop { margin-bottom: 6px; } .evid .rop b { font-family: var(--mono); margin-right: 4px; }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Timeline, frameAt, stepIndexAt, type ArrayFrame, type GraphFrame } from "@ir1/scene";
+import { Timeline, frameAt, stepIndexAt, type ArrayFrame, type GraphFrame, type StructureFrame } from "@ir1/scene";
 import type { Step } from "@ir1/semantics";
 import type { Fault } from "@ir1/fault";
 import { display } from "@ir1/replay";
@@ -9,6 +9,7 @@ import { follow, latestSession, readFile, readParams, type LinkStatus } from "./
 import { usePlayback, SPEEDS } from "./playback";
 import { ArrayStage } from "./ArrayStage";
 import { GraphStage } from "./GraphStage";
+import { StructureStage } from "./StructureStage";
 import { highlight } from "./highlight";
 import { Icon } from "./icons";
 import { GenericStage } from "./GenericStage";
@@ -257,7 +258,7 @@ export function App() {
             <Code text={src?.text} entryLine={a.entry?.line} line={step?.line} fileFid={src?.fid} error={step?.tone === "error"} />
             <div className="op-box" data-testid="operation">
               <span className="op-label">Current operation</span>
-              <span className={`op-value tone-${step?.tone}`}>{step ? ((step.scene === "generic" && step.label) || TONE_LABEL[step.tone]) : ""}</span>
+              <span className={`op-value tone-${step?.tone}`}>{step ? (((step.scene === "generic" || step.scene === "structures") && step.label) || TONE_LABEL[step.tone]) : ""}</span>
             </div>
           </section>
 
@@ -358,6 +359,7 @@ export function App() {
 function Stage({ f, a, maxAbs, opacity }: { f: ReturnType<typeof frameAt>; a: Snapshot["analysis"]; maxAbs: number; opacity?: number }) {
   if (f.kind === "array") return <ArrayStage frame={f as ArrayFrame} maxAbs={maxAbs} opacity={opacity} />;
   if (f.kind === "graph" && a.graph) return <GraphStage frame={f as GraphFrame} meta={a.graph} opacity={opacity} />;
+  if (f.kind === "structures") return <StructureStage frame={f as StructureFrame} opacity={opacity} />;
   return <div className="generic-stage">This trace has no array or graph to draw yet. Follow it in the code panel and the inspector.</div>;
 }
 
@@ -457,6 +459,19 @@ function Evidence({ step, events }: { step: Step; events: IrEvent[] }) {
       <dd><span className={`pbadge ${step.p}`}>{step.p}</span> <span className="muted">{PROV_TEXT[step.p]}</span></dd>
       <dt>Confidence</dt>
       <dd>{Math.round(step.confidence * 100)}%</dd>
+      {step.ops?.length ? (
+        <>
+          <dt>Recognised</dt>
+          <dd data-testid="recognised-ops">
+            {step.ops.map((o, q) => (
+              <div key={q} className="rop">
+                <b>{o.op}</b> <span className={`pbadge ${o.p}`}>{o.p}</span> <span className="muted">basis {o.basis} · {Math.round(o.confidence * 100)}% · seq {o.evidence.join(", ")}</span>
+                <div className="muted">{o.why}</div>
+              </div>
+            ))}
+          </dd>
+        </>
+      ) : null}
       <dt>Evidence seq</dt>
       <dd>{step.evidence.length ? step.evidence.join(", ") : "none (scene start)"}</dd>
       <dt>Events</dt>
@@ -524,7 +539,9 @@ function Legend({ kind, sorting }: { kind: string; sorting: boolean }) {
         ? sorting
           ? [["idle", "Unsorted"], ["active", "Active"], ["settled", "Sorted"]]
           : [["idle", "Value"], ["active", "Active"]]
-        : [];
+        : kind === "structures"
+          ? [["idle", "Element"], ["active", "Changed"], ["node-path", "Link"]]
+          : [];
   return (
     <div className="legend" aria-label="Legend">
       {items.map(([c, l]) => (

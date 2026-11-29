@@ -103,14 +103,42 @@ export type IrEvent =
 
 export type AvtraceLine = SessionHeader | IrEvent;
 
-/** Semantic ops live in the consumer (ADR-0005) and are never written back as producer events. */
+/**
+ * C5 semantic op stream. Semantic ops live in the consumer (ADR-0005) and are
+ * never written back as producer events. Frozen at v1 by ADR-0016: changes
+ * are additive only (new optional fields, new op kinds).
+ */
 export interface SemanticOp {
+  /** One of SemanticOpKind, or an `x-` extension. Kept `string` for compatibility. */
   op: string;
+  /** Never "observed": a semantic op is always an interpretation of evidence. */
   p: "inferred" | "annotated";
-  confidence: number;
-  evidence: number[]; // seq ids
+  confidence: number; // [0, 1]
+  evidence: number[]; // seq ids of the IR events that support the op
   targets: { oid: number; path?: (number | Value)[] }[];
+  // ---- v1 additions (ADR-0016), all optional for older consumers ----
+  /** Weakest provenance among the evidence events (and replayed operands). Never stronger than the evidence. */
+  basis?: "observed" | "reconstructed";
+  /** seq of the event the op is anchored to (for timeline placement). */
+  seq?: number;
+  fr?: number;
+  fid?: number;
+  line?: number;
+  /** Structure kind the first target was recognised as, if any. */
+  structure?: SemanticStructureKind;
+  /** One-line human explanation of the evidence rule that fired. */
+  why?: string;
 }
+
+/** Op kinds recognised by the v1 engine (ADR-0016). */
+export type SemanticOpKind =
+  | "swap" | "compare" | "read" | "write" | "push" | "pop" | "enqueue" | "dequeue"
+  | "insert" | "delete" | "link" | "unlink" | "visit" | "relax" | "cell_update";
+
+/** Structure kinds recognised by the v1 engine (ADR-0016). */
+export type SemanticStructureKind =
+  | "array" | "string" | "matrix" | "map" | "set" | "linked_list" | "stack" | "queue"
+  | "tree" | "heap" | "graph" | "call_tree";
 
 /** Numeric version comparison (spec §11). Never compare versions as strings. */
 export function compareVersion(a: string, b: string): number {

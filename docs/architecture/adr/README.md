@@ -26,3 +26,4 @@ File:line citations refer to that commit.
 | [0013](0013-subsystem-disposition.md) | Keep / refactor / replace / remove for current subsystems | Accepted |
 | [0014](0014-public-api-trace.md) | Public API is `algoverse.trace`; `visualize` is a deprecated alias for one release | Accepted |
 | [0015](0015-product-modules-diagnostics-adapters.md) | One product with internal modules (Trace, Semantics, Motion, Diagnostics, Studio, Core, Adapters, CLI); universal `diag`; language adapter contract | Accepted (M2) |
+| [0016](0016-semantic-op-c5.md) | C5 `SemanticOp` v1 frozen (additive only); evidence-only recognition engine; corpus-measured | Accepted (M4) |

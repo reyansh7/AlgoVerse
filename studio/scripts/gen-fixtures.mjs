@@ -58,6 +58,23 @@ pm = importlib.util.module_from_spec(spec); spec.loader.exec_module(pm)
 res = pm.zq(graph, 0, 29); assert res == [0, 1, 2, 3, 4, 5, 11, 17, 23, 29], res
 trace.last.save(out / "bfs-renamed.avtrace")
 pm.qq({1: [2, 3], 2: [4], 3: [4, 5], 4: [6], 5: [6], 6: []}, 1); trace.last.save(out / "bfs-listqueue.avtrace")
+# M4 recognition fixtures: heap + linked list + LIFO list in one run, the same
+# program with every identifier renamed (no names, no docstrings), and a
+# structure-free program for the generic fallback.
+def load_path(modname, path):
+    spec = importlib.util.spec_from_file_location(modname, path)
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); return mod
+tour_src = root / "examples" / "m4" / "structures_tour.py"
+t = load_path("m4_tour", tour_src)
+want = t.tour([9, 4, 7, 1, 8, 2, 6, 3]); trace.last.save(out / "m4-tour.avtrace")
+sys.path.insert(0, str(Path(sys.argv[3]).parent))
+from rename_identifiers import rename
+renamed_src, names = rename(tour_src.read_text(encoding="utf-8"))
+(out / "m4_tour_renamed.py").write_text(renamed_src, encoding="utf-8")
+tr = load_path("m4_tour_renamed", out / "m4_tour_renamed.py")
+got = getattr(tr, names["tour"])([9, 4, 7, 1, 8, 2, 6, 3]); assert got == want, (got, want)
+trace.last.save(out / "m4-tour-renamed.avtrace")
+load_path("m4_scalar", root / "examples" / "m4" / "scalar_steps.py").ways(10); trace.last.save(out / "m4-scalar.avtrace")
 `;
 execFileSync(python(), ["-c", script, root, out, join(here, "probes", "probe_renamed.py")], { stdio: "inherit", env: { ...process.env, ALGOVERSE_OPEN: "0", ALGOVERSE_QUIET: "1" } });
 console.log(`fixtures written to ${out}`);

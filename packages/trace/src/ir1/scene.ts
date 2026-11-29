@@ -10,7 +10,8 @@
  *   Reverse playback is the same function with p decreasing (t 1 -> 0).
  * - No wall clock, no randomness, no animation library owns time.
  */
-import type { Analysis, ArrayStep, GraphMeta, GraphStep, Step } from "./semantics";
+import type { Analysis, ArrayStep, GraphMeta, GraphStep, Step, StructureStep } from "./semantics";
+import type { StructView } from "./structures";
 
 // ------------------------------------------------------------------ scene states
 export interface Bar { id: number; value: number; label: string }
@@ -39,7 +40,14 @@ export interface GenericScene {
   step: number;
   tone: Step["tone"];
 }
-export type Scene = ArrayScene | GraphScene | GenericScene;
+/** M4 structure scene: the replayed view of each recognised structure at this step. */
+export interface StructureScene {
+  kind: "structures";
+  step: number;
+  view: StructView;
+  tone: Step["tone"];
+}
+export type Scene = ArrayScene | GraphScene | StructureScene | GenericScene;
 
 interface ArrayCore { bars: Bar[]; nextId: number }
 
@@ -110,6 +118,7 @@ export class Timeline {
     if (!step) return { kind: "generic", step: 0, tone: "start" };
     if (step.scene === "array") return this.arrayAt(idx);
     if (step.scene === "graph") return graphScene(step as GraphStep, idx);
+    if (step.scene === "structures") return { kind: "structures", step: idx, view: (step as StructureStep).view, tone: step.tone };
     return { kind: "generic", step: idx, tone: step.tone };
   }
 
@@ -200,7 +209,14 @@ export interface GraphFrame {
   t: number;
 }
 
-export type Frame = ArrayFrame | GraphFrame | { kind: "generic"; step: number };
+export interface StructureFrame {
+  kind: "structures";
+  from: StructureScene;
+  to: StructureScene;
+  t: number;
+}
+
+export type Frame = ArrayFrame | GraphFrame | StructureFrame | { kind: "generic"; step: number };
 
 /** Render state for fractional position p (pure). */
 export function frameAt(tl: Timeline, p: number): Frame {
@@ -217,6 +233,7 @@ export function frameAt(tl: Timeline, p: number): Frame {
   const b = tl.sceneAt(toIdx);
   if (a.kind === "array" && b.kind === "array") return interpolateArray(a, b, tt);
   if (a.kind === "graph" && b.kind === "graph") return { kind: "graph", from: a, to: b, t: ease(tt) };
+  if (a.kind === "structures" && b.kind === "structures") return { kind: "structures", from: a, to: b, t: ease(tt) };
   return { kind: "generic", step: toIdx };
 }
 

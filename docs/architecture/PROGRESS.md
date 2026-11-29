@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-11-29 ~20:45 IST by the M2/M3 executor agent.
+Last updated: 2026-11-29 ~21:40 IST by the M2/M3/M4 executor agent.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -17,7 +17,9 @@ Keep this file accurate; it is what the next agent reads first.
 - Evidence: `docs/architecture/m2-evidence/` (committed PNGs + perf JSON +
   live webm); full sets incl. large webms in
   `C:\Users\reyan\Algoverse-m2-staging\evidence-laptop\` and on the box in
-  `/workspace/algoverse-m2-shots/{laptop,box}/`.
+  `/workspace/algoverse-m2-shots/{laptop,box}/`. M4: `docs/architecture/m4-evidence/`
+  (18 PNGs), laptop sets in `C:\Users\reyan\Algoverse-m2-staging\evidence-m4-laptop-{313,311}\`,
+  box copy `/workspace/algoverse-m4-shots/`.
 - NEVER TOUCH: `C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse` (main @
   7ced33d, dirty, index SHA256 D8106C30...F65F814F, 206 porcelain lines),
   `C:\Users\reyan\Algoverse-recovery\`, branch `recovery/pre-architecture-m0`
@@ -36,7 +38,18 @@ thread gap) landed. M3's code work is closed with the remaining items written
 down below as **accepted-for-now gaps** (overhead miss vs 50x/20x, 50 legacy
 `visualize`/`session`/old-viewer gate failures, no CI matrix). M3 acceptance
 criterion "all tests_gate pass" is **NOT met** (legacy); every `[trace]`
-case passes. Next: M4 (semantic intelligence).
+case passes.
+
+**M4 (semantic intelligence): implemented, measured, committed (see table).**
+Evidence-only recogniser `packages/trace/src/ir1/recognize.ts` (12 structure
+kinds, 15 op kinds, every op `inferred` + `basis` + confidence + evidence +
+rule), C5 `SemanticOp` frozen additively (ADR-0016), architecture gate
+extended to the semantic engine, Studio structure scene (heap / tree / linked
+list / stack / queue / table) drawn from replayed state with recognised ops in
+the inspector. Corpus: 105 programs from TheAlgorithms/Python (pinned commit,
+verbatim, MIT), 82 dev + 23 held-out. **Precision target 0.95 met on dev
+(0.965) but NOT on held-out (0.917 on 3.13, 0.900 on 3.11).** Recorded as-is;
+see `corpus/REPORT.md`. Next: M5 (universal animation engine).
 
 ## Commits on architecture/v1 (local only, never pushed)
 
@@ -50,6 +63,7 @@ case passes. Next: M4 (semantic intelligence).
 | cc86896 | M3 slice 2: slot-hint diff + int fast paths (structure 323x -> 165x), user-object attribute capture (`kind:"object"`, attr.set/attr.del, weakref only, dunder-free), deep nesting + child-container bug fixes, degrade-before-stop limits, legacy session timeout hang fix (+ un-skipped test), hub lifecycle test, Studio object cards, m3-evidence |
 | 1e55672 | M3 slice 3: `tracing/settrace.py` (3.11, same IR; re-raise `reconstructed`), C2 frozen (`backend-interface.md`, interface test), monitoring exception fidelity (handled at the except line, cleanup-handler noise dropped), statement-index cache (binary_search 2232x -> 383x), hub drains rejected POST bodies (Windows 10053 flake), nested list/dict visuals inside object cards, generic "current operation" labels, tests on 3.11 + 3.13 |
 | 3309900 | PROGRESS SHA record + preservation check |
+| M4SHA | M4: evidence-only recogniser (`recognize.ts`), C5 frozen (ADR-0016, additive `SemanticOp`), gate covers semantic engine (required files + name-branching patterns), corpus (105 programs, TheAlgorithms/Python @ 30507bb, dev/held-out) + runner + evaluator + reports, structure scene (`structures.ts`, `StructureStage.tsx`), recognition tests (integrity, name independence via automatic renaming, generic fallback), M4 E2E + m4-evidence |
 | aa34cda | M3 slice 4: overhead (structure n=200 216 ms -> 79 ms on the same machine, same 59,924 events), compact tuple events + `EventLog` readers, structure-mode silent-line DISABLE with ordered implicit-dunder flush, `_ANALYSIS`/`_SOURCES` caches, swap-pair fast path, settrace thread probe -> `lanes` gap, tests |
 
 ## How to run (laptop worktree)
@@ -64,11 +78,22 @@ cd studio; npm ci; npm run build; cd ..
 .venv\Scripts\python.exe examples\m2\failing_index.py   # exits 1, Studio stays up
 .venv\Scripts\python.exe examples\m2\run_length.py      # generic fallback scene
 .venv\Scripts\python.exe examples\m3\lru_cache.py        # plain class: attributes reconstructed
+.venv\Scripts\python.exe examples\m4\structures_tour.py   # heap + linked list + stack (structure scene)
+.venv\Scripts\python.exe examples\m4\table_fill.py        # DP table
+.venv\Scripts\python.exe examples\m4\tree_insert.py       # binary search tree
+```
+
+M4 corpus (traces are gitignored):
+
+```powershell
+$env:PYTHONPATH="sdk\python"; .venv\Scripts\python.exe corpus\run_corpus.py corpus\out-py313
+cd studio; npx tsx ../corpus/evaluate.ts ../corpus/out-py313 --split heldout
 ```
 
 ## Test commands and latest results
 
-Slice 4, laptop (Windows), both interpreters; box (Linux) 3.13.5 + 3.11.18.
+M4, laptop (Windows), both interpreters, run 21:00-21:35 IST after landing; box (Linux) 3.13.5 + 3.11.18.
+M4 changed no Python SDK code; the box Python-suite numbers are from slice 4, the laptop ones were re-run for M4.
 
 | Suite | Command (from `sdk\python`) | Laptop 3.11.9 | Laptop 3.13.11 | Box 3.11 / 3.13 |
 |---|---|---|---|---|
@@ -76,11 +101,12 @@ Slice 4, laptop (Windows), both interpreters; box (Linux) 3.13.5 + 3.11.18.
 | release gate | `<py> -m pytest tests_gate -q` | **50 failed / 179 passed / 34 skipped / 6 xfailed** | **50 failed / 213 passed / 6 xfailed** | 50/179/34/6 and 50/213/6 |
 | (gate failures) | | **0 `[trace]`/M2/M3 failures**; the same 50 legacy `visualize`/`session`/old-viewer tests on both: transparency 26, security_viewer 9, observation_honesty 8, transparency_properties 4, scope_async_threads 3 | | |
 | M2/M3 new | `test_m3_compact test_m3_c2_interface test_m3_backends test_m3_reconstruction test_trace_m2 test_m2_failures test_m3_policy test_m3_hub_lifecycle test_m2_runtime` | all pass (31 skips = the two-backends-in-one-interpreter comparisons, which need 3.12+) | all pass | all pass |
-| TS core | `cd studio; $env:ALGOVERSE_PYTHON=<py>; npm test` | 30/30 | 30/30 | 30/30 |
-| E2E | `cd studio; $env:PW_CHANNEL="chrome"; npx playwright test` | 9/9 (settrace) | 9/9 | 9/9 |
+| TS core (+5 M4 recognition tests) | `cd studio; $env:ALGOVERSE_PYTHON=<py>; npm test` | 35/35 | 35/35 | 35/35 |
+| E2E (+3 M4 structure-scene tests) | `cd studio; $env:PW_CHANNEL="chrome"; npx playwright test` | 12/12 (settrace) | 12/12 | 12/12 (3.13) |
+| M4 corpus | `corpus/run_corpus.py` + `corpus/evaluate.ts` | 74 ran, 31 skipped (PEP 695 upstream syntax), 0 raised | 105 ran, 0 raised | identical numbers to the laptop |
 | legacy timeout repro | `<py> benchmarks/m2/timeout_repro.py` (SafetyTests timeout test x20) | 20/20 | 20/20 | 20/20 |
 | hub security flake | `test_security_hub.py` x10 | | 10/10 after the drain fix (was 1/8 failing with WinError 10053) | |
-| no-algorithm-branching | `node scripts/check-no-algorithm-branching.mjs` | pass | pass | pass |
+| no-algorithm-branching (now requires `recognize.ts`, `semantics.ts`, `replay.ts`; forbids name-vs-literal branching and field-name hints in `packages/trace/src/ir1`) | `node scripts/check-no-algorithm-branching.mjs` | pass (88 files) | pass | pass (33 files) |
 
 Laptop E2E note: Playwright 1.65.1's bundled Chromium is not installed on the
 laptop; `PW_CHANNEL=chrome` uses installed Chrome. `npx playwright install
@@ -137,7 +163,42 @@ code, 2 rounds each) gave structure 214/226 vs 218/209 ms and default
 at 19:22 (slice 2 run: 194 ms / 165x). Hub 235-268 ms, first rendered step
 670 ms median (`m3-evidence/perf-first-step.json`).
 
+## M4 results (real corpus runs; full tables in `corpus/REPORT.md`)
+
+Corpus: 105 labelled programs (109 upstream files) from TheAlgorithms/Python at
+`30507bbe41397065728167fb09aa820f9fce8dc7`, verbatim, MIT; drivers only call
+upstream code. Dev 82 (recogniser tuned on it), held-out 23 (labelled after
+development stopped, scored once; recogniser SHA-256 828c90bb... recorded,
+regenerated report identical). Program-level micro-averages:
+
+| split | Python | n | op P | op R | structure P | structure R |
+|---|---|---|---|---|---|---|
+| **held-out** | 3.13 | 23 | **0.917** | 0.859 | 1.000 | 0.953 |
+| held-out | 3.11 | 16 | 0.900 | 0.878 | 1.000 | 0.969 |
+| dev | 3.13 | 82 | 0.965 | 0.892 | 0.977 | 0.903 |
+| dev | 3.11 | 58 | 0.974 | 0.879 | 0.979 | 0.877 |
+| all | 3.13 | 105 | 0.955 | 0.885 | 0.983 | 0.914 |
+
+Per-op held-out precision (3.13): swap 0.80, compare 1.00, read 1.00, write
+0.71, insert 0.86, delete 1.00, enqueue/dequeue 1.00, link 1.00, visit 0.67,
+cell_update 1.00, push/pop n/a (0 emitted; 1 missed). Integrity on every run:
+0 ops stamped `observed`, 0 basis stronger than evidence, 0 unresolvable
+evidence. One held-out label error found during diagnosis (check_cycle
+`delete`, recall only) is documented, not corrected.
+
 ## Known gaps / limitations (honest)
+
+0. **M4 precision target (0.95) NOT met on held-out code** (0.917 / 0.900).
+   Failure modes: library-internal fields surfaced as writes (`queue.Queue`),
+   list-of-lists adjacency not recognised as a graph, boolean DP tables taken
+   for visited grids, holder-field (linked) stacks/queues not recognised,
+   compares under `not`/`or`/conditional expressions skipped, slice reversal
+   counted as swap. Dev-only: `defaultdict` opaque (tracer gap), ring-buffer /
+   two-stack queues, temp-variable heaps. Recall 0.86-0.89.
+   Studio: the structure scene is chosen only when its panels carry >= 50% of
+   the recognised non-read ops (otherwise the generic/array view, which hides
+   less); dict-trees are not drawn as trees; panels cap at 32 cells / 14x14 /
+   40 nodes with an on-stage "N more not drawn" note.
 
 1. **Accepted-for-now: overhead miss.** structure 71x (laptop) vs AC9 50x
    and the M3 target 20x; default detail 100x. Measured 2.8x faster than
@@ -185,12 +246,13 @@ at 19:22 (slice 2 run: 194 ms / 165x). Hub 235-268 ms, first rendered step
 ## Remaining work - next exact steps
 
 1. (done) M2 e7dc4a5; M3 slices 1-4 (c2d3998, cc86896, 1e55672, aa34cda).
-2. NEXT: M4 semantic intelligence per roadmap.md. Recognise structures and
-   operations with evidence, build a labelled corpus of >= 60 independent
-   programs, and report precision/recall. Then M5 (animation grammar).
-3. Overhead stretch (optional): a shared timestamp per flush, cheaper
+2. (done) M4 at M4SHA (precision target missed on held-out; recorded).
+3. NEXT: M5 universal animation engine per roadmap.md: scene graph with stable
+   ids, deterministic layouts, forward/reverse/random-seek equivalence,
+   checkpointed seek target, SVG/Canvas fps budget; consume C5 ops.
+4. Overhead stretch (optional): a shared timestamp per flush, cheaper
    `_flush`/line callback. Swap op only via ADR.
-4. Legacy 50 gate failures and the CI matrix stay open (accepted-for-now gaps 1, 2, 10).
+5. Legacy 50 gate failures and the CI matrix stay open (accepted-for-now gaps 1, 2, 10).
 
 ## Blockers
 

@@ -35,7 +35,7 @@ Targets marked *(target)* are proposals until measured; baselines come from
 | C2 Backend interface (`start/stop/on_event`, capabilities) | `algoverse.tracing.*` backends | event writer | ADR-0001; `backend-interface.md`, `algoverse/tracing/__init__.py` | **frozen at M3** (v1, additive only) |
 | C3 Hub HTTP/SSE API (`POST /v1/sessions/{id}/events`, `GET /v1/sessions/{id}/stream` SSE, `GET /v1/sessions`, static Studio) with token + Host/Origin rules | hub | SDK writer, Studio | ADR-0004; OpenAPI-ish doc in M2 | M2 (v1 routes) |
 | C4 Replay API (`seek(seq) -> State`, checkpoints) | `@algoverse/trace` replay (Worker) | semantic engine, Studio | M2 doc in `packages/trace` | M4 |
-| C5 Semantic op stream (`SemanticOp` in `ir-v1.ts`) | semantic engine (Worker) | animation compiler, Studio | ADR-0005 | M4 |
+| C5 Semantic op stream (`SemanticOp` in `ir-v1.ts`) | semantic engine (Worker) | animation compiler, Studio | ADR-0005, ADR-0016 (v1 frozen) | M4 |
 | C6 Scene/transition model (stable ids, primitives) | animation compiler | renderers | ADR-0006 | M5 |
 | C7 Renderer + semantic extension interface (for contributors) | renderer/semantic plugins | Studio | M5 doc | M6 |
 | C8 Python public API (`trace`, `Recording`, `run`, `open`, `annotate`, CLI) | SDK | users | `api.md`, ADR-0014 | M7 (0.x until then) |

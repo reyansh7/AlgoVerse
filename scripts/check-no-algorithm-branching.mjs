@@ -43,6 +43,66 @@ const SCANNED_DIRS = [
 const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs"];
 
 /**
+ * M4 (ADR-0016): the semantic engine must be scanned. If a file here goes
+ * missing or becomes excluded, the gate fails instead of silently shrinking.
+ */
+const REQUIRED_FILES = [
+  "packages/trace/src/ir1/recognize.ts",
+  "packages/trace/src/ir1/semantics.ts",
+  "packages/trace/src/ir1/replay.ts",
+];
+
+/** Files that interpret program data; held to the stricter name rules below. */
+const SEMANTIC_FILES = /^packages\/trace\/src\/ir1\/[^/]+\.ts$/;
+
+/** Builtin value types: checking a value's type is evidence, not identity. */
+const BUILTIN_TYPES = "tuple|list|dict|set|frozenset|str|int|float|bool|bytes|bytearray|complex|NoneType|object|function|module|deque";
+
+/**
+ * Name branching in the semantic engine: comparing a function, file, class,
+ * module or variable name against a literal (or pattern-matching it) would
+ * let recognition depend on what the user called things instead of what the
+ * program did. Builtin value-type names are allowed.
+ */
+const NAME_BRANCH_PATTERNS = [
+  {
+    re: new RegExp(`\\b(name|qualname|fnName|varName|filename|file|module|path)\\s*(===|!==|==|!=)\\s*(["'\`])(?!(${BUILTIN_TYPES})\\3)`, "g"),
+    why: "compares a program name against a literal",
+    skipIfLineHas: /\btypeof\b/,
+  },
+  {
+    re: new RegExp(`(["'\`])(?!(${BUILTIN_TYPES})\\1)[^"'\`\\n]*\\1\\s*(===|!==|==|!=)\\s*[\\w.?]*\\b(name|qualname|filename|module)\\b`, "g"),
+    why: "compares a literal against a program name",
+    skipIfLineHas: /\btypeof\b/,
+  },
+  {
+    re: /\.(name|qualname|filename|module)\s*\??\.\s*(includes|startsWith|endsWith|match|indexOf|search)\s*\(/g,
+    why: "pattern-matches a program name",
+    // a file-extension check on a user-chosen file (".gz") is format detection
+    skipIfLineHas: /\.endsWith\s*\(\s*["'`]\.[a-z0-9]+["'`]\s*\)/i,
+  },
+  {
+    re: /\.test\s*\(\s*[\w.?]*\.(name|qualname|filename|module)\s*\)/g,
+    why: "regex-tests a program name",
+  },
+  {
+    re: /switch\s*\([^)]*\.(name|qualname|filename|module)\b[^)]*\)/g,
+    why: "switches on a program name",
+  },
+  {
+    re: /\b(includes|has)\s*\(\s*[\w.?]*\.(name|qualname)\s*\)/g,
+    why: "looks a program name up in a list (name allowlist)",
+  },
+  {
+    re: /["'`](left|right|next|prev|head|tail|root|children|visited|seen|dist|distance|parent|adj|neighbors|neighbours|edges|nodes|top|front|rear|dp|memo|cache|graph_)["'`]\s*(===|!==|==|!=|:|\]|,|\))/g,
+    why: "uses a conventional field/variable name as a key or match (name hint)",
+    onlyIn: SEMANTIC_FILES,
+    // engine output vocabulary (structure kinds, scene roles, IR enums) is not a program name
+    skipIfLineHas: /\b(NodeRole|roles\[|dir:|how:)/,
+  },
+];
+
+/**
  * Algorithm identifiers, word-boundary matched. Deliberately specific:
  * `heap`, `merged`, `sorted`, `selected`, `primitives` are legitimate
  * structure/visual vocabulary and must not be flagged.
@@ -198,12 +258,14 @@ function lineOf(src, index) {
 const violations = [];
 let scanned = 0;
 let allowed = 0;
+const scannedFiles = new Set();
 
 for (const dir of SCANNED_DIRS) {
   for (const abs of walk(join(ROOT, dir))) {
     const rel = relative(ROOT, abs).split(sep).join("/");
     if (isExcluded(rel)) continue;
     scanned++;
+    scannedFiles.add(rel);
 
     const raw = readFileSync(abs, "utf8");
     const code = stripComments(raw);
@@ -233,6 +295,23 @@ for (const dir of SCANNED_DIRS) {
         violations.push({ rel, line, text: text.trim(), why });
       }
     }
+
+    for (const { re, why, onlyIn, skipIfLineHas } of NAME_BRANCH_PATTERNS) {
+      if (onlyIn && !onlyIn.test(rel)) continue;
+      re.lastIndex = 0;
+      for (const m of code.matchAll(re)) {
+        const line = lineOf(code, m.index);
+        const text = lines[line - 1] ?? "";
+        if (skipIfLineHas?.test(text)) continue;
+        violations.push({ rel, line, text: text.trim(), why });
+      }
+    }
+  }
+}
+
+for (const req of REQUIRED_FILES) {
+  if (!scannedFiles.has(req)) {
+    violations.push({ rel: req, line: 0, text: "", why: "required semantic-engine file was not scanned (missing or excluded)" });
   }
 }
 
@@ -262,7 +341,7 @@ if (violations.length > 0) {
 
 console.log(
   `check-no-algorithm-branching: ${scanned} files clean across ` +
-    `${SCANNED_DIRS.length} layers` +
+    `${SCANNED_DIRS.length} layers (required: ${REQUIRED_FILES.join(", ")})` +
     (allowed ? `, ${allowed} allowlisted exception(s)` : ""),
 );
 for (const a of ALLOWLIST) {
