@@ -65,7 +65,15 @@ ctx.onmessage = (ev: MessageEvent<ToWorker>) => {
   } else if (m.type === "state") {
     const s = getReplay().seek(m.seq);
     const evidence = (m.evidence ?? []).map((q) => stream.at(q)).filter((e) => e !== undefined);
-    post({ type: "state", id: m.id, state: { seq: s.seq, evidence: evidence as never, frames: s.frames, objects: [...s.objects.entries()] } });
+    // After the traced function returned there is no frame; show the frame as it was
+    // at its last event (seq - 1), flagged, so the final state stays visible.
+    let frames = s.frames;
+    let returned = false;
+    if (!frames.length && m.seq > 1) {
+      frames = getReplay().seek(m.seq - 1).frames;
+      returned = frames.length > 0;
+    }
+    post({ type: "state", id: m.id, state: { seq: s.seq, evidence: evidence as never, frames, objects: [...s.objects.entries()], returned } });
   } else if (m.type === "events") {
     const out = [];
     for (let q = Math.max(1, m.from); q <= m.to; q++) {

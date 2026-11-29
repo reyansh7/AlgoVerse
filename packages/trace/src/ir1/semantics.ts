@@ -662,11 +662,32 @@ function preview(state: State, v: Value | undefined, depth = 0): string {
   return `[${parts.join(", ")}${more}]`;
 }
 
+/** A returned object that is held by a local of the exiting frame is named by
+ * that local (display only; identity decides, never the name). */
+function describeReturn(state: State, v: Value, locals: Record<string, Value> | undefined): string {
+  const byOid = new Map<number, string>();
+  for (const [k, x] of Object.entries(locals ?? {})) if (x.t === "ref" && !byOid.has(x.oid)) byOid.set(x.oid, k);
+  const one = (x: Value): string => {
+    if (x.t === "ref" && byOid.has(x.oid)) {
+      const o = state.objects.get(x.oid);
+      const n = o ? (o.kind === "dict" ? o.entries.length : o.items.length) : 0;
+      return `${byOid.get(x.oid)} (${o?.type?.name ?? o?.kind ?? "object"} of ${n})`;
+    }
+    return preview(state, x);
+  };
+  if (v.t === "ref") {
+    const o = state.objects.get(v.oid);
+    if (o && o.type?.name === "tuple" && !byOid.has(v.oid) && o.items.length <= 4) return o.items.map(one).join(" and ");
+  }
+  return one(v);
+}
+
 function analyseGeneric(stream: IrStream): GenericStep[] {
   const steps: GenericStep[] = [];
   const state = emptyState();
   steps.push({ i: 0, scene: "generic", tone: "start", p: "inferred" as StepProvenance, confidence: 1, evidence: [], seq: 0, sentence: "Start" });
   for (const e of stream.events) {
+    const exiting = e.k === "frame.exit" ? state.frames[state.frames.length - 1]?.locals : undefined;
     apply(state, e);
     let sentence: string | null = null;
     if (e.k === "var.set") sentence = `${e.name} = ${preview(state, e.v)}`;
@@ -684,7 +705,7 @@ function analyseGeneric(stream: IrStream): GenericStep[] {
     } else if (e.k === "frame.enter") {
       const args = (e.args ?? []).slice(0, 3).map((a) => `${a.name}=${preview(state, a.v)}`).join(", ");
       sentence = `Call ${e.fn.name}(${args})`;
-    } else if (e.k === "frame.exit" && e.how === "return") sentence = `Return ${e.v ? preview(state, e.v) : ""}`.trim();
+    } else if (e.k === "frame.exit" && e.how === "return") sentence = `Return ${e.v ? describeReturn(state, e.v, exiting) : ""}`.trim();
     if (sentence) {
       const fr = (e as { fr?: number }).fr;
       steps.push({ i: steps.length, scene: "generic", tone: "note", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, fr,

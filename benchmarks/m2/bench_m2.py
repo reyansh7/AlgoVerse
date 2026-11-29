@@ -70,12 +70,12 @@ def bench_import(runs: int) -> dict[str, Any]:
     return out
 
 
-def bench_trace(label: str, fn, make_args, repeat: int) -> dict[str, Any]:
+def bench_trace(label: str, fn, make_args, repeat: int, detail: str = "auto") -> dict[str, Any]:
     from algoverse import trace
 
-    res: dict[str, Any] = {"workload": label, "api": "trace(open=False)"}
+    res: dict[str, Any] = {"workload": label, "api": f"trace(open=False, detail={detail!r})"}
     res["untraced_ms"] = m1.time_untraced(fn, make_args, max(repeat, 21))
-    wrapped = trace(open=False)(fn)
+    wrapped = trace(open=False, detail=detail)(fn)
     times = []
     for _ in range(repeat):
         args = make_args()
@@ -246,6 +246,9 @@ def main() -> int:
     for n in ([50, 100, 200] if not ns.quick else [50, 200]):
         w.append(bench_trace(f"bubble_sort reversed n={n}", m1.bubble_sort, lambda n=n: (m1.reversed_list(n),),
                              3 if n <= 100 else 2))
+    # roadmap AC9 target is stated for detail="structure" (no line events)
+    w.append(bench_trace('bubble_sort reversed n=200 detail="structure" (AC9 target <= 50x)', m1.bubble_sort,
+                         lambda: (m1.reversed_list(200),), 2, detail="structure"))
     if not ns.quick:
         w.append(bench_trace("bubble_sort reversed n=500", m1.bubble_sort, lambda: (m1.reversed_list(500),), 1))
     w.append(bench_trace("binary_search n=1000 (target present)", m1.binary_search, lambda: (list(range(1000)), 777), 5))

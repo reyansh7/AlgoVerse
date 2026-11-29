@@ -48,8 +48,11 @@ const WORKLOADS: Workload[] = [
       await expect(page.getByTestId("fault-ghost")).toContainText("5");
       await expect(page.getByTestId("stage")).toHaveAttribute("data-prov", "observed");
     } },
-  { name: "generic", script: "examples/m2/run_length.py", title: /Squeeze/, done: /^Return \(/, exit: 0,
+  { name: "generic", script: "examples/m2/run_length.py", title: /Squeeze/, done: /^Return runs \(list of 7\) and longest \(dict of 5\)$/, exit: 0,
     check: async (page) => {
+      // after the return the final objects stay on stage (flagged), not a blank panel
+      await expect(page.getByTestId("generic-stage")).toContainText("final state");
+      await expect(page.locator('[data-obj="runs"] .gx-tile')).toHaveCount(7);
       await page.keyboard.press("ArrowLeft");
       await expect(page.getByTestId("generic-stage")).toBeVisible();
       await expect(page.locator('[data-obj="runs"] .gx-tile')).toHaveCount(7);

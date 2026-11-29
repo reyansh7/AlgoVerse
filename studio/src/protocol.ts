@@ -23,6 +23,8 @@ export interface StateView {
   evidence: IrEvent[];
   frames: FrameState[];
   objects: [number, ObjState][];
+  /** frames are from the last event before the function returned */
+  returned?: boolean;
 }
 
 export type FromWorker =

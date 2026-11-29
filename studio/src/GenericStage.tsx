@@ -28,6 +28,7 @@ export function GenericStage({ view }: { view: StateView | null }) {
   const maps = containers.filter(([, v]) => objs.get((v as { oid: number }).oid)!.kind === "dict");
   return (
     <div className="gx" data-testid="generic-stage">
+      {view.returned && <div className="gx-returned">final state · the function has returned</div>}
       <div className="gx-structs">
         {seqs.length > 0 && (
           <div className="gx-col">

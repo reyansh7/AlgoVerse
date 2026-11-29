@@ -241,6 +241,7 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 
 /* generic fallback scene: composed objects, stable identities */
 .gx { width: 100%; height: 100%; overflow: auto; display: flex; flex-direction: column; justify-content: center; gap: 34px; padding: 12px 8px; scrollbar-width: thin; }
+.gx-returned { align-self: center; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 3px 10px; border: 1px solid var(--line-2); border-radius: 999px; }
 .gx-structs { display: flex; flex-wrap: wrap; gap: 40px 56px; align-items: flex-start; justify-content: center; }
 .gx-col { display: flex; flex-direction: column; gap: 30px; min-width: 0; }
 .gx-struct { position: relative; }
