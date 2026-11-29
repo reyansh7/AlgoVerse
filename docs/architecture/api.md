@@ -81,6 +81,26 @@ Environment: `ALGOVERSE_DISABLE=1` (decorator becomes a no-op), `ALGOVERSE_OPEN=
 - Everything else (C-extension types, subclasses of built-ins, `__slots__`
   classes, exceptions, classes without weakref support) is recorded as
   `opaque` with its type name: never read, never called.
+- **Exceptions:** `exc.raise` in the raising frame and again in each traced
+  caller it propagates through (at the call site); `exc.handled` at the
+  `except`/`finally` line; `exc.reraise` for a bare `raise` and for the
+  re-raise at the end of a `finally`. Compiler-generated cleanup handlers are
+  not reported (they only carry an exception that is already recorded).
+
+### Runtimes and backends (C2, frozen at M3)
+
+| Runtime | Backend | Notes |
+|---|---|---|
+| CPython 3.12+ | `sys.monitoring` | Every event kind is `observed` except container/attribute mutations (`reconstructed` by identity diff). |
+| CPython 3.11 | `settrace` | Same IR. `exc.reraise` (and the `exc.handled` that follows it) are `reconstructed`: 3.11 has no re-raise event, so it is derived from reaching a handler entry or unwinding after a handler with no new raise. Branch direction comes from per-opcode tracing on conditional-jump lines only. If another tracer (debugger, coverage) is already installed, Algoverse does not replace it: the program runs untraced and the recording holds a `gap`. Threads other than the traced one are not observed. |
+| other | none | the program runs normally; the recording holds an `unsupported` gap. |
+
+Known ordering difference, not a fact difference: in a comprehension that
+3.12+ inlines into the function, legacy `settrace` reports a line event on
+every loop iteration (sys.monitoring reports one per line), so `settrace`
+emits the loop variable's `var.set` before the call on that line rather than
+after it. The final reconstructed state is identical
+(`tests_gate/test_m3_backends.py`).
 
 ## 3. `Recording` [proposed]
 

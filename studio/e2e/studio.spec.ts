@@ -68,7 +68,14 @@ const WORKLOADS: Workload[] = [
       await expect(card.locator(".gx-kv")).toHaveCount(5);
       await expect(card.locator(".gx-kv", { hasText: ".hits" })).toContainText("1");
       await expect(card.locator(".gx-kv", { hasText: ".misses" })).toContainText("7");
-      await expect(card.locator(".gx-kv", { hasText: ".order" })).toContainText('["b", "e", "a"]');
+      // containers held in attributes use the same tile / key-row visuals, not text dumps
+      const order = card.locator('.gx-kv', { hasText: ".order" }).locator('[data-nested="list"] .gx-tile');
+      await expect(order).toHaveText(['"b"', '"e"', '"a"']);
+      const store = card.locator('.gx-kv', { hasText: ".store" }).locator('[data-nested="dict"] .gx-nkv');
+      await expect(store).toHaveCount(3);
+      await expect(store.first()).toContainText('"b"');
+      await expect(card).not.toContainText('["b", "e", "a"]');
+      await expect(page.locator(".op-value")).toHaveText("Return");
     } },
 ];
 

@@ -44,3 +44,14 @@ What changed (all exact; no event is dropped):
 
 Full sets (all workloads, webms): `C:\Users\reyan\Algoverse-m2-staging\evidence-m3\`
 and box `/workspace/algoverse-m3-shots/{laptop,box}/`.
+
+## Slice 3 (2026-11-29 ~20:15 IST, laptop)
+
+- `objects-*.png` re-shot after nested-container visuals: `.order` is a tile
+  row with indices, `.store` a row of key -> value chips (same identity rules
+  as top-level containers; mutated row highlighted with its op). The current
+  operation pill now names the event ("Set attribute", "Append", "Return").
+- `objects-middle-dark-py311.png`: the same step (43/85) recorded by the
+  settrace backend on CPython 3.11.9 (same step count, same state).
+- binary_search n=1000: 1.21 ms traced (383x) vs 5.50 ms in slice 2; see
+  PROGRESS.md for the cause and the bubble-sort A/B.

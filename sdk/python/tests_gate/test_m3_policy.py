@@ -19,7 +19,7 @@ import pytest
 
 from _ir import validate_lines
 
-pytestmark = pytest.mark.skipif(sys.version_info < (3, 12), reason="sys.monitoring backend needs 3.12+")
+pytestmark = pytest.mark.skipif(sys.version_info < (3, 11), reason="tracing needs CPython 3.11+ (settrace on 3.11, sys.monitoring on 3.12+)")
 ROOT = Path(__file__).resolve().parents[3]
 SDK = ROOT / "sdk" / "python"
 

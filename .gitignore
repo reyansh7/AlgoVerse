@@ -47,6 +47,7 @@ next-env.d.ts
 __pycache__/
 *.py[cod]
 .venv/
+.venv311/
 sdk/python/*.egg-info/
 *.egg-info/
 

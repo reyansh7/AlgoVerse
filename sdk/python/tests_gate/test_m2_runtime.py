@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 pytestmark = [pytest.mark.trace_m2, pytest.mark.live,
-              pytest.mark.skipif(sys.version_info < (3, 12), reason="sys.monitoring backend needs 3.12+")]
+              pytest.mark.skipif(sys.version_info < (3, 11), reason="tracing needs CPython 3.11+ (settrace on 3.11, sys.monitoring on 3.12+)")]
 ROOT = Path(__file__).resolve().parents[3]
 SDK = ROOT / "sdk" / "python"
 
@@ -69,7 +69,8 @@ def test_browser_is_requested_through_webbrowser_before_the_function_returns(mon
     calls = []
 
     def fake_open(url, new=0, autoraise=True):
-        calls.append((url, new, time.monotonic()))
+        # perf_counter: time.monotonic() has 15.6 ms resolution on Windows before 3.13
+        calls.append((url, new, time.perf_counter()))
         opened.set()
         return True
 
@@ -83,7 +84,7 @@ def test_browser_is_requested_through_webbrowser_before_the_function_returns(mon
             xs.append(len(xs))
             opened.wait(0.05)
         state["opened_before_return"] = opened.is_set()
-        state["returned_at"] = time.monotonic()
+        state["returned_at"] = time.perf_counter()
         return xs
 
     try:

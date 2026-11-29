@@ -257,7 +257,7 @@ export function App() {
             <Code text={src?.text} entryLine={a.entry?.line} line={step?.line} fileFid={src?.fid} error={step?.tone === "error"} />
             <div className="op-box" data-testid="operation">
               <span className="op-label">Current operation</span>
-              <span className={`op-value tone-${step?.tone}`}>{step ? TONE_LABEL[step.tone] : ""}</span>
+              <span className={`op-value tone-${step?.tone}`}>{step ? ((step.scene === "generic" && step.label) || TONE_LABEL[step.tone]) : ""}</span>
             </div>
           </section>
 

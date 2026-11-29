@@ -165,6 +165,8 @@ class HubHandler(BaseHTTPRequestHandler):
     # ---------------------------------------------------------------- helpers
     def _send(self, status: int, body: bytes = b"", ctype: str | None = "text/plain; charset=utf-8",
               extra: dict | None = None) -> None:
+        if self.command == "POST" and not getattr(self, "_body_read", False):
+            self._drain()
         self.send_response(status)
         if ctype:
             self.send_header("Content-Type", ctype)
@@ -177,6 +179,21 @@ class HubHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if body and self.command != "HEAD":
             self.wfile.write(body)
+
+    def _drain(self) -> None:
+        """Read a small unread request body before answering. Closing a socket
+        with unread data makes Windows reset the connection, so the client sees
+        WinError 10053 instead of our 4xx answer. Bounded: never more than 64 KiB."""
+        self._body_read = True
+        try:
+            n = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            return
+        if 0 < n <= 65536:
+            try:
+                self.rfile.read(n)
+            except OSError:
+                pass
 
     def _json(self, status: int, obj) -> None:
         self._send(status, json.dumps(obj).encode("utf-8"), "application/json")
@@ -239,6 +256,7 @@ class HubHandler(BaseHTTPRequestHandler):
         if n < 0 or n > MAX_BODY:
             return self._send(413, b"too large")
         body = self.rfile.read(n)
+        self._body_read = True
         try:
             text = body.decode("utf-8")
         except UnicodeDecodeError:

@@ -202,7 +202,7 @@ _PLAIN = frozenset({type(None), bool, int, float, str, bytes, complex})
 
 
 class _Line:
-    __slots__ = ("stores", "loads", "mut", "n_subscr", "other", "hint", "aug", "loc")
+    __slots__ = ("stores", "loads", "mut", "n_subscr", "other", "hint", "aug", "loc", "call")
 
     def __init__(self) -> None:
         self.stores: list[tuple[str, str]] = []
@@ -214,15 +214,18 @@ class _Line:
         self.hint: list | None = None
         self.aug = False
         self.loc: dict | None = None  # shared {"f","l"} of this line (never mutated once built)
+        self.call = False  # a call-like instruction on this line (settrace marks such lines dirty)
 
 
 class _Code:
     __slots__ = ("code", "fid", "lines", "jumps", "jump_if", "off_line", "for_iters", "argnames",
-                 "name", "qualname", "firstline", "fast")
+                 "name", "qualname", "firstline", "fast", "handler_line", "cleanup")
 
 
 class _Frame:
-    __slots__ = ("fr", "info", "line", "dirty", "keys", "vals")
+    __slots__ = ("fr", "info", "line", "dirty", "keys", "vals",
+                 # settrace backend only (3.11): exception / branch bookkeeping
+                 "exc_pending", "handled", "jump_off", "propagating", "last_exc_id", "last_exc_ref")
 
     def __init__(self, fr: int, info: _Code) -> None:
         self.fr = fr
@@ -231,10 +234,53 @@ class _Frame:
         self.dirty = False
         self.keys: dict[str, Any] = {}
         self.vals: dict[str, dict[str, Any]] = {}
+        self.exc_pending = None
+        self.handled = False
+        self.jump_off = None
+        self.propagating = None
+        self.last_exc_id = None
+        self.last_exc_ref = None
 
 
 _LOAD_PREFIXES = ("LOAD_FAST", "LOAD_DEREF", "LOAD_GLOBAL", "LOAD_NAME", "LOAD_CLASSDEREF")
 _MUT_OPS = {"STORE_SUBSCR", "DELETE_SUBSCR", "STORE_SLICE", "DELETE_SLICE"}
+_POP_JUMPS = ("POP_JUMP_IF_", "POP_JUMP_FORWARD_IF_", "POP_JUMP_BACKWARD_IF_")
+# instructions that can run arbitrary (C or Python) code that may mutate containers
+_CALL_PREFIXES = ("CALL", "PRECALL", "BEFORE_WITH", "SEND", "YIELD_VALUE")
+
+
+def _exception_layout(code) -> tuple[dict[int, int], frozenset[int]]:
+    """User-visible handler entry -> its source line (the ``except``/``finally``
+    line), and the offsets that belong to compiler-generated cleanup blocks
+    (exception-table entries with ``lasti`` set, and the RERAISE that ends them).
+    Cleanup blocks only carry an exception that was already recorded onward, so
+    their EXCEPTION_HANDLED/RERAISE events are not program events."""
+    handler_line: dict[int, int] = {}
+    cleanup: set[int] = set()
+    try:
+        entries = dis.Bytecode(code).exception_entries
+        ins = list(dis.get_instructions(code))
+    except Exception:  # noqa: BLE001
+        return handler_line, frozenset()
+    at = {x.offset: k for k, x in enumerate(ins)}
+    for e in entries:
+        k = at.get(e.target)
+        if k is None:
+            continue
+        if e.lasti:
+            cleanup.add(e.target)
+            for x in ins[k:]:
+                if x.opname == "RERAISE":
+                    cleanup.add(x.offset)
+                    break
+        else:
+            for x in ins[k:]:
+                ln = x.positions.lineno if x.positions is not None else None
+                if ln is not None:
+                    handler_line[e.target] = ln
+                    break
+    # a handler entry is never cleanup, even if a cleanup entry shares its target
+    return handler_line, frozenset(cleanup - set(handler_line))
 
 
 def _analyse(code) -> tuple[dict[int, _Line], dict[int, int], dict[int, Any], dict[int, int], set[int]]:
@@ -296,9 +342,12 @@ def _analyse(code) -> tuple[dict[int, _Line], dict[int, int], dict[int, Any], di
         if op.startswith("CALL") or op in ("BEFORE_WITH", "GET_ITER", "SEND", "YIELD_VALUE", "IMPORT_NAME",
                                            "STORE_ATTR", "DELETE_ATTR"):
             li.other = True
-        if op.startswith("POP_JUMP_IF_") and isinstance(av, int):
+        if op.startswith(_CALL_PREFIXES):
+            li.call = True
+        if op.startswith(_POP_JUMPS) and isinstance(av, int):
             jumps[ins.offset] = av
-            jump_if[ins.offset] = {"POP_JUMP_IF_TRUE": True, "POP_JUMP_IF_FALSE": False}.get(op)
+            # 3.12+: POP_JUMP_IF_TRUE/FALSE; 3.11: POP_JUMP_{FORWARD,BACKWARD}_IF_TRUE/FALSE
+            jump_if[ins.offset] = True if op.endswith("_IF_TRUE") else False if op.endswith("_IF_FALSE") else None
         elif op == "FOR_ITER":
             for_iters.add(ins.offset)
     return lines, jumps, jump_if, off_line, for_iters
@@ -406,6 +455,18 @@ def _slot_hints(tree_index: dict, code, lines: dict) -> None:
         li.aug = isinstance(stmt, ast.AugAssign)
 
 
+_STMT_CACHE: dict[str, dict] = {}
+
+
+def _cached_statement_index(text: str) -> dict:
+    idx = _STMT_CACHE.get(text)
+    if idx is None:
+        if len(_STMT_CACHE) >= 32:
+            _STMT_CACHE.pop(next(iter(_STMT_CACHE)))
+        idx = _STMT_CACHE[text] = _statement_index(text)
+    return idx
+
+
 def _statement_index(text: str) -> dict:
     """line -> the single simple statement that starts and ends on it."""
     import ast
@@ -437,6 +498,7 @@ class MonitoringBackend:
 
     TOOL_NAME = "algoverse"
     LIMIT_STRIDE = 512
+    BACKEND_NAME = "sys.monitoring"
     capabilities = ["frames", "lines", "branches", "var.set", "obj.mut:reconstructed", "exceptions"]
 
     def __init__(self, log, *, detail: str = "lines", max_depth: int = 3, max_items: int = 1000,
@@ -837,10 +899,13 @@ class MonitoringBackend:
         info.fid = fid
         info.lines, info.jumps, info.jump_if, info.off_line, info.for_iters = _analyse(code)
         try:
-            idx = self.stmt_index.get(fid)
-            if idx is None:
-                idx = self.stmt_index[fid] = _statement_index(self.src_text.get(fid) or "")
-            _slot_hints(idx, code, info.lines)
+            # parse the file only if some line can carry a hint; the index is
+            # pure (source text -> statements), so it is shared across sessions
+            if any(li.mut and not li.other and li.n_subscr for li in info.lines.values()):
+                idx = self.stmt_index.get(fid)
+                if idx is None:
+                    idx = self.stmt_index[fid] = _cached_statement_index(self.src_text.get(fid) or "")
+                _slot_hints(idx, code, info.lines)
         except Exception:  # noqa: BLE001 - hints are an optimisation only
             pass
         nargs = code.co_argcount + code.co_kwonlyargcount
@@ -854,13 +919,27 @@ class MonitoringBackend:
         info.qualname = getattr(code, "co_qualname", code.co_name)
         info.firstline = code.co_firstlineno
         info.fast = None
+        info.handler_line, info.cleanup = _exception_layout(code)
         self.codes[code] = info
+        self._arm(code)
+        return info
+
+    def _arm(self, code) -> None:
+        """Enable this backend's per-code events (sys.monitoring local events)."""
         ev = (_mon.events.LINE | _mon.events.PY_RETURN | _mon.events.PY_YIELD | _mon.events.PY_RESUME
               | _mon.events.CALL)
         if self.lines_on[0]:
             ev |= self._branch_events
         _mon.set_local_events(self.tool, code, ev)
-        return info
+
+    def _on_degrade(self) -> None:
+        no_branch = (_mon.events.LINE | _mon.events.PY_RETURN | _mon.events.PY_YIELD | _mon.events.PY_RESUME
+                     | _mon.events.CALL)
+        for code in list(self.codes):
+            try:
+                _mon.set_local_events(self.tool, code, no_branch)
+            except Exception:  # noqa: BLE001
+                pass
 
     def _emit_source(self, fid: int, path: str) -> None:
         text = None
@@ -1237,6 +1316,8 @@ class MonitoringBackend:
                     st = frames.get(id(_getframe(1)))
                     if st is None:
                         return None
+                    if kind != "exc.raise" and off in st.info.cleanup:
+                        return None
                     t = type(exc_)
                     ref = {"type": t.__name__ if isinstance(getattr(t, "__name__", None), str) else "BaseException"}
                     mod = getattr(t, "__module__", None)
@@ -1250,7 +1331,8 @@ class MonitoringBackend:
                         if type(args) is tuple:
                             ref["args"] = [backend.enc(a) for a in args[:4]]
                     info = st.info
-                    loc = {"f": info.fid, "l": info.off_line.get(off, st.line or info.firstline)}
+                    ln = info.handler_line.get(off) if kind == "exc.handled" else None
+                    loc = {"f": info.fid, "l": ln or info.off_line.get(off, st.line or info.firstline)}
                     if kind == "exc.raise":
                         # exact failing sub-expression, as CPython reports it (rare event: cheap)
                         try:
@@ -1439,13 +1521,7 @@ class MonitoringBackend:
         user's program is untouched. Declared with a gap + diag + checkpoint."""
         self.degraded = True
         self.lines_on[0] = False
-        no_branch = (_mon.events.LINE | _mon.events.PY_RETURN | _mon.events.PY_YIELD | _mon.events.PY_RESUME
-                     | _mon.events.CALL)
-        for code in list(self.codes):
-            try:
-                _mon.set_local_events(self.tool, code, no_branch)
-            except Exception:  # noqa: BLE001
-                pass
+        self._on_degrade()
         limit = self.max_events if why == "max_events" else self.max_bytes
         detail = (f"degraded at 3/4 of {why}={limit}: line and branch events are no longer recorded; "
                   "frames, variables, object mutations and exceptions continue")

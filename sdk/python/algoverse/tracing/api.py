@@ -244,23 +244,26 @@ class _Session:
         o = self.options
         name = select_backend_name()
         log = self.rec._log
-        if name != "sys.monitoring":
+        if name not in ("sys.monitoring", "settrace"):
             self._header(name, [])
             log.add("diag", "observed", level="warning", code="unsupported_runtime",
-                    message=f"backend {name!r}: tracing is not available on this runtime in M2; "
+                    message=f"backend {name!r}: tracing is not available on this runtime; "
                             "the program runs untraced")
             log.add("gap", "observed", reason="unsupported", scope="events", detail=f"backend {name}")
-            _stderr("tracing requires CPython 3.12+ in this release; running untraced")
+            _stderr("tracing requires CPython 3.11+; running untraced")
             return False
-        from .monitoring import MonitoringBackend
+        if name == "settrace":
+            from .settrace import SettraceBackend as Backend
+        else:
+            from .monitoring import MonitoringBackend as Backend
 
         detail = "lines" if o["detail"] == "auto" else o["detail"]
         v = o["values"]
-        self.backend = MonitoringBackend(log, detail=detail, max_depth=v.get("depth", 3),
-                                         max_items=v.get("items", 1000), str_len=v.get("str_len", 200),
-                                         max_events=o["max_events"], max_bytes=o["max_bytes"])
+        self.backend = Backend(log, detail=detail, max_depth=v.get("depth", 3),
+                               max_items=v.get("items", 1000), str_len=v.get("str_len", 200),
+                               max_events=o["max_events"], max_bytes=o["max_bytes"])
         self.rec._backend = self.backend
-        self._header("sys.monitoring", list(MonitoringBackend.capabilities))
+        self._header(name, list(Backend.capabilities))
         log.add("checkpoint", "reconstructed", objects=[], lanes=[])
         open_browser = _resolve_open(o["open"])
         live = o["live"] if o["live"] is not None else open_browser

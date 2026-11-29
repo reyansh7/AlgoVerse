@@ -75,6 +75,8 @@ export interface GraphStep extends StepBase {
 
 export interface GenericStep extends StepBase {
   scene: "generic";
+  /** short name of the recorded event kind, for the "current operation" pill */
+  label?: string;
 }
 
 export type Step = ArrayStep | GraphStep | GenericStep;
@@ -709,7 +711,8 @@ function analyseGeneric(stream: IrStream): GenericStep[] {
     const exiting = e.k === "frame.exit" ? state.frames[state.frames.length - 1]?.locals : undefined;
     apply(state, e);
     let sentence: string | null = null;
-    if (e.k === "var.set") sentence = `${e.name} = ${preview(state, e.v)}`;
+    let label = "Step";
+    if (e.k === "var.set") { sentence = `${e.name} = ${preview(state, e.v)}`; label = "Assign variable"; }
     else if (e.k === "obj.mut") {
       const who = nameOf(state, e.fr, e.oid) ?? "an object";
       const val = e.v ? preview(state, e.v) : "";
@@ -723,13 +726,20 @@ function analyseGeneric(stream: IrStream): GenericStep[] {
         e.op === "insert" ? `Insert ${val} into ${who}` :
         e.op === "delete" || e.op === "pop" ? `Remove from ${who}` :
         `${who}: ${e.op}${val ? " " + val : ""}`;
+      label = ({ append: "Append", set: "Update item", "attr.set": "Set attribute", "attr.del": "Delete attribute", insert: "Insert",
+        delete: "Remove", pop: "Remove", extend: "Extend", add: "Add to set", discard: "Remove from set", clear: "Clear",
+        reorder: "Reorder", replace: "Replace contents" } as Record<string, string>)[e.op] ?? "Mutate";
     } else if (e.k === "frame.enter") {
+      label = "Call";
       const args = (e.args ?? []).slice(0, 3).map((a) => `${a.name}=${preview(state, a.v)}`).join(", ");
       sentence = `Call ${e.fn.name}(${args})`;
-    } else if (e.k === "frame.exit" && e.how === "return") sentence = `Return ${e.v ? describeReturn(state, e.v, exiting) : ""}`.trim();
+    } else if (e.k === "frame.exit" && e.how === "return") {
+      sentence = `Return ${e.v ? describeReturn(state, e.v, exiting) : ""}`.trim();
+      label = "Return";
+    }
     if (sentence) {
       const fr = (e as { fr?: number }).fr;
-      steps.push({ i: steps.length, scene: "generic", tone: "note", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, fr,
+      steps.push({ i: steps.length, scene: "generic", tone: "note", label, p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, fr,
         ...(e.loc ? { fid: e.loc.f, line: e.loc.l } : currentLine(state, fr)), sentence });
     }
     if (steps.length > 50_000) break;

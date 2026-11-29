@@ -131,18 +131,73 @@ function Mapping({ name, o, objs, mut }: { name: string; o: ObjState; objs: Map<
       <Header name={name} o={o} hot={hot} op={mut?.op} />
       <div className="gx-kvs">
         {o.entries.slice(0, 24).map(([k, v]) => {
-          const isHot = !!hk && valueKey(k) === hk;
+          const inner = isObj ? nestedOf(v, objs) : undefined;
+          const innerHot = !!inner && !!mut && mut.oid === inner.oid;
+          const isHot = (!!hk && valueKey(k) === hk) || innerHot;
           return (
-            <div key={valueKey(k)} className={`gx-kv ${isHot ? "hot" : ""}`}>
+            <div key={valueKey(k)} className={`gx-kv ${isHot ? "hot" : ""} ${inner ? "nested" : ""}`}>
               <span className="gx-k">{isObj && k.t === "str" ? `.${k.v}` : short(k, objs)}</span>
               <span className="gx-arrow" aria-hidden>{isObj ? "=" : "→"}</span>
-              <span key={valueKey(v)} className="gx-v">{short(v, objs)}</span>
+              {inner ? (
+                <Nested o={inner} objs={objs} mut={innerHot ? mut : undefined} />
+              ) : (
+                <span key={valueKey(v)} className="gx-v">{short(v, objs)}</span>
+              )}
             </div>
           );
         })}
         {o.entries.length === 0 && <span className="gx-empty">empty</span>}
       </div>
     </section>
+  );
+}
+
+const NESTABLE = new Set(["list", "tuple", "dict", "set", "frozenset", "deque"]);
+
+/** A built-in container held in an object attribute: drawn with the same tile /
+ * key-row language as top-level containers (not as a text dump). Identity is
+ * the container's oid, so `self.order.append(x)` grows this row in place. */
+function nestedOf(v: Value, objs: Map<number, ObjState>): ObjState | undefined {
+  if (v.t !== "ref") return undefined;
+  const o = objs.get(v.oid);
+  return o && NESTABLE.has(o.kind) ? o : undefined;
+}
+
+function Nested({ o, objs, mut }: { o: ObjState; objs: Map<number, ObjState>; mut?: Mut }) {
+  const tname = o.type?.name ?? o.kind;
+  const p0 = mut?.path?.[0];
+  if (o.kind === "dict") {
+    const hk = p0 !== undefined && typeof p0 !== "number" ? valueKey(p0 as Value) : null;
+    return (
+      <div className="gx-nest gx-nest-map" data-nested={tname} data-oid={o.oid}>
+        {o.entries.slice(0, 12).map(([k, v]) => (
+          <span key={valueKey(k)} className={`gx-nkv ${hk && valueKey(k) === hk ? "hot" : ""}`}>
+            <span className="gx-nk">{short(k, objs, 1)}</span>
+            <span className="gx-arrow" aria-hidden>→</span>
+            <span key={valueKey(v)} className="gx-nv">{short(v, objs, 1)}</span>
+          </span>
+        ))}
+        {o.entries.length > 12 && <span className="gx-more">+{o.entries.length - 12}</span>}
+        {o.entries.length === 0 && <span className="gx-empty">empty {tname}</span>}
+        {mut && <span className="gx-op">{opLabel(mut.op)}</span>}
+      </div>
+    );
+  }
+  const ordered = o.kind === "list" || o.kind === "tuple" || o.kind === "deque";
+  const hotIdx = mut ? (typeof p0 === "number" ? p0 : mut.op === "append" ? o.items.length - 1 : -1) : -1;
+  const shown = o.items.slice(0, 16);
+  return (
+    <div className={`gx-nest gx-row ${ordered ? "" : "unordered"}`} data-nested={tname} data-oid={o.oid}>
+      {shown.map((v, q) => (
+        <div key={ordered ? q : valueKey(v)} className="gx-slot">
+          <Tile v={v} objs={objs} hot={q === hotIdx} k={`${q}:${valueKey(v)}`} />
+          {ordered && <span className="gx-idx">{q}</span>}
+        </div>
+      ))}
+      {o.items.length > shown.length && <span className="gx-more">+{o.items.length - shown.length}</span>}
+      {o.items.length === 0 && <span className="gx-empty">empty {tname}</span>}
+      {mut && <span className="gx-op">{opLabel(mut.op)}</span>}
+    </div>
   );
 }
 

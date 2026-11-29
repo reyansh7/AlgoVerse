@@ -20,7 +20,7 @@ from _ir import materialise, replay, validate_lines
 
 pytestmark = pytest.mark.trace_m2
 ROOT = Path(__file__).resolve().parents[3]
-needs_monitoring = pytest.mark.skipif(sys.version_info < (3, 12), reason="sys.monitoring backend needs 3.12+")
+needs_monitoring = pytest.mark.skipif(sys.version_info < (3, 11), reason="tracing needs CPython 3.11+ (settrace on 3.11, sys.monitoring on 3.12+)")
 
 
 def _load_example(name: str):
@@ -131,6 +131,12 @@ def _sorter(a):
     return a
 
 
+def _hooks_released() -> bool:
+    if sys.version_info >= (3, 12):
+        return all(sys.monitoring.get_tool(i) != "algoverse" for i in range(6))
+    return sys.gettrace() is None  # settrace backend (3.11)
+
+
 @needs_monitoring
 def test_internal_fault_in_new_backend_fails_open(monkeypatch, capsys):
     from algoverse import trace
@@ -148,7 +154,7 @@ def test_internal_fault_in_new_backend_fails_open(monkeypatch, capsys):
     gaps = [e for e in rec.events() if e["k"] == "gap"]
     assert gaps and gaps[0]["reason"] == "tracer_error"
     assert capsys.readouterr().out == ""
-    assert all(sys.monitoring.get_tool(i) != "algoverse" for i in range(6))
+    assert _hooks_released()
 
 
 @needs_monitoring
@@ -156,7 +162,7 @@ def test_hooks_are_released_after_each_session():
     from algoverse import trace
 
     trace(open=False)(_sorter)([2, 1])
-    assert all(sys.monitoring.get_tool(i) != "algoverse" for i in range(6))
+    assert _hooks_released()
 
 
 def test_algoverse_disable_makes_trace_a_no_op(monkeypatch):

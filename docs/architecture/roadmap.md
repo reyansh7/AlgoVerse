@@ -32,7 +32,7 @@ Targets marked *(target)* are proposals until measured; baselines come from
 | Contract | Producer | Consumer | Defined in | Frozen at |
 |---|---|---|---|---|
 | C1 IR v1 line format | Python backend (any language adapter) | hub, file sink, `@algoverse/trace` v1 reader | `ir-v1/` | M2 (1.0), additive after |
-| C2 Backend interface (`start/stop/on_event`, capabilities) | `algoverse.tracing.*` backends | event writer | ADR-0001; module docstring in M2 | M3 |
+| C2 Backend interface (`start/stop/on_event`, capabilities) | `algoverse.tracing.*` backends | event writer | ADR-0001; `backend-interface.md`, `algoverse/tracing/__init__.py` | **frozen at M3** (v1, additive only) |
 | C3 Hub HTTP/SSE API (`POST /v1/sessions/{id}/events`, `GET /v1/sessions/{id}/stream` SSE, `GET /v1/sessions`, static Studio) with token + Host/Origin rules | hub | SDK writer, Studio | ADR-0004; OpenAPI-ish doc in M2 | M2 (v1 routes) |
 | C4 Replay API (`seek(seq) -> State`, checkpoints) | `@algoverse/trace` replay (Worker) | semantic engine, Studio | M2 doc in `packages/trace` | M4 |
 | C5 Semantic op stream (`SemanticOp` in `ir-v1.ts`) | semantic engine (Worker) | animation compiler, Studio | ADR-0005 | M4 |
