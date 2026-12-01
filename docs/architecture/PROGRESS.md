@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 04:25 IST (Asia/Calcutta). M8 Java adapter landed this slice. Go at d651909. C++ at d5196d7. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 04:50 IST (Asia/Calcutta). M8 Rust adapter landed this slice. Java at 858fc68. Go at d651909. C++ at d5196d7. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -330,6 +330,7 @@ on 3.11.9). Unofficial box Node v24.22.1 also green. Studio evidence:
 | 37da6be | M8: C IR v1 adapter with real GDB/MI tracing |
 | d5196d7 | M8: C++ IR v1 adapter with real GDB/MI tracing |
 | d651909 | M8: Go IR v1 adapter with real Delve JSON-RPC tracing |
+| 858fc68 | M8: Java IR v1 adapter with real JDI tracing |
 
 ## How to run (laptop worktree)
 
@@ -714,12 +715,41 @@ evidence. One held-out label error found during diagnosis (check_cycle
     6/6 on 3.13.5 and 3.11.18. Studio still:
     `docs/architecture/m8-evidence/java-studio.png` (mid-sort bars
     from `visual.java`, Java source visible; 80 events).
-20. Next: Rust (missing on the laptop; rustc 1.85.1 is on the box;
-    rustup user-level into the toolchains dir is allowed; prefer
-    gdb/lldb or compiler-assisted, flag DWARF limits honestly).
-    Then C# (`dotnet` without an SDK on the laptop; official
+20. (done) Rust IR v1 adapter (this slice): `rustc -g -C opt-level=0
+    --edition 2021 --crate-name avprog`, then real GDB/MI tracing
+    (not a source-level fake). `algoverse run file.rs` auto-detects
+    Rust, reports rustc errors as confirmed diagnostics with file
+    and line (the program is not executed), preserves
+    `std::process::exit` status, and writes IR v1 that passes
+    `add`/`exc`/`list_mut`. Break on `avprog::main` (not the C ABI
+    trampoline). Implicit returns are finished at the function's
+    closing brace so integer `frame.exit` values are captured.
+    `Vec` / `&mut [i32]` `obj.mut` is reconstructed from GDB
+    snapshots (rustc 1.85 Unique vs rustc 1.100 NonNull layouts).
+    Panics are observed via `std::panicking::begin_panic` and the
+    `catch_unwind` landing pad (`exc.raise` / `exc.handled`). On
+    Windows, GDB 18 may skip the `begin_panic` stop during unwind;
+    the raise is then recorded from the landing-pad stop (still a
+    real debugger event). User-level installs (no admin, outside
+    the checkout, PATH not modified): rustup **stable-x86_64-pc-
+    windows-gnu** rustc **1.100.1** at
+    `C:\Users\reyan\Algoverse-m2-staging\toolchains\{cargo,rustup}`;
+    portable **w64devkit 2.11.0** (GDB **18.1**, 64-bit) at
+    `...\toolchains\w64devkit` because official MinGW gdb 7.6.1
+    is a 32-bit binary and cannot load rustc's x86_64 PE. Official
+    laptop (with `ALGOVERSE_TOOLCHAIN_DIR` set): rustc 1.100.1 +
+    gdb 18.1 **verified**, 6/6 tests on 3.13.11 and 3.11.9. Without
+    that env, `doctor` reports Rust **missing** (honest). C/C++
+    continue to use the PATH MinGW gdb 7.6.1. Box unofficial:
+    rustc 1.85.1 + gdb 16.3, 6/6 on 3.13.5 and 3.11.18. Studio
+    still: `docs/architecture/m8-evidence/rust-studio.png`
+    (mid-sort bars from `visual.rs`, Rust source visible; 100
+    events).
+21. Next: C# (`dotnet` without an SDK on the laptop; official
     dotnet-install on the box, laptop if feasible; prefer
-    netcoredbg, not vsdbg).
+    netcoredbg, not vsdbg). If a bounded effort cannot meet the
+    bar, document it as unsupported and move on to the hardening
+    pass and FINAL REPORT.
 
 ## Blockers
 

@@ -568,6 +568,75 @@ def _exit_from(recs: list[dict[str, Any]]) -> int | None:
     return None
 
 
+
+def rust_fn_end_lines(src: str) -> dict[str, int]:
+    """Map each `fn name` in *src* to the line of its closing brace."""
+    fn_re = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
+    ends: dict[str, int] = {}
+    n = len(src)
+    idx = 0
+    while True:
+        m = fn_re.search(src, idx)
+        if not m:
+            break
+        name = m.group(1)
+        brace = src.find("{", m.end())
+        if brace < 0:
+            break
+        depth = 0
+        j = brace
+        while j < n:
+            ch = src[j]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    ends[name] = src.count("\n", 0, j) + 1
+                    break
+            elif ch == '"':
+                j += 1
+                while j < n:
+                    if src[j] == "\\":
+                        j += 2
+                        continue
+                    if src[j] == '"':
+                        break
+                    j += 1
+            elif ch == "'":
+                # skip a char or lifetime; lifetimes are 'a not quotes
+                j += 1
+                continue
+            j += 1
+        idx = j if j > m.end() else m.end() + 1
+    return ends
+
+
+_SLICE_LIST = re.compile(
+    r"\[(\s*-?\d+(?:\s*,\s*-?\d+)*\s*)\]\s*$"
+)
+
+
+def parse_rust_list(raw: str) -> list[int] | None:
+    """Extract a pretty-printed integer slice/array tail such as `&mut [i32] [4, 1, 3, 2]`."""
+    compact = " ".join(raw.split())
+    m = _SLICE_LIST.search(compact)
+    if not m:
+        return None
+    # Require a rust type cue so a random `[0]` in a struct dump is ignored.
+    if not any(tok in compact for tok in ("[", "Vec", "i32", "i64", "isize", "usize", "array")):
+        return None
+    if "alloc::vec::Vec" in compact and "[" not in compact.split("Vec", 1)[-1]:
+        return None
+    inner = m.group(1).strip()
+    if not inner:
+        return []
+    try:
+        return [int(x.strip()) for x in inner.split(",")]
+    except ValueError:
+        return None
+
+
 def trace_native(
     *,
     gdb: str,
@@ -580,13 +649,18 @@ def trace_native(
     runtime: str,
     catch_exceptions: bool,
     std: str,
+    entry: str = "main",
+    exception_kind: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> int:
     """Trace ``binary`` compiled from ``source``. Returns the program exit status."""
     src_text = source.read_text(encoding="utf-8", errors="replace")
     user_files = {_norm_path(str(source.resolve()))}
     log = EventLog()
     caps = ["frames", "lines", "var.set", "obj.mut:reconstructed"]
-    if catch_exceptions:
+    if exception_kind is None and catch_exceptions:
+        exception_kind = "cpp"
+    if catch_exceptions or exception_kind:
         caps.append("exceptions")
     log.add("session", "observed", {
         "schema": "algoverse.ir",
@@ -619,6 +693,7 @@ def trace_native(
     log.add("lane.start", "observed", {"lane": 0, "kind": "main", "name": "main"})
 
     src_lines = src_text.splitlines()
+    rust_ends = rust_fn_end_lines(src_text) if lang == "rust" else {}
     sess = GdbSession(gdb=gdb, binary=binary, args=argv)
     outcome = "return"
     exit_code = 0
@@ -632,11 +707,14 @@ def trace_native(
         # Older GDB ignores unknown set commands with an error; that is fine.
         sess.cmd("-gdb-set print elements 200")
         sess.cmd("-gdb-set print repeats 0")
+        if env:
+            for k, v in env.items():
+                sess.cli(f"set environment {k}={v}")
         if argv:
             # Spaces in args are rare in our fixtures; quote each.
             quoted = " ".join(_mi_quote(a) for a in argv)
             sess.cmd(f"-exec-arguments {quoted}")
-        if catch_exceptions:
+        if exception_kind == "cpp":
             # GDB 16 accepts -catch-throw; MinGW GDB 7.6.1 does not
             # ("Undefined MI command") but the CLI form works.
             for mi, cli in (("-catch-throw", "catch throw"), ("-catch-catch", "catch catch")):
@@ -644,7 +722,27 @@ def trace_native(
                 err = last_error(recs) or ""
                 if err or any("Undefined MI command" in (r.get("raw") or "") for r in recs):
                     sess.cli(cli)
-        sess.cmd("-break-insert main")
+        elif exception_kind == "rust":
+            # Rust panics do not hit GDB's C++ catchpoints. Generic symbols
+            # such as begin_panic<&str> often fail as an MI insert
+            # ("Function not defined") but work as quoted CLI breaks or
+            # rbreak. catch_unwind::do_catch is the rustc 1.100 name;
+            # try::do_catch is the 1.85 name.
+            for cli in (
+                "break 'std::panicking::begin_panic'",
+                "break 'std::panicking::begin_panic<&str>'",
+                "break std::panicking::begin_panic_handler",
+                "rbreak ^std::panicking::begin_panic<",
+                "rbreak catch_unwind::do_catch",
+                "rbreak try::do_catch",
+            ):
+                sess.cli(cli)
+        recs = sess.cmd(f"-break-insert {_mi_quote(entry)}")
+        if last_error(recs):
+            # Fall back to an unquoted insert or the C ABI main.
+            recs = sess.cmd(f"-break-insert {entry}")
+            if last_error(recs) and entry != "main":
+                sess.cmd("-break-insert main")
         recs = sess.cmd("-exec-run", running=True, timeout=15)
         code = _exit_from(recs)
         if code is not None and _stop_reason(last_stop(recs)).startswith("exited"):
@@ -724,6 +822,15 @@ def trace_native(
                 raw = str(item.get("value") or "")
                 if not name or name.startswith("__"):
                     continue
+                if lang == "rust":
+                    rust_items = parse_rust_list(raw)
+                    if rust_items is None and ("alloc::vec::Vec" in raw or "RawVec" in raw):
+                        rust_items = _rust_vec_items(sess, evaluate, name)
+                    if rust_items is None and ("data_ptr" in raw or "&mut [" in raw or raw.strip().startswith("&[")):
+                        rust_items = _rust_slice_items(sess, evaluate, name)
+                    if rust_items is not None:
+                        arrays.append((name, rust_items))
+                        continue
                 parsed = parse_gdb_value(raw)
                 if isinstance(parsed, int):
                     ints[name] = parsed
@@ -883,29 +990,67 @@ def trace_native(
             # Return value of a just-finished function
             if reason == "function-finished":
                 rv = results.get("return-value")
-                # The finished function is the one that left; infer from previous top
-                if last_user_stack:
+                # The finished function is the one that left; infer from previous top.
+                # Ignore library return values (Rust fmt structs, etc.) that land
+                # while a user caller is still the top user frame.
+                if last_user_stack and rv is not None:
                     finished = last_user_stack[0]
-                    if rv is not None:
-                        pending_return[finished] = parse_gdb_value(str(rv))
+                    parsed = parse_gdb_value(str(rv))
+                    if isinstance(parsed, (int, float, bool)) or parsed is None:
+                        pending_return[finished] = parsed
 
             # C++ exception catchpoints
-            if catch_exceptions:
+            if exception_kind == "cpp":
                 # catch-type may be in results or in bkpt; also func __cxa_throw
                 if "exception" in json.dumps(results).lower() or str(results.get("reason") or "") == "breakpoint-hit":
                     frame = _stop_frame(stop)
                     func = _fn_stem(frame.get("func"))
                     # also scan raw
                     raw_join = json.dumps(results)
-                    if "exception throw" in raw_join or func in {"__cxa_throw", "__cxa_rethrow"} or "catch-type\":\"throw" in raw_join:
+                    if "exception throw" in raw_join or func in {"__cxa_throw", "__cxa_rethrow"} or "catch-type" in raw_join and "throw" in raw_join:
                         if not raised:
                             exc = {"t": "obj", "type": {"name": "exception", "kind": "exception"}, "msg": "throw"}
                             log.add("exc.raise", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, "loc": loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1}, "exc": exc})
                             raised = True
-                    if "exception caught" in raw_join or func in {"__cxa_begin_catch"} or "catch-type\":\"catch" in raw_join:
+                    if "exception caught" in raw_join or func in {"__cxa_begin_catch"} or "catch-type" in raw_join and "catch" in raw_join:
                         if not handled:
                             log.add("exc.handled", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, "loc": loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1}})
                             handled = True
+            elif exception_kind == "rust":
+                frame = _stop_frame(stop)
+                func = str(frame.get("func") or "")
+                if "begin_panic" in func and not raised:
+                    exc = {"t": "obj", "type": {"name": "panic", "kind": "exception"}, "msg": "panic"}
+                    loc = loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1}
+                    frames_now = list_frames()
+                    for fr in frames_now:
+                        if is_user_frame(fr, user_files):
+                            loc = loc_of(fr)
+                            break
+                    log.add("exc.raise", "observed", {
+                        "lane": 0,
+                        "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0,
+                        "loc": loc,
+                        "exc": exc,
+                    })
+                    raised = True
+                if ("try::do_catch" in func or "catch_unwind::do_catch" in func or "do_catch" in func) and not handled:
+                    if not raised:
+                        # The panic entry may have been skipped by the
+                        # unwinder; the landing pad is still a real stop.
+                        log.add("exc.raise", "observed", {
+                            "lane": 0,
+                            "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0,
+                            "loc": {"f": 1},
+                            "exc": {"t": "obj", "type": {"name": "panic", "kind": "exception"}, "msg": "panic"},
+                        })
+                        raised = True
+                    log.add("exc.handled", "observed", {
+                        "lane": 0,
+                        "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0,
+                        "loc": {"f": 1},
+                    })
+                    handled = True
 
             if reason == "signal-received":
                 # Observed OS signal, not a language exception. Do not invent exc.raise
@@ -921,8 +1066,10 @@ def trace_native(
                     frames = [frame]
             users = sync_frames(frames, stop)
             top_user = users[0] if users else None
+            current_frame = frames[0] if frames else _stop_frame(stop)
+            in_user = bool(current_frame and is_user_frame(current_frame, user_files))
 
-            if top_user:
+            if in_user and top_user:
                 fr_id = frames_open.get(frame_key(top_user), 0)
                 loc = loc_of(top_user)
                 line_no = loc.get("l")
@@ -954,9 +1101,14 @@ def trace_native(
 
             # Decide the next debugger command
             steps += 1
-            if top_user is not None and is_user_frame(top_user, user_files):
+            if in_user and top_user is not None:
                 text = source_line(top_user).strip()
                 is_return = text.startswith("return") or text.startswith("return;")
+                if lang == "rust" and not is_return:
+                    stem = frame_key(top_user)
+                    line_here = loc_of(top_user).get("l")
+                    if stem != "main" and line_here and rust_ends.get(stem) == line_here:
+                        is_return = True
                 # Outermost user frame (typically main): continue through a return
                 if is_return and len(users) <= 1:
                     current = sess.cmd("-exec-continue", running=True, timeout=15)
@@ -978,7 +1130,7 @@ def trace_native(
             })
             sess.cmd("-exec-continue", running=True, timeout=15)
 
-        if not catch_exceptions:
+        if not catch_exceptions and exception_kind is None and lang == "c":
             log.add("gap", "observed", {
                 "lane": 0,
                 "reason": "unsupported",
@@ -1027,6 +1179,90 @@ def trace_native(
     log.save(out)
     return int(exit_code)
 
+
+
+
+
+def _eval_int(evaluate, expr: str) -> int | None:
+    raw = evaluate(expr)
+    if raw is None:
+        return None
+    text = str(raw).strip().replace(",", " ")
+    for tok in text.split():
+        try:
+            if tok.startswith("0x"):
+                return int(tok, 16)
+            return int(tok)
+        except ValueError:
+            continue
+    return None
+
+
+def _rust_vec_items(sess: GdbSession, evaluate, name: str) -> list[Any] | None:
+    length = _eval_int(evaluate, f"{name}.len")
+    if length is None or length < 0:
+        return None
+    if length == 0:
+        return []
+    count = min(int(length), MAX_ITEMS)
+    ptr_exprs = (
+        f"{name}.buf.inner.ptr.pointer",  # rustc 1.100 RawVecInner / NonNull
+        f"{name}.buf.inner.ptr.pointer.pointer",  # rustc 1.85 Unique<NonNull>
+        f"{name}.buf.ptr.pointer.pointer",
+        f"{name}.buf.ptr.pointer",
+    )
+    for expr in ptr_exprs:
+        raw = evaluate(expr)
+        if not raw:
+            continue
+        ptr = None
+        for tok in str(raw).replace(",", " ").split():
+            if tok.startswith("0x"):
+                ptr = tok
+                break
+        if not ptr:
+            continue
+        sess.cli("set language c")
+        try:
+            dumped = evaluate(f"*(int *){ptr}@{count}")
+        finally:
+            sess.cli("set language auto")
+        if not dumped:
+            continue
+        parsed = parse_gdb_value(dumped)
+        if isinstance(parsed, list) and len(parsed) == count:
+            return parsed
+    return None
+
+
+def _rust_slice_items(sess: GdbSession, evaluate, name: str) -> list[Any] | None:
+    length = _eval_int(evaluate, f"{name}.length") or _eval_int(evaluate, f"{name}.len")
+    if length is None or length < 0:
+        return None
+    if length == 0:
+        return []
+    count = min(int(length), MAX_ITEMS)
+    raw_ptr = evaluate(f"{name}.data_ptr") or evaluate(f"{name}.ptr")
+    if not raw_ptr:
+        return None
+    ptr = None
+    for tok in str(raw_ptr).replace(",", " ").split():
+        if tok.startswith("0x"):
+            ptr = tok
+            break
+    if not ptr:
+        return None
+    sess.cli("set language c")
+    try:
+        raw = evaluate(f"*(int *){ptr}@{count}")
+    finally:
+        sess.cli("set language auto")
+    if not raw:
+        return None
+    parsed = parse_gdb_value(raw)
+    if isinstance(parsed, list):
+        return parsed
+    return None
 
 
 def _mi_quote(s: str) -> str:

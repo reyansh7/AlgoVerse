@@ -42,6 +42,13 @@ Versions before 0.2.0 were not published to PyPI.
   is preserved. Official laptop: Oracle JDK 26.0.2 + jdk.jdi
   (already present; no install this slice). Box unofficial: OpenJDK
   25.0.5.1.
+- Rust IR v1 adapter (`algoverse run file.rs`): `rustc -g` then real
+  GDB/MI tracing. Compile errors are confirmed diagnostics with file
+  and line; `std::process::exit` status is preserved. Official laptop:
+  user-level rustup rustc 1.100.1 (windows-gnu) + portable 64-bit
+  GDB 18.1 (MinGW gdb 7.6.1 is 32-bit and cannot load the rustc PE).
+  Box unofficial: rustc 1.85.1 + gdb 16.3. Without
+  `ALGOVERSE_TOOLCHAIN_DIR`, doctor reports Rust missing.
 
 ## 0.2.0 — 2026-12-02 (prepare, not published)
 

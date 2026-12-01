@@ -37,6 +37,7 @@ SHIPPED_ADAPTERS = {
     "cpp": "algoverse.adapters.cpp (g++/clang++ -std=c++14 + GDB/MI)",
     "go": "algoverse.adapters.go (go build -N -l + Delve JSON-RPC)",
     "java": "algoverse.adapters.java (javac -g + JDI/JDWP)",
+    "rust": "algoverse.adapters.rust (rustc -g + GDB/MI)",
 }
 
 
@@ -48,6 +49,16 @@ def _run_version(argv: tuple[str, ...], timeout: float = 2.0) -> tuple[bool, str
     exe = raw if Path(raw).is_file() else shutil.which(raw)
     if not exe:
         return False, ""
+    run_env = None
+    try:
+        from algoverse.adapters.rust import rust_home_env
+        extra = rust_home_env()
+        if extra:
+            import os
+            run_env = os.environ.copy()
+            run_env.update(extra)
+    except Exception:  # noqa: BLE001
+        run_env = None
     try:
         proc = subprocess.run(
             [exe, *argv[1:]],
@@ -55,6 +66,7 @@ def _run_version(argv: tuple[str, ...], timeout: float = 2.0) -> tuple[bool, str
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=run_env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return False, ""
@@ -66,12 +78,15 @@ def _run_version(argv: tuple[str, ...], timeout: float = 2.0) -> tuple[bool, str
 
 
 def _require_gdb_if_native(lang_id: str, rec: dict) -> dict:
-    """C and C++ tracing needs gdb in addition to a compiler."""
-    if lang_id not in {"c", "cpp"} or rec.get("status") != "verified":
+    """C, C++, and Rust tracing need gdb in addition to a compiler."""
+    if lang_id not in {"c", "cpp", "rust"} or rec.get("status") != "verified":
         return rec
     if lang_id not in SHIPPED_ADAPTERS:
         return rec
-    from algoverse.adapters.c import find_gdb
+    if lang_id == "rust":
+        from algoverse.adapters.rust import find_gdb
+    else:
+        from algoverse.adapters.c import find_gdb
     gdb = find_gdb()
     if not gdb:
         rec = dict(rec)
@@ -174,8 +189,14 @@ def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ..
             extra_exe = find_tsc()
         except Exception:  # noqa: BLE001
             extra_exe = None
+    if lang_id == "rust":
+        try:
+            from algoverse.adapters.rust import find_rustc
+            extra_exe = find_rustc()
+        except Exception:  # noqa: BLE001
+            extra_exe = None
     for argv in commands:
-        exe = shutil.which(argv[0]) or (extra_exe if argv[0] == "tsc" else None)
+        exe = shutil.which(argv[0]) or (extra_exe if argv[0] in {"tsc", "rustc"} else None)
         if not exe:
             continue
         # Probe the resolved binary (tsc.cmd on Windows), not the bare name.
