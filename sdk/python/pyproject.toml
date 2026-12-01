@@ -24,3 +24,12 @@ algoverse = ["viewer/dist/**/*", "_studio/**/*"]
 
 [project.scripts]
 algoverse-viewer = "algoverse.viewer.__main__:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "hypothesis>=6",
+    "jsonschema>=4",
+    "ruff>=0.8",
+]
+

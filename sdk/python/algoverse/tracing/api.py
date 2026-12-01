@@ -16,6 +16,14 @@ import time
 
 from . import select_backend_name
 
+# Imported only for type checkers / lint. Runtime import of typing/pathlib
+# is deferred so `from algoverse import trace` stays under the 30 ms budget.
+if False:  # pragma: no cover
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
+    from typing import Any
+
+
 _lock = threading.Lock()          # one sys.monitoring session per process
 _tls = threading.local()
 _live_threads: list[threading.Thread] = []

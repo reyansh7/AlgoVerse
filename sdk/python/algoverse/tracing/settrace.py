@@ -36,7 +36,7 @@ import dis
 import sys
 import threading
 
-from .monitoring import _MISSING, MonitoringBackend, _Frame, _get_ident, _now, is_user_file
+from .monitoring import MonitoringBackend, _Frame, _get_ident, _now, is_user_file
 
 _RETURN_VALUE = dis.opmap.get("RETURN_VALUE")
 _RETURN_CONST = dis.opmap.get("RETURN_CONST")  # 3.12+, unused on 3.11

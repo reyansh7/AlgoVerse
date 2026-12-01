@@ -326,7 +326,6 @@ def validate_story(
             "minimum": ("minimum", "min", "smallest", "best"),
             "candidate": ("candidate",),
             "merge": ("merge",),
-            "divide": ("divide", "recurse"),
             "pivot": ("pivot",),
             "partition": ("partition",),
             "visit": ("visit", "visited"),

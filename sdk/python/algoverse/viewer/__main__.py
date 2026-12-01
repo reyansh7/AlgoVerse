@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import sys
 
 from algoverse.viewer.service import DEFAULT_PORT, serve_forever
 

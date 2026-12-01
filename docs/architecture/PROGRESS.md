@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 02:29 IST (Asia/Calcutta). M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 02:37 IST (Asia/Calcutta). CI workflows + local lint landed this slice. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -204,6 +204,15 @@ DP comparisons not recognised); `write` recall 0.65; `tree` recall 0.00 on
 `trie` and `lowest_common_ancestor`; `cell_update` 0.33 / 0.33;
 `combination_sum` is FP as stack push/pop; `hash_table` is FP as map/insert.
 This is a real generalisation gap versus the original 23-program held-out set.
+
+**CI + local lint.** Workflows in `.github/workflows/` now match this tree
+(`docs/architecture/ci.md`). `node scripts/lint.mjs` runs ruff (`E9`,`F`;
+config `ruff.toml`), the architecture gate, and Studio `tsc --noEmit`.
+Python test extras are `pip install -e "./sdk/python[dev]"`. The Python
+matrix is 3.11–3.14 × Ubuntu/Windows/macOS; 3.15 is not included until a
+local run exists. Pre-architecture Next.js / core / player-embed / C++ /
+Java v0 jobs were replaced, not kept as false greens.
+
 
 
 ## Commits on architecture/v1 (local only, never pushed)
@@ -427,7 +436,14 @@ evidence. One held-out label error found during diagnosis (check_cycle
    trace` 18.59 ms.
 9. Graph visit/discover/path steps are `inferred`; return steps in the generic
    scene have no line highlight.
-10. **Accepted-for-now:** CI matrix (3.11-3.15 x Win/Linux/macOS) does not exist: laptop + box only.
+10. **CI workflow files now exist** (`.github/workflows/ci.yml`,
+   `trace-conformance.yml`) for architecture/v1: lint, Python 3.11–3.14 ×
+   Ubuntu/Windows/macOS, Studio typecheck + unit tests, Playwright e2e.
+   They have **not** run on GitHub (branch is local-only, not pushed).
+   Local lint (`node scripts/lint.mjs`) is green: ruff E9/F, architecture
+   gate, studio `tsc --noEmit`. CPython 3.15 is still not in the matrix
+   (no local run yet). Pre-architecture Next.js / C++ / Java v0 jobs were
+   not kept.
 11. AST lens stays OFF.
 12. Async bodies (session ends when the coroutine is returned) and worker
    threads remain strict xfails in `test_scope_async_threads` for `[trace]`
@@ -458,11 +474,14 @@ evidence. One held-out label error found during diagnosis (check_cycle
    19,914 events); **20x not met**.
 7. (done) Independent held-out set `heldout2`: 32 new programs labelled from
    source at ac278dd, scored once afterwards (ops 0.876 / 0.788, structures
-   0.781 / 0.862). Not retuned. NEXT: M5 follow-ups, CI workflow files +
-   local lint, diagnostics (terminal + Studio), robustness suite, M7
-   release prep (do not publish), M8 adapters with real toolchains and
-   conformance. Optional later: honest structure 20x (still missed; ~2.3x
-   more body speed would be needed).
+   0.781 / 0.862). Not retuned.
+8. (done) CI workflow files + local lint (`docs/architecture/ci.md`). NEXT:
+   terminal + Studio diagnostics (syntax/compile/runtime/logic, confirmed
+   vs inferred, `algoverse run` reports syntax errors before runtime
+   import), robustness suite, M5 follow-ups, M7 prepare-not-publish, M8
+   adapters. Optional later: honest structure 20x; recogniser generalisation
+   only as evidence-based rules validated on dev, then a new heldout3
+   labelled before scoring (do not retune heldout/heldout2).
 8. M5 follow-ups (not blockers for the items above): specialised string/set/map
    engine panels (string/set currently use the array scene of a related list;
    map uses the generic view); pack empty secondary panels without breaking

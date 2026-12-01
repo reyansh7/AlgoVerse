@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import io
 import json
 import os
 import platform
@@ -37,7 +36,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import timeit
 import tracemalloc
 import urllib.request
 from pathlib import Path

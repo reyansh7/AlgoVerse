@@ -1,0 +1,23 @@
+# Local and CI lint for the Python SDK and repo scripts.
+# Style/upgrade rules (I, UP, E501, …) are intentionally not in this gate:
+# enabling them would rewrite most of the legacy SDK in one go.
+target-version = "py311"
+extend-exclude = [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/.venv/**",
+    "**/.venv311/**",
+    "**/.pytest_cache/**",
+    "**/.hypothesis/**",
+    "sdk/python/algoverse/_studio",
+    "sdk/python/algoverse/viewer/dist",
+    "corpus/thealgorithms",
+    "corpus/out-py313",
+    "corpus/out-py311",
+    "corpus/out-heldout2-py313",
+    "corpus/out-heldout2-py311",
+    "studio/dist",
+]
+
+[lint]
+select = ["E9", "F"]

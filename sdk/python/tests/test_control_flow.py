@@ -9,11 +9,10 @@ these assertions may depend on the function's name.
 from __future__ import annotations
 
 import unittest
-from typing import Any, Optional
+from typing import Any
 
 from algoverse import InstrumentationSession, Trace
 from algoverse.instrument.rewrite import (
-    RewriteUnsupported,
     can_rewrite,
     rewrite_function,
 )
@@ -513,7 +512,6 @@ class GracefulDegradationTests(unittest.TestCase):
         self.assertTrue(reason)
 
     def test_reserved_name_in_user_source_is_refused(self) -> None:
-        namespace: dict[str, Any] = {}
         src = "def f():\n    __algoverse_cf__ = 1\n    return __algoverse_cf__\n"
         # Written to a real temp module so inspect.getsource can find it.
         import tempfile

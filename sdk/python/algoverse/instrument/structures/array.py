@@ -14,7 +14,7 @@ from collections.abc import Iterable, MutableSequence, Sequence
 from typing import Any, Iterator, Optional, Union, overload
 
 from algoverse.instrument.structures.base import TraceStructure, TracedValue
-from algoverse.recorder import Trace, TraceError
+from algoverse.recorder import Trace
 
 
 def _unwrap(value: Any) -> Any:

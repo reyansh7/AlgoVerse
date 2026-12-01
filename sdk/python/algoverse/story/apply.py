@@ -8,7 +8,7 @@ highlights, and which events remain.
 
 from __future__ import annotations
 
-from typing import Any, Optional, Union
+from typing import Any, Union
 
 from algoverse.recorder import Trace
 from algoverse.instrument.session import _SEMANTIC_LOCALS

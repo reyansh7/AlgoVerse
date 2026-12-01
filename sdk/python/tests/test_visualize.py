@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from algoverse import Trace, TraceError, visualize
+from algoverse import Trace, visualize
 
 
 class VisualizeDecoratorTests(unittest.TestCase):

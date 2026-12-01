@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional, Sequence
+from typing import Any, Optional
 
 from algoverse.instrument.structures.base import TraceStructure
 from algoverse.recorder import Trace, TraceError

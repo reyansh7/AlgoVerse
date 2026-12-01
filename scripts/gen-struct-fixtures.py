@@ -9,7 +9,6 @@ Run:  python scripts/gen_struct_fixtures.py
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
