@@ -447,6 +447,21 @@ class GdbSession:
         self._emit_inferior(recs, leftover)
         return recs
 
+    def cli(self, command: str, *, running: bool = False, timeout: float = 8.0) -> list[dict[str, Any]]:
+        """Send a GDB CLI command (needed on GDB 7.6, which lacks some MI catch commands)."""
+        assert self.proc is not None and self.proc.stdin is not None
+        self.proc.stdin.write((command + "\n").encode("utf-8"))
+        self.proc.stdin.flush()
+        blob = self._wait_prompt(timeout=timeout)
+        recs, leftover = self._split(blob)
+        if running and not _has_stop_or_error(recs):
+            more = self._wait_prompt(timeout=timeout)
+            recs2, leftover2 = self._split(more)
+            recs.extend(recs2)
+            leftover.extend(leftover2)
+        self._emit_inferior(recs, leftover)
+        return recs
+
     def _split(self, blob: str) -> tuple[list[dict[str, Any]], list[str]]:
         recs: list[dict[str, Any]] = []
         leftover: list[str] = []
@@ -622,8 +637,13 @@ def trace_native(
             quoted = " ".join(_mi_quote(a) for a in argv)
             sess.cmd(f"-exec-arguments {quoted}")
         if catch_exceptions:
-            sess.cmd("-catch-throw")
-            sess.cmd("-catch-catch")
+            # GDB 16 accepts -catch-throw; MinGW GDB 7.6.1 does not
+            # ("Undefined MI command") but the CLI form works.
+            for mi, cli in (("-catch-throw", "catch throw"), ("-catch-catch", "catch catch")):
+                recs = sess.cmd(mi)
+                err = last_error(recs) or ""
+                if err or any("Undefined MI command" in (r.get("raw") or "") for r in recs):
+                    sess.cli(cli)
         sess.cmd("-break-insert main")
         recs = sess.cmd("-exec-run", running=True, timeout=15)
         code = _exit_from(recs)

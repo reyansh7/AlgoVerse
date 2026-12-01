@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 03:57 IST (Asia/Calcutta). M8 C adapter landed this slice. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 04:01 IST (Asia/Calcutta). M8 C++ adapter landed this slice. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -327,6 +327,7 @@ on 3.11.9). Unofficial box Node v24.22.1 also green. Studio evidence:
 | 1dc1fa4 | M8: adapter contract, ADR-0017, and IR v1 conformance suite |
 | a4a7203 | M8: JavaScript IR v1 adapter with real Node inspector tracing |
 | d1c8239 | M8: TypeScript IR v1 adapter (tsc + JS inspector, source maps) |
+| 37da6be | M8: C IR v1 adapter with real GDB/MI tracing |
 
 ## How to run (laptop worktree)
 
@@ -663,10 +664,22 @@ evidence. One held-out label error found during diagnosis (check_cycle
     16.3 (installed this slice via apt), also 6/6 on 3.13.5 and 3.11.18.
     Studio still: `docs/architecture/m8-evidence/c-studio.png` (mid-sort
     bars from `visual.c`, C source visible).
-17. Next: C++, then Go (remainder of this return set). Java (`javac`
-    26.0.2 is on the laptop) follows after that. Rust is missing on the
-    laptop (rustc 1.85.1 is on the box). C# stays unverified (`dotnet`
-    without an SDK).
+17. (done) C++ IR v1 adapter (this slice): compile with
+    `-g -O0 -std=c++14`, then the same GDB/MI tracer, with `catch throw`
+    / `catch catch` for real C++ exceptions (`exc.raise` / `exc.handled`).
+    Official laptop: MinGW g++ 6.3.0 + gdb 7.6.1, 6/6 tests on 3.13.11
+    and 3.11.9. GDB 7.6.1 has no `-catch-throw` MI command; the adapter
+    falls back to the CLI form, which works. That g++ accepts `-std=c++14`
+    (the advertised baseline) and `-std=c++17` experimentally/incompletely,
+    and rejects `-std=c++2a` / C++20. The adapter compiles as C++14 and
+    docs flag the limit. Box unofficial: g++ 14.2.0 + gdb 16.3, also 6/6
+    on 3.13.5. Studio still:
+    `docs/architecture/m8-evidence/cpp-studio.png` (mid-sort bars from
+    `visual.cpp`, C++ source with iostream visible).
+18. Next: Go (last language in this return set). Java (`javac` 26.0.2
+    is on the laptop) follows after that. Rust is missing on the laptop
+    (rustc 1.85.1 is on the box). C# stays unverified (`dotnet` without
+    an SDK).
 
 ## Blockers
 

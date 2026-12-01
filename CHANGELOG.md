@@ -24,6 +24,12 @@ Versions before 0.2.0 were not published to PyPI.
   preserved. Official laptop toolchain is MinGW gcc 6.3.0 + gdb 7.6.1
   (C11; C17 is not accepted). C has no language exceptions; the
   conformance exc fixture records a documented gap.
+- C++ IR v1 adapter (`algoverse run file.cpp`): g++ `-std=c++14 -g -O0`
+  then the same GDB/MI tracer, with `catch throw` / `catch catch` for
+  real C++ exceptions. Official laptop toolchain is MinGW g++ 6.3.0 +
+  gdb 7.6.1 (C++14 baseline; C++17 is experimental/incomplete on 6.3
+  and C++20 is rejected). GDB 7.6.1 has no `-catch-throw` MI command;
+  the adapter falls back to the CLI form.
 
 ## 0.2.0 — 2026-12-02 (prepare, not published)
 
@@ -36,7 +42,7 @@ it is **not** uploaded to PyPI without a later, explicit approval.
   `doctor` (no stubs). `run` still compiles a script before any import.
 - `doctor` probes nine language toolchains (Python, JavaScript, TypeScript,
   C, C++, Java, Rust, Go, C#) and reports honest verified / unverified /
-  missing status. Shipped IR v1 adapters: Python, JavaScript, TypeScript, C.
+  missing status. Shipped IR v1 adapters: Python, JavaScript, TypeScript, C, C++.
 - Self-contained HTML export and `open`, using the Studio bundled in the
   wheel (`algoverse/_studio`), so a clean venv with no Node can replay a
   recording offline.

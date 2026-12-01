@@ -34,6 +34,7 @@ SHIPPED_ADAPTERS = {
     "javascript": "algoverse.adapters.javascript (Node inspector / CDP)",
     "typescript": "algoverse.adapters.typescript (tsc + JS inspector, source maps)",
     "c": "algoverse.adapters.c (gcc/clang -std=c11 + GDB/MI)",
+    "cpp": "algoverse.adapters.cpp (g++/clang++ -std=c++14 + GDB/MI)",
 }
 
 
