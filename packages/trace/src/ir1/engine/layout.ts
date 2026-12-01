@@ -7,7 +7,7 @@ import { display, numeric, valueKey, type ObjState, type State } from "../replay
 import type { Value } from "../types";
 import type { Mark, Role } from "./marks";
 
-export type PanelKind = "array" | "stack" | "queue" | "heap" | "matrix" | "linked_list" | "tree" | "graph" | "callstack";
+export type PanelKind = "array" | "stack" | "queue" | "heap" | "matrix" | "linked_list" | "tree" | "graph" | "callstack" | "string" | "set" | "map";
 export interface Box { x: number; y: number; w: number; h: number }
 export interface Ctx {
   state: State;
@@ -462,3 +462,75 @@ export function layoutCallStack(ctx: Ctx, box: Box): Mark[] {
   if (!frames.length) out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + 24, w: 0, h: 0, label: "returned", role: "muted", fs: 13, anchor: "middle" });
   return out;
 }
+
+/** Characters of a text value, left to right. `hl` keys are `s:<index>`. */
+export function layoutString(ctx: Ctx, text: string, box: Box, focus?: number): Mark[] {
+  const out: Mark[] = [];
+  if (!text) {
+    out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" });
+    return out;
+  }
+  const n = Math.min(text.length, CAP_CELLS);
+  const gap = 4;
+  const w = Math.max(14, Math.min(28, (box.w - 16 - (n - 1) * gap) / Math.max(1, n)));
+  const h = Math.max(22, Math.min(36, box.h - 28));
+  const total = n * w + (n - 1) * gap;
+  const x0 = box.x + Math.max(8, (box.w - total) / 2);
+  const y = box.y + Math.max(8, (box.h - h - 16) / 2);
+  for (let k = 0; k < n; k++) {
+    const role = (focus === k ? "focus" : (ctx.hl.get(`s:${k}`) ?? "idle"));
+    const ch = text[k] === " " ? "␣" : text[k];
+    out.push({ id: `s:${k}`, kind: "rect", panel: ctx.panel, x: x0 + k * (w + gap), y, w, h, label: ch, role, fs: Math.max(10, Math.min(16, w * 0.6)) });
+    if (w >= 16) out.push({ id: `si:${k}`, kind: "text", panel: ctx.panel, x: x0 + k * (w + gap) + w / 2, y: y + h + 14, w: 0, h: 0, label: String(k), role: "index", fs: 11, anchor: "middle" });
+  }
+  if (text.length > n) out.push({ id: `smore`, kind: "text", panel: ctx.panel, x: x0 + total + 10, y: y + h / 2, w: 0, h: 0, label: `+${text.length - n}`, role: "muted", fs: 12, anchor: "start" });
+  return out;
+}
+
+/** Unordered members of a set, wrapped into rows. */
+export function layoutSet(ctx: Ctx, oid: number, box: Box): Mark[] {
+  const o = ctx.state.objects.get(oid);
+  const items = o?.items ?? [];
+  const out: Mark[] = [];
+  if (!items.length) {
+    out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" });
+    return out;
+  }
+  const show = items.slice(0, CAP_CELLS);
+  const gap = 8, h = 32, maxW = Math.max(48, Math.min(120, box.w / 4));
+  let x = box.x + 8, y = box.y + 8, rowH = h;
+  show.forEach((v, k) => {
+    const key = valueKey(v);
+    const label = short(ctx.state, v, 10);
+    const w = Math.max(36, Math.min(maxW, 16 + label.length * 8));
+    if (x + w > box.x + box.w - 8 && x > box.x + 8) { x = box.x + 8; y += rowH + gap; }
+    out.push({ id: `o:${oid}:${key}`, kind: "rect", panel: ctx.panel, x, y, w, h, label, role: ctx.hl.get(`o:${oid}:${key}`) ?? ctx.hl.get(`o:${oid}:${k}`) ?? "idle", fs: 13 });
+    x += w + gap;
+  });
+  if (items.length > show.length) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: y + rowH + 16, w: 0, h: 0, label: `+${items.length - show.length} more`, role: "muted", fs: 12, anchor: "start" });
+  return out;
+}
+
+/** Key-value rows of a dict. */
+export function layoutMap(ctx: Ctx, oid: number, box: Box): Mark[] {
+  const o = ctx.state.objects.get(oid);
+  const entries = o?.entries ?? [];
+  const out: Mark[] = [];
+  if (!entries.length) {
+    out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" });
+    return out;
+  }
+  const show = entries.slice(0, CAP_GRID * 2);
+  const rowH = Math.max(24, Math.min(32, (box.h - 8) / Math.max(1, show.length) - 4));
+  const kw = Math.min(box.w * 0.4, 220);
+  show.forEach(([k, v], i) => {
+    const key = valueKey(k);
+    const y = box.y + 6 + i * (rowH + 4);
+    const role = ctx.hl.get(`o:${oid}:${key}`) ?? ctx.hl.get(`o:${oid}:${i}`) ?? "idle";
+    out.push({ id: `mk:${oid}:${key}`, kind: "rect", panel: ctx.panel, x: box.x + 6, y, w: kw, h: rowH, label: short(ctx.state, k, 14), role, fs: 13, anchor: "start" });
+    out.push({ id: `mv:${oid}:${key}`, kind: "rect", panel: ctx.panel, x: box.x + 14 + kw, y, w: box.w - 20 - kw, h: rowH, label: short(ctx.state, v, 16), role, fs: 13, anchor: "start" });
+  });
+  if (entries.length > show.length) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 8, w: 0, h: 0, label: `+${entries.length - show.length} more`, role: "muted", fs: 12, anchor: "start" });
+  return out;
+}
+

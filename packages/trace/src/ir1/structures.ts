@@ -4,19 +4,29 @@
  * each recognised op, read from REPLAYED state. Layout lives in engine/.
  */
 import { display, type ObjState, type State } from "./replay";
-import type { Value } from "./types";
+import type { IrEvent, Value } from "./types";
 import type { Recognition, SemanticOpV1, StructureKind, OpTarget } from "./recognize";
 
-export type PanelKind = "array" | "stack" | "queue" | "heap" | "matrix" | "linked_list" | "tree";
+export type PanelKind = "array" | "stack" | "queue" | "heap" | "matrix" | "linked_list" | "tree" | "string" | "set" | "map";
 export interface OpRef {
   op: string; p: "inferred" | "annotated"; basis: "observed" | "reconstructed"; confidence: number;
   evidence: number[]; why: string; structure?: StructureKind;
 }
 
-const DRAWN: ReadonlySet<StructureKind> = new Set(["heap", "linked_list", "tree", "stack", "queue", "matrix", "array"]);
+const DRAWN: ReadonlySet<StructureKind> = new Set(["heap", "linked_list", "tree", "stack", "queue", "matrix", "array", "string", "set", "map"]);
 const SPECIAL: ReadonlySet<StructureKind> = new Set(["heap", "linked_list", "tree", "stack", "queue", "matrix"]);
+const PREFERRED: ReadonlySet<StructureKind> = new Set(["heap", "linked_list", "tree", "stack", "queue", "matrix", "string", "set", "map"]);
 
 export const opRef = (o: SemanticOpV1): OpRef => ({ op: o.op, p: o.p, basis: o.basis, confidence: o.confidence, evidence: o.evidence, why: o.why, structure: o.structure });
+
+/** Frame arguments that are strings: enough to draw a text panel without a recognised string oid. */
+export function streamHasString(events: IrEvent[]): boolean {
+  for (const e of events) {
+    if (e.k !== "frame.enter") continue;
+    for (const a of e.args ?? []) if (a.v && a.v.t === "str" && a.v.v.length >= 2) return true;
+  }
+  return false;
+}
 
 /**
  * True when the recognition has a structure the array/graph scenes cannot
@@ -25,13 +35,25 @@ export const opRef = (o: SemanticOpV1): OpRef => ({ op: o.op, p: o.p, basis: o.b
  * and the generic view (every object) is the more truthful picture.
  */
 export function wantsStructureScene(rec: Recognition): boolean {
-  if (!rec.structures.some((s) => SPECIAL.has(s.kind) && rec.ops.some((o) => o.op !== "read" && touches(o, s.oids)))) return false;
-  // ops with no object target (e.g. a compare of two locals) are on no panel and in no other view
+  const special = rec.structures.filter((s) => SPECIAL.has(s.kind));
+  const actingOnSpecial = rec.ops.some((o) => o.op !== "read" && special.some((s) => s.oids.length && touches(o, s.oids)));
   const acting = rec.ops.filter((o) => o.op !== "read" && o.targets.length > 0);
   const panels = choosePanels(rec);
-  const covered = acting.filter((o) => panels.some((p) => touches(o, p.oids))).length;
-  return acting.length > 0 && covered / acting.length >= 0.5;
+  const legacy = panels.filter((p) => p.kind !== "string" && p.kind !== "set" && p.kind !== "map");
+  const added = panels.filter((p) => p.kind === "string" || p.kind === "set" || p.kind === "map");
+  // Legacy specialised panels keep the original coverage rule, and a newly drawn
+  // map/set panel must not raise coverage enough to steal a generic object scene.
+  if (actingOnSpecial) {
+    const covered = acting.filter((o) => legacy.some((p) => touches(o, p.oids))).length;
+    return acting.length > 0 && covered / acting.length >= 0.5;
+  }
+  // map / set / string as the programme's own structures (no heap/list/tree/...)
+  if (!added.length) return false;
+  if (!acting.length) return added.some((p) => p.kind === "string");
+  const covered = acting.filter((o) => added.some((p) => p.kind !== "string" && touches(o, p.oids))).length;
+  return covered / acting.length >= 0.5;
 }
+
 
 const touches = (o: SemanticOpV1, oids: number[]) => o.targets.some((t) => oids.includes(t.oid));
 
@@ -45,12 +67,12 @@ export function choosePanels(rec: Recognition): Panel[] {
     .filter((s) => DRAWN.has(s.kind))
     .map((s) => ({ kind: s.kind as PanelKind, oids: s.oids, ops: rec.ops.filter((o) => o.op !== "read" && touches(o, s.oids)).length }))
     .filter((p) => p.ops > 0)
-    .sort((a, b) => (Number(SPECIAL.has(b.kind)) - Number(SPECIAL.has(a.kind))) || b.ops - a.ops);
+    .sort((a, b) => (Number(PREFERRED.has(b.kind)) - Number(PREFERRED.has(a.kind))) || b.ops - a.ops);
   for (const p of ranked) {
     // an array that is also a heap/stack/queue is drawn once, as the richer kind
     const oids = p.oids.filter((o) => !used.has(o));
     if (!oids.length) continue;
-    if (p.kind === "array" || p.kind === "stack" || p.kind === "queue" || p.kind === "heap" || p.kind === "matrix") {
+    if (p.kind === "array" || p.kind === "stack" || p.kind === "queue" || p.kind === "heap" || p.kind === "matrix" || p.kind === "set" || p.kind === "map") {
       for (const oid of oids) {
         if (out.length >= 3) break;
         out.push({ kind: p.kind, oids: [oid], ops: p.ops });
@@ -60,6 +82,10 @@ export function choosePanels(rec: Recognition): Panel[] {
       out.push({ kind: p.kind, oids, ops: p.ops });
       oids.forEach((o) => used.add(o));
     }
+  }
+  if (out.length < 3 && rec.structures.some((s) => s.kind === "string")) {
+    const reads = rec.ops.filter((o) => o.op === "read" || o.op === "compare" || o.op === "write").length;
+    out.push({ kind: "string", oids: [], ops: Math.max(1, reads) });
   }
   return out;
 }

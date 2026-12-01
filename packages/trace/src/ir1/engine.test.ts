@@ -141,6 +141,9 @@ test("Studio scene selection: each M5 layout family reaches the engine from a re
     ["m5-dfs.avtrace", ["graph", "stack"]],
     ["m5-table.avtrace", ["matrix"]],
     ["m5-tree.avtrace", ["tree", "callstack"]],
+    ["m5-string_scan.avtrace", ["string"]],
+    ["m5-set_unique.avtrace", ["set"]],
+    ["m5-map_count.avtrace", ["map"]],
     ["m4-tour.avtrace", ["heap", "linked_list", "stack"]],
   ];
   for (const [name, kinds] of want) {

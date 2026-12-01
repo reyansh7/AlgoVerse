@@ -26,7 +26,7 @@ import type { IrEvent, Value } from "./types";
 import { findFault, type Fault } from "./fault";
 import { Replay } from "./replay";
 import { recognize, type Recognition } from "./recognize";
-import { opRef, wantsStructureScene, type OpRef } from "./structures";
+import { opRef, streamHasString, wantsStructureScene, type OpRef } from "./structures";
 import { Engine, type EngineStep } from "./engine/engine";
 
 export type StepProvenance = "observed" | "reconstructed" | "inferred";
@@ -946,6 +946,12 @@ function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
   }
   const aid = findArray(sc);
   if (aid !== null) {
+    // A list next to a string argument (scan + hits) is the engine's string+array scene,
+    // not the M2 array view. Programs without a list still fall through (generic stays generic).
+    if (rec && streamHasString(stream.events)) {
+      const built = engineScene(stream, rec, {});
+      if (built) return { ...base, ...built };
+    }
     const { steps, meta } = analyseArray(stream, sc, aid);
     return { ...base, scene: "array", steps, array: meta };
   }

@@ -61,6 +61,8 @@ redundant `KIND · KIND` captions skipped, `Visit "A"` narration, false
 "list is sorted" only when in-place order mutations were observed.
 See `docs/architecture/m5-evidence/README.md` and `benchmarks/m5/results-box-m5.json`.
 
+**M5 follow-ups (string/set/map panels, packing, early-exit, call-site, honest paint):** implemented on this slice (SHA recorded at land). `Engine` draws `string`, `set`, and `map` panels (`examples/m5/string_scan.py`, `set_unique.py`, `map_count.py`). A string panel is chosen from a string *frame argument* when the recogniser left string oids empty (recognize.ts was not retuned). Empty secondary panels collapse to a 28 px caption bar via `layoutBoxes(state)`, a pure function of step `i` (seek stays stable). `Engine.plan` stops applying events once `maxSteps` is reached, does not add Done, and reports `omitted`; a 12,000-write synthetic stream plans 80 steps in ~10–16 ms on the box. `frame.enter` highlights the caller's current line, not the callee `def`. Honest 50k Canvas FPS is interpolate + `paintFrame` in Chromium, flushed with `getImageData` (`cd studio && $env:PW_CHANNEL='chrome'; npm run bench:paint`). Official laptop (HP Omen 16, AMD Ryzen 7 7840HS, HeadlessChrome, Asia/Calcutta): 50k-mark p95 **32.2 ms / ~31.1 FPS**, 60 FPS **not met**; 2k-mark (SVG budget) p95 13.2 ms / ~75.8 FPS (60 FPS met); representative 48-mark scene p95 0.70 ms (60 FPS met; one warmup-ish max of 148 ms). Unofficial box (Xeon): 50k p95 36.0 ms / ~27.8 FPS, also not 60. Results: `benchmarks/m5/results-paint.json` (official) and `results-box-paint.json`. Adding map/set/string panels does not steal the generic scene from programs such as `generic-squeeze` or `objects-lru` (legacy coverage is computed without the new panels). `gen-fixtures.mjs` now emits the string/set/map example traces.
+
 **M6 (production Studio): implemented, evidenced, and committed at 34232e3.** Studio is the single viewer (ADR-0007).
 
 - Open / drop `.avtrace` (IR v1 NDJSON, gzip) and legacy v0.x JSON
@@ -461,6 +463,13 @@ evidence. One held-out label error found during diagnosis (check_cycle
 12. Async bodies (session ends when the coroutine is returned) and worker
    threads remain strict xfails in `test_scope_async_threads` for `[trace]`
    (reason text describes the actual behaviour).
+13. **50k Canvas 60 FPS is not met** on a real paint measurement
+   (interpolate + `paintFrame` + `getImageData` flush in Chromium).
+   Official laptop (R7 7840HS): 32.2 ms p95 / ~31.1 FPS at 50k marks.
+   Unofficial box: 36.0 ms p95 / ~27.8 FPS. The 2k-mark budget does
+   make 60 FPS on the laptop (13.2 ms p95). Representative scenes
+   (tens of marks) are well under 16 ms. See
+   `benchmarks/m5/results-paint.json`.
 
 ## Remaining work - next exact steps
 
@@ -499,16 +508,23 @@ evidence. One held-out label error found during diagnosis (check_cycle
     mid-run failure, and a bounded default soak. The ten-minute soak is
     opt-in (`ALGOVERSE_SOAK=1`) so CI stays short. Async bodies and
     worker-thread frames remain the documented unsupported-scope xfails.
-    NEXT: M5 follow-ups, M7 prepare-not-publish, M8 adapters. Optional
-    later: honest structure 20x; recogniser generalisation only as
+    NEXT was M5 follow-ups (now done, this slice), then M7
+    prepare-not-publish, then M8 adapter groundwork. Optional later:
+    honest structure 20x; recogniser generalisation only as
     evidence-based rules validated on dev, then a new heldout3 labelled
     before scoring (do not retune heldout/heldout2).
-8. M5 follow-ups (not blockers for the items above): specialised string/set/map
-   engine panels (string/set currently use the array scene of a related list;
-   map uses the generic view); pack empty secondary panels without breaking
-   seek-stable boxes; `Engine.plan` early-exit so huge traces do not stall
-   construction; interpolate 50k-mark budget is 36.9 ms p95 (~27 FPS CPU),
-   not 60 FPS; call-stack source highlight on `def` rather than the call site.
+11. (done) M5 follow-ups: string/set/map panels, empty-panel packing
+    with seek-stable `boxAt(i)`, `Engine.plan` early-exit on write-heavy
+    traces, call-site highlight, honest 50k Canvas paint measurement
+    (60 FPS not met; recorded, not faked).
+12. M7 prepare-not-publish (next): wheel+sdist; clean venv install
+    outside the checkout on the laptop AND the box with no Node on PATH;
+    offline run; implement CLI `open`/`serve`/`export`/`inspect`/`doctor`
+    for real (no stubs); docs; changelog; license audit; PyPI name
+    read-only check; Trusted Publishing config files without upload;
+    perf regression gates.
+13. After M7: M8 groundwork (adapter contract + toolchain detection
+    in `doctor`).
 
 ## Blockers
 

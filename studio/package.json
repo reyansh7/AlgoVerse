@@ -14,7 +14,8 @@
     "test": "node scripts/gen-fixtures.mjs && tsx --test ../packages/trace/src/ir1/*.test.ts",
     "test:trace-v0": "tsx --test ../packages/trace/src/*.test.ts",
     "e2e": "playwright test",
-    "lint": "tsc --noEmit -p tsconfig.json"
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "bench:paint": "tsx ../benchmarks/m5/bench_paint.ts ../benchmarks/m5/results-paint.json"
   },
   "dependencies": {
     "react": "19.2.4",

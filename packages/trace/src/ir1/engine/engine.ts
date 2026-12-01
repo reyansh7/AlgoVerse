@@ -16,11 +16,11 @@ import type { IrStream } from "../stream";
 import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
 import type { IrEvent, Value } from "../types";
 import type { Recognition, SemanticOpV1, OpTarget } from "../recognize";
-import { choosePanels, describe } from "../structures";
+import { choosePanels, describe, streamHasString } from "../structures";
 import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
 import {
   adjacency, CAP_CELLS, CAP_FRAMES, heapKey, heapOk, layoutBars, layoutCallStack, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
-  layoutMatrix, layoutRow, layoutStack, layoutTree, nodeSlots, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
+  layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, nodeSlots, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[] }
@@ -66,7 +66,7 @@ const OP_ROLE: Record<string, Role> = {
   swap: "swap", compare: "compare", read: "compare", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
   insert: "write", pop: "focus", dequeue: "focus", delete: "focus", link: "link", unlink: "link", visit: "visit",
 };
-const TITLE: Record<PanelKind, string> = { array: "List", stack: "Stack", queue: "Queue", heap: "Heap", matrix: "Table", linked_list: "Linked list", tree: "Tree", graph: "Graph", callstack: "Call stack" };
+const TITLE: Record<PanelKind, string> = { array: "List", stack: "Stack", queue: "Queue", heap: "Heap", matrix: "Table", linked_list: "Linked list", tree: "Tree", graph: "Graph", callstack: "Call stack", string: "Text", set: "Set", map: "Map" };
 const keyPart = (p: number | Value | undefined): string | undefined =>
   p === undefined ? undefined : typeof p === "number" ? String(p) : p.t === "int" ? String((p as { v: unknown }).v) : p.t === "str" ? `s:${(p as { v: string }).v}` : undefined;
 const idx = (t?: OpTarget): number | undefined => (typeof t?.path?.[0] === "number" ? (t.path[0] as number) : undefined);
@@ -101,10 +101,19 @@ export class Engine {
     if (opts.graphOid !== undefined && opts.graphOid !== null) this.panels.push({ id: "graph", kind: "graph", oids: [opts.graphOid], title: TITLE.graph });
     for (const p of ps) {
       if (opts.graphOid !== undefined && opts.graphOid !== null && p.kind === "array") continue; // arrays beside a graph are its bookkeeping
-      if (this.panels.length >= (opts.graphOid != null ? 3 : 3)) break;
-      this.panels.push({ id: `${p.kind}:${p.oids[0]}`, kind: p.kind, oids: p.oids, title: TITLE[p.kind] });
+      if (this.panels.length >= 3) break;
+      this.panels.push({ id: `${p.kind}:${p.oids[0] ?? "main"}`, kind: p.kind, oids: p.oids, title: TITLE[p.kind] });
+    }
+    // String structures often have no object id in Recognition; still draw a text panel
+    // when the stream itself carries a string value (do not retune the recogniser).
+    if (!this.panels.some((p) => p.kind === "string") && this.panels.length < 3 && this.tracedString()) {
+      this.panels.push({ id: "string:main", kind: "string", oids: [], title: TITLE.string });
     }
     if (opts.callStack ?? rec.structures.some((s) => s.kind === "call_tree")) this.panels.push({ id: "callstack", kind: "callstack", oids: [], title: TITLE.callstack });
+  }
+
+  private tracedString(): boolean {
+    return streamHasString(this.stream.events);
   }
 
   private panelOf(oid: number): PanelSpec | undefined {
@@ -115,7 +124,7 @@ export class Engine {
   private plan(maxSteps: number): number {
     const events = this.stream.events;
     const rec = this.rec;
-    const listPanels = this.panels.filter((p) => p.kind === "array" || p.kind === "stack" || p.kind === "queue" || p.kind === "heap");
+    const listPanels = this.panels.filter((p) => p.kind === "array" || p.kind === "stack" || p.kind === "queue" || p.kind === "heap" || p.kind === "set");
     const listOids = new Set(listPanels.map((p) => p.oids[0]));
     const nodePanelOids = new Set(this.panels.filter((p) => p.kind === "linked_list" || p.kind === "tree").flatMap((p) => p.oids));
     const panelOids = new Set(this.panels.flatMap((p) => p.oids));
@@ -124,10 +133,12 @@ export class Engine {
     const visitContainers = new Set<number>();
     for (const o of rec.ops) if (o.op === "visit") for (const t of o.targets) visitContainers.add(t.oid);
 
+    const hasString = this.panels.some((p) => p.kind === "string");
     const onPanel = (o: SemanticOpV1) => o.targets.some((t) => panelOids.has(t.oid) || this.rowParent(t.oid) !== undefined);
-    // ops worth a step: anything on a drawn panel, every compare (they narrate decisions), visits (graph roles)
+    // ops worth a step: anything on a drawn panel, every compare (they narrate decisions), visits (graph roles).
+    // string panels have no object ids, so index/read/write/compare on a character still become steps.
     const ops = rec.ops
-      .filter((o) => (o.op === "read" ? onPanel(o) : o.op === "compare" || o.op === "visit" || onPanel(o) || panelOids.size === 0))
+      .filter((o) => (o.op === "read" ? onPanel(o) || hasString : o.op === "compare" || o.op === "visit" || onPanel(o) || (hasString && o.op === "write") || panelOids.size === 0))
       .sort((a, b) => Math.max(...a.evidence) - Math.max(...b.evidence) || a.seq - b.seq);
     const opAt = new Map<number, SemanticOpV1[]>();
     for (const o of ops) {
@@ -153,18 +164,23 @@ export class Engine {
     // last event that sets a pointer from or to each node: a node detached for good is removed, a node
     // detached mid-rewire (in-place reversal) is not
     const lastLink = new Map<number, number>();
-    for (const e of events) if (e.k === "obj.mut" && nodePanelOids.has(e.oid)) {
-      const r = refOid((e as { v?: Value }).v);
-      if (r !== undefined && nodePanelOids.has(r)) { lastLink.set(e.oid, e.seq); lastLink.set(r, e.seq); }
+    if (nodePanelOids.size) {
+      for (const e of events) if (e.k === "obj.mut" && nodePanelOids.has(e.oid)) {
+        const r = refOid((e as { v?: Value }).v);
+        if (r !== undefined && nodePanelOids.has(r)) { lastLink.set(e.oid, e.seq); lastLink.set(r, e.seq); }
+      }
     }
     const maxLen = new Map<number, number>();
     let omitted = 0;
+    let usedOps = 0;
+    let capped = false;
 
     const push = (s: Omit<EngineStep, "i">) => {
-      if (this.steps.length >= maxSteps) { omitted++; return; }
+      if (this.steps.length >= maxSteps) return false;
       if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
       this.steps.push({ ...s, i: this.steps.length });
       for (const op of s.ids) applyId(ids, op);
+      return true;
     };
     const reconcile = (out: IdOp[]) => {
       for (const oid of listOids) {
@@ -244,8 +260,13 @@ export class Engine {
         if (e.k === "frame.enter") {
           const args = (e.args ?? []).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
           const collapse = depth === CAP_FRAMES + 1;
+          // Highlight the call site (the caller's current line), not the callee's `def`.
+          // A top-level entry has no caller, so the function's own line still stands.
+          const caller = before.frames[before.frames.length - 1];
+          const callFid = caller ? caller.fid : (e.fn.fid ?? loc?.f);
+          const callLine = caller ? caller.line : (e.fn.line ?? loc?.l);
           push({ seq: e.seq, primitive: collapse ? "collapse" : "frame-enter", label: collapse ? "Collapse" : "Call", sentence: `Call ${e.fn.name}(${args})${collapse ? " — older frames fold away" : ""}`,
-            evidence: [e.seq], fid: e.fn.fid ?? loc?.f, line: e.fn.line ?? loc?.l, hl: [[`f:${e.fr}`, "frame-top"]], ids: [] });
+            evidence: [e.seq], fid: callFid, line: callLine, hl: [[`f:${e.fr}`, "frame-top"]], ids: [] });
         } else if (e.how !== "yield") {
           const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "frame";
           const expand = depth === CAP_FRAMES;
@@ -305,7 +326,13 @@ export class Engine {
           }
         }
         if ((o.op === "link" || o.op === "unlink") && t0 && t1) hl.push([`e:${t0.oid}>${t1.oid}`, "link"]);
-        push({ seq: e.seq, primitive, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl, ids: out });
+        if (hasString) {
+          for (const t of o.targets) {
+            const si = idx(t);
+            if (si !== undefined) hl.push([`s:${si}`, role]);
+          }
+        }
+        if (push({ seq: e.seq, primitive, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl, ids: out })) usedOps++;
       }
       // ---- run-wide facts for stable layout: heap root slot, slots, bar scale
       if (e.k === "obj.mut" || e.k === "obj.new") {
@@ -327,10 +354,17 @@ export class Engine {
           if (s.length >= (slotSeen.get(spec.id)?.length ?? 0)) slotSeen.set(spec.id, s);
         }
       }
+      // Early-exit: once the step cap is reached, do not apply the rest of a huge write-heavy stream.
+      if (this.steps.length >= maxSteps) {
+        omitted += Math.max(0, ops.length - usedOps);
+        capped = true;
+        break;
+      }
     }
     if (!this.steps.length) push({ seq: 0, primitive: "none", label: "Start", sentence: "Start", evidence: [], hl: [], ids: [] });
     // Done: the final replayed state, no leftover highlights (the result is the layout itself)
-    if (this.opts.done) {
+    // A capped plan stops at maxSteps and does not pretend the program finished.
+    if (this.opts.done && !capped) {
       const out: IdOp[] = [];
       reconcile(out);
       push({ seq: events.length, primitive: "highlight", label: "Done", sentence: "Finished", evidence: this.stream.end ? [this.stream.end.seq] : [], hl: [], ids: out });
@@ -402,7 +436,83 @@ export class Engine {
   }
 
   // ---------------------------------------------------------------- placement (once per run)
+  private weight(k: PanelKind): number {
+    if (k === "string") return 1.2;
+    if (k === "array" || k === "queue" || k === "set") return 1.4;
+    if (k === "map" || k === "linked_list") return 1.8;
+    if (k === "heap") return 3.6;
+    return 3;
+  }
+
+  /** Longest string local in the topmost frame that has one (string panels have no object id). */
+  private pickString(state: State): string | undefined {
+    for (let i = state.frames.length - 1; i >= 0; i--) {
+      let best: string | undefined;
+      for (const v of Object.values(state.frames[i].locals)) {
+        if (v.t === "str" && v.v.length >= 2 && (!best || v.v.length > best.length)) best = v.v;
+      }
+      if (best) return best;
+    }
+    return undefined;
+  }
+
+  private stringFocus(hl: Map<string, Role>): number | undefined {
+    for (const [k, r] of hl) {
+      if (r === "muted" || r === "index") continue;
+      const m = /^s:(\d+)$/.exec(k);
+      if (m) return Number(m[1]);
+    }
+    return undefined;
+  }
+
+  private panelEmpty(p: PanelSpec, state: State): boolean {
+    if (p.kind === "callstack") return state.frames.length === 0;
+    if (p.kind === "string") return !this.pickString(state);
+    if (p.kind === "graph") return !this.graph;
+    const o = p.oids[0] !== undefined ? state.objects.get(p.oids[0]) : undefined;
+    if (!o) return p.kind === "linked_list" || p.kind === "tree" ? p.oids.every((id) => !state.objects.has(id)) : true;
+    if (p.kind === "map") return o.entries.length === 0;
+    if (p.kind === "linked_list" || p.kind === "tree") return false;
+    return o.items.length === 0;
+  }
+
+  /**
+   * Boxes at a given replayed state. Empty *secondary* panels collapse to a caption
+   * bar (or a thin side strip). The primary main panel is never collapsed. Because
+   * the result is a pure function of the state (hence of step i), seek stays stable.
+   */
+  private layoutBoxes(state: State): Map<string, Box> {
+    const W = this.width, H = this.height, pad = 18, top = 30, COLLAPSED = 28;
+    const side = this.panels.filter((p) => p.kind === "callstack" || p.kind === "stack");
+    const main = this.panels.filter((p) => !side.includes(p));
+    const primary = main[0]?.id;
+    const empty = (p: PanelSpec) => p.id !== primary && this.panelEmpty(p, state);
+    const boxes = new Map<string, Box>();
+    let right = W - pad;
+    for (const p of side.slice().reverse()) {
+      const collapsed = empty(p);
+      const w = collapsed ? COLLAPSED : (p.kind === "callstack" ? (main.length ? 230 : W - 2 * pad) : main.length || side.length > 1 ? 200 : W - 2 * pad);
+      const x = Math.max(pad, right - w);
+      boxes.set(p.id, { x, y: top, w: right - x, h: H - top - pad });
+      right = x - (collapsed ? 10 : 24);
+    }
+    const live: boolean[] = main.map((p) => !empty(p));
+    const total = main.reduce((s, p, i) => s + (live[i] ? this.weight(p.kind) : 0), 0) || 1;
+    const gaps = Math.max(0, main.length - 1) * (top + 6);
+    let collapsedH = 0; for (let i = 0; i < main.length; i++) if (!live[i]) collapsedH += COLLAPSED;
+    const avail = Math.max(COLLAPSED, H - top - pad - gaps - collapsedH);
+    let y = top;
+    for (let i = 0; i < main.length; i++) {
+      const p = main[i];
+      const h = live[i] ? (avail * this.weight(p.kind)) / total : COLLAPSED;
+      boxes.set(p.id, { x: pad, y, w: Math.max(40, right - pad), h });
+      y += h + top + 6;
+    }
+    return boxes;
+  }
+
   private place() {
+    // Default packing (all panels treated as occupied); sceneAt uses layoutBoxes per step.
     const W = this.width, H = this.height, pad = 18, top = 30;
     const side = this.panels.filter((p) => p.kind === "callstack" || p.kind === "stack");
     const main = this.panels.filter((p) => !side.includes(p));
@@ -413,12 +523,11 @@ export class Engine {
       this.boxes.set(p.id, { x, y: top, w: right - x, h: H - top - pad });
       right = x - 24;
     }
-    const weight = (k: PanelKind) => (k === "array" || k === "queue" ? 1.4 : k === "linked_list" ? 1.8 : k === "heap" ? 3.6 : 3);
-    const total = main.reduce((s, p) => s + weight(p.kind), 0) || 1;
+    const total = main.reduce((s, p) => s + this.weight(p.kind), 0) || 1;
     let y = top;
     const avail = H - top - pad - (main.length - 1) * (top + 6);
     for (const p of main) {
-      const h = (avail * weight(p.kind)) / total;
+      const h = (avail * this.weight(p.kind)) / total;
       this.boxes.set(p.id, { x: pad, y, w: right - pad, h });
       y += h + top + 6;
     }
@@ -441,8 +550,9 @@ export class Engine {
     const hl = new Map(step.hl);
     const marks: Mark[] = [];
     const panels: PanelBox[] = [];
+    const boxes = this.layoutBoxes(state);
     for (const p of this.panels) {
-      const box = this.boxes.get(p.id)!;
+      const box = boxes.get(p.id) ?? this.boxes.get(p.id)!;
       const ctx: Ctx = { state, ids, hl, panel: p.id };
       let note: string | undefined;
       const oid = p.oids[0];
@@ -456,9 +566,18 @@ export class Engine {
         case "tree": marks.push(...layoutTree(ctx, p.oids, box, p.slots ?? [])); break;
         case "graph": marks.push(...layoutGraph(ctx, oid, this.graph!, this.graphRoles(state, step), box)); break;
         case "callstack": marks.push(...layoutCallStack(ctx, box)); break;
+        case "string": {
+          const text = this.pickString(state) ?? "";
+          marks.push(...layoutString(ctx, text, box, this.stringFocus(hl)));
+          if (text.length > CAP_CELLS) note = `${text.length} characters, first ${CAP_CELLS} drawn`;
+          break;
+        }
+        case "set": marks.push(...layoutSet(ctx, oid, box)); break;
+        case "map": marks.push(...layoutMap(ctx, oid, box)); break;
       }
-      const len = state.objects.get(oid)?.items.length;
-      if (p.kind !== "callstack" && p.kind !== "graph" && len !== undefined && len > CAP_CELLS && !p.bars) note = `${len} items, first ${CAP_CELLS} drawn`;
+      const obj = oid !== undefined ? state.objects.get(oid) : undefined;
+      const len = p.kind === "map" ? obj?.entries.length : obj?.items.length;
+      if (p.kind !== "callstack" && p.kind !== "graph" && p.kind !== "string" && len !== undefined && len > CAP_CELLS && !p.bars) note = `${len} items, first ${CAP_CELLS} drawn`;
       panels.push({ id: p.id, kind: p.kind, title: p.caption ? `${p.title} · ${p.caption}` : p.title, ...box, note });
     }
     this.pointers(state, marks);
