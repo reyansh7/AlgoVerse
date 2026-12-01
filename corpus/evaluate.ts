@@ -4,7 +4,7 @@
  *
  *   cd studio && npx tsx ../corpus/evaluate.ts <trace_dir> [--json out.json] [--md out.md]
  *
- *   [--split dev|heldout|all]
+ *   [--split dev|heldout|heldout2|all]
  *
  * Granularity: PROGRAM level. For each op/structure type, a program is a true
  * positive when the label lists the type and the recogniser emitted >= 1 of
@@ -24,8 +24,9 @@ const args = process.argv.slice(2);
 const dir = resolve(args[0] ?? join(here, "out"));
 const opt = (k: string) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
 const spec = JSON.parse(readFileSync(join(here, "programs.json"), "utf8"));
-// --split dev|heldout|all (default all). The held-out split was labelled and
-// added after recogniser development stopped, and is reported separately.
+// --split dev|heldout|heldout2|all (default all). heldout was the original
+// 23-program split. heldout2 is a later independent set, labelled from source
+// before it was scored, and is reported separately.
 const split = opt("--split") ?? "all";
 spec.programs = spec.programs.filter((p: { split?: string }) => split === "all" || (p.split ?? "dev") === split);
 

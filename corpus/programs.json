@@ -2800,6 +2800,961 @@
     ]
    },
    "split": "heldout"
+  },
+  {
+   "id": "radix_sort",
+   "module": "thealgorithms.sorts.radix_sort",
+   "driver": "return radix_sort(data)",
+   "data": [
+    170,
+    45,
+    75,
+    90,
+    802,
+    24,
+    2,
+    66
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "insert",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "pigeonhole_sort",
+   "module": "thealgorithms.sorts.pigeonhole_sort",
+   "driver": "pigeonhole_sort(data)\n    return data",
+   "data": [
+    8,
+    3,
+    2,
+    7,
+    4,
+    6,
+    8
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "rotate_array",
+   "module": "thealgorithms.data_structures.arrays.rotate_array",
+   "driver": "arr, steps = data\n    return rotate_array(arr, steps)",
+   "data": [
+    [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    2
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "swap"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "merge_intervals",
+   "module": "thealgorithms.data_structures.arrays.merge_intervals",
+   "driver": "return merge_intervals(data)",
+   "data": [
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     6
+    ],
+    [
+     8,
+     10
+    ],
+    [
+     15,
+     18
+    ]
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "prefix_sum",
+   "module": "thealgorithms.data_structures.arrays.prefix_sum",
+   "driver": "arr, lo, hi, target = data\n    ps = PrefixSum(arr)\n    return ps.get_sum(lo, hi), ps.contains_sum(target)",
+   "data": [
+    [
+     1,
+     3,
+     5,
+     7,
+     9,
+     11
+    ],
+    1,
+    3,
+    12
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "set"
+    ],
+    "ops": [
+     "insert",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "exponential_search",
+   "module": "thealgorithms.searches.exponential_search",
+   "driver": "arr, item = data\n    return exponential_search(arr, item)",
+   "data": [
+    [
+     0,
+     1,
+     2,
+     8,
+     13,
+     17,
+     19,
+     32,
+     42
+    ],
+    17
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "fibonacci_search",
+   "module": "thealgorithms.searches.fibonacci_search",
+   "driver": "arr, val = data\n    return fibonacci_search(arr, val)",
+   "data": [
+    [
+     0,
+     1,
+     2,
+     8,
+     13,
+     17,
+     19,
+     32,
+     42
+    ],
+    17
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "rabin_karp",
+   "module": "thealgorithms.strings.rabin_karp",
+   "driver": "pattern, text = data\n    return rabin_karp(pattern, text)",
+   "data": [
+    "abc",
+    "ababcabc"
+   ],
+   "labels": {
+    "structures": [
+     "string"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "boyer_moore_search",
+   "module": "thealgorithms.strings.boyer_moore_search",
+   "driver": "text, pattern = data\n    return BoyerMooreSearch(text, pattern).bad_character_heuristic()",
+   "data": [
+    "abacaabadcabacabaabb",
+    "abacab"
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "string"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "levenshtein_distance",
+   "module": "thealgorithms.strings.levenshtein_distance",
+   "driver": "a, b = data\n    return levenshtein_distance(a, b)",
+   "data": [
+    "kitten",
+    "sitting"
+   ],
+   "labels": {
+    "structures": [
+     "matrix",
+     "string"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "min_window_substring",
+   "module": "thealgorithms.strings.min_window_substring",
+   "driver": "search, target = data\n    return min_window(search, target)",
+   "data": [
+    "ADOBECODEBANC",
+    "ABC"
+   ],
+   "labels": {
+    "structures": [
+     "map",
+     "string"
+    ],
+    "ops": [
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "is_isomorphic",
+   "module": "thealgorithms.strings.is_isomorphic",
+   "driver": "s, t = data\n    return is_isomorphic(s, t)",
+   "data": [
+    "egg",
+    "add"
+   ],
+   "labels": {
+    "structures": [
+     "map",
+     "string"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "mst_kruskal",
+   "module": "thealgorithms.graphs.minimum_spanning_tree_kruskal",
+   "driver": "n, edges = data\n    return kruskal(n, [tuple(e) for e in edges])",
+   "data": [
+    4,
+    [
+     [
+      0,
+      1,
+      3
+     ],
+     [
+      1,
+      2,
+      5
+     ],
+     [
+      2,
+      3,
+      1
+     ],
+     [
+      0,
+      2,
+      1
+     ],
+     [
+      0,
+      3,
+      2
+     ]
+    ]
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "graph"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "finding_bridges",
+   "module": "thealgorithms.graphs.finding_bridges",
+   "driver": "g = {}\n    for u, v in data:\n        g.setdefault(u, []).append(v)\n        g.setdefault(v, []).append(u)\n    return sorted(compute_bridges(g))",
+   "data": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ]
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read",
+     "visit",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "scc_kosaraju",
+   "module": "thealgorithms.graphs.scc_kosaraju",
+   "driver": "import thealgorithms.graphs.scc_kosaraju as m\n    n, edges = data\n    m.n = n\n    m.graph = [[] for _ in range(n)]\n    m.reversed_graph = [[] for _ in range(n)]\n    for u, v in edges:\n        m.graph[u].append(v)\n        m.reversed_graph[v].append(u)\n    m.stack = []\n    m.visit = [False] * n\n    m.scc = []\n    m.component = []\n    return m.kosaraju()",
+   "data": [
+    5,
+    [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      2,
+      0
+     ],
+     [
+      1,
+      3
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph"
+    ],
+    "ops": [
+     "insert",
+     "read",
+     "visit",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "articulation_points",
+   "module": "thealgorithms.graphs.articulation_points",
+   "driver": "g = {}\n    for u, v in data:\n        g.setdefault(u, []).append(v)\n        g.setdefault(v, []).append(u)\n    return compute_ap(g)",
+   "data": [
+    [
+     0,
+     1
+    ],
+    [
+     0,
+     2
+    ],
+    [
+     1,
+     2
+    ],
+    [
+     2,
+     3
+    ],
+    [
+     3,
+     4
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     5,
+     6
+    ],
+    [
+     6,
+     7
+    ],
+    [
+     5,
+     8
+    ],
+    [
+     7,
+     8
+    ]
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read",
+     "visit",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "alternate_disjoint_set",
+   "module": "thealgorithms.data_structures.disjoint_set.alternate_disjoint_set",
+   "driver": "counts, unions = data\n    s = DisjointSet(counts)\n    merged = [s.merge(a, b) for a, b in unions]\n    parents = [s.get_parent(i) for i in range(len(counts))]\n    return merged, parents, s.max_set",
+   "data": [
+    [
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      2
+     ],
+     [
+      3,
+      4
+     ]
+    ]
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "trie",
+   "module": "thealgorithms.data_structures.trie.trie",
+   "driver": "words, queries, removals = data\n    root = TrieNode()\n    root.insert_many(words)\n    found = [root.find(w) for w in queries]\n    for w in removals:\n        root.delete(w)\n    after = [root.find(w) for w in queries]\n    return found, after",
+   "data": [
+    [
+     "banana",
+     "bananas",
+     "band",
+     "apple",
+     "all"
+    ],
+    [
+     "banana",
+     "bandanas",
+     "apple",
+     "all"
+    ],
+    [
+     "all",
+     "banana"
+    ]
+   ],
+   "labels": {
+    "structures": [
+     "call_tree",
+     "map",
+     "string",
+     "tree"
+    ],
+    "ops": [
+     "delete",
+     "insert",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "lowest_common_ancestor",
+   "module": "thealgorithms.data_structures.binary_tree.lowest_common_ancestor",
+   "setup": "def data_graph():\n    return {1: [2, 3, 4], 2: [5], 3: [6, 7], 4: [8], 5: [9, 10], 6: [11], 7: [], 8: [12, 13], 9: [], 10: [], 11: [], 12: [], 13: []}\n",
+   "driver": "max_node = 13\n    parent = [[0 for _ in range(max_node + 10)] for _ in range(20)]\n    level = [-1 for _ in range(max_node + 10)]\n    level, parent = breadth_first_search(level, parent, max_node, data_graph(), 1)\n    parent = create_sparse(max_node, parent)\n    u, v = data\n    return lowest_common_ancestor(u, v, level, parent)",
+   "data": [
+    5,
+    6
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "graph",
+     "matrix",
+     "queue",
+     "tree"
+    ],
+    "ops": [
+     "compare",
+     "dequeue",
+     "enqueue",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "fenwick_tree",
+   "module": "thealgorithms.data_structures.binary_tree.fenwick_tree",
+   "driver": "arr, idx, val, lo, hi = data\n    t = FenwickTree(arr)\n    t.add(idx, val)\n    return t.query(lo, hi), t.get(idx)",
+   "data": [
+    [
+     1,
+     3,
+     5,
+     7,
+     9,
+     11
+    ],
+    2,
+    4,
+    1,
+    5
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "linked_list_has_loop",
+   "module": "thealgorithms.data_structures.linked_list.has_loop",
+   "driver": "vals, loop_to = data\n    nodes = [Node(x) for x in vals]\n    for a, b in zip(nodes, nodes[1:]):\n        a.next_node = b\n    if loop_to is not None:\n        nodes[-1].next_node = nodes[loop_to]\n    return nodes[0].has_loop",
+   "data": [
+    [
+     1,
+     2,
+     3,
+     4
+    ],
+    1
+   ],
+   "labels": {
+    "structures": [
+     "linked_list",
+     "set"
+    ],
+    "ops": [
+     "insert",
+     "link",
+     "read"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "hash_table",
+   "module": "thealgorithms.data_structures.hashing.hash_table",
+   "driver": "t = HashTable(7)\n    for x in data:\n        t.insert_data(x)\n    return list(t.values)",
+   "data": [
+    10,
+    20,
+    30,
+    17,
+    27
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "activity_selection",
+   "module": "thealgorithms.greedy_methods.activity_selection",
+   "driver": "return activity_selection([tuple(a) for a in data])",
+   "data": [
+    [
+     1,
+     3
+    ],
+    [
+     2,
+     5
+    ],
+    [
+     3,
+     9
+    ],
+    [
+     6,
+     8
+    ],
+    [
+     0,
+     6
+    ]
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "fractional_knapsack",
+   "module": "thealgorithms.greedy_methods.fractional_knapsack",
+   "driver": "vl, wt, w, n = data\n    return frac_knapsack(vl, wt, w, n)",
+   "data": [
+    [
+     60,
+     100,
+     120
+    ],
+    [
+     10,
+     20,
+     30
+    ],
+    50,
+    3
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "longest_palindromic_subsequence",
+   "module": "thealgorithms.dynamic_programming.longest_palindromic_subsequence",
+   "driver": "return longest_palindromic_subsequence(data)",
+   "data": "bbbab",
+   "labels": {
+    "structures": [
+     "matrix",
+     "string"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "matrix_chain_order",
+   "module": "thealgorithms.dynamic_programming.matrix_chain_multiplication",
+   "driver": "return matrix_chain_order(data)",
+   "data": [
+    10,
+    20,
+    5,
+    15,
+    30
+   ],
+   "labels": {
+    "structures": [
+     "matrix"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "trapped_water",
+   "module": "thealgorithms.dynamic_programming.trapped_water",
+   "driver": "return trapped_rainwater(data)",
+   "data": [
+    0,
+    1,
+    0,
+    2,
+    1,
+    0,
+    1,
+    3,
+    2,
+    1,
+    2,
+    1
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "max_product_subarray",
+   "module": "thealgorithms.dynamic_programming.max_product_subarray",
+   "driver": "return max_product_subarray(data)",
+   "data": [
+    2,
+    3,
+    -2,
+    4,
+    -1
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "count_inversions",
+   "module": "thealgorithms.divide_and_conquer.inversions",
+   "driver": "return count_inversions_recursive(data)",
+   "data": [
+    10,
+    2,
+    1,
+    5,
+    5,
+    2,
+    11
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "combination_sum",
+   "module": "thealgorithms.backtracking.combination_sum",
+   "driver": "candidates, target = data\n    return combination_sum(candidates, target)",
+   "data": [
+    [
+     2,
+     3,
+     6,
+     7
+    ],
+    7
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "delete",
+     "insert",
+     "read"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "word_break",
+   "module": "thealgorithms.backtracking.word_break",
+   "driver": "s, words = data\n    return word_break(s, words)",
+   "data": [
+    "catsanddog",
+    [
+     "cat",
+     "cats",
+     "and",
+     "dog",
+     "sand"
+    ]
+   ],
+   "labels": {
+    "structures": [
+     "call_tree",
+     "string"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "split": "heldout2"
+  },
+  {
+   "id": "knapsack",
+   "module": "thealgorithms.knapsack.knapsack",
+   "driver": "capacity, weights, values, counter, repeat = data\n    return knapsack(capacity, weights, values, counter, repeat)",
+   "data": [
+    10,
+    [
+     5,
+     4,
+     6,
+     3
+    ],
+    [
+     10,
+     40,
+     30,
+     50
+    ],
+    4,
+    false
+   ],
+   "labels": {
+    "structures": [
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "split": "heldout2"
   }
  ],
  "driver_revision": 2
