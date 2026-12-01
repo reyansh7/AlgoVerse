@@ -110,3 +110,37 @@ jobs:
           # Prefer the setup-python interpreter over a missing repo-local .venv.
           ALGOVERSE_PYTHON: python
         run: npx playwright test
+
+  pack:
+    name: Wheel and sdist (Studio bundled)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - name: Build Studio
+        working-directory: studio
+        run: |
+          npm ci
+          npm run build
+      - name: Wheel+sdist, clean venv outside the checkout, no Node, offline
+        run: python scripts/verify_wheel.py --outside /tmp/algoverse-m7-verify
+
+  perf-gate:
+    name: Performance regression gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Import-latency gate (CI band)
+        run: python benchmarks/m7/gate.py --ci

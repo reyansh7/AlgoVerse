@@ -167,7 +167,7 @@ supported options onto `trace`, emits `DeprecationWarning`, and ignores the
 removed options with a warning. Its **behaviour** changes to the transparent
 one (no copies) because the old behaviour is a bug, not a feature.
 
-## 8. CLI sketch [proposed]
+## 8. CLI (C8, M7)
 
 ```
 algoverse run script.py [args...]      # trace the script's __main__ (scope="files": script dir)
@@ -178,4 +178,7 @@ algoverse inspect run.avtrace          # summary: events, gaps, lanes, outcome, 
 algoverse doctor                       # environment: Python, backend, browser, hub, data dir
 ```
 
-The Python CLI replaces the Node CLI (`cli/`), which requires Node and a running Next.js server (`cli/src/run.ts`).
+The Python CLI is the supported interface (`python -m algoverse` or the
+`algoverse` console script). The old Node CLI (`cli/`) required Node and a
+running Next.js server and is retired on this branch. Commands are
+implemented in `algoverse/cli.py`; see `docs/architecture/m7.md`.

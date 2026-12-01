@@ -1,19 +1,47 @@
 # Changelog
 
-All notable changes to AlgoVerse are documented here.
+All notable changes to the Algoverse product (Python SDK + Studio) are
+documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Versions before 0.2.0 were not published to PyPI.
 
-## 0.1.0
+## 0.2.0 — 2026-12-02 (prepare, not published)
+
+Prepare-not-publish milestone (M7). This tag is built and verified locally;
+it is **not** uploaded to PyPI without a later, explicit approval.
 
 ### Added
-- `@algoverse/core` — execution state, animation plans, typed errors, stats, plugins, themes
-- `@algoverse/scene` — SceneGraph + TimelineSpec + layout math (3D-ready renderer seam)
-- `@algoverse/react` — React adapter package
-- `@algoverse/player-embed` — vanilla DOM player bundle for the Python SDK
-- Golden replay snapshots for Trace fixtures
-- Unfiltered CI web job (typecheck, lint, test, next build)
-- Route error boundaries, GSAP tween cleanup, hardened trace intake
 
-### Security
-- Embedded player no longer interpolates untrusted trace strings into `innerHTML`
-- `POST /api/load-trace` enforces body size, event count, and event-shape caps
-- `/trace?src=` is same-origin `/traces` + `/samples` only; `?data=` is size-capped
+- CLI commands `algoverse open`, `serve`, `export --html`, `inspect`, and
+  `doctor` (no stubs). `run` still compiles a script before any import.
+- `doctor` probes nine language toolchains (Python, JavaScript, TypeScript,
+  C, C++, Java, Rust, Go, C#) and reports honest verified / unverified /
+  missing status. Only the Python IR v1 adapter is shipped.
+- Self-contained HTML export and `open`, using the Studio bundled in the
+  wheel (`algoverse/_studio`), so a clean venv with no Node can replay a
+  recording offline.
+- Wheel and sdist packaging of the built Studio. Verification script
+  `scripts/verify_wheel.py` installs the wheel in a venv *outside* the
+  checkout, with Node removed from PATH, and runs the CLI offline.
+- Performance regression gates with tolerance bands
+  (`benchmarks/m7/gate.py`, `benchmarks/m7/baselines.json`).
+- Trusted Publishing workflow file (`.github/workflows/publish.yml`):
+  configured, manual, and it will not upload unless the dispatcher types
+  `publish`.
+- This changelog, an MIT `LICENSE`, and a shipped-dependency licence audit
+  in `docs/architecture/licenses.md`.
+
+### Changed
+
+- Studio initial gzip bundle is 88,731 bytes after the M5 follow-up paint
+  path (was 88,476).
+- `frame.enter` highlights the call site; string / set / map panels and
+  seek-stable empty-panel packing landed in 91263ed (M5 follow-ups).
+
+### Known limitations
+
+- 50k-mark Canvas 60 FPS is not met (official laptop paint p95 32.2 ms /
+  ~31.1 FPS). Representative scenes easily make 60 FPS.
+- Structure-mode 20× overhead is not met (laptop 45.83×, 50× is met).
+- heldout2 generalisation gap is recorded, not retuned.
+- No language adapter other than Python is shipped. Detecting `javac` or
+  `rustc` is not a claim of IR v1 support.

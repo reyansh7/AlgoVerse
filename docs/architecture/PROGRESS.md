@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 02:43 IST (Asia/Calcutta). CI + lint at 350809f; diagnostics 80c9871; robustness landed this slice. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 03:17 IST (Asia/Calcutta). M5 follow-ups accepted at 91263ed. M7 prepare-not-publish landed this slice. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -225,6 +225,54 @@ inferred (may be wrong). The tracer writes a `diag` with
 Studio can show the same labels (`data-kind` + `data-category` on the
 Diagnostics tab). `import algoverse` still does not load the CLI.
 
+**M5 follow-ups** landed at 91263ed (string/set/map panels, seek-stable
+packing, plan early-exit, call-site highlight, honest 50k paint FPS).
+Accepted; not retuned in this slice.
+
+**M7 (prepare-not-publish).** CLI `open` / `serve` / `export --html` /
+`inspect` / `doctor` are implemented (no stubs). `doctor` probes nine
+languages (python, javascript, typescript, c, cpp, java, rust, go,
+csharp) and reports verified / unverified / missing from a version
+command this run. Adapter status is independent: only Python
+(`algoverse.tracing`) is shipped; a detected `javac` or `rustc` is not
+a claim of IR v1 support. `open`/`export` write a self-contained Studio
+HTML with inlined CSS/JS/worker and `window.__AV_TRACE__` so a clean
+venv with no Node can replay offline, including legacy v0 JSON.
+`serve` starts the loopback hub and prints the Studio URL. `inspect`
+summarises IR v1 or labels v0 without inventing IR v1.
+
+Wheel + sdist (`algoverse-0.2.0`) contain the built Studio
+(`algoverse/_studio/index.html`). Official laptop clean install:
+`python scripts/verify_wheel.py --outside C:\Users\reyan\Algoverse-m2-staging\m7-verify`
+(CPython 3.13.11, Node stripped from PATH, `pip install --no-index`)
+VERIFY OK; installed copy was
+`...\m7-verify\venv\Lib\site-packages\algoverse\` (not the
+checkout). Box (unofficial, CPython 3.13.5): same script at
+`/tmp/algoverse-m7-verify`, also VERIFY OK, doctor exit 0. CLI tests:
+15/15 on laptop 3.13.11 and 3.11.9, and on the box 3.13.5 and 3.11.18.
+`node scripts/lint.mjs` passed after the pack metadata fix (PEP 639
+`license = "MIT"`).
+
+Official laptop perf gate (`benchmarks/m7/gate.py`): import overhead
+median **13.32 ms** vs official ceiling 30 ms (baseline 18.59 ms +/- 50%)
+**PASS**. CI job uses `--ci` (200 ms ceiling) so GHA slowness is not
+the product AC. Structure 50x / 50k paint are recorded official
+numbers (55.44 ms / 45.83x; 32.2 ms p95, 60 FPS not met) with
+tolerance bands in `benchmarks/m7/baselines.json`.
+
+Read-only PyPI check 2026-12-02 (Asia/Calcutta):
+`GET https://pypi.org/pypi/algoverse/json` returned **404**. Name
+appears unregistered. Nothing was uploaded. Trusted Publishing
+(`.github/workflows/publish.yml`) is `workflow_dispatch` only and
+uploads only if the dispatcher types `publish`. Docs: `docs/architecture/m7.md`,
+`licenses.md` (runtime Python deps: none; Studio bundle React 19.2.4 MIT
++ Algoverse MIT; no GPL/AGPL shipped), `CHANGELOG.md`, `mkdocs.yml`.
+
+Laptop `doctor` toolchain status from the clean venv (not a support
+claim): python / javascript / c / cpp / java / go **verified**;
+typescript / rust **missing**; csharp **unverified** (`dotnet.exe`
+present, no .NET SDK).
+
 
 
 
@@ -250,6 +298,9 @@ Diagnostics tab). `import algoverse` still does not load the CLI.
 | ac278dd | Independent heldout2 set: 32 labelled programs from new upstream files, labels written from source, not yet scored |
 | 350809f | architecture/v1 CI workflows + local lint (`ruff` E9/F, architecture gate, Studio tsc); `docs/architecture/ci.md` |
 | 80c9871 | Confirmed vs inferred diagnostics + `algoverse run` compiles before import |
+| f3fa7df | Record first-run heldout2 scores and the lazy trace-import result |
+| 1c98a29 | Robustness suite: unseen, large, failing, and soak runs |
+| 91263ed | String/set/map panels, seek-stable packing, plan early-exit, honest paint FPS |
 
 ## How to run (laptop worktree)
 
@@ -315,6 +366,15 @@ from M4 (no SDK tracer changes in that slice) and were re-run at 2c91402.
 Laptop E2E note: Playwright 1.65.1's bundled Chromium is not installed on the
 laptop; `PW_CHANNEL=chrome` uses installed Chrome. `npx playwright install
 ffmpeg` was run once (1.6 MB into %LOCALAPPDATA%\ms-playwright) for video.
+
+M7 pack verify (outside the checkout, Node stripped, `pip install --no-index`):
+`python scripts/verify_wheel.py --outside <dir-outside-checkout>`. Official
+laptop: VERIFY OK at `C:\Users\reyan\Algoverse-m2-staging\m7-verify`.
+Box: VERIFY OK at `/tmp/algoverse-m7-verify`. CLI unit tests
+(`test_cli_diagnostics.py`, `test_cli_m7.py`, `test_import_surface.py`):
+15/15 on laptop 3.13.11 and 3.11.9 and on the box 3.13.5 and 3.11.18.
+Official laptop `python benchmarks/m7/gate.py`: import median 13.32 ms
+(PASS vs 30 ms ceiling).
 
 ## Benchmarks (laptop, `benchmarks/m2/bench_m2.py`, same harness as M1)
 
@@ -501,7 +561,8 @@ evidence. One held-out label error found during diagnosis (check_cycle
 9. (done) Terminal + Studio diagnostics at 80c9871: categories syntax /
    compile / runtime / logic, labelled confirmed vs inferred.
    `python -m algoverse run` compiles before any import. Other CLI
-   commands are stubbed for M7.
+   commands (`open`/`serve`/`export`/`inspect`/`doctor`) were implemented
+   for real in M7 (this slice).
 10. (done) Robustness suite (`tests_gate/test_robustness.py`): unseen
     program, large data with a visible cap gap, custom objects, deep
     recursion + RecursionError identity, worker-thread lanes gap,
@@ -513,18 +574,36 @@ evidence. One held-out label error found during diagnosis (check_cycle
     honest structure 20x; recogniser generalisation only as
     evidence-based rules validated on dev, then a new heldout3 labelled
     before scoring (do not retune heldout/heldout2).
-11. (done) M5 follow-ups: string/set/map panels, empty-panel packing
-    with seek-stable `boxAt(i)`, `Engine.plan` early-exit on write-heavy
-    traces, call-site highlight, honest 50k Canvas paint measurement
-    (60 FPS not met; recorded, not faked).
-12. M7 prepare-not-publish (next): wheel+sdist; clean venv install
-    outside the checkout on the laptop AND the box with no Node on PATH;
-    offline run; implement CLI `open`/`serve`/`export`/`inspect`/`doctor`
-    for real (no stubs); docs; changelog; license audit; PyPI name
-    read-only check; Trusted Publishing config files without upload;
-    perf regression gates.
-13. After M7: M8 groundwork (adapter contract + toolchain detection
-    in `doctor`).
+11. (done) M5 follow-ups at 91263ed: string/set/map panels, empty-panel
+    packing with seek-stable `boxAt(i)`, `Engine.plan` early-exit on
+    write-heavy traces, call-site highlight, honest 50k Canvas paint
+    measurement (60 FPS not met; recorded, not faked).
+12. (done) M7 prepare-not-publish (this slice): CLI `open`/`serve`/
+    `export --html`/`inspect`/`doctor` are real (no stubs). `doctor`
+    lists nine languages with verified/unverified/missing toolchain
+    status; only the Python IR v1 adapter is shipped. Wheel+sdist
+    include the built Studio. Box clean venv install outside the
+    checkout (`/tmp/algoverse-m7-verify`) with Node stripped from PATH
+    and `pip install --no-index` succeeded: `doctor`, `run --save`,
+    `inspect`, `export`, `open --no-browser` all worked (doctor exit 0).
+    Official laptop verify (CPython 3.13.11, same script at
+    `C:\Users\reyan\Algoverse-m2-staging\m7-verify`, Node stripped,
+    `--no-index`): VERIFY OK; install path was the venv site-packages
+    (not the checkout). Official import gate median 13.32 ms vs 30 ms
+    ceiling (PASS). Laptop doctor (clean venv): python/javascript/c/cpp/
+    java/go verified; typescript/rust missing; csharp unverified (dotnet
+    without an SDK). Docs
+    (`docs/architecture/m7.md`, `licenses.md`, `CHANGELOG.md`,
+    `mkdocs.yml`, SDK README), MIT `LICENSE`, perf gates
+    (`benchmarks/m7/gate.py`, official import ceiling 30 ms; CI band
+    200 ms). Read-only PyPI check 2026-12-02 (Asia/Calcutta):
+    `GET https://pypi.org/pypi/algoverse/json` returned 404 (name
+    appears unregistered). Trusted Publishing workflow
+    (`.github/workflows/publish.yml`) is manual and uploads only if
+    the dispatcher types `publish` — not run, nothing uploaded.
+13. Next: M8 groundwork (adapter contract + conformance suite, then
+    real adapters only with verified toolchains). `doctor` already
+    probes the nine language toolchains.
 
 ## Blockers
 

@@ -51,8 +51,9 @@ CI uses the downloaded Chromium (no `PW_CHANNEL`).
 
 | Workflow | Jobs |
 |---|---|
-| `ci.yml` | `lint`; `python` matrix (3.11–3.14 × Ubuntu/Windows/macOS); `studio` (typecheck + unit tests); `e2e` (build Studio, Playwright Chromium) |
+| `ci.yml` | `lint`; `python` matrix (3.11–3.14 × Ubuntu/Windows/macOS); `studio` (typecheck + unit tests); `e2e` (build Studio, Playwright Chromium); `pack` (Studio + wheel/sdist + clean offline venv); `perf-gate` (`benchmarks/m7/gate.py --ci`) |
 | `trace-conformance.yml` | `packages/trace` unit tests via the Studio toolchain |
+| `publish.yml` | Manual Trusted Publishing. Dry-run by default; uploads only if the dispatcher types `publish`. **Do not run the confirmed job without explicit approval.** |
 
 C++/Java example jobs from the pre-architecture workflow are **not**
 re-introduced here. They emitted legacy v0 JSON and are not IR v1

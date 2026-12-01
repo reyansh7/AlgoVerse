@@ -1,0 +1,12 @@
+# Optional documentation build (M7). Not a runtime dependency.
+site_name: Algoverse
+site_description: Algorithm animation and diagnostics SDK
+repo_url: https://github.com/reyansh7/AlgoVerse
+theme:
+  name: mkdocs
+docs_dir: docs
+nav:
+  - Prepare not publish: architecture/m7.md
+  - CLI and API: architecture/api.md
+  - Licences: architecture/licenses.md
+  - CI: architecture/ci.md

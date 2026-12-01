@@ -87,6 +87,7 @@ def test_runtime_index_error_is_confirmed_and_heuristic_is_inferred(tmp_path: Pa
 
 
 def test_unknown_subcommand_is_not_silent() -> None:
-    proc = _run("doctor")
+    proc = _run("definitely-not-a-command")
     assert proc.returncode == 2
-    assert "not implemented yet" in proc.stderr
+    err = (proc.stderr or "") + (proc.stdout or "")
+    assert "invalid choice" in err or "unknown" in err.lower() or "unrecognized" in err.lower()

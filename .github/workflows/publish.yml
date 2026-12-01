@@ -1,0 +1,72 @@
+# Trusted Publishing config for PyPI (M7).
+#
+# This workflow is intentionally manual. It will NOT upload to PyPI unless
+# a person starts it with workflow_dispatch and types the confirmation
+# value "publish". A default dispatch only builds artifacts.
+#
+# No PyPI token is stored. When (and only when) upload is approved, the
+# job uses GitHub OIDC (permissions: id-token: write) with
+# pypa/gh-action-pypi-publish. Configure the PyPI project later; do not
+# run the confirmed job until that is done and someone explicitly asks.
+name: Publish (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "publish" to upload to PyPI. Any other value is a dry-run build.'
+        required: true
+        default: "dry-run"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build wheel and sdist
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - name: Build Studio
+        working-directory: studio
+        run: |
+          npm ci
+          npm run build
+      - name: Build artifacts
+        run: |
+          python -m pip install build
+          python -m build --outdir dist sdk/python
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: dist/algoverse-*
+          if-no-files-found: error
+
+  publish:
+    name: Upload to PyPI (only if confirmed)
+    needs: [build]
+    # Hard stop: no typo, no default, no push trigger can reach PyPI.
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.confirm == 'publish'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-dist
+          path: dist
+      - name: Publish (Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist

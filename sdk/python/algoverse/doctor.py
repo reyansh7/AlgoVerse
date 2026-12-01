@@ -1,0 +1,168 @@
+"""Environment and toolchain report for ``algoverse doctor`` (M7, M8 groundwork).
+
+A toolchain is *verified* only when a version command ran successfully this
+invocation. *unverified* means a binary was found but the version command
+failed. *missing* means nothing we know how to probe was on PATH.
+
+Adapter status is independent: only the Python producer is shipped. Finding
+``javac`` does not mean a Java IR v1 adapter exists.
+"""
+
+from __future__ import annotations
+
+import shutil
+import sys
+from pathlib import Path
+
+# Nine languages the product aims to accept producers for (Python shipped;
+# the rest are M8). JS and TS, C and C++ are listed separately.
+LANGUAGES: tuple[tuple[str, str, tuple[tuple[str, ...], ...]], ...] = (
+    ("python", "Python", (("python3", "--version"), ("python", "--version"))),
+    ("javascript", "JavaScript", (("node", "--version"), ("bun", "--version"), ("deno", "--version"))),
+    ("typescript", "TypeScript", (("tsc", "--version"),)),
+    ("c", "C", (("cc", "--version"), ("gcc", "--version"), ("clang", "--version"))),
+    ("cpp", "C++", (("c++", "--version"), ("g++", "--version"), ("clang++", "--version"))),
+    ("java", "Java", (("java", "-version"), ("javac", "-version"))),
+    ("rust", "Rust", (("rustc", "--version"),)),
+    ("go", "Go", (("go", "version"),)),
+    ("csharp", "C#", (("dotnet", "--version"), ("csc", "-version"))),
+)
+
+# Shipped IR v1 adapters. Everything else is planned, not present.
+SHIPPED_ADAPTERS = {
+    "python": "algoverse.tracing (sys.monitoring on 3.12+; settrace on 3.11)",
+}
+
+
+def _run_version(argv: tuple[str, ...], timeout: float = 2.0) -> tuple[bool, str]:
+    """Return (ok, text). Never raises. No shell, no network."""
+    import subprocess
+
+    exe = shutil.which(argv[0])
+    if not exe:
+        return False, ""
+    try:
+        proc = subprocess.run(
+            [exe, *argv[1:]],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False, ""
+    text = (proc.stdout or "") + (proc.stderr or "")
+    text = " ".join(text.strip().split())
+    return proc.returncode == 0 and bool(text), text[:200]
+
+
+def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ...]) -> dict:
+    if lang_id == "python":
+        # The interpreter running doctor is verified by construction.
+        ver = f"{sys.implementation.name} {sys.version.split()[0]}"
+        return {
+            "id": lang_id,
+            "name": title,
+            "status": "verified",
+            "tool": Path(sys.executable).name,
+            "version": ver,
+            "path": sys.executable,
+        }
+    found: list[dict] = []
+    for argv in commands:
+        exe = shutil.which(argv[0])
+        if not exe:
+            continue
+        ok, text = _run_version(argv)
+        rec = {
+            "id": lang_id,
+            "name": title,
+            "status": "verified" if ok else "unverified",
+            "tool": argv[0],
+            "version": text or ("version command failed" if not ok else ""),
+            "path": exe,
+        }
+        if not ok:
+            rec["detail"] = "binary is on PATH but the version command did not succeed"
+        if ok:
+            return rec
+        found.append(rec)
+    if found:
+        return found[0]
+    return {
+        "id": lang_id,
+        "name": title,
+        "status": "missing",
+        "tool": commands[0][0] if commands else None,
+        "version": None,
+        "path": None,
+    }
+
+
+def _backend() -> str:
+    if sys.version_info >= (3, 12) and hasattr(sys, "monitoring"):
+        return "sys.monitoring (CPython 3.12+)"
+    return "sys.settrace (CPython 3.11, or forced)"
+
+
+def report() -> dict:
+    from . import __version__
+    from .standalone import studio_available, studio_dir
+
+    try:
+        from .runtime.paths import data_dir
+        home = str(data_dir())
+    except Exception:  # noqa: BLE001
+        home = None
+    studio = studio_available()
+    languages = [probe_language(i, n, cmds) for i, n, cmds in LANGUAGES]
+    adapters = []
+    for lang_id, title, _cmds in LANGUAGES:
+        if lang_id in SHIPPED_ADAPTERS:
+            adapters.append({"id": lang_id, "name": title, "status": "shipped", "detail": SHIPPED_ADAPTERS[lang_id]})
+        else:
+            adapters.append({
+                "id": lang_id,
+                "name": title,
+                "status": "not shipped",
+                "detail": "no IR v1 adapter in this release; toolchain detection is not a claim of support",
+            })
+    return {
+        "algoverse": __version__,
+        "python": {
+            "executable": sys.executable,
+            "version": sys.version.split()[0],
+            "implementation": sys.implementation.name,
+            "backend": _backend(),
+        },
+        "studio": {
+            "packaged": studio is not None,
+            "path": str(studio) if studio else str(studio_dir()),
+        },
+        "data_dir": home,
+        "path_has_node": shutil.which("node") is not None or shutil.which("npm") is not None,
+        "languages": languages,
+        "adapters": adapters,
+    }
+
+
+def render(rep: dict) -> str:
+    lines = [
+        f"algoverse {rep['algoverse']}",
+        f"Python     {rep['python']['version']} ({rep['python']['implementation']}) {rep['python']['executable']}",
+        f"backend   {rep['python']['backend']}",
+        f"Studio     {'packaged at ' + rep['studio']['path'] if rep['studio']['packaged'] else 'NOT packaged (' + rep['studio']['path'] + ')'}",
+        f"data dir   {rep['data_dir'] or '(unavailable)'}",
+        f"Node on PATH  {'yes' if rep['path_has_node'] else 'no'}",
+        "",
+        "Toolchains (verified = a version command succeeded this run; unverified = found but the version command failed; missing = not on PATH)",
+    ]
+    for lang in rep["languages"]:
+        ver = lang.get("version") or ""
+        path = f"  {lang['path']}" if lang.get("path") else ""
+        lines.append(f"  {lang['id']:<12} {lang['status']:<12} {ver}{path}".rstrip())
+    lines.append("")
+    lines.append("IR v1 adapters (independent of whether a toolchain is installed)")
+    for a in rep["adapters"]:
+        lines.append(f"  {a['id']:<12} {a['status']:<12} {a['detail']}")
+    return "\n".join(lines) + "\n"
