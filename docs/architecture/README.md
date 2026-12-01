@@ -1,34 +1,27 @@
-# Algoverse architecture (M1: engineering foundations)
+# Algoverse architecture (M0–M8)
 
-**Milestone M1 status:** documents, contracts, gate tests and a measured
-baseline. **The new architecture is not implemented.** The shipped code is
-still `algoverse 0.2.0` (`visualize`, settrace + AST rewrite, Trace v0.3,
-embedded player). Everything below labelled *proposed* or *specified* is
-work for M2+.
+**Status (2026-12-02, Asia/Calcutta):** milestones M0 through M8 are
+implemented on `architecture/v1`. Nine IR v1 language adapters are
+shipped and conformance-verified where the toolchain exists. The package
+is **0.2.0 prepare-not-publish**: the branch is local only, and nothing
+has been uploaded to PyPI.
+
+The authoritative close-out is
+[`FINAL-REPORT.md`](FINAL-REPORT.md). Work log: [`PROGRESS.md`](PROGRESS.md).
 
 | Deliverable | Path |
 |---|---|
-| Architecture decision records (14) | [`adr/`](adr/README.md) |
-| IR v1 protocol spec (prose, JSON Schema, TS types, example) | [`ir-v1/`](ir-v1/README.md) |
-| Public Python API spec (`trace`, `Recording`, `run/open/annotate`, CLI, `visualize` migration) | [`api.md`](api.md) |
-| Roadmap M2-M8: dependency contracts and acceptance criteria | [`roadmap.md`](roadmap.md) |
-| Release-gate tests (transparency, honesty, scope, security) + baseline ledger | [`../../sdk/python/tests_gate/`](../../sdk/python/tests_gate/README.md) |
-| Performance baseline of current code on the M1 laptop | [`../../benchmarks/m1-baseline/`](../../benchmarks/m1-baseline/README.md) |
+| Architecture decision records | [`adr/`](adr/README.md) |
+| IR v1 protocol (prose, JSON Schema, TS types) | [`ir-v1/`](ir-v1/README.md) |
+| Public Python API | [`api.md`](api.md) |
+| Roadmap M2–M8 | [`roadmap.md`](roadmap.md) |
+| M7 CLI and packaging | [`m7.md`](m7.md) |
+| M8 language adapters | [`m8.md`](m8.md) |
+| Shipped-dependency licences | [`licenses.md`](licenses.md) |
+| CI / local lint | [`ci.md`](ci.md) |
+| Studio stills and traces | [`m8-evidence/`](m8-evidence/) |
+| Release-gate tests | [`../../sdk/python/tests_gate/`](../../sdk/python/tests_gate/README.md) |
 
-Inputs: the read-only architecture audit (2026-11-29, kept outside the repo)
-and the user's approval of 2026-11-29. File:line citations in these documents
-were re-checked against this worktree; where the worktree contradicted the
-audit, the ADRs say so (ADR-0013, "Differences from the audit").
-
-Older planning documents in `docs/` (`MASTER_SPEC.md`, `ROADMAP.md`,
-`TRACE_IR.md`, `INSTRUMENTATION.md`, `contracts/*`, ...) describe the v0.x
-design and are not updated in M1. Where they conflict with these ADRs, the
-ADRs win.
-
-## Run the M1 checks
-
-```powershell
-cd sdk\python
-..\..\.venv\Scripts\python.exe -m pytest tests -p no:cacheprovider        # existing suite: 159 passed, 1 skipped
-..\..\.venv\Scripts\python.exe -m pytest tests_gate                       # gate: 51 failed, 43 passed, 4 xfailed (expected at M1)
-```
+Older v0.x documents under `docs/` (`MASTER_SPEC.md`, `ROADMAP.md`,
+`TRACE_IR.md`, …) describe the pre-architecture design. Where they
+conflict with these ADRs, the ADRs win.

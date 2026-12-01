@@ -58,3 +58,22 @@ Headless: `ALGOVERSE_OPEN=0` or `@trace(open=False)`. Quiet stderr:
 ## CLI
 
 See `docs/architecture/m7.md` and `docs/architecture/api.md` §8.
+
+## Languages other than Python
+
+`algoverse run file.<ext>` auto-detects JavaScript, TypeScript, C, C++,
+Go, Java, Rust, and C# when the corresponding adapter is shipped (all
+nine are). Compile and syntax errors are confirmed diagnostics with a
+source location; the program is not executed. Exit status is preserved.
+
+These adapters need a compiler and a tracer **on the machine**. They are
+not inside the wheel. Set `ALGOVERSE_TOOLCHAIN_DIR` to a user-level
+tools directory, or put the binaries on `PATH`. `algoverse doctor`
+reports verified / unverified / missing honestly. See the root
+`README.md` language matrix and `docs/architecture/m8.md`.
+
+```bash
+algoverse run program.ts --save rec.avtrace
+algoverse run program.rs --save rec.avtrace
+algoverse run program.cs --save rec.avtrace
+```

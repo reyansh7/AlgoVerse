@@ -1,11 +1,15 @@
-"""Environment and toolchain report for ``algoverse doctor`` (M7, M8 groundwork).
+"""Environment and toolchain report for ``algoverse doctor`` (M7, M8).
 
 A toolchain is *verified* only when a version command ran successfully this
 invocation. *unverified* means a binary was found but the version command
 failed. *missing* means nothing we know how to probe was on PATH.
 
-Adapter status is independent: only the Python producer is shipped. Finding
-``javac`` does not mean a Java IR v1 adapter exists.
+Adapter status is independent of the toolchain probe: all nine IR v1
+adapters are shipped. Finding a compiler (for example ``javac``) is not
+by itself a claim that this machine can trace that language — doctor also
+requires the tracer (gdb, dlv, javac, netcoredbg, tsc, …) where the
+adapter needs one, and support is only advertised after conformance
+passed where that toolchain exists.
 """
 
 from __future__ import annotations

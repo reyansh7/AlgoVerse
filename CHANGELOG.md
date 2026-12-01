@@ -58,6 +58,19 @@ Versions before 0.2.0 were not published to PyPI.
   versions. Without `ALGOVERSE_TOOLCHAIN_DIR`, doctor does not
   claim C# support from a PATH `dotnet` host/runtime alone.
 
+- Hardening pass (2026-12-02): full `tests` + `tests_gate` matrix on
+  official laptop CPython 3.13.11 (500 passed, 1 skipped, 6 xfailed)
+  and 3.11.9 (466 passed, 35 skipped, 6 xfailed), and unofficial box
+  3.13.5 / 3.11.18 at the same counts; `ruff` + architecture gate +
+  Studio `tsc`; Studio unit tests 52/52; Playwright 32/32
+  (`PW_CHANNEL=chrome`) after aligning the M5 string/map e2e checks
+  with the specialised panels shipped in 91263ed; official import
+  gate 10.56–11.86 ms vs 30 ms ceiling (PASS); wheel clean-install
+  re-verified offline at HEAD 2ea8d63
+  (`algoverse-0.2.0-py3-none-any.whl`). README and
+  `docs/architecture/licenses.md` document the verified language
+  matrix and optional user-level toolchains.
+
 ## 0.2.0 — 2026-12-02 (prepare, not published)
 
 Prepare-not-publish milestone (M7). This tag is built and verified locally;

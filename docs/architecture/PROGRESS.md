@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 05:00 IST (Asia/Calcutta). M8 C# adapter landed this slice. Rust at a51e5a9. Java at 858fc68. Go at d651909. C++ at d5196d7. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 05:25 IST (Asia/Calcutta). Hardening pass + FINAL REPORT. C# at 2ea8d63. Rust at a51e5a9. Java at 858fc68. Go at d651909. C++ at d5196d7. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -332,6 +332,7 @@ on 3.11.9). Unofficial box Node v24.22.1 also green. Studio evidence:
 | d651909 | M8: Go IR v1 adapter with real Delve JSON-RPC tracing |
 | 858fc68 | M8: Java IR v1 adapter with real JDI tracing |
 | a51e5a9 | M8: Rust IR v1 adapter with real GDB/MI tracing |
+| 2ea8d63 | M8: C# IR v1 adapter with real netcoredbg tracing |
 
 ## How to run (laptop worktree)
 
@@ -781,14 +782,39 @@ evidence. One held-out label error found during diagnosis (check_cycle
     "Write 3 at index 1 (was 4)"; 100 events, 66769-byte PNG,
     13853-byte avtrace). netcoredbg and the .NET SDK are
     external toolchains, not shipped in the wheel.
-22. Next: final hardening pass and the FINAL REPORT (M0-M8,
-    verified language matrix with exact toolchain versions,
-    screenshots/paths, diagnostics, tests/coverage, security
-    and licence audit, benchmarks vs M1/M2/M3, wheel
-    clean-install proof, limitations, commit hashes, run
-    instructions, release readiness, steps before publishing;
-    mark completed/partial/unverified/deferred). Do not retune
-    the recogniser. Do not push or publish.
+22. (done) Hardening pass and FINAL REPORT (this slice). Java /
+    Rust / C# were re-run: official 6/6 on 3.13.11 and 3.11.9
+    with real tracing (backends jdi, gdb-mi, netcoredbg-mi);
+    unofficial box 6/6 on 3.13.5 and 3.11.18. Studio stills
+    re-inspected (mid-sort bars, language source visible,
+    “Write 3 at index 1 (was 4)”; 80 / 100 / 100 events).
+    Doctor is honest with and without `ALGOVERSE_TOOLCHAIN_DIR`.
+    Putting w64devkit’s gcc ahead of rustup’s gnu linker on PATH
+    breaks rustc linking — documented, not a conformance miss
+    (6/6 when gdb is found via the toolchain dir alone).
+    Official full matrix: 3.13.11 **500 passed, 1 skipped, 6
+    xfailed**, 135 subtests, 186.93s; 3.11.9 **466 passed, 35
+    skipped, 6 xfailed**, 174.28s (extra skips are 3.12+
+    sys.monitoring tests). Box unofficial: the same counts in
+    137.45s / 139.67s. `ruff` (E9/F) clean; architecture gate
+    clean (2 allowlisted exceptions, unchanged); Studio `tsc`
+    clean; `npm test` 52/52; Playwright **32/32** after updating
+    the M5 string/map e2e checks to assert the specialised
+    panels from 91263ed (they still expected generic-stage /
+    outdated captions). Official import gate **10.56–11.86 ms**
+    vs 30 ms (PASS). Structure n=200 (55.44 ms / 45.83x) and
+    50k paint p95 32.2 ms were **not re-run** this pass; they
+    remain the recorded official laptop figures (20× and 60 FPS
+    still not met). Wheel clean-install re-verified at 2ea8d63
+    outside the checkout, Node stripped from PATH, offline pip:
+    `VERIFY OK` for `algoverse-0.2.0-py3-none-any.whl` (341,505
+    bytes) and the sdist (337,470 bytes). Line coverage percent
+    is unverified (pytest-cov was not part of the official
+    suite). Final report: `docs/architecture/FINAL-REPORT.md`.
+    Do not retune the recogniser. Do not push or publish.
+23. Next: nothing on this branch except an explicit decision
+    from Reyansh to push, tag, or publish. The steps before
+    publishing are listed in the FINAL REPORT.
 
 ## Blockers
 

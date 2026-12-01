@@ -1,127 +1,117 @@
-# AlgoVerse
+# Algoverse
 
-**Open-source execution tracing and visualization engine.**
+Language-independent algorithm animation and diagnostics. You write a normal
+program; Algoverse traces a real execution into **IR v1** (`.avtrace`) and
+replays it in **Studio** — not a catalogue of hand-built DSA templates.
 
-**Status:** v0.1 · Sprint 2 polish
-
-AlgoVerse is not another DSA website. Users write normal code, emit a language-independent **TraceDocument**, and get interactive playback — animation, variables, timeline, and code highlighting — from execution, not from hand-built algorithm templates.
+Status: **0.2.0, prepare-not-publish.** The `architecture/v1` branch is local
+only (not pushed). Nothing has been uploaded to PyPI. The final status
+report is [`docs/architecture/FINAL-REPORT.md`](docs/architecture/FINAL-REPORT.md).
 
 ```text
-User Code
-    ↓
-Language SDK
-    ↓
-TraceDocument
-    ↓
-Trace Player
-    ↓
-Frames
-    ↓
-Renderers
-    ↓
-Interactive Visualization
+program.py / .js / .ts / .c / .cpp / .go / .java / .rs / .cs
+    → algoverse run --save rec.avtrace
+    → IR v1 (frames, lines, values, exceptions)
+    → Studio (bundled in the wheel) or `algoverse export --html`
 ```
 
-The website is **one client**. The Trace format is the public API.
-
----
-
-## Quick start (Python → Trace → Player)
+## Quick start
 
 ```bash
-npm install
-pip install -e sdk/python
-
-npm run dev                                          # terminal 1 — Trace Player
-npm run algoverse -- run examples/bubble.py          # terminal 2
+pip install algoverse-0.2.0-py3-none-any.whl   # once a wheel is built locally
+algoverse doctor
+algoverse run path/to/program.py --save rec.avtrace
+algoverse inspect rec.avtrace
+algoverse open rec.avtrace          # Studio; or: export --html -o rec.html
 ```
 
-This runs an instrumented bubble sort, writes `.trace.json`, validates it with `@algoverse/trace`, and opens [/trace](http://localhost:3000/trace).
-
-Or open [/trace](http://localhost:3000/trace) and use **Load sample** / **Upload**.
-
----
-
-## Quick start (website only)
+From this repository, after `cd studio && npm run build` so
+`sdk/python/algoverse/_studio` exists:
 
 ```bash
-npm install
-npm run dev
+pip install -e "./sdk/python[dev]"
+algoverse run examples/m5/insertion_shift.py --save rec.avtrace
 ```
 
-Open [http://localhost:3000](http://localhost:3000) — Learn, Explore, or **Trace Player** at [/trace](http://localhost:3000/trace).
+The runtime Python package has **zero third-party dependencies**. Node is
+not required to install or use a built wheel. Optional language toolchains
+(compilers and debuggers) live on the machine, not in the wheel — see
+below.
 
----
+## Verified language matrix
 
-## Packages (v0.1)
+A language is **supported** only when (1) `algoverse doctor` verifies the
+toolchain this run, (2) an IR v1 adapter is shipped, and (3) conformance
+`add` / `exc` / `list_mut` passed where that toolchain exists. Official
+figures below are from the laptop (HP Omen 16, CPython 3.13.11 / 3.11.9,
+2026-12-02, Asia/Calcutta) with `ALGOVERSE_TOOLCHAIN_DIR` set. Box
+figures are unofficial.
 
-| Path | Responsibility |
-|------|----------------|
-| [`packages/trace`](packages/trace) | Schema, validate, reduce, player — **zero React** |
-| [`sdk/python`](sdk/python) | Python Trace recorder (manual instrumentation) |
-| [`cli`](cli) | `algoverse run|inspect|verify|play` |
-| [`examples`](examples) | Instrumented demos |
-| [`src/app/trace`](src/app/trace) | Web Trace Player |
-| [`src/renderers`](src/renderers) | Structure views from frames only |
-| [`src/problems`](src/problems) | Learn catalog (website content; separate from Trace infra) |
+| Language | Adapter | Official laptop toolchain | Official 6/6 | Box (unofficial) |
+|---|---|---|---|---|
+| Python | `sys.monitoring` (3.12+) / `settrace` (3.11) | CPython 3.13.11 / 3.11.9 | yes (in the full suite) | 3.13.5 / 3.11.18 |
+| JavaScript | Node inspector / CDP | Node v22.13.1 | yes | Node v24.22.1 |
+| TypeScript | `tsc` + JS inspector + source maps | tsc 5.9.3 | yes | tsc 5.9.3 |
+| C | gcc `-std=c11 -g -O0` + GDB/MI | MinGW gcc 6.3.0 + gdb 7.6.1 (C11; C17 rejected) | yes | gcc 14.2.0 + gdb 16.3 |
+| C++ | g++ `-std=c++14 -g -O0` + GDB/MI | MinGW g++ 6.3.0 + gdb 7.6.1 (C++14; C++20 rejected) | yes | g++ 14.2.0 + gdb 16.3 |
+| Go | `go build -N -l` + Delve JSON-RPC | Go 1.26.7 + Delve 1.27.2 | yes | Go 1.27.3 + Delve 1.27.2 |
+| Java | `javac -g` + shipped JDI `JavaTrace` | Oracle JDK 26.0.2 + jdk.jdi | yes | OpenJDK 25.0.5.1 |
+| Rust | `rustc -g` + GDB/MI | rustc 1.100.1 (windows-gnu) + gdb 18.1 | yes | rustc 1.85.1 + gdb 16.3 |
+| C# | `dotnet build` + netcoredbg MI | SDK 10.0.404 + netcoredbg 3.2.0-1 | yes | same SDK + netcoredbg |
 
-Layout details: [`docs/STRUCTURE.md`](docs/STRUCTURE.md).
+Studio stills of a real animation for each non-Python language live under
+[`docs/architecture/m8-evidence/`](docs/architecture/m8-evidence/).
 
----
+## Optional toolchains (user-level, outside the checkout)
 
-## Trace v0.1
+Python needs no extra toolchain. For the others, install compilers and
+debuggers **yourself** (user-level is enough; this project does not
+require admin rights). Point Algoverse at a single directory:
 
-Exactly seven event types: `assign`, `compare`, `swap`, `call`, `return`, `line`, `highlight`.
+```text
+set ALGOVERSE_TOOLCHAIN_DIR=C:\Users\<you>\toolchains
+```
 
-- Structures seed only via `metadata.initial.array` — never from variable names.
-- `assign` is variables only.
-- Renderers consume **frames**, never algorithms or languages.
+The adapters also honour `ALGOVERSE_TSC`, `ALGOVERSE_RUSTC`,
+`ALGOVERSE_GDB`, `ALGOVERSE_DOTNET`, `ALGOVERSE_NETCOREDBG`, and
+`PATH`. Without them, `algoverse doctor` reports **missing** or
+**unverified** honestly — a PATH `dotnet` host without an SDK is not
+C# support; a 32-bit MinGW gdb cannot load a 64-bit rustc PE.
 
-Contracts: [`docs/TRACE.md`](docs/TRACE.md) · [`docs/FRAMES.md`](docs/FRAMES.md) · schema [`packages/trace/schema/trace-v0.1.json`](packages/trace/schema/trace-v0.1.json)
+On Windows, do **not** put a foreign `w64devkit\bin` ahead of rustup's
+gnu linker on `PATH` or `rustc` may fail to link. The Rust adapter finds
+the 64-bit gdb under `ALGOVERSE_TOOLCHAIN_DIR` without needing
+w64devkit on `PATH`.
 
----
+Suggested user-level installs (versions we actually verified):
 
-## Scripts
+- TypeScript: `npm install typescript@5.9.3` in the toolchain dir
+- Rust: rustup `stable-x86_64-pc-windows-gnu` plus a **64-bit** gdb
+- Go: official Go, plus `go install github.com/go-delve/delve/cmd/dlv@v1.27.2`
+- C#: official `dotnet-install` (LTS) plus Samsung **netcoredbg** (MIT).
+  Do not use vsdbg (licence-restricted).
+- Java: a JDK with `javac` and `jdk.jdi` is enough
+- C/C++: gcc/g++ and gdb on `PATH` (C11 / C++14 advertised)
 
-| Command | Purpose |
-|---------|---------|
-| `npm run dev` | Next.js development server |
-| `npm run build` | Production build |
-| `npm run test:trace` | `@algoverse/trace` unit tests |
-| `npm run test:python` | Python SDK unit tests |
-| `npm run algoverse -- run <file.py>` | Execute script → validate Trace → open Player |
-
----
+The .NET adapter sets `DOTNET_CLI_TELEMETRY_OPTOUT=1`.
 
 ## Documentation
 
 | Doc | Contents |
-|-----|----------|
-| [`docs/MASTER_SPEC.md`](docs/MASTER_SPEC.md) | **Authoritative architecture & invariants** |
-| [`docs/contracts/`](docs/contracts/) | Trace / Renderer / Plugin / CLI contracts |
-| [`docs/TRACE.md`](docs/TRACE.md) | Trace format (emitter tutorial) |
-| [`docs/TRACE_PLAYER.md`](docs/TRACE_PLAYER.md) | Web binding |
-| [`docs/MIGRATION.md`](docs/MIGRATION.md) | Trace-first migration |
-| [`docs/SPRINT2.md`](docs/SPRINT2.md) | Sprint 2 polish roadmap |
-| [`REPORT.md`](REPORT.md) | Debt audit |
-| [`sdk/python/README.md`](sdk/python/README.md) | Python SDK |
-| [`cli/README.md`](cli/README.md) | CLI |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | Contributor guide |
+|---|---|
+| [`docs/architecture/FINAL-REPORT.md`](docs/architecture/FINAL-REPORT.md) | Status, matrix, benches, limitations, release steps |
+| [`docs/architecture/m7.md`](docs/architecture/m7.md) | CLI, packaging, prepare-not-publish |
+| [`docs/architecture/m8.md`](docs/architecture/m8.md) | Language adapters |
+| [`docs/architecture/api.md`](docs/architecture/api.md) | Public Python API |
+| [`docs/architecture/ir-v1/`](docs/architecture/ir-v1/) | IR v1 protocol |
+| [`docs/architecture/licenses.md`](docs/architecture/licenses.md) | Shipped-dependency licence audit |
+| [`CHANGELOG.md`](CHANGELOG.md) | Product changelog |
+| [`sdk/python/README.md`](sdk/python/README.md) | SDK install |
 
----
+Older v0.x planning documents under `docs/` (and a retired Next.js
+website that may still exist as untracked or main-checkout files) are
+historical. Where they conflict with the architecture ADRs, the ADRs win.
 
-## Roadmap (high level)
+## Licence
 
-- **v0.1** (current): Python SDK, Trace schema, Array path, playback, CLI  
-- **v0.2**: Recursion / trees / graphs in Trace  
-- **v0.3**: Shareable traces, export  
-- **v0.4**: Plugin API  
-- **v1.0**: JS adapter, React package, VS Code  
-
-Full roadmap: [`docs/ROADMAP.md`](docs/ROADMAP.md).
-
----
-
-## Contributing
-
-See [`CONTRIBUTING.md`](CONTRIBUTING.md). Architecture and Trace contracts are frozen — prefer polish and adapters over redesigns.
+MIT. See [`LICENSE`](LICENSE).

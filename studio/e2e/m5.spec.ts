@@ -127,20 +127,19 @@ const WORKLOADS: W[] = [
     },
   },
   {
-    name: "string", script: "examples/m5/string_scan.py", title: /Scan/, panels: "",
-    middle: /^(Append|Compare|Write|Read|Set )/,
-    arrayScene: true,
+    name: "string", script: "examples/m5/string_scan.py", title: /Scan/, panels: "string",
+    middle: /^(Insert |Create the list|Call scan)/,
     check: async (page) => {
+      await expect(page.locator('g.m-panel[data-kind="string"]')).toHaveCount(1);
       await expect(page.getByTestId("sentence")).toHaveText(/^(Finished|Done|Return)/);
     },
   },
   {
-    name: "map", script: "examples/m5/map_count.py", title: /Count/, panels: "",
-    middle: /^Set freq/,
-    genericScene: true,
+    name: "map", script: "examples/m5/map_count.py", title: /Count/, panels: "map",
+    middle: /^(Insert a value|Set a value|Create the map)/,
     record: true,
     check: async (page) => {
-      await expect(page.getByTestId("generic-stage")).toBeVisible();
+      await expect(page.locator('g.m-panel[data-kind="map"]')).toHaveCount(1);
     },
   },
   {
