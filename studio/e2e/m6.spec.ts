@@ -7,6 +7,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -132,7 +133,7 @@ test("HTML export is a standalone file that boots the same trace", async ({ page
   expect(html).toContain("%%AV_WORKER_URL%%");
   expect(html.length).toBeGreaterThan(50_000);
   // serve the exported file as a static page and confirm it boots
-  const tmp = join(M6, "export-serve");
+  const tmp = join(tmpdir(), "av-m6-export-serve");
   mkdirSync(tmp, { recursive: true });
   writeFileSync(join(tmp, "index.html"), html);
   const srv = await serveStudio(tmp);

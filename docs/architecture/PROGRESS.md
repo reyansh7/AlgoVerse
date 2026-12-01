@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 (IST). M5 accepted at e86c012. M6 production Studio implemented on the box and staged for land onto architecture/v1 (SHA filled after the local commit).
+Last updated: 2026-12-02 (IST). M5 accepted at e86c012. M6 production Studio committed at 34232e3 (architecture/v1, local only, no push).
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -57,8 +57,7 @@ redundant `KIND · KIND` captions skipped, `Visit "A"` narration, false
 "list is sorted" only when in-place order mutations were observed.
 See `docs/architecture/m5-evidence/README.md` and `benchmarks/m5/results-box-m5.json`.
 
-**M6 (production Studio): implemented and verified on the box; land + local
-commit is the checkpoint.** Studio is the single viewer (ADR-0007).
+**M6 (production Studio): implemented, evidenced, and committed at 34232e3.** Studio is the single viewer (ADR-0007).
 
 - Open / drop `.avtrace` (IR v1 NDJSON, gzip) and legacy v0.x JSON
   (`parseTrace` + `reduceTrace`). A second file **resets** the worker.
@@ -92,8 +91,7 @@ commit is the checkpoint.** Studio is the single viewer (ADR-0007).
   `docs/architecture/MIGRATION-studio.md`.
 
 Box IR v1 unit tests: **48/48** (40 existing + 8 classify/legacy/rewrite).
-Laptop verification and the retired-path `git rm` happen at land; the SHA
-is recorded in the landing commit.
+Laptop after land + fresh `npm run build`: unit 8/8, Playwright `PW_CHANNEL=chrome` **8/8** (Linux + win32 visual baselines). `packages/player-embed` removed; `/trace` is a retirement notice. Initial gzip 88,194 bytes.
 
 
 ## Commits on architecture/v1 (local only, never pushed)
@@ -307,7 +305,7 @@ evidence. One held-out label error found during diagnosis (check_cycle
    **24/24** with `PW_CHANNEL=chrome`. Also tighten m4.spec: panels are
    contained (tree now also has callstack) and highlight-count ignores
    call-stack frames. Laptop+box Python/TS numbers are in "Test commands".
-4. (done on the box, land next) M6 production Studio: open/reset, v0 JSON
+4. (done) M6 at 34232e3: open/reset, v0 JSON
    replay, keyboard/fullscreen, 360 px, HTML export, diagnostics labels,
    axe zero serious/critical, visual baselines, bundle 88 KB gzip, retirement
    docs + player-embed/`/trace` removal on architecture/v1 at land.
