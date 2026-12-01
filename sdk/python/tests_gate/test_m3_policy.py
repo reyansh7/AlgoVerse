@@ -39,7 +39,11 @@ def _bubble():
 def test_limit_degrades_line_detail_before_it_stops():
     from algoverse import trace
 
-    data = list(range(40, 0, -1))
+    # n=40 used to exceed 2500 after degrade when each swap was two obj.mut
+    # sets plus var.set for the range() induction vars; one op:"swap" and the
+    # structure-mode-like post-degrade stream now finishes n=40 just under the
+    # cap. A slightly longer input still exercises degrade-then-stop.
+    data = list(range(60, 0, -1))
     out = trace(max_events=2500)(_bubble())(data)
     assert out is data and data == sorted(data)
     ev = list(trace.last.events())

@@ -202,7 +202,8 @@ _PLAIN = frozenset({type(None), bool, int, float, str, bytes, complex})
 
 
 class _Line:
-    __slots__ = ("stores", "loads", "mut", "n_subscr", "other", "hint", "aug", "loc", "call", "pair", "xl")
+    __slots__ = ("stores", "loads", "mut", "n_subscr", "other", "hint", "aug", "loc", "call", "pair", "xl",
+                 "range_for")
 
     def __init__(self) -> None:
         self.stores: list[tuple[str, str]] = []
@@ -217,6 +218,7 @@ class _Line:
         self.call = False  # a call-like instruction on this line (settrace marks such lines dirty)
         self.pair = False  # hint is exactly two slots of one container, not augmented (swap shape)
         self.xl: tuple = ()  # loads other than the hinted containers
+        self.range_for = False  # ``for x in range(...)``: structure mode omits the induction var.set
 
 
 class _Code:
@@ -225,7 +227,7 @@ class _Code:
 
 
 class _Frame:
-    __slots__ = ("fr", "info", "line", "dirty", "keys", "vals",
+    __slots__ = ("fr", "info", "line", "dirty", "keys", "vals", "bind",
                  # settrace backend only (3.11): exception / branch bookkeeping
                  "exc_pending", "handled", "jump_off", "propagating", "last_exc_id", "last_exc_ref")
 
@@ -236,6 +238,7 @@ class _Frame:
         self.dirty = False
         self.keys: dict[str, Any] = {}
         self.vals: dict[str, dict[str, Any]] = {}
+        self.bind: dict | None = None  # int locals snapshotted at LINE-enter for hinted flush
         self.exc_pending = None
         self.handled = False
         self.jump_off = None
@@ -352,6 +355,13 @@ def _analyse(code) -> tuple[dict[int, _Line], dict[int, int], dict[int, Any], di
             jump_if[ins.offset] = True if op.endswith("_IF_TRUE") else False if op.endswith("_IF_FALSE") else None
         elif op == "FOR_ITER":
             for_iters.add(ins.offset)
+            li.range_for = True  # refined below if the iterator is not range()
+    for li in lines.values():
+        # Only omit induction variables of ``for x in range(...)`` (and
+        # ``reversed(range(...))``) in structure mode. Other for-loops bind
+        # observed values (list items, etc.).
+        if li.range_for:
+            li.range_for = (not li.mut) and ("range" in li.loads)
     return lines, jumps, jump_if, off_line, for_iters
 
 
@@ -503,6 +513,17 @@ def _ipath(i: int) -> list:
     return [i]
 
 
+class _OV:
+    """f_locals overlay: hinted index exprs read snapshotted ints from ``o``."""
+    __slots__ = ("b", "o")
+
+    def get(self, k, default=None):
+        o = self.o
+        if k in o:
+            return o[k]
+        return self.b.get(k, default)
+
+
 _EXC_ARGS = BaseException.args.__get__  # C-level descriptor: never dispatches to user code
 
 
@@ -548,6 +569,7 @@ class MonitoringBackend:
         self.src_text: dict[int, str] = {}
         self.stmt_index: dict[int, dict] = {}
         self.hint_hits = 0
+        self._ov = _OV()
         self.failed = False
         self.active = False
         self.foreign_lane_seen = False
@@ -746,6 +768,29 @@ class MonitoringBackend:
                     self.register_obj(x, 1)
 
     # ------------------------------------------------------------------ diffing
+    def _record_swap(self, entry, fr, loc, i0, i1, n0, n1, o0, o1) -> None:
+        """Emit one obj.mut op:\"swap\" for a true two-slot exchange (i0 != i1,
+        each slot now holds the object the other slot used to hold). Compact
+        small ints; equivalent to two op:\"set\" events for replay."""
+        if i0 > i1:
+            i0, i1, n0, n1, o0, o1 = i1, i0, n1, n0, o1, o0
+        oid = entry[0]
+        if (type(n0) is int and type(n1) is int and type(o0) is int and type(o1) is int
+                and -_MAX_SAFE <= n0 <= _MAX_SAFE and -_MAX_SAFE <= n1 <= _MAX_SAFE
+                and -_MAX_SAFE <= o0 <= _MAX_SAFE and -_MAX_SAFE <= o1 <= _MAX_SAFE):
+            ev = self.ev
+            ev.append((4, len(ev), _now() - self.t0, fr, loc["f"], loc["l"], oid, i0, i1, n0, n1, o0, o1))
+        else:
+            self._emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="swap",
+                       path=[i0, i1], v=self.enc(n0, 1), old=self.enc(o0, 1))
+        old = entry[2]
+        old[i0] = n0
+        old[i1] = n1
+        tn0, tn1 = type(n0), type(n1)
+        if (tn0 is list or tn0 is dict or tn0 is set or tn0 is _deque
+                or tn1 is list or tn1 is dict or tn1 is set or tn1 is _deque):
+            entry[3] = True
+
     def _diff(self, entry, fr: int, loc: dict) -> bool:
         obj = entry[1]
         old = entry[2]
@@ -768,6 +813,13 @@ class MonitoringBackend:
                     oid = entry[0]
                     emit = self._emit
                     enc = self.enc
+                    if (len(changed) == 2
+                            and obj[changed[0]] is old[changed[1]]
+                            and obj[changed[1]] is old[changed[0]]
+                            and obj[changed[0]] is not old[changed[0]]):
+                        i, j = changed[0], changed[1]
+                        self._record_swap(entry, fr, loc, i, j, obj[i], obj[j], old[i], old[j])
+                        return True
                     for i in changed:
                         nv = obj[i]
                         emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="set", path=_ipath(i),
@@ -828,6 +880,17 @@ class MonitoringBackend:
                 if perm is not None:
                     emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="reorder", perm=perm)
                     return
+            if (len(changed) == 2
+                    and b[changed[0]] is a[changed[1]]
+                    and b[changed[1]] is a[changed[0]]
+                    and b[changed[0]] is not a[changed[0]]):
+                # _list_ops has no live entry; emit a dict swap and leave `a` to the caller
+                i, j = changed[0], changed[1]
+                if i > j:
+                    i, j = j, i
+                emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="swap",
+                     path=[i, j], v=enc(b[i], 1), old=enc(a[i], 1))
+                return
             for i in changed:
                 emit("obj.mut", "reconstructed", lane=0, fr=fr, loc=loc, oid=oid, op="set", path=_ipath(i),
                      v=enc(b[i], 1), old=enc(a[i], 1))
@@ -1049,6 +1112,27 @@ class MonitoringBackend:
             return (t, v)
         return (t, id(v))
 
+    def _capture_bind(self, st: _Frame, frame, ln: int) -> None:
+        """Snapshot integer loads on a hinted line at LINE-enter (before the
+        line runs). The flush of that line may run later, after a disabled
+        ``for x in range(...)`` line has already advanced the induction var;
+        hinted index functions must still see the values from this line."""
+        li = st.info.lines.get(ln)
+        b = st.bind
+        if li is None or li.hint is None:
+            if b:
+                b.clear()
+            return
+        fl = frame.f_locals
+        if b is None:
+            b = st.bind = {}
+        else:
+            b.clear()
+        for nm in li.loads:
+            v = fl.get(nm, _MISSING)
+            if type(v) is int:
+                b[nm] = v
+
     def _flush(self, st: _Frame, frame) -> None:
         li = st.info.lines.get(st.line)
         if li is None:
@@ -1061,6 +1145,9 @@ class MonitoringBackend:
             fl = frame.f_locals
             g = frame.f_globals
             keys = st.keys
+            # structure detail is "frames, objects, mutations" (api.md): induction
+            # variables of ``for x in range(...)`` are not structure mutations.
+            skip_range_for = li.range_for and not self.lines_detail
             for scope, nm in li.stores:
                 v = g.get(nm, _MISSING) if scope == "global" else fl.get(nm, _MISSING)
                 old = keys.get(nm, _MISSING)
@@ -1071,8 +1158,9 @@ class MonitoringBackend:
                     keys[nm] = (int, v)
                     ev = {"t": "int", "v": v}
                     st.vals[nm] = ev
-                    evl = self.ev
-                    evl.append((2, len(evl), _now() - self.t0, st.fr, loc["f"], loc["l"], scope, nm, v))
+                    if not skip_range_for:
+                        evl = self.ev
+                        evl.append((2, len(evl), _now() - self.t0, st.fr, loc["f"], loc["l"], scope, nm, v))
                     continue
                 if v is _MISSING:
                     if old is not _MISSING:
@@ -1095,6 +1183,10 @@ class MonitoringBackend:
         if li.hint is not None and not st.dirty:
             if fl is None:
                 fl = frame.f_locals
+            if st.bind:
+                ov = self._ov
+                ov.b, ov.o = fl, st.bind
+                fl = ov
             if self._hinted(li, fl, st.fr, loc):
                 self.hint_hits += 1
                 return
@@ -1178,6 +1270,14 @@ class MonitoringBackend:
         ev = self.ev
         t0 = self.t0
         enc = self.enc
+        if len(work) == 2:
+            (e0, i0), (e1, i1) = work
+            if e0 is e1 and i0 != i1:
+                obj, old = e0[1], e0[2]
+                n0, o0, n1, o1 = obj[i0], old[i0], obj[i1], old[i1]
+                if n0 is o1 and n1 is o0 and n0 is not o0:
+                    self._record_swap(e0, fr, loc, i0, i1, n0, n1, o0, o1)
+                    return True
         for entry, i in work:
             obj = entry[1]
             old = entry[2]
@@ -1251,12 +1351,19 @@ class MonitoringBackend:
         f = loc["f"]
         ln = loc["l"]
         oid = entry[0]
-        if n0 is not o0:
-            ev.append((3, len(ev), t, fr, f, ln, oid, i0, n0, o0))
+        if i0 != i1 and n0 is o1 and n1 is o0 and n0 is not o0:
+            # True two-slot exchange (by identity): one additive obj.mut op:"swap"
+            # instead of two op:"set". Replay/recognition are equivalent.
+            ev.append((4, len(ev), t, fr, f, ln, oid, i0, i1, n0, n1, o0, o1))
             old[i0] = n0
-        if i1 != i0 and n1 is not o1:
-            ev.append((3, len(ev), t, fr, f, ln, oid, i1, n1, o1))
             old[i1] = n1
+        else:
+            if n0 is not o0:
+                ev.append((3, len(ev), t, fr, f, ln, oid, i0, n0, o0))
+                old[i0] = n0
+            if i1 != i0 and n1 is not o1:
+                ev.append((3, len(ev), t, fr, f, ln, oid, i1, n1, o1))
+                old[i1] = n1
         return True
 
     def _attach(self, frame, code) -> _Frame | None:
@@ -1324,13 +1431,18 @@ class MonitoringBackend:
                 if lines_on[0]:
                     st.line = ln
                     ev_list.append((0, len(ev_list), _now() - t0, st.fr, st.info.fid, ln))
-                elif ln in st.info.silent:
+                elif ln in st.info.silent or getattr(st.info.lines.get(ln), "range_for", False):
+                    # range_for is disabled only in structure mode (this branch
+                    # is not taken when lines_on). Previous line is already flushed;
+                    # _capture_bind keeps hinted indices valid if that flush was delayed.
                     st.line = ln
+                    backend._capture_bind(st, frame, ln)
                     if len(ev_list) >= backend.next_checkpoint:
                         backend._limits()
                     return DISABLE
                 else:
                     st.line = ln
+                    backend._capture_bind(st, frame, ln)
                 if len(ev_list) >= backend.next_checkpoint:
                     backend._limits()
             except Exception as exc:  # noqa: BLE001

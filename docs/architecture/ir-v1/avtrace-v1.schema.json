@@ -998,6 +998,7 @@
             "pop",
             "clear",
             "reorder",
+            "swap",
             "attr.set",
             "attr.del",
             "replace"

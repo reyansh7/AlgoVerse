@@ -27,7 +27,7 @@ _ENC = json.JSONEncoder(ensure_ascii=True, allow_nan=False, separators=(",", ":"
 # tracing time. The compact form is an internal storage detail only: every
 # reader goes through ``expand`` and sees exactly the IR v1 dict (same keys, same
 # order, same values) that would have been stored before.
-C_LINE, C_BRANCH, C_VAR_INT, C_MUT_INT = 0, 1, 2, 3
+C_LINE, C_BRANCH, C_VAR_INT, C_MUT_INT, C_SWAP_INT = 0, 1, 2, 3, 4
 
 
 def expand(e: Any) -> dict[str, Any]:
@@ -38,6 +38,10 @@ def expand(e: Any) -> dict[str, Any]:
         return {"seq": e[1], "k": "obj.mut", "t": e[2], "p": "reconstructed", "lane": 0, "fr": e[3],
                 "loc": {"f": e[4], "l": e[5]}, "oid": e[6], "op": "set", "path": [e[7]],
                 "v": {"t": "int", "v": e[8]}, "old": {"t": "int", "v": e[9]}}
+    if c == C_SWAP_INT:  # (c, seq, t, fr, f, l, oid, i, j, new_i, new_j, old_i, old_j)
+        return {"seq": e[1], "k": "obj.mut", "t": e[2], "p": "reconstructed", "lane": 0, "fr": e[3],
+                "loc": {"f": e[4], "l": e[5]}, "oid": e[6], "op": "swap", "path": [e[7], e[8]],
+                "v": {"t": "int", "v": e[9]}, "old": {"t": "int", "v": e[11]}}
     if c == C_VAR_INT:  # (c, seq, t, fr, f, l, scope, name, v)
         return {"seq": e[1], "k": "var.set", "t": e[2], "p": "reconstructed", "lane": 0, "fr": e[3],
                 "loc": {"f": e[4], "l": e[5]}, "scope": e[6], "name": e[7], "v": {"t": "int", "v": e[8]}}
@@ -62,7 +66,8 @@ def _template_base() -> dict[int, int]:
     out = {}
     for c, sample in ((C_LINE, (C_LINE, 0, 0, 0, 0, 0)), (C_BRANCH, (C_BRANCH, 0, 0, 0, 0, 0, "", None)),
                       (C_VAR_INT, (C_VAR_INT, 0, 0, 0, 0, 0, "", "", 0)),
-                      (C_MUT_INT, (C_MUT_INT, 0, 0, 0, 0, 0, 0, 0, 0, 0))):
+                      (C_MUT_INT, (C_MUT_INT, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+                      (C_SWAP_INT, (C_SWAP_INT, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))):
         out[c] = len(dumps_line(sample)) - sum(len(str(x)) for x in sample[1:] if x is not None)
     return out
 

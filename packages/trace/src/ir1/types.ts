@@ -80,7 +80,7 @@ export type IrEvent =
   | (Envelope<"obj.new"> & { oid: number; gen: number; type: TypeRef; snap: Snapshot })
   | (Envelope<"obj.mut"> & {
       oid: number;
-      op: "set" | "insert" | "delete" | "append" | "extend" | "pop" | "clear" | "reorder" | "attr.set" | "attr.del" | "replace";
+      op: "set" | "insert" | "delete" | "append" | "extend" | "pop" | "clear" | "reorder" | "swap" | "attr.set" | "attr.del" | "replace";
       path?: (number | Value)[]; v?: Value; old?: Value; n?: number; perm?: number[]; snap?: Snapshot;
     })
   | (Envelope<"obj.free"> & { oid: number; gen: number })

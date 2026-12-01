@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from algoverse.ir.writer import C_BRANCH, C_LINE, C_MUT_INT, C_VAR_INT, EventLog, approx_len, dumps_line, expand
+from algoverse.ir.writer import C_BRANCH, C_LINE, C_MUT_INT, C_SWAP_INT, C_VAR_INT, EventLog, approx_len, dumps_line, expand
 
 SAMPLES = [
     ((C_LINE, 4, 1234, 1, 1, 56),
@@ -27,6 +27,9 @@ SAMPLES = [
     ((C_MUT_INT, 7, 101, 1, 1, 56, 3, 12, 8, 9),
      {"seq": 7, "k": "obj.mut", "t": 101, "p": "reconstructed", "lane": 0, "fr": 1, "loc": {"f": 1, "l": 56},
       "oid": 3, "op": "set", "path": [12], "v": {"t": "int", "v": 8}, "old": {"t": "int", "v": 9}}),
+    ((C_SWAP_INT, 8, 102, 1, 1, 56, 3, 0, 2, 5, 9, 9, 5),
+     {"seq": 8, "k": "obj.mut", "t": 102, "p": "reconstructed", "lane": 0, "fr": 1, "loc": {"f": 1, "l": 56},
+      "oid": 3, "op": "swap", "path": [0, 2], "v": {"t": "int", "v": 5}, "old": {"t": "int", "v": 9}}),
 ]
 
 
@@ -42,7 +45,7 @@ def test_eventlog_readers_only_see_dicts():
     log = EventLog()
     log.events.extend(c for c, _ in SAMPLES)
     log.add("gap", "observed", reason="x", scope="events")
-    assert [e for e in log.dicts()][:5] == [f for _, f in SAMPLES]
+    assert [e for e in log.dicts()][:len(SAMPLES)] == [f for _, f in SAMPLES]
     assert [e["k"] for e in log.of_kind("gap")] == ["gap"]
     assert log.get(0) == SAMPLES[0][1]
 

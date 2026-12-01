@@ -174,6 +174,16 @@ export function apply(s: State, e: IrEvent): void {
               o.items = e.perm.map((j) => old[j]);
             }
             break;
+          case "swap": {
+            const i = typeof e.path?.[0] === "number" ? e.path[0] : -1;
+            const j = typeof e.path?.[1] === "number" ? e.path[1] : -1;
+            if (i >= 0 && j >= 0 && i < o.items.length && j < o.items.length) {
+              const tmp = o.items[i];
+              o.items[i] = o.items[j];
+              o.items[j] = tmp;
+            }
+            break;
+          }
           case "clear":
             o.items = [];
             break;

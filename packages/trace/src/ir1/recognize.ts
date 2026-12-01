@@ -61,7 +61,7 @@ export interface Recognition {
 }
 
 // ---------------------------------------------------------------- facts
-interface Mut { seq: number; p: string; oid: number; op: string; key?: number | Value; v?: Value; old?: Value; lenBefore: number; lenAfter?: number; existed: boolean }
+interface Mut { seq: number; p: string; oid: number; op: string; key?: number | Value; key2?: number | Value; v?: Value; old?: Value; lenBefore: number; lenAfter?: number; existed: boolean }
 interface Batch { seq: number; fr?: number; fid?: number; line?: number; muts: Mut[] }
 interface CompareFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; text: string }
 interface ReadFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; conditional: boolean }
@@ -424,7 +424,7 @@ export function recognize(stream: IrStream): Recognition {
           existed = o.entries.some((en) => valueKey(en[0]) === kk);
         }
         const lenAfter = e.op === "replace" && e.snap ? (e.snap.items ?? e.snap.entries ?? []).length : undefined;
-        cur.muts.push({ seq: e.seq, p: e.p, oid: e.oid, op: e.op, key: k0, v: e.v, old: e.old, lenBefore: o ? (o.kind === "dict" || o.kind === "object" ? o.entries.length : o.items.length) : 0, lenAfter, existed });
+        cur.muts.push({ seq: e.seq, p: e.p, oid: e.oid, op: e.op, key: k0, key2: e.path?.[1], v: e.v, old: e.old, lenBefore: o ? (o.kind === "dict" || o.kind === "object" ? o.entries.length : o.items.length) : 0, lenAfter, existed });
         if (o && o.kind === "object" && e.op === "attr.set" && isRef(e.v)) {
           const t = state.objects.get(e.v.oid);
           if (t && typeKey(t) === typeKey(o) && k0 && (k0 as Value).t === "str") {
@@ -606,6 +606,13 @@ function classify(
     const byOid = new Map<number, Mut[]>();
     for (const m of b.muts) (byOid.get(m.oid) ?? byOid.set(m.oid, []).get(m.oid)!).push(m);
     for (const [oid, ms] of byOid) {
+      for (const m of ms) {
+        if (m.op === "swap" && typeof m.key === "number" && typeof m.key2 === "number") {
+          swapSeqs.add(m.seq);
+          (swapPairs.get(oid) ?? swapPairs.set(oid, []).get(oid)!).push([m.key, m.key2]);
+          swapOps.push(op("swap", b, [m], 0.95, [{ oid, path: [m.key] }, { oid, path: [m.key2] }], "a recorded two-slot exchange"));
+        }
+      }
       const sets = ms.filter((m) => m.op === "set" && m.old && m.v);
       if (sets.length !== 2) continue;
       const [x, y] = sets;
@@ -871,6 +878,10 @@ function classify(
         if (r === "stack") ops.push(op("pop", b, [m], 0.85, [tgt], "removed from the end of a LIFO list"));
         else if (r === "queue") ops.push(op("dequeue", b, [m], 0.85, [tgt], "removed from the front of a FIFO list"));
         else ops.push(op("delete", b, [m], 0.9, [tgt], "an element is removed from a list"));
+        continue;
+      }
+      if (m.op === "swap") {
+        ops.push(op("swap", b, [m], 0.95, [tgt, { oid: m.oid, path: [m.key2 as number | Value] }], "a recorded two-slot exchange"));
         continue;
       }
       if (m.op === "set") {

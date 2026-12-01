@@ -83,7 +83,7 @@ K["VarSet"] = kind("var.set", ["scope", "name", "v"], {"scope": {"enum": ["local
 K["VarDel"] = kind("var.del", ["scope", "name"], {"scope": {"enum": ["local", "global", "nonlocal", "cell"]}, "name": {"type": "string"}})
 K["ObjNew"] = kind("obj.new", ["oid", "gen", "type", "snap"], {"oid": {"type": "integer", "minimum": 1}, "gen": {"type": "integer", "minimum": 1}, "type": ref("TypeRef"), "snap": ref("Snapshot")})
 K["ObjMut"] = kind("obj.mut", ["oid", "op"], {"oid": {"type": "integer", "minimum": 1},
-    "op": {"enum": ["set", "insert", "delete", "append", "extend", "pop", "clear", "reorder", "attr.set", "attr.del", "replace"]},
+    "op": {"enum": ["set", "insert", "delete", "append", "extend", "pop", "clear", "reorder", "swap", "attr.set", "attr.del", "replace"]},
     "path": ref("Path"), "v": ref("Value"), "old": ref("Value"), "n": {"type": "integer", "minimum": 0},
     "perm": {"type": "array", "items": {"type": "integer", "minimum": 0}}, "snap": ref("Snapshot")})
 K["ObjFree"] = kind("obj.free", ["oid", "gen"], {"oid": {"type": "integer", "minimum": 1}, "gen": {"type": "integer", "minimum": 1}})

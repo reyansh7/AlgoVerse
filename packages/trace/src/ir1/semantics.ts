@@ -174,6 +174,7 @@ function scan(events: IrEvent[]): Scan {
         m.set++;
         if (e.path && typeof e.path[0] !== "number") m.addKeys.push(e.path[0] as Value);
       } else if (e.op === "reorder") m.reorder++;
+      else if (e.op === "swap") m.set += 2;
       else if (e.op === "insert" || e.op === "append" || e.op === "extend") {
         m.add++;
         if (e.v) m.addKeys.push(e.v);
@@ -409,6 +410,19 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
       for (const g of group) apply(state, g);
       const fr = e.fr;
       const base = { fr, fid: e.loc?.f, line: e.loc?.l, evidence: group.map((g) => g.seq), seq: group[group.length - 1].seq };
+      if (group.length === 1 && group[0].op === "swap") {
+        const g = group[0];
+        const i = g.path![0] as number;
+        const j = g.path![1] as number;
+        const li = labels[i];
+        const lj = labels[j];
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+        [labels[i], labels[j]] = [labels[j], labels[i]];
+        orderMut = true;
+        push({ ...base, tone: "swap", confidence: 0.95, sentence: `Swap ${li} and ${lj}`, delta: { type: "swap", i, j }, active: [i, j], arc: [i, j] });
+        touched.push([i, j]);
+        continue;
+      }
       const sets = group.filter((g) => g.op === "set");
       if (sets.length === 2 && group.length === 2) {
         const [a, b] = sets;

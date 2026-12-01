@@ -73,6 +73,9 @@ def replay(events: list[dict]) -> dict[int, Any]:
                     o.insert(i, decode(e["v"], objs))
                 elif op in ("delete", "pop"):
                     del o[i]
+                elif op == "swap":
+                    i, j = e["path"][0], e["path"][1]
+                    o[i], o[j] = o[j], o[i]
                 elif op == "reorder":
                     o[:] = [o[j] for j in e["perm"]]
                 elif op == "replace":
