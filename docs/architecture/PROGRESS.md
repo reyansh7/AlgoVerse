@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 (IST). M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed on the box (SHA after the local commit). architecture/v1, local only, no push.
+Last updated: 2026-12-02 (IST). M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -98,7 +98,7 @@ Box IR v1 unit tests: **48/48** (40 existing + 8 classify/legacy/rewrite).
 Laptop after land + fresh `npm run build`: unit 8/8, Playwright `PW_CHANNEL=chrome` **8/8** (Linux + win32 visual baselines). `packages/player-embed` removed; `/trace` is a retirement notice. Initial gzip 88,194 bytes.
 
 
-**Legacy 50 gate failures (post-M6): fixed on the box, SHA after land.**
+**Legacy 50 gate failures (post-M6): fixed and committed at 75a56f5.**
 The 50 `tests_gate` failures were all `[visualize]` / `[session]` / old-viewer
 cases (honesty, transparency, properties, security_viewer, scope). They were
 fixed for real; no gate test was skipped, deleted, or weakened. `[trace]` is
@@ -137,7 +137,7 @@ Box results (`sdk/python`, `PYTHONPATH=sdk/python`):
 | `pytest tests tests_gate -q` | **389 passed, 34 skipped, 6 xfailed** | **423 passed, 6 xfailed** |
 | `pytest tests_gate -q` | **229 passed, 34 skipped, 6 xfailed** (was 50 failed / 179 passed / 34 skipped / 6 xfailed) | **263 passed, 6 xfailed** (was 50 failed / 213 passed / 6 xfailed) |
 
-Laptop verification happens at land (same commands in the worktree venvs).
+Laptop (CPython 3.13.11 / 3.11.9) after land: tests_gate **263 passed / 6 xfailed** (3.13) and **229 passed / 34 skipped / 6 xfailed** (3.11); `tests` **160 passed** on both (including the former 3.11-only merge-story failure).
 
 
 ## Commits on architecture/v1 (local only, never pushed)
@@ -195,7 +195,7 @@ from M4 (no SDK tracer changes in this slice) and were re-run at 2c91402.
 | Suite | Command (from `sdk\python`) | Laptop 3.11.9 | Laptop 3.13.11 | Box 3.11 / 3.13 |
 |---|---|---|---|---|
 | legacy unittest | `<py> -m pytest tests -q` | box: part of 389 passed (merge-story 3.11 failure is fixed) | box: part of 423 passed | **389 passed / 34 skipped / 6 xfailed** (3.11); **423 passed / 6 xfailed** (3.13) for `tests`+`tests_gate` |
-| release gate | `<py> -m pytest tests_gate -q` | **229 passed / 34 skipped / 6 xfailed** (box; was 50 failed) | **263 passed / 6 xfailed** (box; was 50 failed) | same on the box; laptop re-run at land |
+| release gate | `<py> -m pytest tests_gate -q` | **229 passed / 34 skipped / 6 xfailed** (was 50 failed) | **263 passed / 6 xfailed** (was 50 failed) | same on laptop 3.11.9 / 3.13.11 and box 3.11.18 / 3.13.5 |
 | (gate failures) | | **none** — the previous 50 legacy `visualize`/`session`/old-viewer failures are fixed; 6 xfails remain (async body / worker-thread frames, all three tracers). 0 `[trace]`/M2/M3 failures | | |
 | M2/M3 new | `test_m3_compact test_m3_c2_interface test_m3_backends test_m3_reconstruction test_trace_m2 test_m2_failures test_m3_policy test_m3_hub_lifecycle test_m2_runtime` | all pass (31 skips = the two-backends-in-one-interpreter comparisons, which need 3.12+) | all pass | all pass |
 | TS core (+5 M5 engine tests; 40 total) | `cd studio; $env:ALGOVERSE_PYTHON=<py>; npm test` | 40/40 | 40/40 | 40/40 (3.13; fixtures need PYTHONPATH) |
@@ -309,7 +309,7 @@ evidence. One held-out label error found during diagnosis (check_cycle
    xfailed. 3.13: 263 passed, 6 xfailed. The 6 xfails are the documented
    unsupported-scope cases. `tests/test_story.py::test_merge_story_shows_divide_conquer_merge`
    now also passes on 3.11 (story view drops `<listcomp>` frames that 3.13
-   inlines). Laptop confirmation is at land.
+   inlines). Laptop confirmation: same counts as the box, plus `tests` 160 passed on 3.11 and 3.13.
 3. settrace (3.11): `exc.reraise` and the `exc.handled` after it are
    `reconstructed`; inlined comprehensions on 3.12+ under forced settrace
    order the loop variable's `var.set` earlier (documented + tested: final
@@ -351,9 +351,9 @@ evidence. One held-out label error found during diagnosis (check_cycle
    replay, keyboard/fullscreen, 360 px, HTML export, diagnostics labels,
    axe zero serious/critical, visual baselines, bundle 88 KB gzip, retirement
    docs + player-embed/`/trace` removal on architecture/v1 at land.
-5. (done on the box, land next) Legacy 50 `tests_gate` failures fixed for
+5. (done) Legacy 50 `tests_gate` failures fixed at 75a56f5:
    real (visualize/session/viewer); unit tests retargeted to the honest
-   contracts; 3.11 merge-story failure also fixed. SHA after the local commit.
+   contracts; 3.11 merge-story failure also fixed. Laptop 263/6 and 229/34/6.
 6. NEXT: tracing overhead (71x structure -> 50x -> 20x) and import latency
    (<30 ms), then a new independent held-out semantic set (label before
    running, score once; do not retune the old split), M5 follow-ups, CI
