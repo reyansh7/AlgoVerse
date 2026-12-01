@@ -1,6 +1,6 @@
 # ADR-0011: C++, Java and JavaScript SDKs preserved but deferred
 
-**Status:** Accepted (approved 2026-11-29).
+**Status:** Accepted (approved 2026-11-29). Amended by ADR-0017 (2026-12-02): IR v1 is stable enough to begin adapters under the conformance suite; legacy v0 C++/Java SDKs in the main checkout are not IR v1 support and are not in this worktree.
 
 ## Context
 

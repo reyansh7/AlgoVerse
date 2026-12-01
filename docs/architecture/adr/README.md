@@ -21,9 +21,10 @@ File:line citations refer to that commit.
 | [0008](0008-python-version-support.md) | Supported Python versions: 3.11+ | Accepted |
 | [0009](0009-no-mandatory-ai-or-infra.md) | No mandatory AI, cloud or heavy infrastructure; zero mandatory runtime deps | Accepted |
 | [0010](0010-learn-catalog-frozen.md) | Learn catalog retained but frozen; Next.js is website/docs only | Accepted |
-| [0011](0011-other-language-sdks-deferred.md) | C++, Java and JavaScript SDKs preserved but deferred | Accepted |
+| [0011](0011-other-language-sdks-deferred.md) | C++, Java and JavaScript SDKs preserved but deferred | Accepted; amended by 0017 |
 | [0012](0012-rust-deferred-until-profiling.md) | Rust/PyO3 deferred until profiling justifies it | Accepted |
 | [0013](0013-subsystem-disposition.md) | Keep / refactor / replace / remove for current subsystems | Accepted |
 | [0014](0014-public-api-trace.md) | Public API is `algoverse.trace`; `visualize` is a deprecated alias for one release | Accepted |
 | [0015](0015-product-modules-diagnostics-adapters.md) | One product with internal modules (Trace, Semantics, Motion, Diagnostics, Studio, Core, Adapters, CLI); universal `diag`; language adapter contract | Accepted (M2) |
 | [0016](0016-semantic-op-c5.md) | C5 `SemanticOp` v1 frozen (additive only); evidence-only recognition engine; corpus-measured | Accepted (M4) |
+| [0017](0017-language-adapter-contract.md) | Language adapter contract and IR v1 conformance suite (M8) | Accepted (contract; adapters incremental) |

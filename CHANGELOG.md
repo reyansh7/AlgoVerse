@@ -4,6 +4,15 @@ All notable changes to the Algoverse product (Python SDK + Studio) are
 documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.2.0 were not published to PyPI.
 
+## Unreleased
+
+### Added
+
+- M8 groundwork: ADR-0017 (language adapter contract), a language-independent
+  IR v1 conformance checker (`adapters/conformance/`), and Python-adapter
+  tests for the `add`, `exc`, and `list_mut` fixtures. No non-Python adapter
+  is shipped.
+
 ## 0.2.0 — 2026-12-02 (prepare, not published)
 
 Prepare-not-publish milestone (M7). This tag is built and verified locally;

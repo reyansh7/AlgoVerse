@@ -10,3 +10,5 @@ nav:
   - CLI and API: architecture/api.md
   - Licences: architecture/licenses.md
   - CI: architecture/ci.md
+  - Adapters (M8): architecture/m8.md
+  - ADR-0017: architecture/adr/0017-language-adapter-contract.md
