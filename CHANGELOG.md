@@ -36,6 +36,12 @@ Versions before 0.2.0 were not published to PyPI.
   Official laptop: Go 1.26.7 + user-level Delve 1.27.2 (installed
   outside the checkout). Without `dlv` on PATH or
   `ALGOVERSE_TOOLCHAIN_DIR`, doctor reports Go unverified.
+- Java IR v1 adapter (`algoverse run file.java`): `javac -g` then real
+  JDI/JDWP tracing via a shipped `JavaTrace` helper. Compile errors
+  are confirmed diagnostics with file and line; `System.exit` status
+  is preserved. Official laptop: Oracle JDK 26.0.2 + jdk.jdi
+  (already present; no install this slice). Box unofficial: OpenJDK
+  25.0.5.1.
 
 ## 0.2.0 — 2026-12-02 (prepare, not published)
 

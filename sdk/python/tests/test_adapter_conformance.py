@@ -75,6 +75,7 @@ def test_unshipped_languages_are_not_claimed():
     assert "c" in SHIPPED_ADAPTERS  # gcc + GDB/MI, M8
     assert "cpp" in SHIPPED_ADAPTERS  # g++ + GDB/MI, M8
     assert "go" in SHIPPED_ADAPTERS  # go + Delve, M8
+    assert "java" in SHIPPED_ADAPTERS  # javac + JDI, M8
 
     ids = [row[0] for row in LANGUAGES]
     assert ids == [
@@ -93,4 +94,4 @@ def test_unshipped_languages_are_not_claimed():
             continue
         assert lang_id not in SHIPPED_ADAPTERS
     assert set(SHIPPED_ADAPTERS) <= {"python", "javascript", "typescript", "c", "cpp", "java", "rust", "go", "csharp"}
-    assert set(SHIPPED_ADAPTERS) == {"python", "javascript", "typescript", "c", "cpp", "go"}
+    assert set(SHIPPED_ADAPTERS) == {"python", "javascript", "typescript", "c", "cpp", "go", "java"}

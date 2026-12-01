@@ -36,6 +36,7 @@ SHIPPED_ADAPTERS = {
     "c": "algoverse.adapters.c (gcc/clang -std=c11 + GDB/MI)",
     "cpp": "algoverse.adapters.cpp (g++/clang++ -std=c++14 + GDB/MI)",
     "go": "algoverse.adapters.go (go build -N -l + Delve JSON-RPC)",
+    "java": "algoverse.adapters.java (javac -g + JDI/JDWP)",
 }
 
 
@@ -127,6 +128,32 @@ def _require_dlv_if_go(lang_id: str, rec: dict) -> dict:
     return rec
 
 
+
+def _require_javac_if_java(lang_id: str, rec: dict) -> dict:
+    """Java tracing needs javac (a JDK), not just a JRE."""
+    if lang_id != "java" or rec.get("status") != "verified":
+        return rec
+    if lang_id not in SHIPPED_ADAPTERS:
+        return rec
+    from algoverse.adapters.java import find_javac
+    javac = find_javac()
+    if not javac:
+        rec = dict(rec)
+        rec["status"] = "unverified"
+        rec["detail"] = "java is present but javac is required to compile and was not found"
+        return rec
+    ok, text = _run_version((javac, "-version"))
+    if not ok:
+        rec = dict(rec)
+        rec["status"] = "unverified"
+        rec["detail"] = "java is present but javac -version failed"
+        return rec
+    rec = dict(rec)
+    ver = rec.get("version") or ""
+    rec["version"] = (ver + f"; javac {text}").strip("; ")
+    return rec
+
+
 def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ...]) -> dict:
     if lang_id == "python":
         # The interpreter running doctor is verified by construction.
@@ -166,6 +193,7 @@ def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ..
         if ok:
             rec = _require_gdb_if_native(lang_id, rec)
             rec = _require_dlv_if_go(lang_id, rec)
+            rec = _require_javac_if_java(lang_id, rec)
             return rec
         found.append(rec)
     if found:

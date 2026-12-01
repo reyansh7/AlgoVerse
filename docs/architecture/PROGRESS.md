@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 04:10 IST (Asia/Calcutta). M8 Go adapter landed this slice. C++ at d5196d7. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 04:25 IST (Asia/Calcutta). M8 Java adapter landed this slice. Go at d651909. C++ at d5196d7. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -329,6 +329,7 @@ on 3.11.9). Unofficial box Node v24.22.1 also green. Studio evidence:
 | d1c8239 | M8: TypeScript IR v1 adapter (tsc + JS inspector, source maps) |
 | 37da6be | M8: C IR v1 adapter with real GDB/MI tracing |
 | d5196d7 | M8: C++ IR v1 adapter with real GDB/MI tracing |
+| d651909 | M8: Go IR v1 adapter with real Delve JSON-RPC tracing |
 
 ## How to run (laptop worktree)
 
@@ -695,11 +696,30 @@ evidence. One held-out label error found during diagnosis (check_cycle
     + dlv 1.27.2, 6/6 on 3.13.5 and 3.11.18. Studio still:
     `docs/architecture/m8-evidence/go-studio.png` (mid-sort bars from
     `visual.go`, Go source visible).
-19. Next: Java (`javac` 26.0.2 is already on the laptop; no JDK
-    install needed there). Then Rust (missing on the laptop; rustc
-    1.85.1 is on the box; rustup user-level is allowed). Then C#
-    (`dotnet` without an SDK on the laptop; official dotnet-install
-    on the box, laptop if feasible; prefer netcoredbg, not vsdbg).
+19. (done) Java IR v1 adapter (this slice): `javac -g`, then real
+    JDI tracing via a shipped `JavaTrace` helper compiled against
+    `jdk.jdi` (not a source-level fake). `algoverse run file.java`
+    auto-detects Java, reports `javac` errors as confirmed diagnostics
+    with file and line (the program is not executed), preserves
+    `System.exit` status, and writes IR v1 that passes `add`/`exc`/
+    `list_mut`. Return values come from `MethodExitEvent.returnValue()`;
+    exceptions from `ExceptionEvent` (raise + handled via
+    catchLocation); `int[]` mutations from successive JDI array
+    snapshots. Fixtures use a non-public `class Main` so filenames
+    can stay `add.java` / `exc.java` / `list_mut.java` / `visual.java`.
+    Official laptop: Oracle JDK 26.0.2 + `jdk.jdi@26.0.2` (already
+    installed; no JDK install this slice), 6/6 tests on 3.13.11
+    (35.79s) and 3.11.9 (37.31s). Box unofficial: OpenJDK 25.0.5.1
+    + `jdk.jdi@25.0.5.1` (apt `openjdk-25-jdk-headless` this slice),
+    6/6 on 3.13.5 and 3.11.18. Studio still:
+    `docs/architecture/m8-evidence/java-studio.png` (mid-sort bars
+    from `visual.java`, Java source visible; 80 events).
+20. Next: Rust (missing on the laptop; rustc 1.85.1 is on the box;
+    rustup user-level into the toolchains dir is allowed; prefer
+    gdb/lldb or compiler-assisted, flag DWARF limits honestly).
+    Then C# (`dotnet` without an SDK on the laptop; official
+    dotnet-install on the box, laptop if feasible; prefer
+    netcoredbg, not vsdbg).
 
 ## Blockers
 
