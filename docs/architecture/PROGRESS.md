@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 02:16 IST (Asia/Calcutta). M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e (PROGRESS follows). architecture/v1, local only, no push.
+Last updated: 2026-12-02 02:29 IST (Asia/Calcutta). M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -139,18 +139,23 @@ Box results (`sdk/python`, `PYTHONPATH=sdk/python`):
 
 Laptop (CPython 3.13.11 / 3.11.9) after land: tests_gate **263 passed / 6 xfailed** (3.13) and **229 passed / 34 skipped / 6 xfailed** (3.11); `tests` **160 passed** on both (including the former 3.11-only merge-story failure).
 
-**Import latency + structure-mode overhead (post-legacy-50): c7e437c, ef66973, c61817e.**
+**Import latency + structure-mode overhead (post-legacy-50): c7e437c, ef66973, c61817e, 00fda90.**
 
 - `import algoverse` is now PEP 562 lazy. Public names resolve on first
   access; `emit` is bound eagerly so `from algoverse import emit` is the
   function, not the submodule. A bare import no longer pulls the legacy
   visualizer, AST rewriter, or HTTP viewer (`tests/test_import_surface.py`).
-  Laptop warm overhead vs bare interpreter (CPython 3.13.11, 21-run median
-  drop min/max): bare 66.76 ms, `import algoverse` 75.28 ms, **overhead
-  8.51 ms** (under the 30 ms target; was 143 ms at m3s4).
-  `from algoverse import trace` is 119.05 ms, **overhead 52.29 ms** — still
-  above 30 ms (loads `tracing.api` / `inspect` / `webbrowser` / `ir.writer`).
-  Box: import 4.7 ms, trace-import 19.8 ms.
+  Quiet laptop warm overhead vs bare interpreter (CPython 3.13.11, 21-run
+  median drop min/max, after c7e437c): bare 66.76 ms, `import algoverse`
+  75.28 ms, **overhead 8.51 ms** (under the 30 ms target; was 143 ms at
+  m3s4). `from algoverse import trace` was then 119.05 ms, **overhead
+  52.29 ms**.
+- At 00fda90, `tracing.api` defers `inspect`, `webbrowser`, the IR writer,
+  `uuid`, `datetime`, and `functools` until a trace actually runs. A later
+  laptop run on a slightly busier machine: bare 83.80 ms, `import algoverse`
+  100.02 ms, **overhead 16.22 ms**; `from algoverse import trace` 102.40 ms,
+  **overhead 18.59 ms**. **Both import targets are now under 30 ms.** Box
+  after the same change: import +5.28 ms, trace-import +6.74 ms.
 - Structure mode (`detail="structure"`, bubble reversed n=200, AC9): omit
   `var.set` for `for x in range(...)` induction variables (checkpoints still
   see current values); emit one additive `obj.mut op:"swap"` for a true
@@ -172,6 +177,34 @@ Combined Python suites after land (including 3 new import-surface tests and
 one compact expand sample): laptop and box **427 passed / 6 xfailed** (3.13)
 and **393 passed / 34 skipped / 6 xfailed** (3.11). Studio `npm test`: **48/48**.
 
+**Independent held-out set (heldout2): labelled at ac278dd, scored once after that commit.**
+
+32 new programs, split `heldout2`, verbatim from TheAlgorithms/Python @
+`30507bbe41397065728167fb09aa820f9fce8dc7`. None of the ids were in the
+original 105. Labels were written from the source and driver (`LABELING.md`)
+and committed before the first recogniser run. `recognize.ts` was not edited
+for this set (it already accepted additive `op:"swap"` from ef66973). Do not
+retune this set or the original `heldout` labels from these numbers. See
+`corpus/HELD-OUT-2.md`.
+
+First run (box): 32/32 ran, 0 skipped, 0 raised on CPython 3.13.5 and 3.11.18.
+Classification is identical on both interpreters.
+
+| split | ops precision / recall | structures precision / recall |
+|---|---|---|
+| original heldout (23, earlier first run, 3.13) | 0.917 / 0.859 (TP 55, FP 5, FN 9) | 1.000 / 0.953 (TP 41, FP 0, FN 2) |
+| heldout2 (32, this first run, 3.13 and 3.11) | **0.876 / 0.788** (TP 78, FP 11, FN 21) | **0.781 / 0.862** (TP 50, FP 14, FN 8) |
+
+Integrity: 1538 ops (3.13) / 1544 ops (3.11); 0 stamped observed, 0 basis
+stronger than evidence, 0 without resolvable evidence. Reports:
+`corpus/reports/heldout2-py313.md` and `heldout2-py311.md`.
+
+Honest misses (not retuned): `compare` recall 0.67 (several numeric / string /
+DP comparisons not recognised); `write` recall 0.65; `tree` recall 0.00 on
+`trie` and `lowest_common_ancestor`; `cell_update` 0.33 / 0.33;
+`combination_sum` is FP as stack push/pop; `hash_table` is FP as map/insert.
+This is a real generalisation gap versus the original 23-program held-out set.
+
 
 ## Commits on architecture/v1 (local only, never pushed)
 
@@ -190,6 +223,9 @@ and **393 passed / 34 skipped / 6 xfailed** (3.11). Studio `npm test`: **48/48**
 | c7e437c | Make `import algoverse` cheap via PEP 562 lazy public names; eager `emit` so `from algoverse import emit` is the function; `tests/test_import_surface.py` |
 | ef66973 | Structure-mode overhead: range-for induction `var.set` skip, additive `obj.mut op:"swap"`, hinted-index snapshot + for-line DISABLE, IR/schema/replay/recognize/semantics, policy test n=60 |
 | c61817e | Retarget IR tests: swap evidence is one `op:swap` or two `op:set`; limited fixture n=60 so degrade-then-stop still fires |
+| 9c41429 | Record import-latency and structure-mode 50x laptop results in PROGRESS.md |
+| 00fda90 | Defer inspect, webbrowser and the IR writer until trace actually runs; `from algoverse import trace` laptop overhead 18.59 ms (under 30 ms) |
+| ac278dd | Independent heldout2 set: 32 labelled programs from new upstream files, labels written from source, not yet scored |
 
 ## How to run (laptop worktree)
 
@@ -265,7 +301,7 @@ hub/live rerun):**
 | measurement | m3s4 (2026-11-29) | this slice | notes |
 |---|---|---|---|
 | `import algoverse` warm overhead vs bare | 143.14 ms | **8.51 ms** | bare 66.76, import 75.28; target <30 ms **met** |
-| `from algoverse import trace` warm overhead | 143+ ms (import 212.30, bare 69.16) | **52.29 ms** | bare 66.76, trace-import 119.05; still over 30 ms |
+| `from algoverse import trace` warm overhead | 143+ ms (import 212.30, bare 69.16) | **18.59 ms** (was 52.29 ms at c7e437c) | after 00fda90: bare 83.80, trace-import 102.40; quieter c7e437c run was 52.29 ms; target <30 ms **met** |
 | bubble n=200 `structure` (AC9 ≤50x, then 20x) | 83.6 ms / 71x, 59,924 ev | **55.44 ms / 45.83x**, 19,914 ev | 7-run median drop min/max; 2-run 57.12 ms / 47.22x; 50x **met**, 20x **not met** |
 
 Box 3.13.5 (same events): structure n=200 49.05 ms / 44.73x.
@@ -385,9 +421,10 @@ evidence. One held-out label error found during diagnosis (check_cycle
    subclasses, exceptions stay opaque. Objects deeper than `max_depth` at first
    sighting are opaque.
 7. One extra traceback frame (wrapper), documented.
-8. **Resolved: `import algoverse` warm overhead is 8.51 ms on the laptop
-   (under 30 ms).** `from algoverse import trace` is still 52.29 ms
-   overhead and remains above 30 ms.
+8. **Resolved: both import targets are under 30 ms on the laptop.** Quiet
+   `import algoverse` overhead after c7e437c: 8.51 ms. After 00fda90, a
+   slightly busier run: `import algoverse` 16.22 ms, `from algoverse import
+   trace` 18.59 ms.
 9. Graph visit/discover/path steps are `inferred`; return steps in the generic
    scene have no line highlight.
 10. **Accepted-for-now:** CI matrix (3.11-3.15 x Win/Linux/macOS) does not exist: laptop + box only.
@@ -414,16 +451,18 @@ evidence. One held-out label error found during diagnosis (check_cycle
 5. (done) Legacy 50 `tests_gate` failures fixed at 75a56f5:
    real (visualize/session/viewer); unit tests retargeted to the honest
    contracts; 3.11 merge-story failure also fixed. Laptop 263/6 and 229/34/6.
-6. (done, in part) Import latency: `import algoverse` 8.51 ms overhead on
-   the laptop (under 30 ms) at c7e437c. `from algoverse import trace` is
-   still 52.29 ms — optional follow-up (lazy `inspect` / `webbrowser` /
-   writer in `tracing.api`). Structure 50x met at ef66973 (45.83x laptop,
+6. (done) Import latency: `import algoverse` 8.51 ms quiet / 16.22 ms later
+   on the laptop (under 30 ms) at c7e437c. `from algoverse import trace`
+   18.59 ms at 00fda90 (under 30 ms) after deferring `inspect` /
+   `webbrowser` / writer. Structure 50x met at ef66973 (45.83x laptop,
    19,914 events); **20x not met**.
-7. NEXT: keep driving structure toward 20x if honest; then a new independent
-   held-out semantic set (label before running, score once; do not retune
-   the old split), M5 follow-ups, CI workflow files + local lint,
-   diagnostics (terminal + Studio), robustness suite, M7 release prep
-   (do not publish), M8 adapters with real toolchains and conformance.
+7. (done) Independent held-out set `heldout2`: 32 new programs labelled from
+   source at ac278dd, scored once afterwards (ops 0.876 / 0.788, structures
+   0.781 / 0.862). Not retuned. NEXT: M5 follow-ups, CI workflow files +
+   local lint, diagnostics (terminal + Studio), robustness suite, M7
+   release prep (do not publish), M8 adapters with real toolchains and
+   conformance. Optional later: honest structure 20x (still missed; ~2.3x
+   more body speed would be needed).
 8. M5 follow-ups (not blockers for the items above): specialised string/set/map
    engine panels (string/set currently use the array scene of a related list;
    map uses the generic view); pack empty secondary panels without breaking
