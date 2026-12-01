@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 (IST). M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. architecture/v1, local only, no push.
+Last updated: 2026-12-02 02:16 IST (Asia/Calcutta). M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e (PROGRESS follows). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -39,8 +39,8 @@ hang fixed, hub lifecycle test) and slice 3 (settrace backend for CPython
 regression fixed, nested containers in object cards) and slice 4 (overhead:
 compact GC-untracked hot events, silent-line skip, cross-session caches; 3.11
 thread gap) landed. M3's code work is closed with the remaining items written
-down below as **accepted-for-now gaps** (overhead miss vs 50x/20x, no CI
-matrix). M3 acceptance criterion "all tests_gate pass" is now **met** for
+down below as **accepted-for-now gaps** (structure 20x still missed; no CI
+matrix). AC9 50x is now met on the laptop (45.8x). M3 acceptance criterion "all tests_gate pass" is now **met** for
 the previously failing legacy 50: 0 failed on CPython 3.11 and 3.13. The
 6 remaining xfails are the documented unsupported-scope cases (async body,
 worker-thread frames) for all three tracers. Every `[trace]` case still passes.
@@ -139,6 +139,39 @@ Box results (`sdk/python`, `PYTHONPATH=sdk/python`):
 
 Laptop (CPython 3.13.11 / 3.11.9) after land: tests_gate **263 passed / 6 xfailed** (3.13) and **229 passed / 34 skipped / 6 xfailed** (3.11); `tests` **160 passed** on both (including the former 3.11-only merge-story failure).
 
+**Import latency + structure-mode overhead (post-legacy-50): c7e437c, ef66973, c61817e.**
+
+- `import algoverse` is now PEP 562 lazy. Public names resolve on first
+  access; `emit` is bound eagerly so `from algoverse import emit` is the
+  function, not the submodule. A bare import no longer pulls the legacy
+  visualizer, AST rewriter, or HTTP viewer (`tests/test_import_surface.py`).
+  Laptop warm overhead vs bare interpreter (CPython 3.13.11, 21-run median
+  drop min/max): bare 66.76 ms, `import algoverse` 75.28 ms, **overhead
+  8.51 ms** (under the 30 ms target; was 143 ms at m3s4).
+  `from algoverse import trace` is 119.05 ms, **overhead 52.29 ms** — still
+  above 30 ms (loads `tracing.api` / `inspect` / `webbrowser` / `ir.writer`).
+  Box: import 4.7 ms, trace-import 19.8 ms.
+- Structure mode (`detail="structure"`, bubble reversed n=200, AC9): omit
+  `var.set` for `for x in range(...)` induction variables (checkpoints still
+  see current values); emit one additive `obj.mut op:"swap"` for a true
+  two-slot exchange (path `[i, j]`, `v`/`old` are the new/previous values at
+  `i`; replay-equivalent to two `set`s). sys.monitoring may DISABLE the
+  range() for-line after the first visit; integer locals used by slot hints
+  are snapshotted at LINE-enter so a delayed flush still sees the right
+  indices. Hinted and full diffs emit the same IR.
+- Laptop 3.13.11 (same machine as m3s4): untraced 1.2096 ms, traced 7-run
+  median **55.44 ms / 45.83x** (2-run official-style 57.12 ms / 47.22x),
+  **19,914 events** (19,900 `op:"swap"`). Previously m3s4 **83.6 ms / 71x /
+  59,924 events**. AC9 50x **met**. The 20x target is **not met** (~24 ms
+  would be needed). Box 3.13.5: 49.05 ms / 44.73x, same 19,914 events.
+- IR v1 schema, types, README, Python/TS replay, semantics, and recognize
+  accept `op:"swap"`. Degrade-then-stop policy tests and the limited bubble
+  fixture use n=60 so the cap is still reached after the cheaper stream.
+
+Combined Python suites after land (including 3 new import-surface tests and
+one compact expand sample): laptop and box **427 passed / 6 xfailed** (3.13)
+and **393 passed / 34 skipped / 6 xfailed** (3.11). Studio `npm test`: **48/48**.
+
 
 ## Commits on architecture/v1 (local only, never pushed)
 
@@ -154,6 +187,9 @@ Laptop (CPython 3.13.11 / 3.11.9) after land: tests_gate **263 passed / 6 xfaile
 | 3309900 | PROGRESS SHA record + preservation check |
 | e36cb08 | M4: evidence-only recogniser (`recognize.ts`), C5 frozen (ADR-0016, additive `SemanticOp`), gate covers semantic engine (required files + name-branching patterns), corpus (105 programs, TheAlgorithms/Python @ 30507bb, dev/held-out) + runner + evaluator + reports, structure scene (`structures.ts`, `StructureStage.tsx`), recognition tests (integrity, name independence via automatic renaming, generic fallback), M4 E2E + m4-evidence |
 | aa34cda | M3 slice 4: overhead (structure n=200 216 ms -> 79 ms on the same machine, same 59,924 events), compact tuple events + `EventLog` readers, structure-mode silent-line DISABLE with ordered implicit-dunder flush, `_ANALYSIS`/`_SOURCES` caches, swap-pair fast path, settrace thread probe -> `lanes` gap, tests |
+| c7e437c | Make `import algoverse` cheap via PEP 562 lazy public names; eager `emit` so `from algoverse import emit` is the function; `tests/test_import_surface.py` |
+| ef66973 | Structure-mode overhead: range-for induction `var.set` skip, additive `obj.mut op:"swap"`, hinted-index snapshot + for-line DISABLE, IR/schema/replay/recognize/semantics, policy test n=60 |
+| c61817e | Retarget IR tests: swap evidence is one `op:swap` or two `op:set`; limited fixture n=60 so degrade-then-stop still fires |
 
 ## How to run (laptop worktree)
 
@@ -188,9 +224,20 @@ cd studio; npx tsx ../corpus/evaluate.ts ../corpus/out-py313 --split heldout
 
 ## Test commands and latest results
 
-M5 verification, 2026-12-02 ~00:39-00:55 IST (Asia/Calcutta). Laptop Windows
-CPython 3.13.11 / 3.11.9; box Linux 3.13.5 / 3.11.18. Python suites are unchanged
-from M4 (no SDK tracer changes in this slice) and were re-run at 2c91402.
+Import + structure-overhead verification, 2026-12-02 ~02:08-02:16 IST
+(Asia/Calcutta), at c61817e (tests run after ef66973 and the IR-test
+follow-up). Laptop Windows CPython 3.13.11 / 3.11.9; box Linux 3.13.5 /
+3.11.18.
+
+| Suite | Command | Laptop 3.11.9 | Laptop 3.13.11 | Box 3.11 / 3.13 |
+|---|---|---|---|---|
+| `tests` + `tests_gate` | `<py> -m pytest tests tests_gate -q` | **393 passed / 34 skipped / 6 xfailed** | **427 passed / 6 xfailed** | same (3.11.18 / 3.13.5) |
+| import surface | `pytest tests/test_import_surface.py -q` | (in the combined run) | 3/3 | 3/3 |
+| TS core | `cd studio; $env:ALGOVERSE_PYTHON=<py>; npm test` | | **48/48** | (not re-run as a box command this slice) |
+
+Previous M5 verification, 2026-12-02 ~00:39-00:55 IST (Asia/Calcutta). Laptop Windows
+CPython 3.13.11 / 3.11.9; box Linux 3.13.5 / 3.11.18. Python suites then were unchanged
+from M4 (no SDK tracer changes in that slice) and were re-run at 2c91402.
 
 | Suite | Command (from `sdk\python`) | Laptop 3.11.9 | Laptop 3.13.11 | Box 3.11 / 3.13 |
 |---|---|---|---|---|
@@ -211,7 +258,19 @@ ffmpeg` was run once (1.6 MB into %LOCALAPPDATA%\ms-playwright) for video.
 
 ## Benchmarks (laptop, `benchmarks/m2/bench_m2.py`, same harness as M1)
 
-**Slice 4 (latest): `benchmarks/m2/results-2026-11-29-hp-omen16-r7-7840hs-m3s4.json`** (3.13.11):
+**Import + structure overhead (2026-12-02, CPython 3.13.11, same HP Omen 16
+R7 7840HS as m3s4; focused AC9 + import timing, not a full `bench_m2.py`
+hub/live rerun):**
+
+| measurement | m3s4 (2026-11-29) | this slice | notes |
+|---|---|---|---|
+| `import algoverse` warm overhead vs bare | 143.14 ms | **8.51 ms** | bare 66.76, import 75.28; target <30 ms **met** |
+| `from algoverse import trace` warm overhead | 143+ ms (import 212.30, bare 69.16) | **52.29 ms** | bare 66.76, trace-import 119.05; still over 30 ms |
+| bubble n=200 `structure` (AC9 ≤50x, then 20x) | 83.6 ms / 71x, 59,924 ev | **55.44 ms / 45.83x**, 19,914 ev | 7-run median drop min/max; 2-run 57.12 ms / 47.22x; 50x **met**, 20x **not met** |
+
+Box 3.13.5 (same events): structure n=200 49.05 ms / 44.73x.
+
+**Slice 4 (previous official full harness): `benchmarks/m2/results-2026-11-29-hp-omen16-r7-7840hs-m3s4.json`** (3.13.11):
 
 | workload | slice 3 (m3s3) | slice 4 (m3s4) | events |
 |---|---|---|---|
@@ -297,12 +356,11 @@ evidence. One held-out label error found during diagnosis (check_cycle
    less); dict-trees are not drawn as trees; panels cap at 32 cells / 14x14 /
    40 nodes with an on-stage "N more not drawn" note.
 
-1. **Accepted-for-now: overhead miss.** structure 71x (laptop) vs AC9 50x
-   and the M3 target 20x; default detail 100x. Measured 2.8x faster than
-   slice 3 with identical events. Capture rate (>= 300k ev/s) met. Reaching
-   50x in pure Python would need fewer events per swap; an additive
-   `obj.mut op:"swap"` is only allowed via a new ADR and only when it does
-   not invent a swap. It was not done in this slice.
+1. **AC9 50x met; 20x still missed.** Laptop structure n=200 is 45.83x
+   (55.44 ms, 19,914 events) vs the old 71x / 83.6 ms / 59,924 events.
+   20x would need ~24 ms. Default `lines` detail was not re-benchmarked
+   on the laptop this slice (m3s4 was 100x). Remaining cost is the LINE /
+   flush / hinted-swap body, not the finish gap scan.
 2. **Resolved this slice: M3 AC "all tests_gate pass".** The 50 legacy
    `[visualize]`/`[session]`/old-viewer failures are fixed for real (no
    skipped/deleted/weakened gate tests). 3.11: 229 passed, 34 skipped, 6
@@ -327,7 +385,9 @@ evidence. One held-out label error found during diagnosis (check_cycle
    subclasses, exceptions stay opaque. Objects deeper than `max_depth` at first
    sighting are opaque.
 7. One extra traceback frame (wrapper), documented.
-8. `import algoverse` still pays legacy eager imports.
+8. **Resolved: `import algoverse` warm overhead is 8.51 ms on the laptop
+   (under 30 ms).** `from algoverse import trace` is still 52.29 ms
+   overhead and remains above 30 ms.
 9. Graph visit/discover/path steps are `inferred`; return steps in the generic
    scene have no line highlight.
 10. **Accepted-for-now:** CI matrix (3.11-3.15 x Win/Linux/macOS) does not exist: laptop + box only.
@@ -354,13 +414,17 @@ evidence. One held-out label error found during diagnosis (check_cycle
 5. (done) Legacy 50 `tests_gate` failures fixed at 75a56f5:
    real (visualize/session/viewer); unit tests retargeted to the honest
    contracts; 3.11 merge-story failure also fixed. Laptop 263/6 and 229/34/6.
-6. NEXT: tracing overhead (71x structure -> 50x -> 20x) and import latency
-   (<30 ms), then a new independent held-out semantic set (label before
-   running, score once; do not retune the old split), M5 follow-ups, CI
-   workflow files + local lint, diagnostics (terminal + Studio), robustness
-   suite, M7 release prep (do not publish), M8 adapters with real toolchains
-   and conformance.
-7. M5 follow-ups (not blockers for the items above): specialised string/set/map
+6. (done, in part) Import latency: `import algoverse` 8.51 ms overhead on
+   the laptop (under 30 ms) at c7e437c. `from algoverse import trace` is
+   still 52.29 ms — optional follow-up (lazy `inspect` / `webbrowser` /
+   writer in `tracing.api`). Structure 50x met at ef66973 (45.83x laptop,
+   19,914 events); **20x not met**.
+7. NEXT: keep driving structure toward 20x if honest; then a new independent
+   held-out semantic set (label before running, score once; do not retune
+   the old split), M5 follow-ups, CI workflow files + local lint,
+   diagnostics (terminal + Studio), robustness suite, M7 release prep
+   (do not publish), M8 adapters with real toolchains and conformance.
+8. M5 follow-ups (not blockers for the items above): specialised string/set/map
    engine panels (string/set currently use the array scene of a related list;
    map uses the generic view); pack empty secondary panels without breaking
    seek-stable boxes; `Engine.plan` early-exit so huge traces do not stall
