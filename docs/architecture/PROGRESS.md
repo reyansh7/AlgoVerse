@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 (IST). M5 accepted at e86c012. M6 production Studio committed at 34232e3 (architecture/v1, local only, no push).
+Last updated: 2026-12-02 (IST). M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed on the box (SHA after the local commit). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -22,9 +22,12 @@ Keep this file accurate; it is what the next agent reads first.
   box copy `/workspace/algoverse-m4-shots/`. M5: `docs/architecture/m5-evidence/`
   (72 PNGs + 12 webms + README), box copy `/workspace/algoverse-m5-shots/`.
 - NEVER TOUCH: `C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse` (main @
-  7ced33d, dirty, index SHA256 D8106C30...F65F814F, 206 porcelain lines),
-  `C:\Users\reyan\Algoverse-recovery\`, branch `recovery/pre-architecture-m0`
-  @ 45be64c. No push, no PyPI, no reset/clean/stash/rebase/force.
+  7ced33d, dirty, index SHA256 D8106C30...F65F814F, **206** porcelain lines
+  via `GIT_OPTIONAL_LOCKS=0 git status --porcelain=v1 -uall` — always use
+  both flags; omitting `-uall` under-counts untracked files),
+  recovery git dir `C:\Users\reyan\Algoverse-recovery\checkpoint-wt` on
+  `recovery/pre-architecture-m0` @ 45be64c. No push, no PyPI, no
+  reset/clean/stash/rebase/force.
 
 ## Current milestone
 
@@ -36,10 +39,11 @@ hang fixed, hub lifecycle test) and slice 3 (settrace backend for CPython
 regression fixed, nested containers in object cards) and slice 4 (overhead:
 compact GC-untracked hot events, silent-line skip, cross-session caches; 3.11
 thread gap) landed. M3's code work is closed with the remaining items written
-down below as **accepted-for-now gaps** (overhead miss vs 50x/20x, 50 legacy
-`visualize`/`session`/old-viewer gate failures, no CI matrix). M3 acceptance
-criterion "all tests_gate pass" is **NOT met** (legacy); every `[trace]`
-case passes.
+down below as **accepted-for-now gaps** (overhead miss vs 50x/20x, no CI
+matrix). M3 acceptance criterion "all tests_gate pass" is now **met** for
+the previously failing legacy 50: 0 failed on CPython 3.11 and 3.13. The
+6 remaining xfails are the documented unsupported-scope cases (async body,
+worker-thread frames) for all three tracers. Every `[trace]` case still passes.
 
 **M4 (semantic intelligence): implemented, measured, committed (e36cb08 +
 PROGRESS 9ed8133).** Held-out op precision **0.917 / 0.900** vs 0.95 target;
@@ -92,6 +96,48 @@ See `docs/architecture/m5-evidence/README.md` and `benchmarks/m5/results-box-m5.
 
 Box IR v1 unit tests: **48/48** (40 existing + 8 classify/legacy/rewrite).
 Laptop after land + fresh `npm run build`: unit 8/8, Playwright `PW_CHANNEL=chrome` **8/8** (Linux + win32 visual baselines). `packages/player-embed` removed; `/trace` is a retirement notice. Initial gzip 88,194 bytes.
+
+
+**Legacy 50 gate failures (post-M6): fixed on the box, SHA after land.**
+The 50 `tests_gate` failures were all `[visualize]` / `[session]` / old-viewer
+cases (honesty, transparency, properties, security_viewer, scope). They were
+fixed for real; no gate test was skipped, deleted, or weakened. `[trace]` is
+unchanged.
+
+- `@visualize` default path is observation-first: it does not wrap list/tuple
+  arguments in `TraceArray` (that broke identity, in-place mutation, builtins,
+  and invented compares). Non-list arguments are traceable. Program stdout is
+  left alone. Teaching wrap is opt-in via `story=` or `wrap=True`, or an
+  already-built `TraceArray`.
+- `InstrumentationSession` observes user helpers called from allowed frames
+  (not the stdlib or the `algoverse` package). Compact mode still skips `line`
+  events but records every local assign (observation must not depend on names).
+  Settrace `exception` events are no longer recorded as `error`; a failure is
+  recorded only when the exception escapes `run()`. Tracer faults fail open;
+  `TimeoutError` / `KeyboardInterrupt` / `SystemExit` are re-raised. If the
+  hook is dropped after a swallowed timeout, `run()` still honours the deadline.
+- AST rewrite executes against the function's real module globals so `global`
+  writes are visible (CPython `STORE_GLOBAL` bypasses dict-subclass hooks).
+  The reserved `__algoverse_cf__` emitter stays in those globals so generators
+  keep working; `TimeoutError` is not swallowed by emitter `except Exception`.
+- Viewer (`algoverse-viewer` compatibility path): accepts Trace v0.3; no
+  wildcard CORS; foreign Origin and spoofed `Host` are refused; `GET /api/trace`
+  requires a process session token; static text has a single `Content-Type`;
+  `trace_cache_path()` is process-unique; `ensure_viewer` is loopback and
+  owned (no `DETACHED_PROCESS` / `start_new_session`).
+- Story layer (`apply_story`) remains a filtered teaching view: it drops
+  bookkeeping assigns and 3.11 `<listcomp>` frames, which fixes the previously
+  3.11-only `test_merge_story_shows_divide_conquer_merge` failure. Raw traces
+  still contain those events.
+
+Box results (`sdk/python`, `PYTHONPATH=sdk/python`):
+
+| Suite | 3.11.18 | 3.13.5 |
+|---|---|---|
+| `pytest tests tests_gate -q` | **389 passed, 34 skipped, 6 xfailed** | **423 passed, 6 xfailed** |
+| `pytest tests_gate -q` | **229 passed, 34 skipped, 6 xfailed** (was 50 failed / 179 passed / 34 skipped / 6 xfailed) | **263 passed, 6 xfailed** (was 50 failed / 213 passed / 6 xfailed) |
+
+Laptop verification happens at land (same commands in the worktree venvs).
 
 
 ## Commits on architecture/v1 (local only, never pushed)
@@ -148,9 +194,9 @@ from M4 (no SDK tracer changes in this slice) and were re-run at 2c91402.
 
 | Suite | Command (from `sdk\python`) | Laptop 3.11.9 | Laptop 3.13.11 | Box 3.11 / 3.13 |
 |---|---|---|---|---|
-| legacy unittest | `<py> -m pytest tests -q` | 159 passed, 1 failed (`test_story::test_merge_story_shows_divide_conquer_merge`: legacy story layer on 3.11, fails without any of our changes) | 160 passed | same split |
-| release gate | `<py> -m pytest tests_gate -q` | **50 failed / 179 passed / 34 skipped / 6 xfailed** | **50 failed / 213 passed / 6 xfailed** | 50/179/34/6 and 50/213/6 |
-| (gate failures) | | **0 `[trace]`/M2/M3 failures**; the same 50 legacy `visualize`/`session`/old-viewer tests on both: transparency 26, security_viewer 9, observation_honesty 8, transparency_properties 4, scope_async_threads 3 | | |
+| legacy unittest | `<py> -m pytest tests -q` | box: part of 389 passed (merge-story 3.11 failure is fixed) | box: part of 423 passed | **389 passed / 34 skipped / 6 xfailed** (3.11); **423 passed / 6 xfailed** (3.13) for `tests`+`tests_gate` |
+| release gate | `<py> -m pytest tests_gate -q` | **229 passed / 34 skipped / 6 xfailed** (box; was 50 failed) | **263 passed / 6 xfailed** (box; was 50 failed) | same on the box; laptop re-run at land |
+| (gate failures) | | **none** — the previous 50 legacy `visualize`/`session`/old-viewer failures are fixed; 6 xfails remain (async body / worker-thread frames, all three tracers). 0 `[trace]`/M2/M3 failures | | |
 | M2/M3 new | `test_m3_compact test_m3_c2_interface test_m3_backends test_m3_reconstruction test_trace_m2 test_m2_failures test_m3_policy test_m3_hub_lifecycle test_m2_runtime` | all pass (31 skips = the two-backends-in-one-interpreter comparisons, which need 3.12+) | all pass | all pass |
 | TS core (+5 M5 engine tests; 40 total) | `cd studio; $env:ALGOVERSE_PYTHON=<py>; npm test` | 40/40 | 40/40 | 40/40 (3.13; fixtures need PYTHONPATH) |
 | E2E (M2-M5, 24 tests) | `cd studio; $env:PW_CHANNEL="chrome"; npx playwright test` | 24/24 after StructureStage deletion + m4.spec fix (first run 14/24 on a stale bundle) | 24/24 | m5 12/12 and m4 3/3 on 3.13; full 24 not re-run as one box command this turn |
@@ -257,17 +303,13 @@ evidence. One held-out label error found during diagnosis (check_cycle
    50x in pure Python would need fewer events per swap; an additive
    `obj.mut op:"swap"` is only allowed via a new ADR and only when it does
    not invent a swap. It was not done in this slice.
-2. **Accepted-for-now: M3 AC "all tests_gate pass" is NOT met.** Every
-   `[trace]` parametrization of transparency, observation-honesty,
-   transparency-properties and scope passes (0 failures on 3.11 + 3.13).
-   The 50 failures are all legacy `[visualize]`/`[session]`/old-viewer cases
-   (transparency 26, security_viewer 9, observation_honesty 8,
-   transparency_properties 4, scope_async_threads 3), and they are the M1
-   baseline, not an M3 pass. They are not skipped, deleted or weakened, and
-   the legacy tracer was not changed to fake greens or retired (MIGRATION
-   does not say to retire it in M3). Also legacy: `tests/test_story.py::
-   test_merge_story_shows_divide_conquer_merge` fails on 3.11 only, and
-   identically at 3309900 (verified on the laptop before slice 4).
+2. **Resolved this slice: M3 AC "all tests_gate pass".** The 50 legacy
+   `[visualize]`/`[session]`/old-viewer failures are fixed for real (no
+   skipped/deleted/weakened gate tests). 3.11: 229 passed, 34 skipped, 6
+   xfailed. 3.13: 263 passed, 6 xfailed. The 6 xfails are the documented
+   unsupported-scope cases. `tests/test_story.py::test_merge_story_shows_divide_conquer_merge`
+   now also passes on 3.11 (story view drops `<listcomp>` frames that 3.13
+   inlines). Laptop confirmation is at land.
 3. settrace (3.11): `exc.reraise` and the `exc.handled` after it are
    `reconstructed`; inlined comprehensions on 3.12+ under forced settrace
    order the loop variable's `var.set` earlier (documented + tested: final
@@ -305,19 +347,20 @@ evidence. One held-out label error found during diagnosis (check_cycle
    **24/24** with `PW_CHANNEL=chrome`. Also tighten m4.spec: panels are
    contained (tree now also has callstack) and highlight-count ignores
    call-stack frames. Laptop+box Python/TS numbers are in "Test commands".
-4. (done) M6 at 34232e3: open/reset, v0 JSON
+4. (done) M6 at 34232e3, accepted at e0ae0b8: open/reset, v0 JSON
    replay, keyboard/fullscreen, 360 px, HTML export, diagnostics labels,
    axe zero serious/critical, visual baselines, bundle 88 KB gzip, retirement
    docs + player-embed/`/trace` removal on architecture/v1 at land.
-5. NEXT after M6 lands: remaining issues in the user's priority order,
-   interleaving as needed — legacy 50 gate failures (resolve for real, no
-   weakening), tracing overhead (71x structure -> 50x -> 20x) and import
-   latency (<30 ms), new independent held-out set (label before running,
-   score once; do not retune the old split), M5 follow-ups, CI workflow
-   files + local lint, diagnostics (terminal + Studio, already started in
-   M6), M7 release prep (do not publish), M8 adapters with real toolchains
+5. (done on the box, land next) Legacy 50 `tests_gate` failures fixed for
+   real (visualize/session/viewer); unit tests retargeted to the honest
+   contracts; 3.11 merge-story failure also fixed. SHA after the local commit.
+6. NEXT: tracing overhead (71x structure -> 50x -> 20x) and import latency
+   (<30 ms), then a new independent held-out semantic set (label before
+   running, score once; do not retune the old split), M5 follow-ups, CI
+   workflow files + local lint, diagnostics (terminal + Studio), robustness
+   suite, M7 release prep (do not publish), M8 adapters with real toolchains
    and conformance.
-6. M5 follow-ups (not blockers for M6): specialised string/set/map
+7. M5 follow-ups (not blockers for the items above): specialised string/set/map
    engine panels (string/set currently use the array scene of a related list;
    map uses the generic view); pack empty secondary panels without breaking
    seek-stable boxes; `Engine.plan` early-exit so huge traces do not stall

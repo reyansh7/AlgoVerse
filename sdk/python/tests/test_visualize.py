@@ -35,8 +35,10 @@ class VisualizeDecoratorTests(unittest.TestCase):
             self.assertEqual(doc["metadata"]["initial"]["array"], [5, 4, 3, 2])
             types = [e["type"] for e in doc["events"]]
             self.assertIn("call", types)
-            self.assertIn("swap", types)
             self.assertIn("return", types)
+            # Default path is observation-first: it does not wrap in TraceArray,
+            # so it must not invent swap/compare events.
+            self.assertNotIn("swap", types)
             self.assertEqual(bubble_sort.last_path, out.resolve())
 
     def test_write_false_keeps_in_memory_only(self) -> None:
@@ -80,13 +82,18 @@ class VisualizeDecoratorTests(unittest.TestCase):
             [3, 4],
         )
 
-    def test_missing_list_raises(self) -> None:
+    def test_missing_list_is_still_traceable(self) -> None:
         @visualize(write=False, open_player=False)
         def add(a, b):
             return a + b
 
-        with self.assertRaises(TraceError):
-            add(1, 2)
+        self.assertEqual(add(1, 2), 3)
+        self.assertIsNotNone(add.last_trace)
+        doc = add.last_trace.to_dict()
+        self.assertEqual(doc["version"], "0.3")
+        types = [e["type"] for e in doc["events"]]
+        self.assertIn("call", types)
+        self.assertIn("return", types)
 
     def test_exception_restores_and_does_not_write(self) -> None:
         @visualize(write=True, open_player=False)
@@ -164,10 +171,11 @@ class VisualizeDecoratorTests(unittest.TestCase):
         doc = bubble_sort.last_trace.to_dict()
         types = [e["type"] for e in doc["events"]]
         self.assertNotIn("line", types)
-        self.assertIn("compare", types)
-        self.assertIn("swap", types)
-        self.assertEqual(types.count("swap"), 6)
-        self.assertGreaterEqual(types.count("compare"), 6)
+        self.assertIn("call", types)
+        self.assertIn("return", types)
+        # Observation-first default: no invented structure events, no story rewrite.
+        self.assertNotIn("compare", types)
+        self.assertNotIn("swap", types)
         self.assertNotIn("story", doc.get("metadata") or {})
         self.assertIn(types[0], ("program.start", "call", "scope.enter"))
         self.assertIn(types[-1], ("program.end", "return", "scope.exit"))

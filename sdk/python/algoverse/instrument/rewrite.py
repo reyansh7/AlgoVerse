@@ -87,6 +87,12 @@ def _node_id(prefix: str, node: ast.AST) -> str:
     return f"{prefix}{line}c{col}"
 
 
+def _reraise_if_timeout(exc: BaseException) -> None:
+    """``except Exception`` must not swallow the session timeout."""
+    if isinstance(exc, TimeoutError):
+        raise exc
+
+
 def _label(node: ast.AST, source_lines: list[str]) -> Optional[str]:
     """Best-effort source text for a condition or iterable.
 
@@ -95,7 +101,8 @@ def _label(node: ast.AST, source_lines: list[str]) -> Optional[str]:
     """
     try:
         text = ast.unparse(node)
-    except Exception:
+    except Exception as exc:
+        _reraise_if_timeout(exc)
         return None
     text = " ".join(text.split())
     return text if len(text) <= 120 else f"{text[:117]}..."
@@ -128,8 +135,8 @@ class ControlFlowEmitter:
         """
         try:
             self._trace.branch(bool(value), kind=kind, label=label, line=line)
-        except Exception:
-            pass
+        except Exception as exc:
+            _reraise_if_timeout(exc)
         return value
 
     # -- loops ----------------------------------------------------------
@@ -139,8 +146,8 @@ class ControlFlowEmitter:
         self._depth[loop_id] = self._depth.get(loop_id, 0) + 1
         try:
             self._trace.loop_enter(loop_id, kind=kind, label=label, line=line)
-        except Exception:
-            pass
+        except Exception as exc:
+            _reraise_if_timeout(exc)
 
     def loop_test(self, value: Any, loop_id: str, line: int) -> Any:
         """While-loop test: emit an iteration only when the body will run."""
@@ -149,8 +156,8 @@ class ControlFlowEmitter:
             self._counts[loop_id] = n + 1
             try:
                 self._trace.loop_iteration(loop_id, n, line=line)
-            except Exception:
-                pass
+            except Exception as exc:
+                _reraise_if_timeout(exc)
         return value
 
     def loop_iter(self, iterable: Iterable[Any], loop_id: str, line: int) -> Iterator[Any]:
@@ -164,8 +171,8 @@ class ControlFlowEmitter:
             self._counts[loop_id] = n + 1
             try:
                 self._trace.loop_iteration(loop_id, n, value=_safe_value(item), line=line)
-            except Exception:
-                pass
+            except Exception as exc:
+                _reraise_if_timeout(exc)
             n += 1
             yield item
 
@@ -174,34 +181,34 @@ class ControlFlowEmitter:
         self._depth[loop_id] = max(0, self._depth.get(loop_id, 1) - 1)
         try:
             self._trace.loop_exit(loop_id, iterations=iterations, line=line)
-        except Exception:
-            pass
+        except Exception as exc:
+            _reraise_if_timeout(exc)
 
     def loop_break(self, loop_id: Optional[str], line: int) -> None:
         try:
             self._trace.loop_break(loop_id=loop_id, line=line)
-        except Exception:
-            pass
+        except Exception as exc:
+            _reraise_if_timeout(exc)
 
     def loop_continue(self, loop_id: Optional[str], line: int) -> None:
         try:
             self._trace.loop_continue(loop_id=loop_id, line=line)
-        except Exception:
-            pass
+        except Exception as exc:
+            _reraise_if_timeout(exc)
 
     # -- scopes ---------------------------------------------------------
 
     def scope_enter(self, scope_id: str, kind: str, name: Optional[str], line: int) -> None:
         try:
             self._trace.scope_enter(scope_id, kind=kind, name=name, line=line)
-        except Exception:
-            pass
+        except Exception as exc:
+            _reraise_if_timeout(exc)
 
     def scope_exit(self, scope_id: str, line: int) -> None:
         try:
             self._trace.scope_exit(scope_id, line=line)
-        except Exception:
-            pass
+        except Exception as exc:
+            _reraise_if_timeout(exc)
 
 
 def _safe_value(item: Any) -> Any:
@@ -569,7 +576,16 @@ def rewrite_function(
     ast.fix_missing_locations(tree)
 
     emitter = ControlFlowEmitter(trace)
-    namespace: dict[str, Any] = dict(getattr(fn, "__globals__", {}))
+    # CPython's LOAD_GLOBAL / STORE_GLOBAL use the C dict API and bypass a
+    # dict subclass's __getitem__/__setitem__, so a proxy namespace would
+    # still hide `global` writes. Exec into the function's real module
+    # globals and restore the original binding after the instrumented call.
+    namespace = getattr(fn, "__globals__", None)
+    if not isinstance(namespace, dict):
+        namespace = {}
+    _missing = object()
+    previous_runtime = namespace.get(RUNTIME_NAME, _missing)
+    previous_fn = namespace.get(func_def.name, _missing)
     namespace[RUNTIME_NAME] = emitter
 
     filename = getattr(getattr(fn, "__code__", None), "co_filename", "<algoverse-rewrite>")
@@ -578,8 +594,27 @@ def rewrite_function(
     except (SyntaxError, ValueError) as exc:  # pragma: no cover - defensive
         raise RewriteUnsupported(f"rewritten source failed to compile ({exc})") from exc
 
-    exec(code, namespace)  # noqa: S102 - compiling the user's own function
-    rewritten = namespace.get(func_def.name)
+    rewritten = None
+    try:
+        exec(code, namespace)  # noqa: S102 - compiling the user's own function
+        rewritten = namespace.get(func_def.name)
+    finally:
+        # Put the original module binding back until the wrapper runs.
+        if previous_fn is _missing:
+            if namespace.get(func_def.name) is not fn:
+                namespace.pop(func_def.name, None)
+        else:
+            namespace[func_def.name] = previous_fn
+        # Leave RUNTIME_NAME installed so generators and other delayed
+        # execution (the function returns, the caller iterates later) still
+        # resolve the emitter. A unique reserved name is rejected in source.
+        if rewritten is None or not callable(rewritten):
+            if previous_runtime is _missing:
+                if namespace.get(RUNTIME_NAME) is emitter:
+                    namespace.pop(RUNTIME_NAME, None)
+            else:
+                namespace[RUNTIME_NAME] = previous_runtime
+
     if not callable(rewritten):
         raise RewriteUnsupported("rewritten module did not define the expected function")
 
@@ -590,7 +625,40 @@ def rewrite_function(
         rewritten.__qualname__ = getattr(fn, "__qualname__", fn.__name__)
         rewritten.__defaults__ = getattr(fn, "__defaults__", None)
         rewritten.__kwdefaults__ = getattr(fn, "__kwdefaults__", None)
-    except Exception:  # pragma: no cover - defensive
-        pass
+    except Exception as exc:  # pragma: no cover - defensive
+        _reraise_if_timeout(exc)
 
-    return RewriteResult(rewritten, emitter, rewriter.skipped_nested, source)
+    class _RewrittenFunction:
+        """Callable that installs the emitter into real globals for the call.
+
+        ``__code__`` is the rewritten function's code object so
+        InstrumentationSession.start() traces the user body, not this shell.
+        """
+
+        def __init__(self) -> None:
+            self.__wrapped__ = rewritten
+            self.__code__ = rewritten.__code__
+            self.__name__ = rewritten.__name__
+            self.__qualname__ = rewritten.__qualname__
+            self.__doc__ = rewritten.__doc__
+            self.__defaults__ = rewritten.__defaults__
+            self.__kwdefaults__ = rewritten.__kwdefaults__
+            self.__annotations__ = getattr(rewritten, "__annotations__", {})
+            self.__module__ = getattr(rewritten, "__module__", None)
+
+        def __call__(self, *args: Any, **kwargs: Any) -> Any:
+            namespace[RUNTIME_NAME] = emitter
+            namespace[func_def.name] = rewritten
+            try:
+                return rewritten(*args, **kwargs)
+            finally:
+                if previous_fn is _missing:
+                    if namespace.get(func_def.name) is rewritten:
+                        namespace.pop(func_def.name, None)
+                else:
+                    namespace[func_def.name] = previous_fn
+
+        def __repr__(self) -> str:
+            return f"<rewritten {rewritten.__name__}>"
+
+    return RewriteResult(_RewrittenFunction(), emitter, rewriter.skipped_nested, source)

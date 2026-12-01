@@ -11,8 +11,41 @@ from __future__ import annotations
 from typing import Any, Optional, Union
 
 from algoverse.recorder import Trace
+from algoverse.instrument.session import _SEMANTIC_LOCALS
 from algoverse.story.profiles import PROFILES, resolve_profile
 from algoverse.story.validate import StoryReport, validate_story
+
+
+def _is_story_noise(event: dict[str, Any]) -> bool:
+    """Bookkeeping that does not belong in the teaching narrative.
+
+    The raw session still recorded these (honesty). The story layer is a
+    filtered view: ``line`` events and non-semantic local assigns stay out.
+    """
+    kind = event.get("type")
+    if kind == "line":
+        return True
+    # CPython 3.11 (and earlier) still traces list/gen/lambda frames;
+    # 3.13 inlines list comps. They are real in the raw session, but they
+    # are not teaching beats.
+    if kind in {"call", "return"}:
+        frame = (event.get("data") or {}).get("frame")
+        if isinstance(frame, str) and frame.startswith("<") and frame.endswith(">"):
+            return True
+    if kind == "assign":
+        data = event.get("data") or {}
+        name = data.get("name")
+        if not isinstance(name, str):
+            return False
+        if name in _SEMANTIC_LOCALS or name in {"array", "heap", "graph", "tree", "table", "list"}:
+            return False
+        # Whole-structure snapshots are teaching material (profiles turn them
+        # into writes); only scalar bookkeeping assigns are dropped.
+        value = data.get("value")
+        if isinstance(value, (list, dict)):
+            return False
+        return True
+    return False
 
 
 def apply_story(
@@ -51,7 +84,7 @@ def apply_story(
     seed = [
         dict(e)
         for e in trace.to_dict()["events"]
-        if e.get("type") != "line"
+        if not _is_story_noise(e)
     ]
     story_events = transform(seed, ctx)
     trace.replace_events(story_events)

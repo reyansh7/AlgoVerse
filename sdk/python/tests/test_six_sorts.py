@@ -18,7 +18,7 @@ def _run(fn, data=None):
 
 class SixSortSuite(unittest.TestCase):
     def test_bubble(self) -> None:
-        @visualize(write=False, open_player=False, story="off")
+        @visualize(write=False, open_player=False, story="off", wrap=True)
         def bubble_sort(arr):
             n = len(arr)
             for i in range(n - 1):
@@ -33,7 +33,7 @@ class SixSortSuite(unittest.TestCase):
         self.assertIn("compare", types)
 
     def test_selection(self) -> None:
-        @visualize(write=False, open_player=False, story="off")
+        @visualize(write=False, open_player=False, story="off", wrap=True)
         def selection_sort(arr):
             n = len(arr)
             for i in range(n):
@@ -48,7 +48,7 @@ class SixSortSuite(unittest.TestCase):
         self.assertEqual(_run(selection_sort), SORTED)
 
     def test_insertion(self) -> None:
-        @visualize(write=False, open_player=False, story="off")
+        @visualize(write=False, open_player=False, story="off", wrap=True)
         def insertion_sort(arr):
             for i in range(1, len(arr)):
                 key = arr[i]
@@ -63,7 +63,7 @@ class SixSortSuite(unittest.TestCase):
         self.assertTrue(insertion_sort.last_trace.to_dict()["events"])
 
     def test_quick(self) -> None:
-        @visualize(write=False, open_player=False, story="off")
+        @visualize(write=False, open_player=False, story="off", wrap=True)
         def quick_sort(arr):
             def partition(lo, hi):
                 pivot = arr[hi]
@@ -89,7 +89,7 @@ class SixSortSuite(unittest.TestCase):
         self.assertIn("swap", types)
 
     def test_heap(self) -> None:
-        @visualize(write=False, open_player=False, story="off")
+        @visualize(write=False, open_player=False, story="off", wrap=True)
         def heap_sort(arr):
             n = len(arr)
 
@@ -116,7 +116,7 @@ class SixSortSuite(unittest.TestCase):
         self.assertEqual(_run(heap_sort), SORTED)
 
     def test_merge(self) -> None:
-        @visualize(write=False, open_player=False, story="off")
+        @visualize(write=False, open_player=False, story="off", wrap=True)
         def merge_sort(arr):
             def sort_range(lo, hi):
                 if hi - lo <= 1:

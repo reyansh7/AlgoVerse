@@ -23,9 +23,12 @@ path alone. It never synthesises control-flow events it did not observe.
 from __future__ import annotations
 
 import copy
+import os
 import sys
+import sysconfig
 import time
 import types
+from pathlib import Path
 from typing import Any, Callable, MutableMapping, Optional, TypeVar
 
 from algoverse.emit import bind_trace
@@ -160,6 +163,33 @@ def _nested_code_objects(code: types.CodeType) -> set[types.CodeType]:
         if isinstance(const, types.CodeType):
             found |= _nested_code_objects(const)
     return found
+
+
+# algoverse package root (sdk/python/algoverse) — never treat as user code.
+_PACKAGE_ROOT = os.path.normcase(str(Path(__file__).resolve().parents[1]))
+_STDLIB = os.path.normcase(os.path.abspath(sysconfig.get_path("stdlib") or "") or "")
+
+
+def _is_internal_or_stdlib(filename: Optional[str]) -> bool:
+    """True for the SDK, the stdlib, site-packages, frozen, and missing names."""
+    if not filename:
+        return True
+    if filename.startswith("<frozen") or filename.startswith("<built-in"):
+        return True
+    if filename.startswith("<"):
+        return False
+    try:
+        real = os.path.normcase(os.path.abspath(filename))
+    except (OSError, ValueError):
+        return False
+    if real == _PACKAGE_ROOT or real.startswith(_PACKAGE_ROOT + os.sep):
+        return True
+    parts = real.split(os.sep)
+    if "site-packages" in parts or "dist-packages" in parts:
+        return True
+    if _STDLIB and (real == _STDLIB or real.startswith(_STDLIB + os.sep)):
+        return True
+    return False
 
 
 def _snapshot_locals(frame: types.FrameType) -> dict[str, Any]:
@@ -328,6 +358,12 @@ class InstrumentationSession:
             if self._control_flow.requested:
                 self._trace.program_start(entry=getattr(fn, "__name__", None))
             result = target(*args, **kwargs)
+            # If the settrace hook was dropped after a swallowed TimeoutError,
+            # the user function may still return. Honour the deadline anyway.
+            if self._deadline is not None and time.monotonic() >= self._deadline:
+                raise TimeoutError(
+                    f"AlgoVerse execution timed out after {self._timeout}s"
+                )
             duration_ms = (time.monotonic() - started) * 1000
             if self._control_flow.requested:
                 self._trace.program_end(status="success")
@@ -371,6 +407,8 @@ class InstrumentationSession:
                 kind,
                 error={"kind": kind, "message": message, "name": name},
             )
+        except TimeoutError:
+            raise
         except Exception:
             pass
 
@@ -389,7 +427,37 @@ class InstrumentationSession:
     def _is_target_frame(self, frame: types.FrameType) -> bool:
         return frame.f_code in self._allowed_codes
 
+    def _caller_is_allowed(self, frame: types.FrameType) -> bool:
+        """True when this frame was invoked from already-traced user code."""
+        back = frame.f_back
+        while back is not None and _is_internal_or_stdlib(back.f_code.co_filename):
+            back = back.f_back
+        return back is not None and back.f_code in self._allowed_codes
+
+    def _maybe_allow_callee(self, frame: types.FrameType) -> None:
+        """Observe user helpers called from already-allowed frames (not stdlib)."""
+        if frame.f_code in self._allowed_codes:
+            return
+        if _is_internal_or_stdlib(frame.f_code.co_filename):
+            return
+        if self._caller_is_allowed(frame):
+            self._allowed_codes.add(frame.f_code)
+
     def _on_trace(
+        self,
+        frame: types.FrameType,
+        event: str,
+        arg: Any,
+    ) -> Optional[Callable[..., Any]]:
+        try:
+            return self._on_trace_inner(frame, event, arg)
+        except (TimeoutError, KeyboardInterrupt, SystemExit):
+            raise
+        except Exception:
+            # Fail open: a tracer bug must not change the program's outcome.
+            return self._on_trace if self._active else None
+
+    def _on_trace_inner(
         self,
         frame: types.FrameType,
         event: str,
@@ -399,6 +467,7 @@ class InstrumentationSession:
             return None
 
         if event == "call":
+            self._maybe_allow_callee(frame)
             if frame.f_code in self._allowed_codes:
                 # Deadline only inside user frames. A call event for one of our own
                 # helpers (e.g. ControlFlowEmitter.loop_test) runs inside its
@@ -420,18 +489,13 @@ class InstrumentationSession:
             self._stamp_structures(frame.f_lineno)
             if not self._compact:
                 self._trace.line(frame.f_lineno)
-                self._emit_assign_diffs(frame)
-            else:
-                # Skip loop counters / temps; keep semantic state (result, xor, …).
-                self._emit_assign_diffs(frame, only_semantic=True)
+            # Compact still records every local assign; it only skips `line` events.
+            self._emit_assign_diffs(frame)
             return self._on_trace
 
         if event == "return":
             self._stamp_structures(frame.f_lineno)
-            if not self._compact:
-                self._emit_assign_diffs(frame)
-            else:
-                self._emit_assign_diffs(frame, only_semantic=True)
+            self._emit_assign_diffs(frame)
             value = arg if _is_jsonish(arg) else None
             kwargs: dict[str, Any] = {"line": frame.f_lineno}
             if value is not None:
@@ -441,14 +505,8 @@ class InstrumentationSession:
             return self._on_trace
 
         if event == "exception":
-            exc_type, exc, _tb = arg if isinstance(arg, tuple) and len(arg) >= 2 else (None, None, None)
-            if exc_type is not None and not self._error_emitted:
-                self._record_failure(
-                    "runtime_error",
-                    str(exc) if exc is not None else getattr(exc_type, "__name__", "error"),
-                    name=getattr(exc_type, "__name__", None),
-                    line=frame.f_lineno,
-                )
+            # Handled exceptions are not errors. Record a failure only when
+            # the exception escapes ``run()``.
             return self._on_trace
 
         return self._on_trace
@@ -496,8 +554,12 @@ class InstrumentationSession:
             if only_semantic and name not in _SEMANTIC_LOCALS:
                 continue
             self._trace.assign(name, value, line=frame.f_lineno)
-            # Unwrap TracedValue in the actual frame locals so subsequent
-            # operations (e.g. comparisons) use the scalar value.
-            if name in frame.f_locals:
-                frame.f_locals[name] = value
+            # Unwrap TracedValue in the live frame, but never write the
+            # snapshot deepcopy back — that would replace aliases with copies.
+            raw = frame.f_locals.get(name)
+            if _is_structure_proxy(raw):
+                continue
+            unwrapped = _unwrap_traced_value(raw)
+            if unwrapped is not raw and name in frame.f_locals:
+                frame.f_locals[name] = unwrapped
         self._locals_by_frame[fid] = current

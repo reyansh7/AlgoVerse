@@ -56,7 +56,7 @@ def _last_struct(doc: dict, name: str):
 
 class DynamicSortE2E(unittest.TestCase):
     def test_bubble_visualize_sorts_ascending(self) -> None:
-        @visualize(open_player=False, write=False)
+        @visualize(open_player=False, write=False, wrap=True)
         def bubble_sort(arr):
             n = len(arr)
             for i in range(n - 1):
@@ -76,7 +76,7 @@ class DynamicSortE2E(unittest.TestCase):
         self.assertTrue({"compare", "swap"} & types or "write" in types)
 
     def test_merge_visualize_sorts_and_emits_writes_or_swaps(self) -> None:
-        @visualize(open_player=False, write=False)
+        @visualize(open_player=False, write=False, wrap=True)
         def merge_sort(arr):
             def sort_range(lo, hi):
                 if hi - lo <= 1:

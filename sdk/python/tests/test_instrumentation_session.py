@@ -41,7 +41,7 @@ class InstrumentationSessionTests(unittest.TestCase):
         self.assertEqual(doc["metadata"]["initial"]["array"], [0])
         self.assertEqual(doc["algorithm"], "add")
 
-    def test_compact_suppresses_line_and_local_assigns(self) -> None:
+    def test_compact_suppresses_line_events(self) -> None:
         def add(a: int, b: int) -> int:
             s = a + b
             return s
@@ -56,7 +56,8 @@ class InstrumentationSessionTests(unittest.TestCase):
         self.assertEqual(types[0], "call")
         self.assertEqual(types[-1], "return")
         self.assertNotIn("line", types)
-        self.assertNotIn("assign", types)
+        # Compact skips line events only; assigns must not depend on names.
+        self.assertIn("assign", types)
 
     def test_restores_trace_hook_after_exception(self) -> None:
         def boom() -> None:
@@ -109,7 +110,7 @@ class InstrumentationSessionTests(unittest.TestCase):
         self.assertFalse(session.active)
         self.assertIsNone(sys.gettrace())
 
-    def test_ignores_module_level_helper_frames(self) -> None:
+    def test_observes_module_level_helper_frames(self) -> None:
         def helper(x: int) -> int:
             y = x + 1
             return y
@@ -127,8 +128,8 @@ class InstrumentationSessionTests(unittest.TestCase):
             for e in session.trace.to_dict()["events"]
             if e["type"] in ("call", "return")
         ]
-        self.assertEqual(frames, ["outer", "outer"])
-        self.assertNotIn("helper", frames)
+        self.assertIn("outer", frames)
+        self.assertIn("helper", frames)
 
     def test_instruments_nested_defs_for_divide_conquer(self) -> None:
         def outer(n: int) -> int:

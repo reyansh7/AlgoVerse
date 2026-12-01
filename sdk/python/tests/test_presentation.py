@@ -12,7 +12,7 @@ from algoverse import visualize
 
 class PresentationTests(unittest.TestCase):
     def test_structure_heap_dual_seeds_and_presentation(self) -> None:
-        @visualize(structure="heap", views=["heap", "array", "output"], open_player=False)
+        @visualize(structure="heap", views=["heap", "array", "output"], open_player=False, wrap=True)
         def sift_once(arr):
             if arr[0] > arr[1]:
                 arr[0], arr[1] = arr[1], arr[0]
