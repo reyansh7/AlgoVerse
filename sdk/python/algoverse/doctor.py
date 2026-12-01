@@ -33,6 +33,7 @@ SHIPPED_ADAPTERS = {
     "python": "algoverse.tracing (sys.monitoring on 3.12+; settrace on 3.11)",
     "javascript": "algoverse.adapters.javascript (Node inspector / CDP)",
     "typescript": "algoverse.adapters.typescript (tsc + JS inspector, source maps)",
+    "c": "algoverse.adapters.c (gcc/clang -std=c11 + GDB/MI)",
 }
 
 
@@ -55,8 +56,35 @@ def _run_version(argv: tuple[str, ...], timeout: float = 2.0) -> tuple[bool, str
     except (OSError, subprocess.TimeoutExpired):
         return False, ""
     text = (proc.stdout or "") + (proc.stderr or "")
-    text = " ".join(text.strip().split())
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    text = " ".join(first.split())
     return proc.returncode == 0 and bool(text), text[:200]
+
+
+
+def _require_gdb_if_native(lang_id: str, rec: dict) -> dict:
+    """C and C++ tracing needs gdb in addition to a compiler."""
+    if lang_id not in {"c", "cpp"} or rec.get("status") != "verified":
+        return rec
+    if lang_id not in SHIPPED_ADAPTERS:
+        return rec
+    from algoverse.adapters.c import find_gdb
+    gdb = find_gdb()
+    if not gdb:
+        rec = dict(rec)
+        rec["status"] = "unverified"
+        rec["detail"] = "compiler is present but gdb is required to trace and was not found"
+        return rec
+    ok, text = _run_version((gdb, "--version"))
+    if not ok:
+        rec = dict(rec)
+        rec["status"] = "unverified"
+        rec["detail"] = "compiler is present but gdb --version failed"
+        return rec
+    rec = dict(rec)
+    ver = rec.get("version") or ""
+    rec["version"] = (ver + f"; {text}").strip("; ")
+    return rec
 
 
 def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ...]) -> dict:
@@ -96,6 +124,7 @@ def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ..
         if not ok:
             rec["detail"] = "binary is on PATH but the version command did not succeed"
         if ok:
+            rec = _require_gdb_if_native(lang_id, rec)
             return rec
         found.append(rec)
     if found:

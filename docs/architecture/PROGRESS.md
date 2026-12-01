@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 03:46 IST (Asia/Calcutta). M8 TypeScript adapter landed this slice. JS adapter at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 03:57 IST (Asia/Calcutta). M8 C adapter landed this slice. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -326,6 +326,7 @@ on 3.11.9). Unofficial box Node v24.22.1 also green. Studio evidence:
 | 2645931 | M7: real CLI, wheel+sdist with Studio, clean install, prepare-not-publish |
 | 1dc1fa4 | M8: adapter contract, ADR-0017, and IR v1 conformance suite |
 | a4a7203 | M8: JavaScript IR v1 adapter with real Node inspector tracing |
+| d1c8239 | M8: TypeScript IR v1 adapter (tsc + JS inspector, source maps) |
 
 ## How to run (laptop worktree)
 
@@ -649,9 +650,23 @@ evidence. One held-out label error found during diagnosis (check_cycle
     on 3.13.11 and 3.11.9, conformance green. Without that env or
     PATH, `doctor` still reports TypeScript **missing** (honest).
     Studio still: `docs/architecture/m8-evidence/typescript-studio.png`.
-16. Next: C, C++, then Go (order in this return set). Java (`javac`
-    26.0.2 is on the laptop) follows if time allows. Rust and C# stay
-    blocked until those toolchains are verified.
+16. (done) C IR v1 adapter (this slice): compile with `-g -O0 -std=c11`,
+    then real GDB/MI stepping (not a source-level fake). `algoverse run
+    file.c` auto-detects C, reports gcc errors as confirmed diagnostics
+    with file and line (the program is not executed), preserves the
+    program exit status, and writes IR v1 that passes `add`/`exc`/
+    `list_mut`. C has no language exceptions; the exc fixture emits a
+    documented `gap` (`reason=unsupported`) instead of inventing throws.
+    Official laptop: MinGW gcc 6.3.0 + gdb 7.6.1, 6/6 tests on 3.13.11
+    and 3.11.9. (C17 is not accepted by this gcc; the adapter uses C11
+    and docs flag that limit.) Box unofficial: gcc/g++ 14.2.0 + gdb
+    16.3 (installed this slice via apt), also 6/6 on 3.13.5 and 3.11.18.
+    Studio still: `docs/architecture/m8-evidence/c-studio.png` (mid-sort
+    bars from `visual.c`, C source visible).
+17. Next: C++, then Go (remainder of this return set). Java (`javac`
+    26.0.2 is on the laptop) follows after that. Rust is missing on the
+    laptop (rustc 1.85.1 is on the box). C# stays unverified (`dotnet`
+    without an SDK).
 
 ## Blockers
 

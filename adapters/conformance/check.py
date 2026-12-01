@@ -108,13 +108,23 @@ def check_add(events: list[dict[str, Any]]) -> list[str]:
     return errors
 
 
+def _gap_explains_exceptions(gaps: list[dict[str, Any]]) -> bool:
+    for ev in gaps:
+        blob = " ".join(str(ev.get(k) or "") for k in ("reason", "detail", "scope")).lower()
+        if "exception" in blob:
+            return True
+    return False
+
+
 def check_exc(events: list[dict[str, Any]]) -> list[str]:
     errors: list[str] = []
     raises = [ev for ev in events if ev.get("k") == "exc.raise"]
-    if not raises:
-        errors.append("error: exc fixture requires exc.raise")
     handled = [ev for ev in events if ev.get("k") == "exc.handled"]
     gaps = [ev for ev in events if ev.get("k") == "gap"]
+    if not raises and not _gap_explains_exceptions(gaps):
+        errors.append(
+            "error: exc fixture requires exc.raise, or a gap explaining why the adapter cannot observe a raise"
+        )
     if not handled and not gaps:
         errors.append(
             "error: exc fixture requires exc.handled, or a gap explaining why the adapter cannot observe it"

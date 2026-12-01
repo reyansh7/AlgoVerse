@@ -18,6 +18,12 @@ Versions before 0.2.0 were not published to PyPI.
   source maps, then the JavaScript inspector traces the emit and remaps
   locations to the `.ts` source. `tsc` errors are confirmed compile
   diagnostics with file and line; the program is not executed.
+- C IR v1 adapter (`algoverse run file.c`): gcc/clang `-std=c11 -g -O0`
+  then real GDB/MI stepping. Compile errors are confirmed diagnostics
+  with file and line; the program is not executed; exit status is
+  preserved. Official laptop toolchain is MinGW gcc 6.3.0 + gdb 7.6.1
+  (C11; C17 is not accepted). C has no language exceptions; the
+  conformance exc fixture records a documented gap.
 
 ## 0.2.0 — 2026-12-02 (prepare, not published)
 
@@ -30,7 +36,7 @@ it is **not** uploaded to PyPI without a later, explicit approval.
   `doctor` (no stubs). `run` still compiles a script before any import.
 - `doctor` probes nine language toolchains (Python, JavaScript, TypeScript,
   C, C++, Java, Rust, Go, C#) and reports honest verified / unverified /
-  missing status. Only the Python IR v1 adapter is shipped.
+  missing status. Shipped IR v1 adapters: Python, JavaScript, TypeScript, C.
 - Self-contained HTML export and `open`, using the Studio bundled in the
   wheel (`algoverse/_studio`), so a clean venv with no Node can replay a
   recording offline.

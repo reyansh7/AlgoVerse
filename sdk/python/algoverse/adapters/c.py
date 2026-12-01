@@ -1,0 +1,168 @@
+"""C IR v1 adapter: compile with gcc/clang, then trace under GDB/MI."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from algoverse.diagnostics import format_location
+
+from .tools import which
+
+# Laptop MinGW is GCC 6.3: C11 is supported, C17 is not.
+C_STD = "c11"
+_GCC_ERROR = re.compile(
+    r"^(?P<file>.+):(?P<line>\d+)(?::(?P<col>\d+))?:\s*(?:fatal )?error:\s*(?P<msg>.+)$"
+)
+
+
+def find_cc() -> str | None:
+    return which("gcc", env_var="ALGOVERSE_CC") or which("cc", env_var="ALGOVERSE_CC") or which("clang")
+
+
+def find_gdb() -> str | None:
+    return which("gdb", env_var="ALGOVERSE_GDB")
+
+
+def _stderr(msg: str) -> None:
+    try:
+        sys.stderr.write(f"algoverse: {msg}\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _runtime_banner(cc: str) -> str:
+    try:
+        proc = subprocess.run([cc, "--version"], check=False, capture_output=True, text=True, timeout=3)
+        line = (proc.stdout or proc.stderr or "").strip().splitlines()
+        gcc = line[0].strip() if line else cc
+    except (OSError, subprocess.TimeoutExpired):
+        gcc = cc
+    gdb = find_gdb()
+    gdb_ver = "gdb"
+    if gdb:
+        try:
+            proc = subprocess.run([gdb, "--version"], check=False, capture_output=True, text=True, timeout=3)
+            line = (proc.stdout or proc.stderr or "").strip().splitlines()
+            gdb_ver = line[0].strip() if line else gdb
+        except (OSError, subprocess.TimeoutExpired):
+            gdb_ver = gdb
+    return f"{gcc}; {gdb_ver}"
+
+
+def parse_compile_errors(script: Path, blob: str) -> list[str]:
+    lines = blob.splitlines()
+    matches: list[re.Match[str]] = []
+    for line in lines:
+        m = _GCC_ERROR.match(line.strip())
+        if m:
+            matches.append(m)
+    if not matches:
+        msg = blob.strip() or "compile error"
+        src = None
+        try:
+            src = script.read_text(encoding="utf-8", errors="replace").splitlines()[0]
+        except OSError:
+            src = None
+        out = [f"ERROR compile error: {msg.splitlines()[0][:300]}", *format_location(str(script), None, src, None)]
+        out.append("  confirmed (observed): compile error; the file was not executed")
+        return out
+    m = matches[0]
+    filename = m.group("file") or str(script)
+    lineno = int(m.group("line"))
+    col = int(m.group("col")) if m.group("col") else None
+    msg = m.group("msg").strip()
+    src = None
+    try:
+        rows = Path(filename).read_text(encoding="utf-8", errors="replace").splitlines()
+        if 1 <= lineno <= len(rows):
+            src = rows[lineno - 1]
+    except OSError:
+        src = None
+    out = [f"ERROR compile error: {msg}", *format_location(filename, lineno, src, col)]
+    out.append("  confirmed (observed): compile error; the file was not executed")
+    return out
+
+
+def compile_c(cc: str, script: Path, out_dir: Path, *, std: str = C_STD) -> tuple[Path | None, list[str]]:
+    exe = out_dir / (script.stem + (".exe" if os.name == "nt" else ""))
+    cmd = [cc, "-g", "-O0", f"-std={std}", "-o", str(exe), str(script)]
+    proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    if proc.returncode == 0 and exe.is_file():
+        return exe, []
+    blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
+    return None, parse_compile_errors(script, blob)
+
+
+def run_c(
+    script: Path,
+    argv: list[str],
+    *,
+    save: str | None,
+    open_browser: bool,
+    lang: str = "c",
+    adapter: str = "algoverse-c",
+    std: str = C_STD,
+    compiler: str | None = None,
+    catch_exceptions: bool = False,
+) -> int:
+    cc = compiler or find_cc()
+    if not cc:
+        _stderr("ERROR toolchain missing: gcc/cc is not on PATH")
+        _stderr("  confirmed (observed): compile/toolchain; the file was not executed")
+        return 2
+    gdb = find_gdb()
+    if not gdb:
+        _stderr("ERROR toolchain missing: gdb is not on PATH (required to trace C/C++)")
+        _stderr("  confirmed (observed): compile/toolchain; the file was not executed")
+        return 2
+    tmp = None
+    if save:
+        out = Path(save)
+    else:
+        fd, name = tempfile.mkstemp(prefix="algoverse-", suffix=".avtrace")
+        os.close(fd)
+        tmp = Path(name)
+        out = tmp
+    work = Path(tempfile.mkdtemp(prefix="algoverse-cc-"))
+    try:
+        exe, errors = compile_c(cc, script, work, std=std)
+        if exe is None:
+            for line in errors:
+                _stderr(line)
+            return 1
+        from .gdbmi import trace_native
+
+        rc = trace_native(
+            gdb=gdb,
+            binary=exe,
+            source=script,
+            argv=argv,
+            out=out,
+            lang=lang,
+            adapter=adapter,
+            runtime=_runtime_banner(cc),
+            catch_exceptions=catch_exceptions,
+            std=std,
+        )
+        if open_browser and out.is_file():
+            try:
+                from algoverse.cli import cmd_open
+                cmd_open(str(out), out=None, open_browser=True, theme="dark")
+            except Exception as exc:  # noqa: BLE001
+                _stderr(f"WARNING could not open Studio: {exc}")
+        return int(rc)
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        try:
+            shutil.rmtree(work, ignore_errors=True)
+        except OSError:
+            pass

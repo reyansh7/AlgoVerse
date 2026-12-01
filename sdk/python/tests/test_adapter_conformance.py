@@ -72,6 +72,7 @@ def test_unshipped_languages_are_not_claimed():
     assert "python" in SHIPPED_ADAPTERS
     # Languages without a shipped adapter must stay unclaimed.
     assert "javascript" in SHIPPED_ADAPTERS  # Node inspector, M8
+    assert "c" in SHIPPED_ADAPTERS  # gcc + GDB/MI, M8
 
     ids = [row[0] for row in LANGUAGES]
     assert ids == [
@@ -90,4 +91,4 @@ def test_unshipped_languages_are_not_claimed():
             continue
         assert lang_id not in SHIPPED_ADAPTERS
     assert set(SHIPPED_ADAPTERS) <= {"python", "javascript", "typescript", "c", "cpp", "java", "rust", "go", "csharp"}
-    assert set(SHIPPED_ADAPTERS) == {"python", "javascript", "typescript"}
+    assert set(SHIPPED_ADAPTERS) == {"python", "javascript", "typescript", "c"}
