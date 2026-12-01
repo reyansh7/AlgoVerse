@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 02:41 IST (Asia/Calcutta). CI + lint at 350809f; diagnostics landed this slice. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 02:43 IST (Asia/Calcutta). CI + lint at 350809f; diagnostics 80c9871; robustness landed this slice. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -247,6 +247,7 @@ Diagnostics tab). `import algoverse` still does not load the CLI.
 | 00fda90 | Defer inspect, webbrowser and the IR writer until trace actually runs; `from algoverse import trace` laptop overhead 18.59 ms (under 30 ms) |
 | ac278dd | Independent heldout2 set: 32 labelled programs from new upstream files, labels written from source, not yet scored |
 | 350809f | architecture/v1 CI workflows + local lint (`ruff` E9/F, architecture gate, Studio tsc); `docs/architecture/ci.md` |
+| 80c9871 | Confirmed vs inferred diagnostics + `algoverse run` compiles before import |
 
 ## How to run (laptop worktree)
 
@@ -488,16 +489,20 @@ evidence. One held-out label error found during diagnosis (check_cycle
    source at ac278dd, scored once afterwards (ops 0.876 / 0.788, structures
    0.781 / 0.862). Not retuned.
 8. (done) CI workflow files + local lint at 350809f (`docs/architecture/ci.md`).
-9. (done) Terminal + Studio diagnostics: categories syntax / compile /
-   runtime / logic, labelled confirmed vs inferred. `python -m algoverse
-   run script.py` compiles the file before any import or execution.
-   Runtime failures also write a confirmed `runtime_error` diag into the
-   recording for the Studio Diagnostics tab. Other CLI commands
-   (open/serve/export/inspect/doctor) are stubbed for M7. NEXT: robustness
-   suite, M5 follow-ups, M7 prepare-not-publish, M8 adapters. Optional
-   later: honest structure 20x; recogniser generalisation only as
-   evidence-based rules validated on dev, then a new heldout3 labelled
-   before scoring (do not retune heldout/heldout2).
+9. (done) Terminal + Studio diagnostics at 80c9871: categories syntax /
+   compile / runtime / logic, labelled confirmed vs inferred.
+   `python -m algoverse run` compiles before any import. Other CLI
+   commands are stubbed for M7.
+10. (done) Robustness suite (`tests_gate/test_robustness.py`): unseen
+    program, large data with a visible cap gap, custom objects, deep
+    recursion + RecursionError identity, worker-thread lanes gap,
+    mid-run failure, and a bounded default soak. The ten-minute soak is
+    opt-in (`ALGOVERSE_SOAK=1`) so CI stays short. Async bodies and
+    worker-thread frames remain the documented unsupported-scope xfails.
+    NEXT: M5 follow-ups, M7 prepare-not-publish, M8 adapters. Optional
+    later: honest structure 20x; recogniser generalisation only as
+    evidence-based rules validated on dev, then a new heldout3 labelled
+    before scoring (do not retune heldout/heldout2).
 8. M5 follow-ups (not blockers for the items above): specialised string/set/map
    engine panels (string/set currently use the array scene of a related list;
    map uses the generic view); pack empty secondary panels without breaking
