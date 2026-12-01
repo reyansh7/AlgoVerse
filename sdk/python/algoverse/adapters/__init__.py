@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-ADAPTERS = ("python", "javascript", "typescript", "c", "cpp", "go", "java", "rust")
+ADAPTERS = ("python", "javascript", "typescript", "c", "cpp", "go", "java", "rust", "csharp")
 
 
 def runtime_js_trace() -> Path:
@@ -36,4 +36,7 @@ def run_language(lang: str, script: Path, argv: list[str], *, save: str | None, 
     if lang == "rust":
         from .rust import run_rust
         return run_rust(script, argv, save=save, open_browser=open_browser)
+    if lang == "csharp":
+        from .csharp import run_csharp
+        return run_csharp(script, argv, save=save, open_browser=open_browser)
     raise KeyError(lang)

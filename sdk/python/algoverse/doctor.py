@@ -38,6 +38,7 @@ SHIPPED_ADAPTERS = {
     "go": "algoverse.adapters.go (go build -N -l + Delve JSON-RPC)",
     "java": "algoverse.adapters.java (javac -g + JDI/JDWP)",
     "rust": "algoverse.adapters.rust (rustc -g + GDB/MI)",
+    "csharp": "algoverse.adapters.csharp (dotnet + netcoredbg MI)",
 }
 
 
@@ -169,6 +170,32 @@ def _require_javac_if_java(lang_id: str, rec: dict) -> dict:
     return rec
 
 
+
+def _require_netcoredbg_if_csharp(lang_id: str, rec: dict) -> dict:
+    """C# tracing needs netcoredbg in addition to the .NET SDK."""
+    if lang_id != "csharp" or rec.get("status") != "verified":
+        return rec
+    if lang_id not in SHIPPED_ADAPTERS:
+        return rec
+    from algoverse.adapters.csharp import find_netcoredbg
+    ncb = find_netcoredbg()
+    if not ncb:
+        rec = dict(rec)
+        rec["status"] = "unverified"
+        rec["detail"] = "dotnet is present but netcoredbg is required to trace and was not found"
+        return rec
+    ok, text = _run_version((ncb, "--version"))
+    if not ok:
+        rec = dict(rec)
+        rec["status"] = "unverified"
+        rec["detail"] = "dotnet is present but netcoredbg --version failed"
+        return rec
+    rec = dict(rec)
+    ver = rec.get("version") or ""
+    rec["version"] = (ver + f"; {text}").strip("; ")
+    return rec
+
+
 def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ...]) -> dict:
     if lang_id == "python":
         # The interpreter running doctor is verified by construction.
@@ -195,8 +222,14 @@ def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ..
             extra_exe = find_rustc()
         except Exception:  # noqa: BLE001
             extra_exe = None
+    if lang_id == "csharp":
+        try:
+            from algoverse.adapters.csharp import find_dotnet
+            extra_exe = find_dotnet()
+        except Exception:  # noqa: BLE001
+            extra_exe = None
     for argv in commands:
-        exe = shutil.which(argv[0]) or (extra_exe if argv[0] in {"tsc", "rustc"} else None)
+        exe = shutil.which(argv[0]) or (extra_exe if argv[0] in {"tsc", "rustc", "dotnet"} else None)
         if not exe:
             continue
         # Probe the resolved binary (tsc.cmd on Windows), not the bare name.
@@ -215,6 +248,7 @@ def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ..
             rec = _require_gdb_if_native(lang_id, rec)
             rec = _require_dlv_if_go(lang_id, rec)
             rec = _require_javac_if_java(lang_id, rec)
+            rec = _require_netcoredbg_if_csharp(lang_id, rec)
             return rec
         found.append(rec)
     if found:

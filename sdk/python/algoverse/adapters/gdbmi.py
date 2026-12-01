@@ -346,9 +346,11 @@ def _fn_stem(func: str | None) -> str:
     name = func.strip()
     if "(" in name:
         name = name.split("(", 1)[0].strip()
-    # C++ qualified
+    # C++ qualified, then C# Program.Add
     if "::" in name:
         name = name.rsplit("::", 1)[-1]
+    elif "." in name:
+        name = name.rsplit(".", 1)[-1]
     return name or "<unknown>"
 
 
@@ -381,6 +383,7 @@ class GdbSession:
     gdb: str
     binary: Path
     args: list[str] = field(default_factory=list)
+    launch: list[str] | None = None
     proc: subprocess.Popen[bytes] | None = None
     _q: queue.Queue[bytes | None] = field(default_factory=queue.Queue, repr=False)
     _acc: bytes = b""
@@ -388,8 +391,9 @@ class GdbSession:
     inferior_out: list[str] = field(default_factory=list)
 
     def start(self) -> None:
+        argv = self.launch or [self.gdb, "--interpreter=mi", "--nx", "-q", str(self.binary)]
         self.proc = subprocess.Popen(
-            [self.gdb, "--interpreter=mi", "--nx", "-q", str(self.binary)],
+            argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -484,6 +488,13 @@ class GdbSession:
             if rec.get("kind") == "@":
                 text = rec.get("text") or ""
                 if text:
+                    sys.stdout.write(text)
+                    sys.stdout.flush()
+                    self.inferior_out.append(text)
+            if rec.get("kind") == "=" and rec.get("cls") == "message":
+                text = str((rec.get("results") or {}).get("text") or "")
+                if text:
+                    # netcoredbg emits C# Console output as =message
                     sys.stdout.write(text)
                     sys.stdout.flush()
                     self.inferior_out.append(text)

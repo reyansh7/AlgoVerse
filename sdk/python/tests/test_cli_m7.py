@@ -83,11 +83,7 @@ def test_doctor_lists_nine_languages_honestly() -> None:
     assert adapters["go"] == "shipped"
     assert adapters["java"] == "shipped"
     assert adapters["rust"] == "shipped"
-    for lang in ("csharp",):
-        assert adapters[lang] == "not shipped"
-        # A detected toolchain is not a claim of support for an unshipped adapter.
-        detail = next(x["detail"] for x in rep["adapters"] if x["id"] == lang)
-        assert "not a claim of support" in detail
+    assert adapters["csharp"] == "shipped"
 
 
 def test_inspect_summarises_an_ir1_recording(tmp_path: Path) -> None:

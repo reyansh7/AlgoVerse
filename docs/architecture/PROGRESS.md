@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 04:50 IST (Asia/Calcutta). M8 Rust adapter landed this slice. Java at 858fc68. Go at d651909. C++ at d5196d7. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 05:00 IST (Asia/Calcutta). M8 C# adapter landed this slice. Rust at a51e5a9. Java at 858fc68. Go at d651909. C++ at d5196d7. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -331,6 +331,7 @@ on 3.11.9). Unofficial box Node v24.22.1 also green. Studio evidence:
 | d5196d7 | M8: C++ IR v1 adapter with real GDB/MI tracing |
 | d651909 | M8: Go IR v1 adapter with real Delve JSON-RPC tracing |
 | 858fc68 | M8: Java IR v1 adapter with real JDI tracing |
+| a51e5a9 | M8: Rust IR v1 adapter with real GDB/MI tracing |
 
 ## How to run (laptop worktree)
 
@@ -745,11 +746,49 @@ evidence. One held-out label error found during diagnosis (check_cycle
     still: `docs/architecture/m8-evidence/rust-studio.png`
     (mid-sort bars from `visual.rs`, Rust source visible; 100
     events).
-21. Next: C# (`dotnet` without an SDK on the laptop; official
-    dotnet-install on the box, laptop if feasible; prefer
-    netcoredbg, not vsdbg). If a bounded effort cannot meet the
-    bar, document it as unsupported and move on to the hardening
-    pass and FINAL REPORT.
+21. (done) C# IR v1 adapter (this slice): file-based `dotnet build
+    file.cs -c Debug` from an empty temp cwd (PDB paths stay on
+    the original source; the fixture dir is not dirtied), then
+    real Samsung netcoredbg GDB/MI tracing (not a source-level
+    fake; vsdbg is not used). `algoverse run file.cs` auto-detects
+    C#, reports `dotnet` compile errors as confirmed diagnostics
+    with file and line (the program is not executed), preserves
+    `Environment.Exit` status, and writes IR v1 that passes
+    `add`/`exc`/`list_mut`. Integer returns are harvested with
+    `-var-create` on the `return` expression (netcoredbg `-exec-finish`
+    does not emit `function-finished` / return-value). Exceptions
+    come from `-break-exception-insert throw *` (`exception-received`)
+    plus `exc.handled` when user code continues after the throw.
+    `List<int>` is read via `.Count` and index; `int[]` pretty-prints
+    as `{int[4]}` with no `.Length`, so elements come from
+    `-var-create` `numchild` / `-var-list-children` or `xs[i]`.
+    User-level installs (no admin, outside the checkout, PATH not
+    modified): official `dotnet-install` LTS SDK **10.0.404** /
+    runtime **10.0.15** at
+    `C:\Users\reyan\Algoverse-m2-staging\toolchains\dotnet`
+    (box: `/workspace/algoverse-toolchains/dotnet`); Samsung
+    **netcoredbg 3.2.0-1092** (MIT, 3.2.0-1 / 9744e1f) at
+    `...\toolchains\netcoredbg\netcoredbg\netcoredbg.exe`.
+    Official laptop (with `ALGOVERSE_TOOLCHAIN_DIR` set): dotnet
+    10.0.404 + netcoredbg 3.2.0-1 **verified**, 6/6 tests on
+    3.13.11 (12.03s) and 3.11.9 (12.03s). Without that env,
+    `doctor` does not claim C# support from a PATH `dotnet`
+    host/runtime alone. Box unofficial: same SDK 10.0.404 +
+    netcoredbg 3.2.0-1, 6/6 on 3.13.5 (9.10s) and 3.11.18
+    (9.26s). Studio still:
+    `docs/architecture/m8-evidence/csharp-studio.png` (mid-sort
+    bars from `visual.cs`, C# `sortInPlace` visible, caption
+    "Write 3 at index 1 (was 4)"; 100 events, 66769-byte PNG,
+    13853-byte avtrace). netcoredbg and the .NET SDK are
+    external toolchains, not shipped in the wheel.
+22. Next: final hardening pass and the FINAL REPORT (M0-M8,
+    verified language matrix with exact toolchain versions,
+    screenshots/paths, diagnostics, tests/coverage, security
+    and licence audit, benchmarks vs M1/M2/M3, wheel
+    clean-install proof, limitations, commit hashes, run
+    instructions, release readiness, steps before publishing;
+    mark completed/partial/unverified/deferred). Do not retune
+    the recogniser. Do not push or publish.
 
 ## Blockers
 

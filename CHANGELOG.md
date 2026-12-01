@@ -49,6 +49,14 @@ Versions before 0.2.0 were not published to PyPI.
   GDB 18.1 (MinGW gdb 7.6.1 is 32-bit and cannot load the rustc PE).
   Box unofficial: rustc 1.85.1 + gdb 16.3. Without
   `ALGOVERSE_TOOLCHAIN_DIR`, doctor reports Rust missing.
+- C# IR v1 adapter (`algoverse run file.cs`): file-based
+  `dotnet build` then real netcoredbg GDB/MI tracing (vsdbg is
+  not used). Compile errors are confirmed diagnostics with file
+  and line; `Environment.Exit` status is preserved. Official
+  laptop: user-level .NET SDK 10.0.404 + netcoredbg 3.2.0-1092
+  (installed outside the checkout). Box unofficial: the same
+  versions. Without `ALGOVERSE_TOOLCHAIN_DIR`, doctor does not
+  claim C# support from a PATH `dotnet` host/runtime alone.
 
 ## 0.2.0 — 2026-12-02 (prepare, not published)
 
