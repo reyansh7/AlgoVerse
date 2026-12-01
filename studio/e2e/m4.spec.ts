@@ -67,7 +67,8 @@ for (const wl of WORKLOADS) {
       await page.keyboard.press("End");
       await expect(page.getByTestId("sentence")).toHaveText("Finished");
       await expect(page.locator(".engine-wrap")).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
-      await expect(page.locator(".engine-wrap")).toHaveAttribute("data-panels", wl.panels);
+      const panels = (await page.locator(".engine-wrap").getAttribute("data-panels")) ?? "";
+      for (const k of wl.panels.split(",")) expect(panels.split(",")).toContain(k);
       await wl.check(page);
       // provenance is never on the hero sentence or the operation box
       await expect(page.getByTestId("sentence")).not.toContainText(/inferred|observed|reconstructed|%/);
@@ -92,8 +93,8 @@ for (const wl of WORKLOADS) {
       await page.waitForTimeout(800);
       await expect.poll(() => page.getByTestId("stage").innerHTML()).toBe(seekHtml);
       expect(await page.getByTestId("sentence").textContent()).toBe(seekSentence);
-      // only the op's targets are highlighted
-      const hl = await page.locator('.engine-stage [data-role]:not([data-role="idle"])').count();
+      // op-target highlights on the structure panels (not call-stack frames, which always have a role)
+      const hl = await page.locator('g.m-panel:not([data-kind="callstack"]) [data-role]:not([data-role="idle"])').count();
       expect(hl).toBeLessThanOrEqual(4);
       for (const theme of ["dark", "light"] as const) {
         await setTheme(page, theme);

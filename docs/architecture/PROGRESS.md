@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 ~00:40 IST by the M5 executor agent. M5 committed at d99fc9a.
+Last updated: 2026-12-02 ~00:55 IST. M5 at d99fc9a; follow-up removes leftover StructureStage.tsx and records laptop verification.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -105,8 +105,9 @@ cd studio; npx tsx ../corpus/evaluate.ts ../corpus/out-py313 --split heldout
 
 ## Test commands and latest results
 
-M4, laptop (Windows), both interpreters, run 21:00-21:35 IST after landing; box (Linux) 3.13.5 + 3.11.18.
-M4 changed no Python SDK code; the box Python-suite numbers are from slice 4, the laptop ones were re-run for M4.
+M5 verification, 2026-12-02 ~00:39-00:55 IST (Asia/Calcutta). Laptop Windows
+CPython 3.13.11 / 3.11.9; box Linux 3.13.5 / 3.11.18. Python suites are unchanged
+from M4 (no SDK tracer changes in this slice) and were re-run at 2c91402.
 
 | Suite | Command (from `sdk\python`) | Laptop 3.11.9 | Laptop 3.13.11 | Box 3.11 / 3.13 |
 |---|---|---|---|---|
@@ -114,8 +115,8 @@ M4 changed no Python SDK code; the box Python-suite numbers are from slice 4, th
 | release gate | `<py> -m pytest tests_gate -q` | **50 failed / 179 passed / 34 skipped / 6 xfailed** | **50 failed / 213 passed / 6 xfailed** | 50/179/34/6 and 50/213/6 |
 | (gate failures) | | **0 `[trace]`/M2/M3 failures**; the same 50 legacy `visualize`/`session`/old-viewer tests on both: transparency 26, security_viewer 9, observation_honesty 8, transparency_properties 4, scope_async_threads 3 | | |
 | M2/M3 new | `test_m3_compact test_m3_c2_interface test_m3_backends test_m3_reconstruction test_trace_m2 test_m2_failures test_m3_policy test_m3_hub_lifecycle test_m2_runtime` | all pass (31 skips = the two-backends-in-one-interpreter comparisons, which need 3.12+) | all pass | all pass |
-| TS core (+5 M4 recognition tests) | `cd studio; $env:ALGOVERSE_PYTHON=<py>; npm test` | 35/35 | 35/35 | 35/35 |
-| E2E (+3 M4 structure-scene tests) | `cd studio; $env:PW_CHANNEL="chrome"; npx playwright test` | 12/12 (settrace) | 12/12 | 12/12 (3.13) |
+| TS core (+5 M5 engine tests; 40 total) | `cd studio; $env:ALGOVERSE_PYTHON=<py>; npm test` | 40/40 | 40/40 | 40/40 (3.13; fixtures need PYTHONPATH) |
+| E2E (M2-M5, 24 tests) | `cd studio; $env:PW_CHANNEL="chrome"; npx playwright test` | 24/24 after StructureStage deletion + m4.spec fix (first run 14/24 on a stale bundle) | 24/24 | m5 12/12 and m4 3/3 on 3.13; full 24 not re-run as one box command this turn |
 | M4 corpus | `corpus/run_corpus.py` + `corpus/evaluate.ts` | 74 ran, 31 skipped (PEP 695 upstream syntax), 0 raised | 105 ran, 0 raised | identical numbers to the laptop |
 | legacy timeout repro | `<py> benchmarks/m2/timeout_repro.py` (SafetyTests timeout test x20) | 20/20 | 20/20 | 20/20 |
 | hub security flake | `test_security_hub.py` x10 | | 10/10 after the drain fix (was 1/8 failing with WinError 10053) | |
@@ -260,9 +261,13 @@ evidence. One held-out label error found during diagnosis (check_cycle
 
 1. (done) M2 e7dc4a5; M3 slices 1-4 (c2d3998, cc86896, 1e55672, aa34cda).
 2. (done) M4 at e36cb08 (precision target missed on held-out; recorded).
-3. (done) M5 at d99fc9a. Box E2E 12/12, engine tests 5/5, seek p95 1.219 ms
-   on 1,020,264 events. Laptop suites were not re-run in the same turn as
-   the commit; run them next before starting M6.
+3. (done) M5 at d99fc9a, plus a follow-up that deletes leftover
+   `studio/src/StructureStage.tsx` (the hash-diff land did not remove files
+   deleted on the box, so the first laptop `npm run build` failed and E2E
+   ran a stale bundle). After the delete: laptop build OK, Playwright
+   **24/24** with `PW_CHANNEL=chrome`. Also tighten m4.spec: panels are
+   contained (tree now also has callstack) and highlight-count ignores
+   call-stack frames. Laptop+box Python/TS numbers are in "Test commands".
 4. NEXT after M5 lands: M6 production Studio (a11y, visual regression, HTML
    export, bundle budget, diagnostics in Studio); then remaining issues
    (legacy 50 gate failures, tracing overhead, new independent held-out set,
