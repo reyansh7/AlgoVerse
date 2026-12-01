@@ -82,18 +82,21 @@ test("replay: seek(end) reconstructs the sorted list; seek is order independent"
 });
 
 // ----------------------------------------------------------------- semantics
-test("semantics: bubble trace -> array scene, swaps grouped from two reconstructed writes", () => {
+test("semantics: bubble trace -> array scene, swaps from a recorded op:swap or two reconstructed writes", () => {
   const s = load("bubble10.avtrace");
   const a = analyse(s);
   assert.equal(a.scene, "array");
   const swaps = a.steps.filter((x) => x.tone === "swap") as ArrayStep[];
   assert.ok(swaps.length > 0);
   for (const sw of swaps) {
-    assert.equal(sw.evidence.length, 2, "a swap groups exactly two obj.mut events");
+    assert.ok(sw.evidence.length === 1 || sw.evidence.length === 2,
+      "a swap is one obj.mut op:swap or a group of two op:set writes");
     for (const q of sw.evidence) {
-      const ev = s.at(q)!;
+      const ev = s.at(q)! as { k: string; p: string; op?: string };
       assert.equal(ev.k, "obj.mut");
-      assert.equal((ev as { p: string }).p, "reconstructed");
+      assert.equal(ev.p, "reconstructed");
+      if (sw.evidence.length === 1) assert.equal(ev.op, "swap");
+      else assert.equal(ev.op, "set");
     }
   }
   assert.ok(a.array?.sortedAtEnd);

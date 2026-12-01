@@ -32,8 +32,8 @@ b = load("bubble_sort")
 b.bubble_sort([64, 34, 25, 12, 22, 11, 90, 47, 5, 73]); trace.last.save(out / "bubble10.avtrace")
 b.bubble_sort(list(range(40, 0, -1))); trace.last.save(out / "bubble40-reversed.avtrace")
 # recording limit: degrade (line detail dropped) at 3/4, then stop; program unaffected
-lim = trace(open=False, max_events=2500)(b.bubble_sort.__wrapped__)(list(range(40, 0, -1)))
-assert lim == list(range(1, 41)), lim
+lim = trace(open=False, max_events=2500)(b.bubble_sort.__wrapped__)(list(range(60, 0, -1)))
+assert lim == list(range(1, 61)), lim
 trace.last.save(out / "bubble40-limited.avtrace")
 g = load("bfs_grid")
 graph = g.grid_graph(g.WIDTH, g.HEIGHT, g.WALLS)
