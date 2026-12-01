@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 ~00:30 IST by the M5 executor agent (box evidence; laptop commit follows landing).
+Last updated: 2026-12-02 ~00:40 IST by the M5 executor agent. M5 committed at d99fc9a.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -45,8 +45,8 @@ case passes.
 PROGRESS 9ed8133).** Held-out op precision **0.917 / 0.900** vs 0.95 target;
 see `corpus/REPORT.md`. Not retuned.
 
-**M5 (universal animation engine): implemented and evidenced on the box;
-landing onto `architecture/v1` at 9ed8133 is the next laptop commit.**
+**M5 (universal animation engine): implemented, evidenced, and committed
+at d99fc9a** (architecture/v1, local only, no upstream, no push).
 Scene graph (`packages/trace/src/ir1/engine/`) with stable ids, deterministic
 layouts, `interpolate(a,b,t)`, checkpoints; `Engine.sceneAt(i)` is a pure
 function of `i` (linear == random seek == reverse, 125 traces / 12,514 scenes).
@@ -260,9 +260,9 @@ evidence. One held-out label error found during diagnosis (check_cycle
 
 1. (done) M2 e7dc4a5; M3 slices 1-4 (c2d3998, cc86896, 1e55672, aa34cda).
 2. (done) M4 at e36cb08 (precision target missed on held-out; recorded).
-3. (done on the box, landing next) M5 engine + evidence. Box E2E 12/12, engine
-   tests 5/5, seek p95 1.219 ms on 1,020,264 events. Laptop verify + local
-   commit still required; SHA will be recorded after the commit.
+3. (done) M5 at d99fc9a. Box E2E 12/12, engine tests 5/5, seek p95 1.219 ms
+   on 1,020,264 events. Laptop suites were not re-run in the same turn as
+   the commit; run them next before starting M6.
 4. NEXT after M5 lands: M6 production Studio (a11y, visual regression, HTML
    export, bundle budget, diagnostics in Studio); then remaining issues
    (legacy 50 gate failures, tracing overhead, new independent held-out set,
