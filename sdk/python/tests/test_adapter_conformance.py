@@ -90,4 +90,4 @@ def test_unshipped_languages_are_not_claimed():
             continue
         assert lang_id not in SHIPPED_ADAPTERS
     assert set(SHIPPED_ADAPTERS) <= {"python", "javascript", "typescript", "c", "cpp", "java", "rust", "go", "csharp"}
-    assert set(SHIPPED_ADAPTERS) == {"python", "javascript"}
+    assert set(SHIPPED_ADAPTERS) == {"python", "javascript", "typescript"}

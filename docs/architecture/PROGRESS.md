@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 03:40 IST (Asia/Calcutta). M8 JavaScript adapter landed this slice (HEAD will be this commit). M8 groundwork at 1dc1fa4. M7 at 2645931. M5 follow-ups at 91263ed. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 03:46 IST (Asia/Calcutta). M8 TypeScript adapter landed this slice. JS adapter at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -325,6 +325,7 @@ on 3.11.9). Unofficial box Node v24.22.1 also green. Studio evidence:
 | 91263ed | String/set/map panels, seek-stable packing, plan early-exit, honest paint FPS |
 | 2645931 | M7: real CLI, wheel+sdist with Studio, clean install, prepare-not-publish |
 | 1dc1fa4 | M8: adapter contract, ADR-0017, and IR v1 conformance suite |
+| a4a7203 | M8: JavaScript IR v1 adapter with real Node inspector tracing |
 
 ## How to run (laptop worktree)
 
@@ -637,11 +638,20 @@ evidence. One held-out label error found during diagnosis (check_cycle
     on 3.11.9. Box unofficial Node v24.22.1 also green. Studio still:
     `docs/architecture/m8-evidence/javascript-studio.png` (array write
     mid-sort from `visual.js`).
-15. Next: TypeScript (install user-level `tsc` outside the checkout;
-    `tsc` was missing on the laptop), then C, C++, Go. Java has
-    javac 26.0.2 on the laptop but comes after C/C++ in the requested
-    return set. Rust and C# stay blocked until toolchains are
-    verified. Advertise support only where conformance actually ran.
+15. (done) TypeScript IR v1 adapter (this slice): user-level
+    TypeScript 5.9.3 installed outside the checkout (no admin) at
+    `C:\Users\reyan\Algoverse-m2-staging\toolchains` (laptop) and
+    `/workspace/algoverse-toolchains` (box). `algoverse run file.ts`
+    runs `tsc` (confirmed compile diagnostics with file and line; the
+    program is not executed), traces the emit with the JS inspector,
+    and remaps locations to the `.ts` source. Official laptop (with
+    `ALGOVERSE_TOOLCHAIN_DIR` set): tsc 5.9.3 **verified**, 6/6 tests
+    on 3.13.11 and 3.11.9, conformance green. Without that env or
+    PATH, `doctor` still reports TypeScript **missing** (honest).
+    Studio still: `docs/architecture/m8-evidence/typescript-studio.png`.
+16. Next: C, C++, then Go (order in this return set). Java (`javac`
+    26.0.2 is on the laptop) follows if time allows. Rust and C# stay
+    blocked until those toolchains are verified.
 
 ## Blockers
 

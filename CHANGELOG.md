@@ -14,6 +14,10 @@ Versions before 0.2.0 were not published to PyPI.
 - JavaScript IR v1 adapter (`algoverse run file.js`): real Node inspector
   tracing, confirmed syntax diagnostics with source location, preserved
   process exit status, and green `add`/`exc`/`list_mut` conformance.
+- TypeScript IR v1 adapter (`algoverse run file.ts`): `tsc` emits JS and
+  source maps, then the JavaScript inspector traces the emit and remaps
+  locations to the `.ts` source. `tsc` errors are confirmed compile
+  diagnostics with file and line; the program is not executed.
 
 ## 0.2.0 — 2026-12-02 (prepare, not published)
 

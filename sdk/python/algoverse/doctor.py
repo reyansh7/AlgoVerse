@@ -32,6 +32,7 @@ LANGUAGES: tuple[tuple[str, str, tuple[tuple[str, ...], ...]], ...] = (
 SHIPPED_ADAPTERS = {
     "python": "algoverse.tracing (sys.monitoring on 3.12+; settrace on 3.11)",
     "javascript": "algoverse.adapters.javascript (Node inspector / CDP)",
+    "typescript": "algoverse.adapters.typescript (tsc + JS inspector, source maps)",
 }
 
 
@@ -39,7 +40,8 @@ def _run_version(argv: tuple[str, ...], timeout: float = 2.0) -> tuple[bool, str
     """Return (ok, text). Never raises. No shell, no network."""
     import subprocess
 
-    exe = shutil.which(argv[0])
+    raw = argv[0]
+    exe = raw if Path(raw).is_file() else shutil.which(raw)
     if not exe:
         return False, ""
     try:
@@ -70,11 +72,19 @@ def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ..
             "path": sys.executable,
         }
     found: list[dict] = []
+    extra_exe = None
+    if lang_id == "typescript":
+        try:
+            from algoverse.adapters.typescript import find_tsc
+            extra_exe = find_tsc()
+        except Exception:  # noqa: BLE001
+            extra_exe = None
     for argv in commands:
-        exe = shutil.which(argv[0])
+        exe = shutil.which(argv[0]) or (extra_exe if argv[0] == "tsc" else None)
         if not exe:
             continue
-        ok, text = _run_version(argv)
+        # Probe the resolved binary (tsc.cmd on Windows), not the bare name.
+        ok, text = _run_version((exe, *argv[1:]))
         rec = {
             "id": lang_id,
             "name": title,
