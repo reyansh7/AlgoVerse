@@ -10,8 +10,10 @@ Versions before 0.2.0 were not published to PyPI.
 
 - M8 groundwork: ADR-0017 (language adapter contract), a language-independent
   IR v1 conformance checker (`adapters/conformance/`), and Python-adapter
-  tests for the `add`, `exc`, and `list_mut` fixtures. No non-Python adapter
-  is shipped.
+  tests for the `add`, `exc`, and `list_mut` fixtures.
+- JavaScript IR v1 adapter (`algoverse run file.js`): real Node inspector
+  tracing, confirmed syntax diagnostics with source location, preserved
+  process exit status, and green `add`/`exc`/`list_mut` conformance.
 
 ## 0.2.0 — 2026-12-02 (prepare, not published)
 

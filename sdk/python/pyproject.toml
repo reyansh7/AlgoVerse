@@ -33,7 +33,7 @@ where = ["."]
 include = ["algoverse*"]
 
 [tool.setuptools.package-data]
-algoverse = ["viewer/dist/**/*", "_studio/**/*"]
+algoverse = ["viewer/dist/**/*", "_studio/**/*", "adapters/runtime/**/*"]
 
 [project.scripts]
 algoverse = "algoverse.__main__:main"

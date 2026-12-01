@@ -1,0 +1,119 @@
+"""JavaScript IR v1 adapter: real tracing via the Node inspector protocol."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from algoverse.diagnostics import format_location
+
+from . import runtime_js_trace
+
+_SYNTAX_AT = re.compile(r"^(?P<file>.+):(?P<line>\d+)(?::(?P<col>\d+))?\s*$")
+
+
+def find_node() -> str | None:
+    return shutil.which("node")
+
+
+def _stderr(msg: str) -> None:
+    try:
+        sys.stderr.write(f"algoverse: {msg}\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def syntax_check(node: str, script: Path) -> tuple[bool, list[str]]:
+    """Run ``node --check``. The file is not executed."""
+    proc = subprocess.run(
+        [node, "--check", str(script)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode == 0:
+        return True, []
+    text = (proc.stderr or proc.stdout or "").strip() or "SyntaxError"
+    return False, _parse_node_syntax(str(script), text)
+
+
+def _parse_node_syntax(script: str, blob: str) -> list[str]:
+    lines = blob.splitlines()
+    filename, lineno, col, src = script, None, None, None
+    msg = "SyntaxError"
+    for i, line in enumerate(lines):
+        m = _SYNTAX_AT.match(line.strip())
+        if m:
+            filename = m.group("file") or script
+            lineno = int(m.group("line"))
+            col = int(m.group("col")) if m.group("col") else None
+            if i + 1 < len(lines):
+                nxt = lines[i + 1]
+                if nxt.strip() and not nxt.strip().startswith("SyntaxError"):
+                    src = nxt
+            continue
+        if "SyntaxError" in line or line.startswith("Error"):
+            msg = line.strip()
+    out = [f"ERROR {msg}", *format_location(filename, lineno, src, col)]
+    out.append("  confirmed (observed): syntax error; the file was not imported or executed")
+    return out
+
+
+def run_javascript(
+    script: Path,
+    argv: list[str],
+    *,
+    save: str | None,
+    open_browser: bool,
+    lang: str = "javascript",
+    adapter: str = "algoverse-javascript",
+    source_entry: Path | None = None,
+    source_map: Path | None = None,
+) -> int:
+    node = find_node()
+    if not node:
+        _stderr("ERROR toolchain missing: node is not on PATH")
+        _stderr("  confirmed (observed): compile/toolchain; the file was not executed")
+        return 2
+    ok, report = syntax_check(node, script)
+    if not ok:
+        for line in report:
+            _stderr(line)
+        return 1
+    tracer = runtime_js_trace()
+    if not tracer.is_file():
+        _stderr(f"ERROR JavaScript tracer is not packaged: {tracer}")
+        return 2
+    tmp = None
+    if save:
+        out = Path(save)
+    else:
+        import tempfile
+        fd, name = tempfile.mkstemp(prefix="algoverse-", suffix=".avtrace")
+        os.close(fd)
+        tmp = Path(name)
+        out = tmp
+    cmd = [node, str(tracer), "--out", str(out), "--lang", lang, "--adapter", adapter]
+    if source_entry is not None:
+        cmd.extend(["--entry", str(source_entry)])
+    if source_map is not None:
+        cmd.extend(["--map", str(source_map)])
+    cmd.extend(["--", str(script), *argv])
+    try:
+        proc = subprocess.run(cmd, check=False)
+        if open_browser and out.is_file():
+            try:
+                from algoverse.cli import cmd_open
+                cmd_open(str(out), out=None, open_browser=True, theme="dark")
+            except Exception as exc:  # noqa: BLE001
+                _stderr(f"WARNING could not open Studio: {exc}")
+        return int(proc.returncode or 0)
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass

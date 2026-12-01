@@ -69,7 +69,10 @@ def test_inferred_provenance_is_rejected(tmp_path):
 def test_unshipped_languages_are_not_claimed():
     from algoverse.doctor import SHIPPED_ADAPTERS, LANGUAGES
 
-    assert set(SHIPPED_ADAPTERS) == {"python"}
+    assert "python" in SHIPPED_ADAPTERS
+    # Languages without a shipped adapter must stay unclaimed.
+    assert "javascript" in SHIPPED_ADAPTERS  # Node inspector, M8
+
     ids = [row[0] for row in LANGUAGES]
     assert ids == [
         "python",
@@ -83,6 +86,8 @@ def test_unshipped_languages_are_not_claimed():
         "csharp",
     ]
     for lang_id in ids:
-        if lang_id == "python":
+        if lang_id in SHIPPED_ADAPTERS:
             continue
         assert lang_id not in SHIPPED_ADAPTERS
+    assert set(SHIPPED_ADAPTERS) <= {"python", "javascript", "typescript", "c", "cpp", "java", "rust", "go", "csharp"}
+    assert set(SHIPPED_ADAPTERS) == {"python", "javascript"}

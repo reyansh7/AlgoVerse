@@ -31,6 +31,7 @@ LANGUAGES: tuple[tuple[str, str, tuple[tuple[str, ...], ...]], ...] = (
 # Shipped IR v1 adapters. Everything else is planned, not present.
 SHIPPED_ADAPTERS = {
     "python": "algoverse.tracing (sys.monitoring on 3.12+; settrace on 3.11)",
+    "javascript": "algoverse.adapters.javascript (Node inspector / CDP)",
 }
 
 

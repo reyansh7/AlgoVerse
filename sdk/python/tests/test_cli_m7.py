@@ -76,9 +76,10 @@ def test_doctor_lists_nine_languages_honestly() -> None:
     assert py["status"] == "verified"
     adapters = {x["id"]: x["status"] for x in rep["adapters"]}
     assert adapters["python"] == "shipped"
-    for lang in ("javascript", "typescript", "c", "cpp", "java", "rust", "go", "csharp"):
+    assert adapters["javascript"] == "shipped"
+    for lang in ("typescript", "c", "cpp", "java", "rust", "go", "csharp"):
         assert adapters[lang] == "not shipped"
-        # Never claim a non-Python IR v1 producer from a detected toolchain.
+        # A detected toolchain is not a claim of support for an unshipped adapter.
         detail = next(x["detail"] for x in rep["adapters"] if x["id"] == lang)
         assert "not a claim of support" in detail
 

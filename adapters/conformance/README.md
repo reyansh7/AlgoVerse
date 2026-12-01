@@ -19,3 +19,7 @@ Warnings (`warn:`) do not fail the run.
 Only the Python adapter is shipped and scored today. Other languages
 are skipped until an adapter is shipped *and* `algoverse doctor` verifies
 the toolchain.
+
+JavaScript fixtures live in `fixtures/javascript/` and are traced with
+`algoverse run --save` (Node inspector). The Python adapter remains the
+reference implementation in `fixtures/python/`.

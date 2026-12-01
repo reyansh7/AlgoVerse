@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 03:23 IST (Asia/Calcutta). M5 follow-ups accepted at 91263ed. M7 prepare-not-publish at 2645931. M8 groundwork (ADR-0017 + conformance) landed this slice. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 03:40 IST (Asia/Calcutta). M8 JavaScript adapter landed this slice (HEAD will be this commit). M8 groundwork at 1dc1fa4. M7 at 2645931. M5 follow-ups at 91263ed. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -287,6 +287,13 @@ binary that succeeded), Rust (missing), Go (1.26.7 verified), C#
 (dotnet without an SDK). A language is supported only when doctor
 verifies the toolchain, the adapter is shipped, and the suite is green.
 
+**JavaScript adapter (this slice).** Real tracing via the Node inspector
+protocol (not a source-level fake). Official laptop Node v22.13.1:
+conformance + CLI tests green (26 passed on 3.13.11; 11 JS+conformance
+on 3.11.9). Unofficial box Node v24.22.1 also green. Studio evidence:
+`docs/architecture/m8-evidence/javascript-studio.png`.
+
+
 
 
 
@@ -317,6 +324,7 @@ verifies the toolchain, the adapter is shipped, and the suite is green.
 | 1c98a29 | Robustness suite: unseen, large, failing, and soak runs |
 | 91263ed | String/set/map panels, seek-stable packing, plan early-exit, honest paint FPS |
 | 2645931 | M7: real CLI, wheel+sdist with Studio, clean install, prepare-not-publish |
+| 1dc1fa4 | M8: adapter contract, ADR-0017, and IR v1 conformance suite |
 
 ## How to run (laptop worktree)
 
@@ -617,14 +625,23 @@ evidence. One held-out label error found during diagnosis (check_cycle
     appears unregistered). Trusted Publishing workflow
     (`.github/workflows/publish.yml`) is manual and uploads only if
     the dispatcher types `publish` — not run, nothing uploaded.
-13. (done) M8 groundwork (this slice): ADR-0017 + `adapters/conformance`
-    + Python-adapter tests (5/5 on laptop 3.13.11 / 3.11.9 and box
-    3.13.5 / 3.11.18). No non-Python adapter is shipped. `doctor`
-    remains the live toolchain probe.
-14. Next: real adapters in order JS, TS, C, C++, Java, Rust, Go, C#,
-    only with a verified toolchain and a green conformance run. JS can
-    start on this laptop (node v22.13.1 verified); `tsc`, `rustc`, and
-    a .NET SDK are not verified here.
+13. (done) M8 groundwork at 1dc1fa4: ADR-0017 + `adapters/conformance`
+    + Python-adapter tests.
+14. (done) JavaScript IR v1 adapter (this slice): real Node inspector
+    tracing (`node --inspect-brk` + CDP). `algoverse run file.js`
+    auto-detects language, runs `node --check` first (confirmed syntax
+    diagnostics with file and line; the program is not executed),
+    preserves process exit status, and writes IR v1 that passes
+    `add`/`exc`/`list_mut`. Official laptop Node v22.13.1: 26 passed
+    (3.13.11) including JS+CLI+conformance, 11 passed JS+conformance
+    on 3.11.9. Box unofficial Node v24.22.1 also green. Studio still:
+    `docs/architecture/m8-evidence/javascript-studio.png` (array write
+    mid-sort from `visual.js`).
+15. Next: TypeScript (install user-level `tsc` outside the checkout;
+    `tsc` was missing on the laptop), then C, C++, Go. Java has
+    javac 26.0.2 on the laptop but comes after C/C++ in the requested
+    return set. Rust and C# stay blocked until toolchains are
+    verified. Advertise support only where conformance actually ran.
 
 ## Blockers
 

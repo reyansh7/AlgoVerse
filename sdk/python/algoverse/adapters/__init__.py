@@ -1,0 +1,21 @@
+"""Language adapters for ``algoverse run``.
+
+Python is implemented in ``algoverse.tracing``. Other languages are dispatched
+from here. A shipped adapter still requires a verified toolchain at run time.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+ADAPTERS = ("python", "javascript")
+
+
+def runtime_js_trace() -> Path:
+    return Path(__file__).resolve().parent / "runtime" / "js_trace.mjs"
+
+
+def run_language(lang: str, script: Path, argv: list[str], *, save: str | None, open_browser: bool) -> int:
+    if lang == "javascript":
+        from .javascript import run_javascript
+        return run_javascript(script, argv, save=save, open_browser=open_browser)
+    raise KeyError(lang)

@@ -50,6 +50,18 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
     if not path.is_file():
         _stderr(f"ERROR file not found: {script}")
         return 2
+    from .adapters.detect import detect_language
+    lang = detect_language(path)
+    if lang is None:
+        _stderr(f"ERROR cannot detect language from {path.name} (unknown extension)")
+        return 2
+    if lang != "python":
+        from .adapters import ADAPTERS, run_language
+        if lang not in ADAPTERS:
+            _stderr(f"ERROR no IR v1 adapter is shipped for {lang}")
+            _stderr("  confirmed (observed): the file was not executed")
+            return 2
+        return run_language(lang, path, argv, save=save, open_browser=open_browser)
     source, err = _read_source(path)
     if err is not None:
         for line in err:
@@ -281,7 +293,7 @@ def _parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     run = sub.add_parser("run", help="compile a script, then trace-execute it")
-    run.add_argument("script", help="Python file to run as __main__")
+    run.add_argument("script", help="source file to compile, then trace-execute (language from the extension)")
     run.add_argument("args", nargs="*", help="arguments forwarded to the script")
     run.add_argument("--open", action="store_true", help="open the Studio (off by default for the CLI)")
     run.add_argument("--save", metavar="PATH", help="write an .avtrace on exit")
