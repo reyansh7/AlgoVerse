@@ -9,19 +9,11 @@ untraced and the recording carries an explicit ``gap{reason:"unsupported"}``.
 from __future__ import annotations
 
 import atexit
-import datetime as _dt
-import functools
-import inspect
 import os
 import sys
 import threading
 import time
-import uuid
-import webbrowser
-from pathlib import Path
-from typing import Any, Callable, Iterator
 
-from ..ir.writer import IR_VERSION, EventLog, dumps_line
 from . import select_backend_name
 
 _lock = threading.Lock()          # one sys.monitoring session per process
@@ -105,6 +97,9 @@ class Recording:
     def __init__(self, name: str, options: dict) -> None:
         self.name = name
         self.options = options
+        import uuid
+        from ..ir.writer import EventLog
+
         self.session_id = str(uuid.uuid4())
         self._log = EventLog()
         self.outcome: str | None = None
@@ -161,6 +156,7 @@ class _LiveLink:
         _live_threads.append(self.thread)
 
     def _run(self) -> None:
+        from ..ir.writer import dumps_line
         from ..runtime import hub_client
 
         rec = self.rec
@@ -198,6 +194,7 @@ class _LiveLink:
     def _open(self, url: str) -> None:
         self.rec.timings["browser_launch_request_s"] = time.perf_counter() - self.t_start
         try:
+            import webbrowser
             ok = webbrowser.open(url, new=2)
         except Exception:  # noqa: BLE001
             ok = False
@@ -223,7 +220,9 @@ class _Session:
     def _header(self, backend_name: str, caps: list[str]) -> None:
         o = self.options
         detail = "lines" if o["detail"] == "auto" else o["detail"]
+        import datetime as _dt
         from .. import __version__
+        from ..ir.writer import IR_VERSION
 
         self.rec._log.events.append({
             "seq": 0, "k": "session", "t": 0, "p": "observed", "schema": "algoverse.ir", "version": IR_VERSION,
@@ -357,6 +356,9 @@ class _Tracer:
             return fn
         options = self.options
         name = options["name"] or getattr(fn, "__qualname__", None) or getattr(fn, "__name__", "fn")
+        import functools
+        import inspect
+
         if inspect.isgeneratorfunction(fn) or inspect.iscoroutinefunction(fn) or inspect.isasyncgenfunction(fn):
             why = "generator/coroutine functions are not traced in M2 (lanes are M3 scope)"
 

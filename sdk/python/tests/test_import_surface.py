@@ -51,7 +51,9 @@ class ImportSurfaceTests(unittest.TestCase):
             "from algoverse import trace, __version__\n"
             "assert callable(trace)\n"
             "forbidden = ('algoverse.viewer', 'algoverse.viewer.service', "
-            "'http.server', 'algoverse.instrument.rewrite', 'algoverse.story')\n"
+            "'http.server', 'algoverse.instrument.rewrite', 'algoverse.story', "
+            "'algoverse.ir.writer', 'algoverse.tracing.monitoring', "
+            "'inspect', 'webbrowser')\n"
             "loaded = [m for m in forbidden if m in sys.modules]\n"
             "assert loaded == [], loaded\n"
         )
