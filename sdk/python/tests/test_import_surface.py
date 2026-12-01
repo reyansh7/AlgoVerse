@@ -25,6 +25,9 @@ _FORBIDDEN_ON_IMPORT = (
     "algoverse.tracing.api",
     "algoverse.tracing.monitoring",
     "algoverse.tracing.settrace",
+    "algoverse.cli",
+    "algoverse.__main__",
+    "algoverse.diagnostics",
 )
 
 

@@ -9,7 +9,8 @@ import { IrStream } from "@ir1/stream";
 import { Replay } from "@ir1/replay";
 import { analyse, engineOf, type Analysis } from "@ir1/semantics";
 import { loadLegacyV0, type LegacyLoad } from "@ir1/legacyV0";
-import type { FromWorker, ToWorker } from "./protocol";
+import type { IrEvent } from "@ir1/types";
+import type { DiagView, FromWorker, ToWorker } from "./protocol";
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 let stream = new IrStream();
@@ -38,6 +39,26 @@ function reset() {
   legacy = null;
 }
 
+
+function diagsOf(events: IrEvent[]): DiagView[] {
+  const out: DiagView[] = [];
+  for (const e of events) {
+    if (e.k !== "diag") continue;
+    const data = e.data ?? {};
+    const category = typeof data.category === "string" ? data.category : undefined;
+    const certainty = typeof data.certainty === "string" ? data.certainty : undefined;
+    out.push({
+      level: e.level,
+      code: e.code,
+      message: e.message,
+      hint: e.hint,
+      category,
+      certainty,
+    });
+  }
+  return out;
+}
+
 function snapshot() {
   timer = null;
   lastPost = performance.now();
@@ -55,6 +76,7 @@ function snapshot() {
       complete: stream.complete,
       corrupt: stream.corrupt,
       problems: stream.problems.slice(0, 20),
+      diags: diagsOf(stream.events),
     },
   });
 }
@@ -90,6 +112,7 @@ function postLegacy(load: LegacyLoad) {
       complete: true,
       corrupt: false,
       problems: load.problems,
+      diags: [],
     },
   });
 }

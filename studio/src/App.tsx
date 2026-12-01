@@ -575,11 +575,30 @@ function statusTitle(s: LinkStatus, complete: boolean): string {
 }
 
 function Diagnostics({ snap, fault }: { snap: Snapshot; fault?: Fault }) {
-  const confirmed: { title: string; detail: string }[] = [];
-  const inferred: { title: string; detail: string }[] = [];
-  const notes: { title: string; detail: string }[] = [];
+  const confirmed: { title: string; detail: string; category?: string }[] = [];
+  const inferred: { title: string; detail: string; category?: string }[] = [];
+  const notes: { title: string; detail: string; category?: string }[] = [];
   if (snap.corrupt) confirmed.push({ title: "Corrupt recording", detail: "The event stream failed validation. Playback may be incomplete." });
-  if (snap.analysis.outcome === "exception") confirmed.push({ title: "The program raised an exception", detail: "This is the recorded outcome, not an inferred warning." });
+  const recorded = snap.diags ?? [];
+  const hasSyntax = recorded.some((d) => d.category === "syntax" || d.code.startsWith("syntax"));
+  const hasCompile = recorded.some((d) => d.category === "compile" || d.code.startsWith("compile"));
+  if (snap.analysis.outcome === "exception" && !hasSyntax && !hasCompile) {
+    confirmed.push({ title: "The program raised an exception", detail: "This is the recorded outcome, not an inferred warning.", category: "runtime" });
+  }
+  for (const d of recorded) {
+    const category = d.category;
+    const title = d.message;
+    const detail = d.hint ?? (category === "syntax"
+      ? "The compiler rejected the file. It was not imported or executed."
+      : category === "compile"
+        ? "The source could not be compiled. It was not imported or executed."
+        : category === "logic"
+          ? "This explanation is a heuristic and may be wrong."
+          : d.code);
+    const item = { title, detail, category };
+    if ((d.certainty ?? (category === "logic" ? "inferred" : "confirmed")) === "inferred") inferred.push(item);
+    else confirmed.push(item);
+  }
   if (snap.analysis.gaps > 0) {
     confirmed.push({ title: `${snap.analysis.gaps} recording gap(s)`, detail: "Sequence numbers are missing in the stream. Those steps were not invented." });
   }
@@ -601,15 +620,17 @@ function Diagnostics({ snap, fault }: { snap: Snapshot; fault?: Fault }) {
           : "No confirmed errors or inferred warnings at this recording."}
       </p>
       {confirmed.map((x, i) => (
-        <div key={`c${i}`} className="diag-item confirmed" data-kind="confirmed">
+        <div key={`c${i}`} className="diag-item confirmed" data-kind="confirmed" data-category={x.category ?? ""}>
           <span className="diag-tag">Confirmed</span>
+          {x.category ? <span className="diag-cat">{x.category}</span> : null}
           <strong>{x.title}</strong>
           <p>{x.detail}</p>
         </div>
       ))}
       {inferred.map((x, i) => (
-        <div key={`i${i}`} className="diag-item inferred" data-kind="inferred">
+        <div key={`i${i}`} className="diag-item inferred" data-kind="inferred" data-category={x.category ?? ""}>
           <span className="diag-tag">Inferred</span>
+          {x.category ? <span className="diag-cat">{x.category}</span> : null}
           <strong>{x.title}</strong>
           <p>{x.detail}</p>
         </div>

@@ -23,6 +23,7 @@ include = ["algoverse*"]
 algoverse = ["viewer/dist/**/*", "_studio/**/*"]
 
 [project.scripts]
+algoverse = "algoverse.__main__:main"
 algoverse-viewer = "algoverse.viewer.__main__:main"
 
 [project.optional-dependencies]

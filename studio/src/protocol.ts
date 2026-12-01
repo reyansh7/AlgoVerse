@@ -12,6 +12,15 @@ export type ToWorker =
   | { type: "events"; id: number; from: number; to: number }
   | { type: "scenes"; id: number; ver: number; steps: number[] };
 
+export interface DiagView {
+  level: string;
+  code: string;
+  message: string;
+  hint?: string;
+  category?: string;
+  certainty?: string;
+}
+
 export interface Snapshot {
   /** increments per analysis; engine scenes are only valid for the version they were drawn from */
   ver: number;
@@ -22,6 +31,7 @@ export interface Snapshot {
   complete: boolean;
   corrupt: boolean;
   problems: string[];
+  diags?: DiagView[];
 }
 
 export interface StateView {

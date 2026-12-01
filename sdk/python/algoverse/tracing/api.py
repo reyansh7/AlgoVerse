@@ -284,7 +284,7 @@ class _Session:
             ok = False
         return ok
 
-    def finish(self, outcome: str, attach_frame=None) -> Recording:
+    def finish(self, outcome: str, attach_frame=None, exc: BaseException | None = None) -> Recording:
         rec = self.rec
         b = self.backend
         if b is not None:
@@ -295,6 +295,9 @@ class _Session:
             if b.failed and b.error is not None and outcome == "return":
                 outcome = "tracer_error"
         log = rec._log
+        if exc is not None and outcome == "exception" and not log.closed:
+            from ..diagnostics import runtime_diag_fields
+            log.add("diag", "observed", **runtime_diag_fields(exc))
         for d in rec._side_diags:
             log.add("diag", "observed", level=d["level"], code=d["code"], message=d["message"])
         rec._side_diags.clear()
@@ -398,7 +401,7 @@ class _Tracer:
                     outcome = ("timeout" if isinstance(exc, TraceTimeout) and deadline is not None and deadline.fired
                                else "cancelled" if isinstance(exc, KeyboardInterrupt) else "exception")
                     try:
-                        rec = sess.finish(outcome)
+                        rec = sess.finish(outcome, exc=exc if outcome == "exception" else None)
                         if outcome != "cancelled":
                             _report_failure(rec, exc)
                     except BaseException:  # noqa: BLE001 - never mask the user's exception
@@ -436,7 +439,7 @@ class _Tracer:
             try:
                 outcome = "return" if et is None else ("cancelled" if et is KeyboardInterrupt else "exception")
                 try:
-                    rec = self._session.finish(outcome, attach_frame=self._frame)
+                    rec = self._session.finish(outcome, attach_frame=self._frame, exc=ev if outcome == "exception" else None)
                     if outcome == "exception" and ev is not None:
                         _report_failure(rec, ev)
                 except Exception:  # noqa: BLE001 - never mask the user's exception
