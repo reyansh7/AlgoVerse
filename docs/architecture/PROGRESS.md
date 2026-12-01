@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 ~00:55 IST. M5 at d99fc9a; follow-up removes leftover StructureStage.tsx and records laptop verification.
+Last updated: 2026-12-02 (IST). M5 accepted at e86c012. M6 production Studio implemented on the box and staged for land onto architecture/v1 (SHA filled after the local commit).
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -56,6 +56,45 @@ iteration this slice: graph visited/frontier contrast, no gold rings on Done,
 redundant `KIND · KIND` captions skipped, `Visit "A"` narration, false
 "list is sorted" only when in-place order mutations were observed.
 See `docs/architecture/m5-evidence/README.md` and `benchmarks/m5/results-box-m5.json`.
+
+**M6 (production Studio): implemented and verified on the box; land + local
+commit is the checkpoint.** Studio is the single viewer (ADR-0007).
+
+- Open / drop `.avtrace` (IR v1 NDJSON, gzip) and legacy v0.x JSON
+  (`parseTrace` + `reduceTrace`). A second file **resets** the worker.
+  v0 steps are `p: "reconstructed"`. C5 recognition is not run; no IR v1
+  events are invented. Non-array, non-graph v0 documents use the generic
+  inspector. Honest limitation, shown as a Diagnostics *note*.
+- Open, Export HTML (`e`), fullscreen/focus (`f`), keyboard-only help with
+  a focus trap, skip link, `:focus-visible`. Responsive at 360 px (the old
+  `minmax(360px)` column overflowed a 360 px viewport; layout now stacks at
+  720 px and the stage keeps a real minimum height).
+- HTML export is a single portable file (CSS/JS/worker/trace inlined; blob
+  URLs created at open time). Verified by booting the exported file.
+- Diagnostics tab labels **confirmed** (corrupt stream, recorded exception,
+  gaps, parse problems) vs **inferred** (faults) vs **notes** (legacy replay).
+- axe-core 4.14 (`@axe-core/playwright`, MPL-2.0, **devDependency only**):
+  zero serious/critical on a loaded v0 bubble. Contrast tokens (`--faint`)
+  were raised to meet 4.5:1; the title is an `h1`.
+- Initial gzip budget: **88,194 bytes** (`index-*.js` 81,912 + `index-*.css`
+  6,282) vs 300 KB. Enforced by `studio/scripts/check-dist.mjs`. Worker is
+  lazy (~119 KB raw) and includes the v0 reducer.
+- Playwright `e2e/m6.spec.ts` **8/8** on the box with `PW_CHANNEL=chrome`
+  after a fresh `npm run build`. Visual baselines: light/dark × desktop/mobile.
+- Bug found by inspecting the PNGs (not the test count): reduced-motion
+  `.xfade` was `position: absolute` inside a shrink-wrapped `.stage-main`,
+  so array bars were in the DOM at height 0. Fixed (`align-self: stretch`,
+  min-height, stacked `auto auto` rows on narrow viewports).
+- Retirement (architecture/v1 only, after v0 load works):
+  `packages/player-embed` is removed on land (`git rm`); `/trace` becomes a
+  notice page pointing at Studio; Learn is untouched; `algoverse-viewer` is
+  left as a compatibility path (CLI retarget is M7). See
+  `docs/architecture/MIGRATION-studio.md`.
+
+Box IR v1 unit tests: **48/48** (40 existing + 8 classify/legacy/rewrite).
+Laptop verification and the retired-path `git rm` happen at land; the SHA
+is recorded in the landing commit.
+
 
 ## Commits on architecture/v1 (local only, never pushed)
 
@@ -268,12 +307,19 @@ evidence. One held-out label error found during diagnosis (check_cycle
    **24/24** with `PW_CHANNEL=chrome`. Also tighten m4.spec: panels are
    contained (tree now also has callstack) and highlight-count ignores
    call-stack frames. Laptop+box Python/TS numbers are in "Test commands".
-4. NEXT after M5 lands: M6 production Studio (a11y, visual regression, HTML
-   export, bundle budget, diagnostics in Studio); then remaining issues
-   (legacy 50 gate failures, tracing overhead, new independent held-out set,
-   import latency, CI workflows, M8 adapters, M7 prepare-do-not-publish).
-   Do not retune the existing held-out split.
-5. M5 follow-ups (not blockers for this slice): specialised string/set/map
+4. (done on the box, land next) M6 production Studio: open/reset, v0 JSON
+   replay, keyboard/fullscreen, 360 px, HTML export, diagnostics labels,
+   axe zero serious/critical, visual baselines, bundle 88 KB gzip, retirement
+   docs + player-embed/`/trace` removal on architecture/v1 at land.
+5. NEXT after M6 lands: remaining issues in the user's priority order,
+   interleaving as needed — legacy 50 gate failures (resolve for real, no
+   weakening), tracing overhead (71x structure -> 50x -> 20x) and import
+   latency (<30 ms), new independent held-out set (label before running,
+   score once; do not retune the old split), M5 follow-ups, CI workflow
+   files + local lint, diagnostics (terminal + Studio, already started in
+   M6), M7 release prep (do not publish), M8 adapters with real toolchains
+   and conformance.
+6. M5 follow-ups (not blockers for M6): specialised string/set/map
    engine panels (string/set currently use the array scene of a related list;
    map uses the generic view); pack empty secondary panels without breaking
    seek-stable boxes; `Engine.plan` early-exit so huge traces do not stall

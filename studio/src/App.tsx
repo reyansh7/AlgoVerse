@@ -5,7 +5,9 @@ import type { Fault } from "@ir1/fault";
 import { display } from "@ir1/replay";
 import type { IrEvent, Value } from "@ir1/types";
 import type { FromWorker, Snapshot, StateView, ToWorker } from "./protocol";
-import { follow, latestSession, readFile, readParams, type LinkStatus } from "./source";
+import { classifyTrace } from "@ir1/classify";
+import { follow, latestSession, readFileText, readParams, type LinkStatus } from "./source";
+import { exportStandaloneHtml, downloadText } from "./exportHtml";
 import { usePlayback, SPEEDS } from "./playback";
 import { ArrayStage } from "./ArrayStage";
 import { GraphStage } from "./GraphStage";
@@ -13,10 +15,20 @@ import { EngineStage, type Renderer } from "./EngineStage";
 import { highlight } from "./highlight";
 import { Icon } from "./icons";
 import { GenericStage } from "./GenericStage";
+import workerUrl from "./worker.ts?worker&url";
 
 type Theme = "dark" | "light";
 
+declare global {
+  interface Window {
+    __AV_TRACE__?: string;
+    __AV_THEME__?: Theme;
+  }
+}
+
 function initialTheme(): Theme {
+  const boot = typeof window !== "undefined" ? window.__AV_THEME__ : undefined;
+  if (boot === "dark" || boot === "light") return boot;
   const q = new URLSearchParams(location.search).get("theme");
   if (q === "light" || q === "dark") return q;
   try {
@@ -62,9 +74,14 @@ export function App() {
   const [status, setStatus] = useState<LinkStatus>("idle");
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [inspector, setInspector] = useState(false);
-  const [tab, setTab] = useState<"vars" | "step" | "stack" | "events">("vars");
+  const [tab, setTab] = useState<"diag" | "vars" | "step" | "stack" | "events">("vars");
   const [help, setHelp] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [workerReady, setWorkerReady] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const rawRef = useRef("");
   const reduced = useReducedMotion();
   const params = useMemo(readParams, []);
   const reqId = useRef(0);
@@ -85,8 +102,13 @@ export function App() {
     workerRef.current = w;
     w.onmessage = (ev: MessageEvent<FromWorker>) => {
       const m = ev.data;
-      if (m.type === "snapshot") setSnap(m.snap);
-      else {
+      if (m.type === "snapshot") {
+        setLoadError(null);
+        setSnap(m.snap);
+      } else if (m.type === "error") {
+        setLoadError(m.message);
+        setSnap(null);
+      } else {
         const cb = pending.current.get(m.id);
         if (cb) {
           pending.current.delete(m.id);
@@ -94,7 +116,11 @@ export function App() {
         }
       }
     };
-    return () => w.terminate();
+    setWorkerReady(true);
+    return () => {
+      setWorkerReady(false);
+      w.terminate();
+    };
   }, []);
   const send = useCallback((m: ToWorker) => workerRef.current?.postMessage(m), []);
   const ask = useCallback(<T extends FromWorker>(m: ToWorker & { id: number }) =>
@@ -102,7 +128,27 @@ export function App() {
       pending.current.set(m.id, res as (x: FromWorker) => void);
       send(m);
     }), [send]);
-  const onLines = useCallback((lines: string[]) => send({ type: "lines", lines }), [send]);
+  const loadText = useCallback((text: string) => {
+    rawRef.current = text;
+    setLoadError(null);
+    send({ type: "reset" });
+    const kind = classifyTrace(text);
+    if (kind.kind === "empty") {
+      setLoadError("That file is empty.");
+      setSnap(null);
+      return;
+    }
+    if (kind.kind === "v0") send({ type: "v0", json: kind.json });
+    else {
+      const lines = kind.lines;
+      for (let q = 0; q < lines.length; q += 5000) send({ type: "lines", lines: lines.slice(q, q + 5000) });
+    }
+    setStatus("file");
+  }, [send]);
+  const onLines = useCallback((lines: string[]) => {
+    rawRef.current = rawRef.current ? `${rawRef.current}\n${lines.join("\n")}` : lines.join("\n");
+    send({ type: "lines", lines });
+  }, [send]);
   const fetchScenes = useCallback(async (ver: number, steps: number[]) => {
     const r = await ask<Extract<FromWorker, { type: "scenes" }>>({ type: "scenes", id: ++reqId.current, ver, steps });
     return { ver: r.ver, scenes: r.scenes };
@@ -113,6 +159,13 @@ export function App() {
   });
   const [drawn, setDrawn] = useState<{ r: "svg" | "canvas"; marks: number } | null>(null);
   const onRenderer = useCallback((r: "svg" | "canvas", marks: number) => setDrawn((d) => (d && d.r === r && d.marks === marks ? d : { r, marks })), []);
+
+  // standalone HTML export / __AV_TRACE__ boot, after the worker is listening
+  useEffect(() => {
+    if (!workerReady) return;
+    const boot = window.__AV_TRACE__;
+    if (typeof boot === "string" && boot.length) loadText(boot);
+  }, [workerReady, loadText]);
 
   // hub connection
   useEffect(() => {
@@ -155,12 +208,47 @@ export function App() {
     return m;
   }, [snap]);
 
+  const toggleFocus = useCallback(async () => {
+    setFocusMode((v) => {
+      const next = !v;
+      if (next) document.documentElement.requestFullscreen?.().catch(() => undefined);
+      else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => undefined);
+      return next;
+    });
+  }, []);
+
+  const doExport = useCallback(async () => {
+    const text = rawRef.current;
+    if (!text) return;
+    try {
+      const html = await exportStandaloneHtml({
+        trace: text,
+        title: (snap?.analysis.entry?.name ?? "trace").replace(/_/g, " "),
+        theme,
+        workerHref: workerUrl,
+      });
+      const base = (snap?.analysis.entry?.name ?? "algoverse-trace").replace(/[^A-Za-z0-9._-]+/g, "-");
+      downloadText(`${base}.html`, html);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
+    }
+  }, [snap, theme]);
+
+  const openFile = useCallback(async (file: File | undefined) => {
+    if (!file) return;
+    setStatus("file");
+    const text = await readFileText(file);
+    loadText(text);
+  }, [loadText]);
+
   // keyboard
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" && (e.target as HTMLInputElement).type !== "range") return;
       if (tag === "SELECT" || tag === "TEXTAREA") return;
+      if ((e.target as HTMLElement | null)?.isContentEditable) return;
+      if (help && e.key !== "Escape" && e.key !== "?") return;
       if (e.key === " ") {
         e.preventDefault();
         pb.toggle();
@@ -179,11 +267,66 @@ export function App() {
       } else if (e.key === "i") setInspector((v) => !v);
       else if (e.key === "t") setTheme((v) => (v === "dark" ? "light" : "dark"));
       else if (e.key === "?") setHelp((v) => !v);
-      else if (e.key === "Escape") setHelp(false);
+      else if (e.key === "o") {
+        e.preventDefault();
+        fileRef.current?.click();
+      } else if (e.key === "e") {
+        e.preventDefault();
+        void doExport();
+      } else if (e.key === "f") {
+        e.preventDefault();
+        void toggleFocus();
+      } else if (e.key === "Escape") {
+        if (help) setHelp(false);
+        else if (document.fullscreenElement) {
+          document.exitFullscreen?.().catch(() => undefined);
+          setFocusMode(false);
+        } else if (focusMode) setFocusMode(false);
+      }
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [pb]);
+  }, [pb, help, focusMode, doExport, toggleFocus]);
+
+  useEffect(() => {
+    const sync = () => {
+      if (!document.fullscreenElement) setFocusMode(false);
+    };
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+
+  useEffect(() => {
+    if (!help) return;
+    const root = document.querySelector(".help-card") as HTMLElement | null;
+    if (!root) return;
+    const prev = document.activeElement as HTMLElement | null;
+    const close = root.querySelector<HTMLElement>("[data-testid=help-close]");
+    (close ?? root).focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const items = [...root.querySelectorAll<HTMLElement>("button")];
+      if (!items.length) {
+        e.preventDefault();
+        return;
+      }
+      const i = items.indexOf(document.activeElement as HTMLElement);
+      if (e.shiftKey) {
+        if (i <= 0) {
+          e.preventDefault();
+          items[items.length - 1].focus();
+        }
+      } else if (i === items.length - 1 || i < 0) {
+        e.preventDefault();
+        items[0].focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      prev?.focus?.();
+    };
+  }, [help]);
 
   // inspector data
   const [stateView, setStateView] = useState<StateView | null>(null);
@@ -211,10 +354,7 @@ export function App() {
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setDragging(false);
-    const f = e.dataTransfer.files[0];
-    if (!f) return;
-    setStatus("file");
-    await readFile(f, onLines);
+    await openFile(e.dataTransfer.files[0]);
   };
 
   const a = snap?.analysis;
@@ -224,7 +364,7 @@ export function App() {
 
   return (
     <div
-      className={`app ${reduced ? "reduced" : ""}`}
+      className={`app ${reduced ? "reduced" : ""} ${focusMode ? "focus-mode" : ""}`}
       onDragOver={(e) => {
         e.preventDefault();
         setDragging(true);
@@ -232,6 +372,19 @@ export function App() {
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
+      <a className="skip" href="#visualization">Skip to visualization</a>
+      <input
+        ref={fileRef}
+        type="file"
+        hidden
+        accept=".avtrace,.json,.gz,application/json,application/x-ndjson"
+        data-testid="file"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          void openFile(f);
+        }}
+      />
       <header className="topbar">
         <div className="brand">
           <span className="logo" aria-hidden>
@@ -239,18 +392,28 @@ export function App() {
           </span>
           <span className="wordmark">algoverse</span>
           <span className="sep">/</span>
-          <span className="crumb" data-testid="title">
+          <h1 className="crumb" data-testid="title">
             {title}
             {a && <span className="mode"> · {live ? "Live" : "Replay"}</span>}
             {a?.outcome === "exception" && <span className="mode err"> · raised an exception</span>}
-          </span>
+          </h1>
         </div>
         <div className="top-right">
           <span className={`status status-${status}${complete ? " status-done" : ""}`} data-testid="status" title={statusTitle(status, complete)}>
             <i />
             {statusText(status, complete, snap)}
           </span>
-          <button className="icon-btn" onClick={() => setHelp((v) => !v)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
+          {a?.legacy && <span className="legacy-pill" data-testid="legacy" title="Reduced frames from a saved v0.x document; not IR v1 events">v{a.legacy.version}</span>}
+          <button className="text-btn" onClick={() => fileRef.current?.click()} aria-label="Open a trace file" title="Open a trace (o)" data-testid="open">
+            <Icon.open /> Open
+          </button>
+          <button className="text-btn" onClick={() => void doExport()} aria-label="Export standalone HTML" title="Export HTML (e)" data-testid="export" disabled={!rawRef.current && !snap}>
+            <Icon.export /> Export
+          </button>
+          <button className="icon-btn" onClick={() => void toggleFocus()} aria-label={focusMode ? "Exit fullscreen" : "Enter fullscreen"} title="Fullscreen (f)" data-testid="fullscreen" aria-pressed={focusMode}>
+            {focusMode ? <Icon.collapse /> : <Icon.expand />}
+          </button>
+          <button className="icon-btn" onClick={() => setHelp((v) => !v)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" data-testid="help">
             <Icon.keyboard />
           </button>
           <button className="icon-btn" onClick={() => setTheme((v) => (v === "dark" ? "light" : "dark"))} aria-label="Toggle theme" title="Toggle theme (t)" data-testid="theme">
@@ -260,7 +423,7 @@ export function App() {
       </header>
 
       {!a || !timeline || !n ? (
-        <Empty status={status} hasToken={!!params.token} dragging={dragging} />
+        <>{loadError && <p className="load-error" data-testid="load-error" role="alert">{loadError}</p>}<Empty status={status} hasToken={!!params.token} dragging={dragging} onOpen={() => fileRef.current?.click()} /></>
       ) : (
         <main className="body">
           <section className="panel code-panel" aria-label="Algorithm">
@@ -272,7 +435,7 @@ export function App() {
             </div>
           </section>
 
-          <section className="panel stage-panel" aria-label="Live visualization">
+          <section className="panel stage-panel" id="visualization" aria-label="Live visualization">
             <div className="stage-head">
               <span className="panel-label">{live ? "Live visualization" : "Visualization"}</span>
               <div className="stage-tools">
@@ -346,13 +509,14 @@ export function App() {
           {inspector && (
             <div className="drawer-body">
               <div className="tabs" role="tablist">
-                {(["vars", "step", "stack", "events"] as const).map((k) => (
+                {(["diag", "vars", "step", "stack", "events"] as const).map((k) => (
                   <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)} data-testid={`tab-${k}`}>
-                    {k === "vars" ? "Variables" : k === "step" ? "Evidence" : k === "stack" ? "Call stack" : "Raw events"}
+                    {k === "diag" ? "Diagnostics" : k === "vars" ? "Variables" : k === "step" ? "Evidence" : k === "stack" ? "Call stack" : "Raw events"}
                   </button>
                 ))}
               </div>
               <div className="tab-body">
+                {tab === "diag" && snap && <Diagnostics snap={snap} fault={fault} />}
                 {tab === "vars" && <Vars view={stateView} />}
                 {tab === "step" && step && <Evidence step={step} events={stateView?.evidence ?? []} />}
                 {tab === "stack" && <Stack view={stateView} />}
@@ -364,15 +528,21 @@ export function App() {
       )}
 
       {help && (
-        <div className="help" role="dialog" aria-label="Keyboard shortcuts" onClick={() => setHelp(false)}>
-          <div className="help-card">
-            {[["Space", "Play / pause"], ["← →", "Previous / next step"], ["Home End", "First / last step"], ["i", "Inspector"], ["t", "Theme"], ["?", "This help"]].map(([k, v]) => (
+        <div className="help" role="dialog" aria-modal="true" aria-labelledby="help-title" onClick={() => setHelp(false)}>
+          <div className="help-card" role="document" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
+            <div className="help-head">
+              <h2 id="help-title">Keyboard shortcuts</h2>
+              <button className="icon-btn" onClick={() => setHelp(false)} aria-label="Close shortcuts" data-testid="help-close">
+                <Icon.close />
+              </button>
+            </div>
+            {[["Space", "Play / pause"], ["← →", "Previous / next step"], ["Home End", "First / last step"], ["o", "Open a trace"], ["e", "Export HTML"], ["f", "Fullscreen"], ["i", "Inspector"], ["t", "Theme"], ["?", "This help"], ["Esc", "Close / exit fullscreen"]].map(([k, v]) => (
               <div key={k} className="help-row"><kbd>{k}</kbd><span>{v}</span></div>
             ))}
           </div>
         </div>
       )}
-      {dragging && <div className="drop-veil">Drop an .avtrace file to replay it</div>}
+      {dragging && <div className="drop-veil">Drop an .avtrace or legacy .json file to replay it</div>}
     </div>
   );
 }
@@ -404,7 +574,58 @@ function statusTitle(s: LinkStatus, complete: boolean): string {
   return s;
 }
 
-function Empty({ status, hasToken, dragging }: { status: LinkStatus; hasToken: boolean; dragging: boolean }) {
+function Diagnostics({ snap, fault }: { snap: Snapshot; fault?: Fault }) {
+  const confirmed: { title: string; detail: string }[] = [];
+  const inferred: { title: string; detail: string }[] = [];
+  const notes: { title: string; detail: string }[] = [];
+  if (snap.corrupt) confirmed.push({ title: "Corrupt recording", detail: "The event stream failed validation. Playback may be incomplete." });
+  if (snap.analysis.outcome === "exception") confirmed.push({ title: "The program raised an exception", detail: "This is the recorded outcome, not an inferred warning." });
+  if (snap.analysis.gaps > 0) {
+    confirmed.push({ title: `${snap.analysis.gaps} recording gap(s)`, detail: "Sequence numbers are missing in the stream. Those steps were not invented." });
+  }
+  for (const problem of snap.problems) {
+    if (problem.startsWith("Legacy ")) notes.push({ title: "Legacy v0.x document", detail: problem });
+    else confirmed.push({ title: "Recording problem", detail: problem });
+  }
+  if (fault) {
+    inferred.push({
+      title: fault.sentence,
+      detail: "The failing location is taken from the interpreter (observed). The explanation of why it failed is re-evaluated from the recording (inferred).",
+    });
+  }
+  return (
+    <div className="diag" data-testid="diagnostics">
+      <p className="diag-lead">
+        {confirmed.length || inferred.length
+          ? "Issues at this recording, labelled by how sure we are."
+          : "No confirmed errors or inferred warnings at this recording."}
+      </p>
+      {confirmed.map((x, i) => (
+        <div key={`c${i}`} className="diag-item confirmed" data-kind="confirmed">
+          <span className="diag-tag">Confirmed</span>
+          <strong>{x.title}</strong>
+          <p>{x.detail}</p>
+        </div>
+      ))}
+      {inferred.map((x, i) => (
+        <div key={`i${i}`} className="diag-item inferred" data-kind="inferred">
+          <span className="diag-tag">Inferred</span>
+          <strong>{x.title}</strong>
+          <p>{x.detail}</p>
+        </div>
+      ))}
+      {notes.map((x, i) => (
+        <div key={`n${i}`} className="diag-item note" data-kind="note">
+          <span className="diag-tag">Note</span>
+          <strong>{x.title}</strong>
+          <p>{x.detail}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Empty({ status, hasToken, dragging, onOpen }: { status: LinkStatus; hasToken: boolean; dragging: boolean; onOpen: () => void }) {
   return (
     <main className={`empty ${dragging ? "drag" : ""}`}>
       <div className="empty-card">
@@ -414,8 +635,13 @@ function Empty({ status, hasToken, dragging }: { status: LinkStatus; hasToken: b
             ? status === "denied"
               ? "Run your program again to get a fresh link."
               : "The first step appears here as soon as your traced function starts."
-            : "Run a function decorated with @trace, or drop an .avtrace file anywhere on this page."}
+            : "Run a function decorated with @trace, or open an .avtrace or legacy v0.x JSON file."}
         </p>
+        {!hasToken && (
+          <button className="text-btn primary" onClick={onOpen} data-testid="open-empty">
+            Open a file
+          </button>
+        )}
         <pre className="snippet">{`from algoverse import trace\n\n@trace\ndef my_function(data):\n    ...`}</pre>
       </div>
     </main>

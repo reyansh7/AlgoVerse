@@ -116,14 +116,11 @@ export async function follow(
   }
 }
 
-export async function readFile(file: File, onLines: (lines: string[]) => void): Promise<void> {
-  let text: string;
+/** Read a dropped or opened trace. Supports gzip when the browser does. */
+export async function readFileText(file: File): Promise<string> {
   if (file.name.endsWith(".gz") && "DecompressionStream" in window) {
     const ds = file.stream().pipeThrough(new DecompressionStream("gzip"));
-    text = await new Response(ds).text();
-  } else {
-    text = await file.text();
+    return await new Response(ds).text();
   }
-  const lines = text.split("\n");
-  for (let q = 0; q < lines.length; q += 5000) onLines(lines.slice(q, q + 5000));
+  return await file.text();
 }

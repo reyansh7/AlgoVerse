@@ -134,6 +134,8 @@ export interface Analysis {
   engine?: { panels: { id: string; kind: string; title: string }[]; width: number; height: number; steps: number };
   /** structure scene only: recognised ops not turned into steps because of the step cap */
   omitted?: number;
+  /** Present when this Analysis was reduced from a legacy v0.x document, not IR v1 events. */
+  legacy?: { version: string };
 }
 
 const SCALAR = new Set(["int", "str", "bool", "float", "none"]);

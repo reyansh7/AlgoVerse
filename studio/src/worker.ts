@@ -2,23 +2,40 @@
 /**
  * Semantics worker: owns the IR stream, replay and the semantics pass so the
  * UI thread only renders (ADR-0005). Re-analysis is throttled while live.
+ * A `reset` starts a new document; a second drop never appends to the last.
+ * Legacy v0.x JSON is reduced to an Analysis and never mixed with IR v1.
  */
 import { IrStream } from "@ir1/stream";
 import { Replay } from "@ir1/replay";
 import { analyse, engineOf, type Analysis } from "@ir1/semantics";
+import { loadLegacyV0, type LegacyLoad } from "@ir1/legacyV0";
 import type { FromWorker, ToWorker } from "./protocol";
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
-const stream = new IrStream();
+let stream = new IrStream();
 let replay: Replay | null = null;
 let replayLen = -1;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let lastPost = 0;
 let ver = 0;
 let current: Analysis | null = null;
+let legacy: LegacyLoad | null = null;
 
 function post(m: FromWorker) {
   ctx.postMessage(m);
+}
+
+function reset() {
+  if (timer) {
+    clearTimeout(timer);
+    timer = null;
+  }
+  stream = new IrStream();
+  replay = null;
+  replayLen = -1;
+  lastPost = 0;
+  current = null;
+  legacy = null;
 }
 
 function snapshot() {
@@ -58,9 +75,42 @@ function getReplay(): Replay {
   return replay;
 }
 
+function postLegacy(load: LegacyLoad) {
+  legacy = load;
+  current = load.analysis;
+  ver++;
+  post({
+    type: "snapshot",
+    snap: {
+      ver,
+      analysis: load.analysis,
+      header: null,
+      sources: load.sources,
+      received: load.analysis.events,
+      complete: true,
+      corrupt: false,
+      problems: load.problems,
+    },
+  });
+}
+
 ctx.onmessage = (ev: MessageEvent<ToWorker>) => {
   const m = ev.data;
+  if (m.type === "reset") {
+    reset();
+    return;
+  }
+  if (m.type === "v0") {
+    reset();
+    try {
+      postLegacy(loadLegacyV0(m.json));
+    } catch (e) {
+      post({ type: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+    return;
+  }
   if (m.type === "lines") {
+    if (legacy) reset();
     for (const l of m.lines) if (!stream.push(l)) break;
     if (stream.complete && timer) {
       clearTimeout(timer);
@@ -68,6 +118,12 @@ ctx.onmessage = (ev: MessageEvent<ToWorker>) => {
     }
     schedule();
   } else if (m.type === "state") {
+    if (legacy) {
+      const i = Math.max(0, Math.min(legacy.states.length - 1, (m.seq || 1) - 1));
+      const st = legacy.states[i] ?? legacy.states[0];
+      post({ type: "state", id: m.id, state: { seq: st.seq, evidence: [], frames: st.frames, objects: st.objects } });
+      return;
+    }
     const s = getReplay().seek(m.seq);
     const evidence = (m.evidence ?? []).map((q) => stream.at(q)).filter((e) => e !== undefined);
     // After the traced function returned there is no frame; show the frame as it was
@@ -85,6 +141,10 @@ ctx.onmessage = (ev: MessageEvent<ToWorker>) => {
     if (eng) for (const q of m.steps) if (q >= 0 && q < eng.steps.length) scenes.push([q, eng.sceneAt(q)]);
     post({ type: "scenes", id: m.id, ver: m.ver, scenes });
   } else if (m.type === "events") {
+    if (legacy) {
+      post({ type: "events", id: m.id, events: [] });
+      return;
+    }
     const out = [];
     for (let q = Math.max(1, m.from); q <= m.to; q++) {
       const e = stream.at(q);

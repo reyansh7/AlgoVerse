@@ -5,7 +5,9 @@ import type { IrEvent, SessionHeader } from "@ir1/types";
 import type { Scene as EngineScene } from "@ir1/engine/marks";
 
 export type ToWorker =
+  | { type: "reset" }
   | { type: "lines"; lines: string[] }
+  | { type: "v0"; json: string }
   | { type: "state"; id: number; seq: number; evidence?: number[] }
   | { type: "events"; id: number; from: number; to: number }
   | { type: "scenes"; id: number; ver: number; steps: number[] };
@@ -35,4 +37,5 @@ export type FromWorker =
   | { type: "snapshot"; snap: Snapshot }
   | { type: "state"; id: number; state: StateView }
   | { type: "events"; id: number; events: IrEvent[] }
-  | { type: "scenes"; id: number; ver: number; scenes: [number, EngineScene][] };
+  | { type: "scenes"; id: number; ver: number; scenes: [number, EngineScene][] }
+  | { type: "error"; message: string };

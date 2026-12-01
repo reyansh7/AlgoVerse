@@ -5,10 +5,12 @@
  */
 import { expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import { extname as extOf } from "node:path";
 
 export const here = dirname(fileURLToPath(import.meta.url));
 export const root = resolve(here, "..", "..");
@@ -78,3 +80,54 @@ export async function openRun(page: Page, script: string): Promise<Run> {
   return run;
 }
 
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".json": "application/json",
+  ".map": "application/json",
+};
+
+/** Serve the production Studio build (studio/dist) for file-open / export tests. */
+export function serveStudio(rootDir = resolve(here, "..", "dist")): Promise<{ url: string; close: () => Promise<void> }> {
+  const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const raw = decodeURIComponent((req.url ?? "/").split("?")[0] ?? "/");
+    const rel = raw === "/" ? "index.html" : raw.replace(/^\//, "");
+    const file = resolve(rootDir, rel);
+    if (!file.startsWith(resolve(rootDir))) {
+      res.writeHead(403);
+      res.end();
+      return;
+    }
+    if (!existsSync(file) || !statSyncSafe(file)) {
+      res.writeHead(404);
+      res.end("not found");
+      return;
+    }
+    res.writeHead(200, { "content-type": MIME[extOf(file)] ?? "application/octet-stream", "cache-control": "no-store" });
+    res.end(readFileSync(file));
+  });
+  return new Promise((resolveP, reject) => {
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      if (!addr || typeof addr === "string") {
+        reject(new Error("bind failed"));
+        return;
+      }
+      resolveP({
+        url: `http://127.0.0.1:${addr.port}`,
+        close: () => new Promise((r) => server.close(() => r())),
+      });
+    });
+  });
+}
+
+function statSyncSafe(file: string): boolean {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
