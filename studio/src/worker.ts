@@ -5,7 +5,7 @@
  */
 import { IrStream } from "@ir1/stream";
 import { Replay } from "@ir1/replay";
-import { analyse } from "@ir1/semantics";
+import { analyse, engineOf, type Analysis } from "@ir1/semantics";
 import type { FromWorker, ToWorker } from "./protocol";
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -14,6 +14,8 @@ let replay: Replay | null = null;
 let replayLen = -1;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let lastPost = 0;
+let ver = 0;
+let current: Analysis | null = null;
 
 function post(m: FromWorker) {
   ctx.postMessage(m);
@@ -23,9 +25,12 @@ function snapshot() {
   timer = null;
   lastPost = performance.now();
   const analysis = analyse(stream);
+  current = analysis;
+  ver++;
   post({
     type: "snapshot",
     snap: {
+      ver,
       analysis,
       header: stream.header,
       sources: [...stream.sources.values()],
@@ -74,6 +79,11 @@ ctx.onmessage = (ev: MessageEvent<ToWorker>) => {
       returned = frames.length > 0;
     }
     post({ type: "state", id: m.id, state: { seq: s.seq, evidence: evidence as never, frames, objects: [...s.objects.entries()], returned } });
+  } else if (m.type === "scenes") {
+    const eng = current && m.ver === ver ? engineOf(current) : undefined;
+    const scenes: [number, ReturnType<NonNullable<typeof eng>["sceneAt"]>][] = [];
+    if (eng) for (const q of m.steps) if (q >= 0 && q < eng.steps.length) scenes.push([q, eng.sceneAt(q)]);
+    post({ type: "scenes", id: m.id, ver: m.ver, scenes });
   } else if (m.type === "events") {
     const out = [];
     for (let q = Math.max(1, m.from); q <= m.to; q++) {

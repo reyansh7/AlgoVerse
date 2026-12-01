@@ -1,0 +1,118 @@
+{
+  "machine": "box-linux",
+  "when_utc": "2026-12-01T18:50:00Z",
+  "trace": "/tmp/m5/large.avtrace",
+  "events": 1020264,
+  "complete": true,
+  "program": "examples-like bump: list(range(170000)) then a[i]+=1",
+  "checkpointEvery": 2048,
+  "checkpoint_walk_ms": 1887.2,
+  "seek_replay": {
+    "n": 400,
+    "p50_ms": 0.647,
+    "p95_ms": 1.219,
+    "max_ms": 4.587,
+    "target_p95_ms": 16,
+    "met": true
+  },
+  "recognize_ms": 1157.0,
+  "recognize_ops": 170000,
+  "engine_on_1M_note": "Engine.plan always walks every event (maxSteps only caps pushed steps). Construction on 170k write ops did not finish in 5+ minutes; sceneAt was therefore measured on representative fixtures, not the 1M-event increment loop.",
+  "interpolate": {
+    "svg_2k": {
+      "marks": 2000,
+      "n": 120,
+      "p50_ms": 0.3423429999999996,
+      "p95_ms": 0.6229109999999878,
+      "fps_if_frame_is_p95": 1605.3657745649373
+    },
+    "canvas_50k": {
+      "marks": 50000,
+      "n": 40,
+      "p50_ms": 22.21698400000014,
+      "p95_ms": 36.85869300000002,
+      "fps_if_frame_is_p95": 27.1306418814145
+    }
+  },
+  "sceneAt_representative": [
+    {
+      "path": "/workspace/av-m2/studio/.fixtures/m4-tour.avtrace",
+      "events": 687,
+      "steps": 164,
+      "panels": [
+        "heap",
+        "linked_list",
+        "stack"
+      ],
+      "build_ms": 18.341088000000013,
+      "sceneAt": {
+        "n": 400,
+        "p50_ms": 0.03229400000000737,
+        "p95_ms": 0.12134299999999598,
+        "max_ms": 0.9525809999999808
+      }
+    },
+    {
+      "path": "/workspace/av-m2/studio/.fixtures/m5-tree.avtrace",
+      "events": 325,
+      "steps": 108,
+      "panels": [
+        "tree",
+        "callstack"
+      ],
+      "build_ms": 2.5701119999999946,
+      "sceneAt": {
+        "n": 400,
+        "p50_ms": 0.02588700000001154,
+        "p95_ms": 0.0554000000000201,
+        "max_ms": 0.3370429999999942
+      }
+    },
+    {
+      "path": "/workspace/av-m2/studio/.fixtures/m5-dfs.avtrace",
+      "events": 229,
+      "steps": 56,
+      "panels": [
+        "graph",
+        "stack"
+      ],
+      "build_ms": 3.0199420000000146,
+      "sceneAt": {
+        "n": 400,
+        "p50_ms": 0.032897000000019716,
+        "p95_ms": 0.07890599999998926,
+        "max_ms": 0.4467520000000036
+      }
+    },
+    {
+      "path": "/workspace/av-m2/studio/.fixtures/m5-table.avtrace",
+      "events": 253,
+      "steps": 109,
+      "panels": [
+        "matrix"
+      ],
+      "build_ms": 2.9140060000000005,
+      "sceneAt": {
+        "n": 400,
+        "p50_ms": 0.016840000000001965,
+        "p95_ms": 0.027135999999984506,
+        "max_ms": 0.3479810000000043
+      }
+    }
+  ],
+  "max_marks_representative": {
+    "m4-tour": 35,
+    "m5-tree": 23,
+    "m5-dfs": 25,
+    "m5-table": 49,
+    "m5-linked": 26,
+    "m5-stackqueue": 17,
+    "m5-calls": 13
+  },
+  "notes": [
+    "Checkpointed Replay.seek p95 1.219 ms on 1,020,264 events meets the 16 ms target.",
+    "Representative M5 scenes have 13\u201349 marks (SVG). Interpolate p95 at 2k marks is 0.623 ms (~1605 theoretical FPS, CPU only).",
+    "Interpolate p95 at the 50k-mark Canvas budget is 36.86 ms (~27 theoretical FPS, CPU only, before paint). 60 FPS at 50k marks is NOT met on this machine for interpolate alone. Representative workloads are two orders of magnitude smaller."
+  ],
+  "when_ist": "2026-12-01 18:56:43 +0000"
+}

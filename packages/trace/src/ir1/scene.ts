@@ -11,7 +11,6 @@
  * - No wall clock, no randomness, no animation library owns time.
  */
 import type { Analysis, ArrayStep, GraphMeta, GraphStep, Step, StructureStep } from "./semantics";
-import type { StructView } from "./structures";
 
 // ------------------------------------------------------------------ scene states
 export interface Bar { id: number; value: number; label: string }
@@ -40,11 +39,11 @@ export interface GenericScene {
   step: number;
   tone: Step["tone"];
 }
-/** M4 structure scene: the replayed view of each recognised structure at this step. */
+/** Structure scene (M5): the engine step to draw; marks are served by the engine on demand. */
 export interface StructureScene {
   kind: "structures";
   step: number;
-  view: StructView;
+  es: number;
   tone: Step["tone"];
 }
 export type Scene = ArrayScene | GraphScene | StructureScene | GenericScene;
@@ -118,7 +117,7 @@ export class Timeline {
     if (!step) return { kind: "generic", step: 0, tone: "start" };
     if (step.scene === "array") return this.arrayAt(idx);
     if (step.scene === "graph") return graphScene(step as GraphStep, idx);
-    if (step.scene === "structures") return { kind: "structures", step: idx, view: (step as StructureStep).view, tone: step.tone };
+    if (step.scene === "structures") return { kind: "structures", step: idx, es: (step as StructureStep).es, tone: step.tone };
     return { kind: "generic", step: idx, tone: step.tone };
   }
 

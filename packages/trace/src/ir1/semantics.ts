@@ -26,7 +26,8 @@ import type { IrEvent, Value } from "./types";
 import { findFault, type Fault } from "./fault";
 import { Replay } from "./replay";
 import { recognize, type Recognition } from "./recognize";
-import { buildStructureSteps, opRef, wantsStructureScene, type OpRef, type StructView } from "./structures";
+import { opRef, wantsStructureScene, type OpRef } from "./structures";
+import { Engine, type EngineStep } from "./engine/engine";
 
 export type StepProvenance = "observed" | "reconstructed" | "inferred";
 export type SceneKind = "array" | "graph" | "structures" | "generic";
@@ -86,7 +87,10 @@ export interface GenericStep extends StepBase {
 /** M4 structure scene: one step per recognised op, drawn from replayed state. */
 export interface StructureStep extends StepBase {
   scene: "structures";
-  view: StructView;
+  /** engine step drawn for this step (scenes come from the engine, on demand) */
+  es: number;
+  /** ADR-0006 primitive of the engine step */
+  primitive: string;
   /** short op name for the "current operation" box */
   label?: string;
 }
@@ -126,6 +130,8 @@ export interface Analysis {
   problems: string[];
   /** M4 recognition summary (inspector); every entry is inferred */
   recognition?: { structures: { kind: string; oids: number[]; confidence: number; basis: string; why: string }[]; ops: number };
+  /** structure scene only: panels the engine draws (scenes are served by engineOf(analysis)) */
+  engine?: { panels: { id: string; kind: string; title: string }[]; width: number; height: number; steps: number };
   /** structure scene only: recognised ops not turned into steps because of the step cap */
   omitted?: number;
 }
@@ -351,6 +357,7 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
   const labels = init.snapItems.map((v) => display(v));
   let arr = initial.slice();
   let structural = false;
+  let orderMut = false; // in-place set/swap/delete, not appends of a result list
   const touched: number[][] = [];
   const lastLineSeq = new Map<number, number>();
 
@@ -410,6 +417,7 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
           const lj = labels[j];
           [arr[i], arr[j]] = [arr[j], arr[i]];
           [labels[i], labels[j]] = [labels[j], labels[i]];
+          orderMut = true;
           push({ ...base, tone: "swap", confidence: 0.95, sentence: `Swap ${li} and ${lj}`, delta: { type: "swap", i, j }, active: [i, j], arc: [i, j] });
           touched.push([i, j]);
           continue;
@@ -464,10 +472,12 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
     if (e.k === "frame.exit" && e.fr === sc.entryFr && e.how !== "yield") {
       const sorted = arr.every((v, q) => q === 0 || arr[q - 1] <= v);
       const returnsList = e.v?.t === "ref" && e.v.oid === oid;
+      const seenOrder = orderMut || steps.some((st) => st.tone === "swap" || st.tone === "write" || (st.delta && (st.delta as {type?:string}).type === "swap"));
+      const claimSorted = sorted && seenOrder;
       push({
         tone: "done", confidence: 0.9, evidence: [e.seq], seq: e.seq, fr: e.fr,
         ...(exitLoc ?? {}),
-        sentence: e.how === "unwind" ? "Exception left the function" : returnsList && sorted ? "Done · list is sorted" : sorted ? "Done · list is sorted in place" : "Done",
+        sentence: e.how === "unwind" ? "Exception left the function" : claimSorted && returnsList ? "Done · list is sorted" : claimSorted ? "Done · list is sorted in place" : "Done",
         active: [],
       });
       touched.push([]);
@@ -904,47 +914,59 @@ function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
   };
   const gid = findGraph(sc);
   if (gid !== null) {
+    // A graph walked with a recognised stack or heap is drawn by the engine (graph + frontier panels);
+    // queue-driven walks keep the M2 graph scene.
+    const drives = (k: string) => !!rec?.structures.some((s) => s.kind === k && rec.ops.some((o) => o.op !== "read" && o.targets.some((t) => s.oids.includes(t.oid))));
+    if (rec && (drives("stack") || drives("heap")) && !drives("queue")) {
+      const built = engineScene(stream, rec, { graphOid: gid });
+      if (built) return { ...base, ...built };
+    }
     const { steps, meta } = analyseGraph(stream, sc, gid);
     return { ...base, scene: "graph", steps, graph: meta };
   }
   if (rec && wantsStructureScene(rec)) {
-    const steps = structureSteps(stream, rec);
-    if (steps.steps.length > 1) return { ...base, scene: "structures", steps: steps.steps, omitted: steps.omitted || undefined };
+    const built = engineScene(stream, rec, {});
+    if (built) return { ...base, ...built };
   }
   const aid = findArray(sc);
   if (aid !== null) {
     const { steps, meta } = analyseArray(stream, sc, aid);
     return { ...base, scene: "array", steps, array: meta };
   }
+  // recursion with nothing else to draw: the call stack is the structure
+  if (rec?.structures.some((s) => s.kind === "call_tree")) {
+    const built = engineScene(stream, rec, { callStack: true });
+    if (built) return { ...base, ...built };
+  }
   return { ...base, scene: "generic", steps: analyseGeneric(stream) };
 }
 
-const OP_TONE: Record<string, Tone> = { swap: "swap", compare: "compare", write: "write", cell_update: "write", relax: "write", visit: "visit" };
+const ENGINES = new WeakMap<object, Engine>();
+/** The engine that serves scenes for a structure-scene analysis (worker side; never serialised). */
+export function engineOf(a: Analysis): Engine | undefined {
+  return ENGINES.get(a.steps);
+}
 
-function structureSteps(stream: IrStream, rec: Recognition): { steps: StructureStep[]; omitted: number } {
-  const built = buildStructureSteps(stream, rec);
-  const steps: StructureStep[] = [];
-  if (!built.steps.length) return { steps, omitted: 0 };
-  const strip = (v: StructView): StructView => ({
-    panels: v.panels.map((p) => ({ ...p, cells: p.cells?.map((c) => ({ key: c.key, label: c.label })), grid: p.grid?.map((r) => r.map((c) => ({ key: c.key, label: c.label }))),
-      nodes: p.nodes?.map((n) => ({ ...n, hl: undefined })), edges: p.edges?.map((e) => ({ ...e, hl: undefined })) })),
-  });
-  const first = built.steps[0];
-  steps.push({ i: 0, scene: "structures", tone: "start", p: "inferred", confidence: 1, evidence: [], seq: Math.max(0, first.op.seq - 1), fid: first.op.fid, line: first.op.line,
-    sentence: "Start", view: strip(first.view), label: "Start" });
-  for (const b of built.steps) {
-    const o = b.op;
-    steps.push({ i: steps.length, scene: "structures", tone: OP_TONE[o.op] ?? "structure", p: "inferred", confidence: o.confidence, evidence: o.evidence.slice(),
-      seq: Math.max(...o.evidence), fr: o.fr, fid: o.fid, line: o.line, sentence: b.sentence, view: b.view, label: b.label, ops: [opRef(o)] });
-  }
-  if (built.omitted) {
+
+const PRIM_TONE: Record<string, Tone> = {
+  none: "start", swap: "swap", move: "swap", compare: "compare", read: "look", write: "write", "cell-update": "write", visit: "visit",
+  highlight: "done", pointer: "look", "frame-enter": "structure", "frame-exit": "structure", expand: "structure", collapse: "structure",
+};
+
+function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; callStack?: boolean }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted"> | null {
+  const done = stream.complete && stream.end?.outcome === "return";
+  const engine = new Engine(stream, rec, { ...opts, done });
+  if (engine.steps.length < 2 || !engine.panels.length) return null;
+  const steps: StructureStep[] = engine.steps.map((e: EngineStep) => ({
+    i: e.i, scene: "structures", es: e.i, primitive: e.primitive, tone: PRIM_TONE[e.primitive] ?? "structure", p: "inferred", confidence: e.op?.confidence ?? 1,
+    evidence: e.evidence.slice(), seq: e.seq, fr: e.op?.fr, fid: e.fid, line: e.line, sentence: e.sentence, label: e.label, ops: e.op ? [opRef(e.op)] : undefined,
+  }));
+  if (engine.omitted) {
     const last = steps[steps.length - 1];
-    steps.push({ ...last, i: steps.length, tone: "gap", ops: undefined, label: "More", evidence: [], view: strip(last.view),
-      sentence: `${built.omitted} further recognised operations are not drawn (step cap); the events and inspector still have them` });
+    steps.push({ ...last, i: steps.length, tone: "gap", ops: undefined, label: "More", evidence: [], primitive: "none",
+      sentence: `${engine.omitted} further steps are not drawn (step cap); the events and inspector still have them` });
   }
-  if (stream.complete && stream.end?.outcome === "return") {
-    const last = steps[steps.length - 1];
-    steps.push({ ...last, i: steps.length, tone: "done", ops: undefined, label: "Done", evidence: stream.end ? [stream.end.seq] : [], seq: stream.end?.seq ?? last.seq, view: strip(last.view), sentence: "Finished" });
-  }
-  return { steps, omitted: built.omitted };
+  ENGINES.set(steps, engine);
+  return { scene: "structures", steps, omitted: engine.omitted || undefined,
+    engine: { panels: engine.panels.map((p) => ({ id: p.id, kind: p.kind, title: p.title })), width: engine.width, height: engine.height, steps: engine.steps.length } };
 }

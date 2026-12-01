@@ -9,7 +9,7 @@ import { follow, latestSession, readFile, readParams, type LinkStatus } from "./
 import { usePlayback, SPEEDS } from "./playback";
 import { ArrayStage } from "./ArrayStage";
 import { GraphStage } from "./GraphStage";
-import { StructureStage } from "./StructureStage";
+import { EngineStage, type Renderer } from "./EngineStage";
 import { highlight } from "./highlight";
 import { Icon } from "./icons";
 import { GenericStage } from "./GenericStage";
@@ -103,6 +103,16 @@ export function App() {
       send(m);
     }), [send]);
   const onLines = useCallback((lines: string[]) => send({ type: "lines", lines }), [send]);
+  const fetchScenes = useCallback(async (ver: number, steps: number[]) => {
+    const r = await ask<Extract<FromWorker, { type: "scenes" }>>({ type: "scenes", id: ++reqId.current, ver, steps });
+    return { ver: r.ver, scenes: r.scenes };
+  }, [ask]);
+  const [renderer, setRenderer] = useState<Renderer>(() => {
+    const q = new URLSearchParams(location.search).get("renderer");
+    return q === "svg" || q === "canvas" ? q : "auto";
+  });
+  const [drawn, setDrawn] = useState<{ r: "svg" | "canvas"; marks: number } | null>(null);
+  const onRenderer = useCallback((r: "svg" | "canvas", marks: number) => setDrawn((d) => (d && d.r === r && d.marks === marks ? d : { r, marks })), []);
 
   // hub connection
   useEffect(() => {
@@ -265,12 +275,23 @@ export function App() {
           <section className="panel stage-panel" aria-label="Live visualization">
             <div className="stage-head">
               <span className="panel-label">{live ? "Live visualization" : "Visualization"}</span>
-              <Legend kind={a.scene} sorting={!!a.array?.settledFrom || !!a.array?.sortedAtEnd} />
+              <div className="stage-tools">
+                <Legend kind={a.scene} sorting={!!a.array?.settledFrom || !!a.array?.sortedAtEnd} panels={a.engine?.panels.map((p) => p.kind) ?? []} />
+                {a.scene === "structures" && drawn && (
+                  <button className="chip" data-testid="renderer" data-renderer={drawn.r} data-marks={drawn.marks}
+                    title={`${drawn.marks.toLocaleString()} marks · ${renderer === "auto" ? "chosen automatically (SVG up to 2,000 marks, Canvas above)" : "forced"} · click to switch`}
+                    onClick={() => setRenderer(drawn.r === "svg" ? "canvas" : "svg")}>
+                    {drawn.r === "svg" ? "SVG" : "Canvas"}
+                  </button>
+                )}
+              </div>
             </div>
             <div className={`stage ${fault ? "has-fault" : ""}`} data-testid="stage" data-step={si} data-p={pb.p} data-line={step?.line ?? ""} data-evidence={step?.evidence.join(",") ?? ""} data-tone={step?.tone} data-prov={step?.p}>
               <div className="stage-main">
               {a.scene === "generic" ? (
                 <GenericStage view={stateView && stateView.seq === step?.seq ? stateView : null} />
+              ) : a.scene === "structures" && frame?.kind === "structures" ? (
+                <EngineStage frame={frame as StructureFrame} ver={snap!.ver} fetch={fetchScenes} reduced={reduced} renderer={renderer} onRenderer={onRenderer} />
               ) : reduced && lo && hi ? (
                 <div className="xfade">
                   <Stage f={lo} a={a} maxAbs={maxAbs} opacity={1 - fade} />
@@ -359,7 +380,6 @@ export function App() {
 function Stage({ f, a, maxAbs, opacity }: { f: ReturnType<typeof frameAt>; a: Snapshot["analysis"]; maxAbs: number; opacity?: number }) {
   if (f.kind === "array") return <ArrayStage frame={f as ArrayFrame} maxAbs={maxAbs} opacity={opacity} />;
   if (f.kind === "graph" && a.graph) return <GraphStage frame={f as GraphFrame} meta={a.graph} opacity={opacity} />;
-  if (f.kind === "structures") return <StructureStage frame={f as StructureFrame} opacity={opacity} />;
   return <div className="generic-stage">This trace has no array or graph to draw yet. Follow it in the code panel and the inspector.</div>;
 }
 
@@ -425,13 +445,13 @@ function Code({ text, entryLine, line, fileFid, error }: { text?: string; entryL
     const el = ref.current?.querySelector(".code-line.on") as HTMLElement | null;
     if (el && ref.current) {
       const box = ref.current;
-      if (el.offsetTop < box.scrollTop + 20 || el.offsetTop > box.scrollTop + box.clientHeight - 40)
+      if (el.offsetTop < box.scrollTop + 40 || el.offsetTop > box.scrollTop + box.clientHeight - 90)
         box.scrollTo({ top: el.offsetTop - box.clientHeight / 2, behavior: "smooth" });
     }
   }, [line]);
   if (!text) return <div className="code empty-code">Source not available.</div>;
   return (
-    <div className="code" ref={ref} data-fid={fileFid}>
+    <div className={`code${b - a + 1 > 30 ? " dense" : ""}`} ref={ref} data-fid={fileFid}>
       {lines.slice(a - 1, b).map((l, q) => {
         const no = a + q;
         return (
@@ -531,7 +551,7 @@ function FaultStrip({ fault }: { fault: Fault }) {
   );
 }
 
-function Legend({ kind, sorting }: { kind: string; sorting: boolean }) {
+function Legend({ kind, sorting, panels }: { kind: string; sorting: boolean; panels: string[] }) {
   const items =
     kind === "graph"
       ? [["node-idle", "Unseen"], ["node-frontier", "Frontier"], ["node-visited", "Visited"], ["node-current", "Current"], ["node-path", "Path"]]
@@ -540,7 +560,9 @@ function Legend({ kind, sorting }: { kind: string; sorting: boolean }) {
           ? [["idle", "Unsorted"], ["active", "Active"], ["settled", "Sorted"]]
           : [["idle", "Value"], ["active", "Active"]]
         : kind === "structures"
-          ? [["idle", "Element"], ["active", "Changed"], ["node-path", "Link"]]
+          ? [["idle", "Element"], ["active", "Changed"], ["compare", "Compared"],
+            ...(panels.some((k) => k === "linked_list" || k === "tree") ? [["node-path", "Link"]] : []),
+            ...(panels.includes("graph") ? [["node-frontier", "Frontier"], ["node-visited", "Visited"]] : [])]
           : [];
   return (
     <div className="legend" aria-label="Legend">

@@ -2,13 +2,17 @@
 import type { Analysis } from "@ir1/semantics";
 import type { FrameState, ObjState } from "@ir1/replay";
 import type { IrEvent, SessionHeader } from "@ir1/types";
+import type { Scene as EngineScene } from "@ir1/engine/marks";
 
 export type ToWorker =
   | { type: "lines"; lines: string[] }
   | { type: "state"; id: number; seq: number; evidence?: number[] }
-  | { type: "events"; id: number; from: number; to: number };
+  | { type: "events"; id: number; from: number; to: number }
+  | { type: "scenes"; id: number; ver: number; steps: number[] };
 
 export interface Snapshot {
+  /** increments per analysis; engine scenes are only valid for the version they were drawn from */
+  ver: number;
   analysis: Analysis;
   header: SessionHeader | null;
   sources: { fid: number; path: string; text?: string }[];
@@ -30,4 +34,5 @@ export interface StateView {
 export type FromWorker =
   | { type: "snapshot"; snap: Snapshot }
   | { type: "state"; id: number; state: StateView }
-  | { type: "events"; id: number; events: IrEvent[] };
+  | { type: "events"; id: number; events: IrEvent[] }
+  | { type: "scenes"; id: number; ver: number; scenes: [number, EngineScene][] };

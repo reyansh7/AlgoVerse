@@ -75,6 +75,17 @@ tr = load_path("m4_tour_renamed", out / "m4_tour_renamed.py")
 got = getattr(tr, names["tour"])([9, 4, 7, 1, 8, 2, 6, 3]); assert got == want, (got, want)
 trace.last.save(out / "m4-tour-renamed.avtrace")
 load_path("m4_scalar", root / "examples" / "m4" / "scalar_steps.py").ways(10); trace.last.save(out / "m4-scalar.avtrace")
+# M5 engine fixtures: one program per layout family the engine draws
+m5 = root / "examples" / "m5"
+load_path("m5_ll", m5 / "linked_list.py").edit_chain([3, 8, 1, 6, 4, 9], 6); trace.last.save(out / "m5-linked.avtrace")
+load_path("m5_sq", m5 / "stack_queue.py").match_and_serve("{[()()]([])}"); trace.last.save(out / "m5-stackqueue.avtrace")
+load_path("m5_cs", m5 / "call_stack.py").climb(5, 14); trace.last.save(out / "m5-calls.avtrace")
+gd = load_path("m5_dfs", m5 / "graph_dfs.py"); gd.explore(gd.ROADS, "A"); trace.last.save(out / "m5-dfs.avtrace")
+load_path("m5_shift", m5 / "insertion_shift.py").sort_unique([5, 2, 9, 2, 7, 1, 5]); trace.last.save(out / "m5-shift.avtrace")
+load_path("m4_table", root / "examples" / "m4" / "table_fill.py").common_length("ABCBDA", "BDCABA"); trace.last.save(out / "m5-table.avtrace")
+load_path("m4_tree", root / "examples" / "m4" / "tree_insert.py").build([50, 30, 70, 20, 40, 60, 80, 35, 65], 65); trace.last.save(out / "m5-tree.avtrace")
 `;
 execFileSync(python(), ["-c", script, root, out, join(here, "probes", "probe_renamed.py")], { stdio: "inherit", env: { ...process.env, ALGOVERSE_OPEN: "0", ALGOVERSE_QUIET: "1" } });
+// The labelled corpus (M4) as real traces too: the engine equivalence tests run over all of them.
+execFileSync(python(), [join(root, "corpus", "run_corpus.py"), join(out, "corpus")], { stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, ALGOVERSE_OPEN: "0", ALGOVERSE_QUIET: "1", PYTHONPATH: join(root, "sdk", "python") } });
 console.log(`fixtures written to ${out}`);

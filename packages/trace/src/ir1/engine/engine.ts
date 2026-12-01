@@ -1,0 +1,523 @@
+/**
+ * Universal animation engine (M5, ADR-0006). Consumes C5 semantic ops
+ * (ADR-0016) plus frame events and produces one Scene per step:
+ *
+ *   plan   one linear pass: op -> step {seq, primitive, highlights, sentence}
+ *          and element-id bookkeeping (swaps exchange ids, pushes mint ids ...)
+ *   seek   sceneAt(i) = layout(Replay.seek(step.seq), idsAt(i), step.hl)
+ *          Both inputs come from checkpoints, so sceneAt is a pure function of
+ *          i: random seek equals linear playback by construction (and by test).
+ *
+ * The engine never looks at algorithm or variable names; names appear only as
+ * captions. Playback is independent of the traced program: nothing here runs
+ * user code or delays it.
+ */
+import type { IrStream } from "../stream";
+import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
+import type { IrEvent, Value } from "../types";
+import type { Recognition, SemanticOpV1, OpTarget } from "../recognize";
+import { choosePanels, describe } from "../structures";
+import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
+import {
+  adjacency, CAP_CELLS, CAP_FRAMES, heapKey, heapOk, layoutBars, layoutCallStack, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
+  layoutMatrix, layoutRow, layoutStack, layoutTree, nodeSlots, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
+} from "./layout";
+
+export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[] }
+
+type IdOp =
+  | { oid: number; k: "swap"; i: number; j: number }
+  | { oid: number; k: "ins"; i: number; id: string }
+  | { oid: number; k: "del"; i: number }
+  | { oid: number; k: "trim"; n: number };
+
+export interface EngineStep {
+  i: number;
+  seq: number;
+  primitive: Primitive;
+  label: string;
+  sentence: string;
+  /** C5 op this step shows (absent for frame/allocation steps, which come straight from IR events) */
+  op?: SemanticOpV1;
+  /** IR events the step is evidence for */
+  evidence: number[];
+  fid?: number;
+  line?: number;
+  hl: [string, Role][];
+  ids: IdOp[];
+}
+
+export interface EngineOptions {
+  width?: number;
+  height?: number;
+  graphOid?: number | null;
+  callStack?: boolean;
+  maxSteps?: number;
+  checkpointEvery?: number;
+  /** add a final "Done" step (the program returned normally) */
+  done?: boolean;
+}
+
+const OP_PRIMITIVE: Record<string, Primitive> = {
+  swap: "swap", compare: "compare", read: "read", write: "write", push: "push", pop: "pop", enqueue: "enqueue", dequeue: "dequeue",
+  insert: "insert", delete: "delete", link: "link", unlink: "unlink", visit: "visit", relax: "write", cell_update: "cell-update",
+};
+const OP_ROLE: Record<string, Role> = {
+  swap: "swap", compare: "compare", read: "compare", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
+  insert: "write", pop: "focus", dequeue: "focus", delete: "focus", link: "link", unlink: "link", visit: "visit",
+};
+const TITLE: Record<PanelKind, string> = { array: "List", stack: "Stack", queue: "Queue", heap: "Heap", matrix: "Table", linked_list: "Linked list", tree: "Tree", graph: "Graph", callstack: "Call stack" };
+const keyPart = (p: number | Value | undefined): string | undefined =>
+  p === undefined ? undefined : typeof p === "number" ? String(p) : p.t === "int" ? String((p as { v: unknown }).v) : p.t === "str" ? `s:${(p as { v: string }).v}` : undefined;
+const idx = (t?: OpTarget): number | undefined => (typeof t?.path?.[0] === "number" ? (t.path[0] as number) : undefined);
+
+export class Engine {
+  readonly steps: EngineStep[] = [];
+  readonly panels: PanelSpec[] = [];
+  readonly omitted: number = 0;
+  readonly width: number;
+  readonly height: number;
+  private replay: Replay;
+  private idCheckpoints: Map<number, string[]>[] = [];
+  private K = 128;
+  private boxes = new Map<string, Box>();
+  private graph?: GraphLayout & { oid: number; containers: Set<number> };
+  private maxAbs = new Map<number, number>();
+  private rowOf = new Map<number, [number, number]>();
+
+  constructor(private stream: IrStream, private rec: Recognition, private opts: EngineOptions = {}) {
+    this.width = opts.width ?? 1000;
+    this.height = opts.height ?? 560;
+    this.replay = new Replay(stream.events, opts.checkpointEvery ?? 2048);
+    this.choose(opts);
+    this.omitted = this.plan(opts.maxSteps ?? 20000);
+    this.place();
+  }
+
+  // ---------------------------------------------------------------- panels
+  private choose(opts: EngineOptions) {
+    const rec = this.rec;
+    const ps = choosePanels(rec);
+    if (opts.graphOid !== undefined && opts.graphOid !== null) this.panels.push({ id: "graph", kind: "graph", oids: [opts.graphOid], title: TITLE.graph });
+    for (const p of ps) {
+      if (opts.graphOid !== undefined && opts.graphOid !== null && p.kind === "array") continue; // arrays beside a graph are its bookkeeping
+      if (this.panels.length >= (opts.graphOid != null ? 3 : 3)) break;
+      this.panels.push({ id: `${p.kind}:${p.oids[0]}`, kind: p.kind, oids: p.oids, title: TITLE[p.kind] });
+    }
+    if (opts.callStack ?? rec.structures.some((s) => s.kind === "call_tree")) this.panels.push({ id: "callstack", kind: "callstack", oids: [], title: TITLE.callstack });
+  }
+
+  private panelOf(oid: number): PanelSpec | undefined {
+    return this.panels.find((p) => p.oids.includes(oid));
+  }
+
+  // ---------------------------------------------------------------- plan
+  private plan(maxSteps: number): number {
+    const events = this.stream.events;
+    const rec = this.rec;
+    const listPanels = this.panels.filter((p) => p.kind === "array" || p.kind === "stack" || p.kind === "queue" || p.kind === "heap");
+    const listOids = new Set(listPanels.map((p) => p.oids[0]));
+    const nodePanelOids = new Set(this.panels.filter((p) => p.kind === "linked_list" || p.kind === "tree").flatMap((p) => p.oids));
+    const panelOids = new Set(this.panels.flatMap((p) => p.oids));
+    const hasFrames = this.panels.some((p) => p.kind === "callstack");
+    const graphPanel = this.panels.find((p) => p.kind === "graph");
+    const visitContainers = new Set<number>();
+    for (const o of rec.ops) if (o.op === "visit") for (const t of o.targets) visitContainers.add(t.oid);
+
+    const onPanel = (o: SemanticOpV1) => o.targets.some((t) => panelOids.has(t.oid) || this.rowParent(t.oid) !== undefined);
+    // ops worth a step: anything on a drawn panel, every compare (they narrate decisions), visits (graph roles)
+    const ops = rec.ops
+      .filter((o) => (o.op === "read" ? onPanel(o) : o.op === "compare" || o.op === "visit" || onPanel(o) || panelOids.size === 0))
+      .sort((a, b) => Math.max(...a.evidence) - Math.max(...b.evidence) || a.seq - b.seq);
+    const opAt = new Map<number, SemanticOpV1[]>();
+    for (const o of ops) {
+      const s = Math.max(...o.evidence);
+      const l = opAt.get(s) ?? [];
+      l.push(o);
+      opAt.set(s, l);
+    }
+    // reads that coincide with a richer op on the same event say nothing new
+    for (const [s, l] of opAt) if (l.length > 1) opAt.set(s, l.filter((o, q) => o.op !== "read" || !l.some((x, r) => r !== q && x.op !== "read")));
+
+    const state = emptyState();
+    const before = emptyState();
+    let bi = 0;
+    const ids = new Map<number, string[]>();
+    let mint = 0;
+    const fresh = (oid: number) => `${oid}:${mint++}`;
+    const heapVotes = new Map<number, [number, number]>();
+    const slotSeen = new Map<string, string[]>();
+    const created = new Set<number>();
+    let sawLine = false;
+    const linked = new Set<number>(); // nodes that have been part of the structure (a pointer in or out)
+    // last event that sets a pointer from or to each node: a node detached for good is removed, a node
+    // detached mid-rewire (in-place reversal) is not
+    const lastLink = new Map<number, number>();
+    for (const e of events) if (e.k === "obj.mut" && nodePanelOids.has(e.oid)) {
+      const r = refOid((e as { v?: Value }).v);
+      if (r !== undefined && nodePanelOids.has(r)) { lastLink.set(e.oid, e.seq); lastLink.set(r, e.seq); }
+    }
+    const maxLen = new Map<number, number>();
+    let omitted = 0;
+
+    const push = (s: Omit<EngineStep, "i">) => {
+      if (this.steps.length >= maxSteps) { omitted++; return; }
+      if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
+      this.steps.push({ ...s, i: this.steps.length });
+      for (const op of s.ids) applyId(ids, op);
+    };
+    const reconcile = (out: IdOp[]) => {
+      for (const oid of listOids) {
+        const o = state.objects.get(oid);
+        if (!o) continue;
+        const cur = simulate(ids.get(oid) ?? [], out.filter((x) => x.oid === oid));
+        const n = o.items.length;
+        if (cur.length > n) out.push({ oid, k: "trim", n });
+        for (let q = cur.length; q < n; q++) out.push({ oid, k: "ins", i: q, id: fresh(oid) });
+      }
+    };
+
+    // Start step: the scene at the first recorded event (structures appear through create steps)
+    const firstSeq = events.length ? events[0].seq : 0;
+    for (let q = 0; q < events.length; q++) {
+      const e = events[q];
+      while (bi < events.length && events[bi].seq < e.seq) apply(before, events[bi++]);
+      apply(state, e);
+      this.track(e, state, panelOids, maxLen);
+      // obj.* events carry no location: use the line the active frame is on
+      const top = state.frames[state.frames.length - 1];
+      const loc = e.loc ?? (top?.line !== undefined ? { f: top.fid ?? 0, l: top.line } : undefined);
+      if (e.seq === firstSeq || (q === 0 && firstSeq > events.length)) {
+        const out: IdOp[] = [];
+        reconcile(out);
+        push({ seq: e.seq, primitive: "none", label: "Start", sentence: "Start", evidence: [], fid: loc?.f, line: loc?.l, hl: [], ids: out });
+      }
+      // ---- creation of drawn objects (the panel object itself, or a node joining a node structure)
+      if (e.k === "line") sawLine = true;
+      // objects first seen while the call is being set up (arguments) existed before: part of Start
+      if (e.k === "obj.new" && panelOids.has(e.oid) && !created.has(e.oid) && e.seq > firstSeq && sawLine) {
+        created.add(e.oid);
+        const out: IdOp[] = [];
+        reconcile(out);
+        const node = nodePanelOids.has(e.oid);
+        const spec = this.panelOf(e.oid)!;
+        push({ seq: e.seq, primitive: node ? "allocate" : "create", label: node ? "Allocate" : "Create", sentence: node ? `Allocate a ${e.type.name}` : `Create the ${TITLE[spec.kind].toLowerCase()}`,
+          evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: node ? [[`n:${e.oid}`, "focus"]] : [], ids: out });
+      }
+      // ---- pointer moves inside node structures (cur = cur.next): names are captions only
+      if (e.k === "var.set" && nodePanelOids.has(refOid(e.v) ?? -1) && e.seq > firstSeq && !opAt.has(e.seq)) {
+        const target = refOid(e.v)!;
+        const o = state.objects.get(target);
+        const what = `${e.name} → node ${o ? short(state, { t: "ref", oid: target } as Value) : "?"}`;
+        const prev = this.steps[this.steps.length - 1];
+        // a tuple assignment (prev, cur = cur, cur.next) binds several names on one line: one step
+        if (prev && prev.primitive === "pointer" && prev.line === loc?.l && e.seq - prev.seq <= 4 && this.steps.length < maxSteps) {
+          prev.seq = e.seq;
+          prev.evidence.push(e.seq);
+          prev.sentence += `, ${what}`;
+          prev.hl.push([`n:${target}`, "current"]);
+        } else {
+          push({ seq: e.seq, primitive: "pointer", label: "Move pointer", sentence: `Point ${what}`,
+            evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: [[`n:${target}`, "current"]], ids: [] });
+        }
+      }
+      // ---- release: the last reference to a node that already left the structure goes away
+      if (e.k === "var.set" && e.seq > firstSeq) {
+        const f = before.frames.find((x) => x.fr === e.fr);
+        const r = refOid(f?.locals[e.name]);
+        if (r !== undefined && linked.has(r) && refOid(e.v) !== r) {
+          if (this.detached(state, r, nodePanelOids) && !this.referenced(state, r)) {
+            const n = state.objects.get(r);
+            push({ seq: e.seq, primitive: "release", label: "Release", sentence: `Node ${n ? short(state, { t: "ref", oid: r } as Value) : "?"} has no references left`,
+              evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: [], ids: [] });
+            linked.delete(r);
+          }
+        }
+      }
+      if (e.k === "obj.mut" && nodePanelOids.has(e.oid)) {
+        const r = refOid((e as { v?: Value }).v);
+        if (r !== undefined && nodePanelOids.has(r)) { linked.add(e.oid); linked.add(r); }
+      }
+      // ---- frames
+      if (hasFrames && (e.k === "frame.enter" || e.k === "frame.exit") && e.seq > firstSeq) {
+        const depth = state.frames.length;
+        if (e.k === "frame.enter") {
+          const args = (e.args ?? []).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
+          const collapse = depth === CAP_FRAMES + 1;
+          push({ seq: e.seq, primitive: collapse ? "collapse" : "frame-enter", label: collapse ? "Collapse" : "Call", sentence: `Call ${e.fn.name}(${args})${collapse ? " — older frames fold away" : ""}`,
+            evidence: [e.seq], fid: e.fn.fid ?? loc?.f, line: e.fn.line ?? loc?.l, hl: [[`f:${e.fr}`, "frame-top"]], ids: [] });
+        } else if (e.how !== "yield") {
+          const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "frame";
+          const expand = depth === CAP_FRAMES;
+          const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns ${e.v ? short(state, e.v, 12) : "None"}`;
+          push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
+            evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: [], ids: [] });
+        }
+      }
+      // ---- semantic ops landing on this event
+      for (const o of opAt.get(e.seq) ?? []) {
+        while (bi < events.length && events[bi].seq < Math.min(...o.evidence)) apply(before, events[bi++]);
+        const out: IdOp[] = [];
+        const t0 = o.targets[0], t1 = o.targets[1];
+        if (t0 && listOids.has(t0.oid)) {
+          const oid = t0.oid;
+          const i = idx(t0);
+          const cur = ids.get(oid) ?? [];
+          if (o.op === "swap" && i !== undefined && idx(t1) !== undefined) out.push({ oid, k: "swap", i, j: idx(t1)! });
+          else if (o.op === "push" || o.op === "enqueue") out.push({ oid, k: "ins", i: cur.length, id: fresh(oid) });
+          else if (o.op === "insert") out.push({ oid, k: "ins", i: i ?? cur.length, id: fresh(oid) });
+          else if (o.op === "pop") out.push({ oid, k: "del", i: i ?? cur.length - 1 });
+          else if (o.op === "dequeue") out.push({ oid, k: "del", i: i ?? 0 });
+          else if (o.op === "delete" && i !== undefined) out.push({ oid, k: "del", i });
+        }
+        reconcile(out);
+        const { sentence, label } = describe(o, state, before);
+        let primitive: Primitive = OP_PRIMITIVE[o.op] ?? "highlight";
+        let sent = sentence, lab = label;
+        if (o.op === "write" && t0 && i0(t0) !== undefined && this.rowParent(t0.oid) !== undefined) primitive = "cell-update";
+        // a write that copies the neighbour's old value is a shift: show it as a move
+        if (o.op === "write" && t0 && listOids.has(t0.oid) && i0(t0) !== undefined) {
+          const k = i0(t0)!;
+          const pv = before.objects.get(t0.oid)?.items ?? [];
+          const nv = state.objects.get(t0.oid)?.items[k];
+          for (const nb of [k - 1, k + 1]) if (nv && pv[nb] && pv[k] && valueKey(pv[nb]) === valueKey(nv) && valueKey(pv[k]) !== valueKey(nv)) { primitive = "move"; lab = "Shift"; sent = `Shift ${short(state, nv)} from slot ${nb} to slot ${k}`; break; }
+        }
+        // a node with no pointer in or out has left the structure
+        const gone = [t0, t1].find((t) => t && nodePanelOids.has(t.oid) && this.detached(state, t.oid, nodePanelOids));
+        if ((o.op === "unlink" || o.op === "link" || o.op === "delete") && gone && (lastLink.get(gone.oid) ?? 0) <= e.seq) {
+          primitive = "remove"; lab = "Remove";
+          const n = state.objects.get(gone.oid);
+          sent = `${sentence}; node ${n ? short(state, { t: "ref", oid: gone.oid } as Value) : "?"} leaves the structure`;
+        }
+        const hl: [string, Role][] = [];
+        const role = OP_ROLE[o.op] ?? "focus";
+        for (const t of o.targets) {
+          const parent = this.rowParent(t.oid);
+          if (parent && typeof t.path?.[0] === "number") hl.push([`o:${parent[0]}:${parent[1]},${t.path[0]}`, role]);
+          const a = keyPart(t.path?.[0]), b = keyPart(t.path?.[1]);
+          hl.push([a === undefined ? `n:${t.oid}` : b === undefined ? `o:${t.oid}:${a}` : `o:${t.oid}:${a},${b}`, role]);
+          if (graphPanel && t.path?.[0] !== undefined && typeof t.path[0] !== "number") hl.push([`gk:${valueKey(t.path[0])}`, role]);
+          if (graphPanel && listOids.has(t.oid) && (o.op === "push" || o.op === "enqueue" || o.op === "insert")) {
+            const items = state.objects.get(t.oid)?.items ?? [];
+            const v = i0(t) !== undefined ? items[i0(t)!] : items[items.length - 1];
+            const gk = this.graphKey(state, v);
+            if (gk) hl.push([`gk:${gk}`, "frontier"]);
+          }
+        }
+        if ((o.op === "link" || o.op === "unlink") && t0 && t1) hl.push([`e:${t0.oid}>${t1.oid}`, "link"]);
+        push({ seq: e.seq, primitive, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl, ids: out });
+      }
+      // ---- run-wide facts for stable layout: heap root slot, slots, bar scale
+      if (e.k === "obj.mut" || e.k === "obj.new") {
+        const oid = (e as { oid: number }).oid;
+        const spec = this.panelOf(oid);
+        if (spec?.kind === "heap") {
+          const vals = (state.objects.get(oid)?.items ?? []).map((v) => heapKey(state, v));
+          const votes = heapVotes.get(oid) ?? [0, 0];
+          if (vals.length >= 3) { if (heapOk(vals, 0)) votes[0]++; if (heapOk(vals, 1)) votes[1]++; }
+          heapVotes.set(oid, votes);
+        }
+        if (spec && (spec.kind === "array" || spec.kind === "stack" || spec.kind === "queue")) {
+          const items = state.objects.get(oid)?.items ?? [];
+          for (const v of items) { const n = numeric(v); if (n !== null) this.maxAbs.set(oid, Math.max(this.maxAbs.get(oid) ?? 0, Math.abs(n))); }
+        }
+        if (spec && (spec.kind === "linked_list" || spec.kind === "tree")) {
+          const nodes = new Set(spec.oids.filter((x) => state.objects.has(x)));
+          const s = nodeSlots(state, nodes);
+          if (s.length >= (slotSeen.get(spec.id)?.length ?? 0)) slotSeen.set(spec.id, s);
+        }
+      }
+    }
+    if (!this.steps.length) push({ seq: 0, primitive: "none", label: "Start", sentence: "Start", evidence: [], hl: [], ids: [] });
+    // Done: the final replayed state, no leftover highlights (the result is the layout itself)
+    if (this.opts.done) {
+      const out: IdOp[] = [];
+      reconcile(out);
+      push({ seq: events.length, primitive: "highlight", label: "Done", sentence: "Finished", evidence: this.stream.end ? [this.stream.end.seq] : [], hl: [], ids: out });
+    }
+
+    for (const p of this.panels) {
+      if (p.kind === "heap") { const [b0, b1] = heapVotes.get(p.oids[0]) ?? [0, 0]; p.base = b1 > b0 ? 1 : 0; }
+      if (p.kind === "array") p.bars = (maxLen.get(p.oids[0]) ?? 0) > 24 && (this.maxAbs.get(p.oids[0]) ?? 0) > 0;
+      if (p.kind === "linked_list" || p.kind === "tree") p.slots = slotSeen.get(p.id) ?? [];
+      p.caption = this.captionFor(p);
+    }
+    if (graphPanel) {
+      const oid = graphPanel.oids[0];
+      const adj = adjacency(state, oid);
+      const pairs = new Set(adj.edges.map(([a, b]) => `${a}>${b}`));
+      const directed = adj.edges.some(([a, b]) => !pairs.has(`${b}>${a}`));
+      this.graph = { ...adj, oid, directed, pos: layoutGraphLayers(adj.keys, adj.edges), containers: visitContainers };
+    }
+    return omitted;
+  }
+
+  /** caption per oid: the name bound in the shallowest frame (the caller's name, not a helper's parameter) */
+  private names = new Map<number, [number, string]>();
+  private name(oid: number, depth: number, name: string) {
+    const cur = this.names.get(oid);
+    if (!cur || depth < cur[0]) this.names.set(oid, [depth, name]);
+  }
+  private track(e: IrEvent, state: State, panelOids: Set<number>, maxLen: Map<number, number>) {
+    if (e.k === "var.set") { const r = refOid(e.v); const d = state.frames.findIndex((f) => f.fr === e.fr); if (r !== undefined && panelOids.has(r)) this.name(r, d < 0 ? 0 : d + 1, e.name); }
+    if (e.k === "frame.enter") for (const a of e.args ?? []) { const r = refOid(a.v); if (r !== undefined && panelOids.has(r)) this.name(r, state.frames.length, a.name); }
+    if (e.k === "obj.new" || e.k === "obj.mut") {
+      const oid = (e as { oid: number }).oid;
+      const o = state.objects.get(oid);
+      if (o && panelOids.has(oid)) maxLen.set(oid, Math.max(maxLen.get(oid) ?? 0, o.items.length));
+      // matrix rows: remember which (matrix, row) a row list is, so a write to the row lights the right cell
+      if (o && panelOids.has(oid) && this.panelOf(oid)?.kind === "matrix") o.items.forEach((v, r) => { const ro = refOid(v); if (ro !== undefined) this.rowOf.set(ro, [oid, r]); });
+    }
+  }
+  private rowParent(oid: number) { return this.rowOf.get(oid); }
+  private captionFor(p: PanelSpec): string | undefined {
+    // node structures: the pointer labels already name head/cur/...; a single caption would pick one arbitrarily
+    if (p.kind === "callstack" || p.kind === "linked_list" || p.kind === "tree") return undefined;
+    const got = p.oids.map((o) => this.names.get(o)).filter((x): x is [number, string] => !!x).sort((a, b) => a[0] - b[0]);
+    if (!got.length) return undefined;
+    const name = got[0][1];
+    if (name.toLowerCase() === p.kind || name.toLowerCase() === p.title.toLowerCase()) return undefined;
+    return name;
+  }
+  /** no node of the structure points at it, and it points at none */
+  private detached(state: State, target: number, nodes: Set<number>): boolean {
+    for (const [oid, o] of state.objects) if (nodes.has(oid) && oid !== target && o.entries.some(([, v]) => refOid(v) === target)) return false;
+    return !(state.objects.get(target)?.entries ?? []).some(([, v]) => { const r = refOid(v); return r !== undefined && r !== target && nodes.has(r); });
+  }
+  /** any live local or object still refers to it */
+  private referenced(state: State, target: number): boolean {
+    if (state.frames.some((f) => Object.values(f.locals).some((v) => refOid(v) === target))) return true;
+    for (const [oid, o] of state.objects) if (oid !== target && (o.items.some((v) => refOid(v) === target) || o.entries.some(([, v]) => refOid(v) === target))) return true;
+    return false;
+  }
+  private graphKey(state: State, v: Value | undefined): string | undefined {
+    if (!v || !this.panels.some((p) => p.kind === "graph")) return undefined;
+    const tup = state.objects.get(refOid(v) ?? -1);
+    if (tup && tup.kind === "tuple") {
+      const keys = new Set(adjacency(state, this.panels.find((p) => p.kind === "graph")!.oids[0]).keys);
+      for (const x of tup.items) if (keys.has(valueKey(x))) return valueKey(x);
+      return undefined;
+    }
+    return valueKey(v);
+  }
+
+  // ---------------------------------------------------------------- placement (once per run)
+  private place() {
+    const W = this.width, H = this.height, pad = 18, top = 30;
+    const side = this.panels.filter((p) => p.kind === "callstack" || p.kind === "stack");
+    const main = this.panels.filter((p) => !side.includes(p));
+    let right = W - pad;
+    for (const p of side.slice().reverse()) {
+      const w = p.kind === "callstack" ? (main.length ? 230 : W - 2 * pad) : main.length || side.length > 1 ? 200 : W - 2 * pad;
+      const x = Math.max(pad, right - w);
+      this.boxes.set(p.id, { x, y: top, w: right - x, h: H - top - pad });
+      right = x - 24;
+    }
+    const weight = (k: PanelKind) => (k === "array" || k === "queue" ? 1.4 : k === "linked_list" ? 1.8 : k === "heap" ? 3.6 : 3);
+    const total = main.reduce((s, p) => s + weight(p.kind), 0) || 1;
+    let y = top;
+    const avail = H - top - pad - (main.length - 1) * (top + 6);
+    for (const p of main) {
+      const h = (avail * weight(p.kind)) / total;
+      this.boxes.set(p.id, { x: pad, y, w: right - pad, h });
+      y += h + top + 6;
+    }
+  }
+
+  // ---------------------------------------------------------------- seek
+  /** Element ids at step i (pure: checkpoint + replay of recorded id ops). */
+  idsAt(i: number): Map<number, string[]> {
+    const c = Math.floor(i / this.K);
+    const ids = new Map([...(this.idCheckpoints[c] ?? new Map<number, string[]>())].map(([k, v]) => [k, v.slice()]));
+    for (let s = c * this.K; s <= i && s < this.steps.length; s++) for (const op of this.steps[s].ids) applyId(ids, op);
+    return ids;
+  }
+
+  sceneAt(i: number): Scene {
+    const k = Math.max(0, Math.min(this.steps.length - 1, i));
+    const step = this.steps[k];
+    const state = this.replay.seek(step.seq);
+    const ids = this.idsAt(k);
+    const hl = new Map(step.hl);
+    const marks: Mark[] = [];
+    const panels: PanelBox[] = [];
+    for (const p of this.panels) {
+      const box = this.boxes.get(p.id)!;
+      const ctx: Ctx = { state, ids, hl, panel: p.id };
+      let note: string | undefined;
+      const oid = p.oids[0];
+      switch (p.kind) {
+        case "array": marks.push(...(p.bars ? layoutBars(ctx, oid, box, this.maxAbs.get(oid) ?? 1) : layoutRow(ctx, oid, box))); break;
+        case "queue": marks.push(...layoutRow(ctx, oid, box, { ends: ["front", "back"] })); break;
+        case "stack": marks.push(...layoutStack(ctx, oid, box)); break;
+        case "heap": marks.push(...layoutHeap(ctx, oid, box, p.base ?? 0)); if (p.base === 1) note = "slot 0 unused"; break;
+        case "matrix": marks.push(...layoutMatrix(ctx, oid, box)); break;
+        case "linked_list": marks.push(...layoutList(ctx, p.oids, box, p.slots ?? [])); break;
+        case "tree": marks.push(...layoutTree(ctx, p.oids, box, p.slots ?? [])); break;
+        case "graph": marks.push(...layoutGraph(ctx, oid, this.graph!, this.graphRoles(state, step), box)); break;
+        case "callstack": marks.push(...layoutCallStack(ctx, box)); break;
+      }
+      const len = state.objects.get(oid)?.items.length;
+      if (p.kind !== "callstack" && p.kind !== "graph" && len !== undefined && len > CAP_CELLS && !p.bars) note = `${len} items, first ${CAP_CELLS} drawn`;
+      panels.push({ id: p.id, kind: p.kind, title: p.caption ? `${p.title} · ${p.caption}` : p.title, ...box, note });
+    }
+    this.pointers(state, marks);
+    return { step: k, primitive: step.primitive, width: this.width, height: this.height, panels, marks };
+  }
+
+  /** Local variables (top frame) that point at drawn nodes: small labels under the node. */
+  private pointers(state: State, marks: Mark[]) {
+    const top = state.frames[state.frames.length - 1];
+    if (!top) return;
+    const byNode = new Map<number, string[]>();
+    for (const [name, v] of Object.entries(top.locals)) {
+      const r = refOid(v);
+      if (r === undefined) continue;
+      if (!marks.some((m) => m.id === `n:${r}`)) continue;
+      byNode.set(r, [...(byNode.get(r) ?? []), name]);
+    }
+    for (const [oid, names] of byNode) {
+      const m = marks.find((x) => x.id === `n:${oid}`)!;
+      names.sort().forEach((name, q) => marks.push({ id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w / 2, y: m.y + m.h + 16 + q * 14, w: 0, h: 0, label: `↑ ${name}`, role: "current", fs: 12, anchor: "middle" }));
+    }
+  }
+
+  private graphRoles(state: State, step: EngineStep): Map<string, Role> {
+    const roles = new Map<string, Role>();
+    const g = this.graph!;
+    const keys = new Set(g.keys);
+    const markVisited = (o: { kind: string; items: Value[]; entries: [Value, Value][] }) => {
+      if (o.kind === "set" || o.kind === "frozenset") for (const v of o.items) { const k = valueKey(v); if (keys.has(k)) roles.set(k, "visited"); }
+      if (o.kind === "dict") for (const [k, v] of o.entries) if (keys.has(valueKey(k)) && truthy(v)) roles.set(valueKey(k), "visited");
+      if (o.kind === "list") o.items.forEach((v, q) => { const k = valueKey({ t: "int", v: q } as Value); if (keys.has(k) && truthy(v)) roles.set(k, "visited"); });
+    };
+    // visit-op targets, plus any live set/dict that currently holds graph node keys
+    // (a seen-set's adds may be recognised as insert, not visit)
+    const considered = new Set<number>([...g.containers, ...state.objects.keys()]);
+    for (const oid of considered) { const o = state.objects.get(oid); if (o && o.oid !== g.oid) markVisited(o); }
+    for (const p of this.panels) if (p.kind === "stack" || p.kind === "queue" || p.kind === "heap") {
+      for (const v of state.objects.get(p.oids[0])?.items ?? []) { const k = this.graphKey(state, v); if (k && keys.has(k) && !roles.has(k)) roles.set(k, "frontier"); }
+    }
+    for (const [k, r] of step.hl) if (k.startsWith("gk:")) roles.set(k.slice(3), r === "visit" ? "current" : r);
+    return roles;
+  }
+}
+
+const truthy = (v: Value) => !(v.t === "none" || (v.t === "bool" && !(v as { v: boolean }).v) || ((v.t === "int" || v.t === "float") && Number((v as { v: unknown }).v) === 0));
+const i0 = (t: OpTarget): number | undefined => (typeof t.path?.[0] === "number" ? (t.path[0] as number) : undefined);
+
+function applyId(ids: Map<number, string[]>, op: IdOp) {
+  const cur = ids.get(op.oid) ?? [];
+  ids.set(op.oid, simulate(cur, [op]));
+}
+function simulate(cur: string[], ops: IdOp[]): string[] {
+  let a = cur.slice();
+  for (const op of ops) {
+    if (op.k === "swap") { if (op.i < a.length && op.j < a.length) [a[op.i], a[op.j]] = [a[op.j], a[op.i]]; }
+    else if (op.k === "ins") a.splice(Math.min(op.i, a.length), 0, op.id);
+    else if (op.k === "del") { if (op.i >= 0 && op.i < a.length) a.splice(op.i, 1); }
+    else a = a.slice(0, op.n);
+  }
+  return a;
+}
+

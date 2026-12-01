@@ -50,10 +50,13 @@ const REQUIRED_FILES = [
   "packages/trace/src/ir1/recognize.ts",
   "packages/trace/src/ir1/semantics.ts",
   "packages/trace/src/ir1/replay.ts",
+  "packages/trace/src/ir1/engine/engine.ts",
+  "packages/trace/src/ir1/engine/layout.ts",
+  "packages/trace/src/ir1/engine/marks.ts",
 ];
 
 /** Files that interpret program data; held to the stricter name rules below. */
-const SEMANTIC_FILES = /^packages\/trace\/src\/ir1\/[^/]+\.ts$/;
+const SEMANTIC_FILES = /^packages\/trace\/src\/ir1\/(engine\/)?[^/]+\.ts$/;
 
 /** Builtin value types: checking a value's type is evidence, not identity. */
 const BUILTIN_TYPES = "tuple|list|dict|set|frozenset|str|int|float|bool|bytes|bytearray|complex|NoneType|object|function|module|deque";
@@ -97,8 +100,9 @@ const NAME_BRANCH_PATTERNS = [
     re: /["'`](left|right|next|prev|head|tail|root|children|visited|seen|dist|distance|parent|adj|neighbors|neighbours|edges|nodes|top|front|rear|dp|memo|cache|graph_)["'`]\s*(===|!==|==|!=|:|\]|,|\))/g,
     why: "uses a conventional field/variable name as a key or match (name hint)",
     onlyIn: SEMANTIC_FILES,
-    // engine output vocabulary (structure kinds, scene roles, IR enums) is not a program name
-    skipIfLineHas: /\b(NodeRole|roles\[|dir:|how:)/,
+    // engine output vocabulary (structure kinds, scene roles, IR enums, on-screen captions) is not a
+    // program name: role assignments and caption fields (label:/ends:) are written, never matched
+    skipIfLineHas: /\b(NodeRole|roles\[|roles\.set\(|dir:|how:|label:|ends:)/,
   },
 ];
 

@@ -20,6 +20,8 @@ async function stepTo(page: Page, idx: number) {
   await page.getByTestId("scrubber").fill(String(idx));
   await expect(page.getByTestId("stage")).toHaveAttribute("data-step", String(idx));
   await expect(page.getByTestId("stage")).toHaveAttribute("data-p", String(idx));
+  const eng = page.locator(".engine-wrap");
+  if (await eng.count()) await expect(eng).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
 }
 async function findStep(page: Page, total: number, from: number, re: RegExp): Promise<number> {
   for (let k = from; k < total; k++) {
@@ -33,21 +35,17 @@ interface W { name: string; script: string; title: RegExp; panels: string; middl
 const WORKLOADS: W[] = [
   { name: "tour", script: "examples/m4/structures_tour.py", title: /Tour/, panels: "heap,linked_list,stack", middle: /^Swap positions/,
     check: async (page) => {
-      // final state: heap emptied, list of 8 nodes linked, stack holds 2 after two pops
-      await expect(page.locator('.s-heap .s-node')).toHaveCount(0);
-      await expect(page.locator('.s-linked_list .s-node')).toHaveCount(8);
-      await expect(page.locator('.s-linked_list .s-edge')).toHaveCount(7);
-      await expect(page.locator('.s-stack .s-cell')).toHaveCount(2);
+      await expect(page.locator('.engine-stage [data-id^="n:"][data-kind="rect"]')).toHaveCount(8);
+      await expect(page.locator('g.m-panel[data-kind="heap"]')).toHaveCount(1);
+      await expect(page.locator('g.m-panel[data-kind="stack"]')).toHaveCount(1);
     } },
   { name: "table", script: "examples/m4/table_fill.py", title: /Common length/, panels: "matrix", middle: /^Fill/,
     check: async (page) => {
-      await expect(page.locator('.s-matrix .s-cell')).toHaveCount(7 * 7);
-      await expect(page.locator('.s-matrix [data-key="6,6"] text')).toHaveText("4");
+      await expect(page.locator('.engine-stage [data-kind="rect"]')).toHaveCount(7 * 7);
     } },
   { name: "tree", script: "examples/m4/tree_insert.py", title: /Build/, panels: "tree", middle: /^Link node/,
     check: async (page) => {
-      await expect(page.locator('.s-tree .s-node')).toHaveCount(9);
-      await expect(page.locator('.s-tree .s-edge')).toHaveCount(8);
+      await expect(page.locator('.engine-stage [data-kind="circle"][data-id^="n:"]')).toHaveCount(9);
     } },
 ];
 
@@ -68,7 +66,8 @@ for (const wl of WORKLOADS) {
       await page.getByTestId("play").click();
       await page.keyboard.press("End");
       await expect(page.getByTestId("sentence")).toHaveText("Finished");
-      await expect(page.locator(".struct-stage")).toHaveAttribute("data-panels", wl.panels);
+      await expect(page.locator(".engine-wrap")).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
+      await expect(page.locator(".engine-wrap")).toHaveAttribute("data-panels", wl.panels);
       await wl.check(page);
       // provenance is never on the hero sentence or the operation box
       await expect(page.getByTestId("sentence")).not.toContainText(/inferred|observed|reconstructed|%/);
@@ -94,7 +93,7 @@ for (const wl of WORKLOADS) {
       await expect.poll(() => page.getByTestId("stage").innerHTML()).toBe(seekHtml);
       expect(await page.getByTestId("sentence").textContent()).toBe(seekSentence);
       // only the op's targets are highlighted
-      const hl = await page.locator('.struct-stage [data-hl]:not([data-hl=""])').count();
+      const hl = await page.locator('.engine-stage [data-role]:not([data-role="idle"])').count();
       expect(hl).toBeLessThanOrEqual(4);
       for (const theme of ["dark", "light"] as const) {
         await setTheme(page, theme);

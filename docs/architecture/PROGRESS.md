@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-11-29 ~21:40 IST by the M2/M3/M4 executor agent.
+Last updated: 2026-12-02 ~00:30 IST by the M5 executor agent (box evidence; laptop commit follows landing).
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -19,7 +19,8 @@ Keep this file accurate; it is what the next agent reads first.
   `C:\Users\reyan\Algoverse-m2-staging\evidence-laptop\` and on the box in
   `/workspace/algoverse-m2-shots/{laptop,box}/`. M4: `docs/architecture/m4-evidence/`
   (18 PNGs), laptop sets in `C:\Users\reyan\Algoverse-m2-staging\evidence-m4-laptop-{313,311}\`,
-  box copy `/workspace/algoverse-m4-shots/`.
+  box copy `/workspace/algoverse-m4-shots/`. M5: `docs/architecture/m5-evidence/`
+  (72 PNGs + 12 webms + README), box copy `/workspace/algoverse-m5-shots/`.
 - NEVER TOUCH: `C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse` (main @
   7ced33d, dirty, index SHA256 D8106C30...F65F814F, 206 porcelain lines),
   `C:\Users\reyan\Algoverse-recovery\`, branch `recovery/pre-architecture-m0`
@@ -40,16 +41,21 @@ down below as **accepted-for-now gaps** (overhead miss vs 50x/20x, 50 legacy
 criterion "all tests_gate pass" is **NOT met** (legacy); every `[trace]`
 case passes.
 
-**M4 (semantic intelligence): implemented, measured, committed (see table).**
-Evidence-only recogniser `packages/trace/src/ir1/recognize.ts` (12 structure
-kinds, 15 op kinds, every op `inferred` + `basis` + confidence + evidence +
-rule), C5 `SemanticOp` frozen additively (ADR-0016), architecture gate
-extended to the semantic engine, Studio structure scene (heap / tree / linked
-list / stack / queue / table) drawn from replayed state with recognised ops in
-the inspector. Corpus: 105 programs from TheAlgorithms/Python (pinned commit,
-verbatim, MIT), 82 dev + 23 held-out. **Precision target 0.95 met on dev
-(0.965) but NOT on held-out (0.917 on 3.13, 0.900 on 3.11).** Recorded as-is;
-see `corpus/REPORT.md`. Next: M5 (universal animation engine).
+**M4 (semantic intelligence): implemented, measured, committed (e36cb08 +
+PROGRESS 9ed8133).** Held-out op precision **0.917 / 0.900** vs 0.95 target;
+see `corpus/REPORT.md`. Not retuned.
+
+**M5 (universal animation engine): implemented and evidenced on the box;
+landing onto `architecture/v1` at 9ed8133 is the next laptop commit.**
+Scene graph (`packages/trace/src/ir1/engine/`) with stable ids, deterministic
+layouts, `interpolate(a,b,t)`, checkpoints; `Engine.sceneAt(i)` is a pure
+function of `i` (linear == random seek == reverse, 125 traces / 12,514 scenes).
+Studio `EngineStage` fetches scenes on demand, SVG ≤ 2000 marks / Canvas above.
+All ADR-0006 primitives are produced by real programs (unit test). Visual
+iteration this slice: graph visited/frontier contrast, no gold rings on Done,
+redundant `KIND · KIND` captions skipped, `Visit "A"` narration, false
+"list is sorted" only when in-place order mutations were observed.
+See `docs/architecture/m5-evidence/README.md` and `benchmarks/m5/results-box-m5.json`.
 
 ## Commits on architecture/v1 (local only, never pushed)
 
@@ -81,6 +87,13 @@ cd studio; npm ci; npm run build; cd ..
 .venv\Scripts\python.exe examples\m4\structures_tour.py   # heap + linked list + stack (structure scene)
 .venv\Scripts\python.exe examples\m4\table_fill.py        # DP table
 .venv\Scripts\python.exe examples\m4\tree_insert.py       # binary search tree
+.venv\Scripts\python.exe examples\m5\linked_list.py       # linked list + pointers
+.venv\Scripts\python.exe examples\m5\stack_queue.py       # stack + queue
+.venv\Scripts\python.exe examples\m5\call_stack.py        # recursion / call stack
+.venv\Scripts\python.exe examples\m5\graph_dfs.py         # graph + frontier stack
+.venv\Scripts\python.exe examples\m5\insertion_shift.py   # array scene (insertion)
+.venv\Scripts\python.exe examples\m5\map_count.py         # generic map view
+.venv\Scripts\python.exe examples\m5\generic_points.py    # generic object fallback
 ```
 
 M4 corpus (traces are gitignored):
@@ -247,12 +260,20 @@ evidence. One held-out label error found during diagnosis (check_cycle
 
 1. (done) M2 e7dc4a5; M3 slices 1-4 (c2d3998, cc86896, 1e55672, aa34cda).
 2. (done) M4 at e36cb08 (precision target missed on held-out; recorded).
-3. NEXT: M5 universal animation engine per roadmap.md: scene graph with stable
-   ids, deterministic layouts, forward/reverse/random-seek equivalence,
-   checkpointed seek target, SVG/Canvas fps budget; consume C5 ops.
-4. Overhead stretch (optional): a shared timestamp per flush, cheaper
-   `_flush`/line callback. Swap op only via ADR.
-5. Legacy 50 gate failures and the CI matrix stay open (accepted-for-now gaps 1, 2, 10).
+3. (done on the box, landing next) M5 engine + evidence. Box E2E 12/12, engine
+   tests 5/5, seek p95 1.219 ms on 1,020,264 events. Laptop verify + local
+   commit still required; SHA will be recorded after the commit.
+4. NEXT after M5 lands: M6 production Studio (a11y, visual regression, HTML
+   export, bundle budget, diagnostics in Studio); then remaining issues
+   (legacy 50 gate failures, tracing overhead, new independent held-out set,
+   import latency, CI workflows, M8 adapters, M7 prepare-do-not-publish).
+   Do not retune the existing held-out split.
+5. M5 follow-ups (not blockers for this slice): specialised string/set/map
+   engine panels (string/set currently use the array scene of a related list;
+   map uses the generic view); pack empty secondary panels without breaking
+   seek-stable boxes; `Engine.plan` early-exit so huge traces do not stall
+   construction; interpolate 50k-mark budget is 36.9 ms p95 (~27 FPS CPU),
+   not 60 FPS; call-stack source highlight on `def` rather than the call site.
 
 ## Blockers
 
