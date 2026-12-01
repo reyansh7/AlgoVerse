@@ -80,7 +80,8 @@ def test_doctor_lists_nine_languages_honestly() -> None:
     assert adapters["typescript"] == "shipped"
     assert adapters["c"] == "shipped"
     assert adapters["cpp"] == "shipped"
-    for lang in ("java", "rust", "go", "csharp"):
+    assert adapters["go"] == "shipped"
+    for lang in ("java", "rust", "csharp"):
         assert adapters[lang] == "not shipped"
         # A detected toolchain is not a claim of support for an unshipped adapter.
         detail = next(x["detail"] for x in rep["adapters"] if x["id"] == lang)

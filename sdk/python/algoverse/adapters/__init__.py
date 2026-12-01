@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-ADAPTERS = ("python", "javascript", "typescript", "c", "cpp")
+ADAPTERS = ("python", "javascript", "typescript", "c", "cpp", "go")
 
 
 def runtime_js_trace() -> Path:
@@ -27,4 +27,7 @@ def run_language(lang: str, script: Path, argv: list[str], *, save: str | None, 
     if lang == "cpp":
         from .cpp import run_cpp
         return run_cpp(script, argv, save=save, open_browser=open_browser)
+    if lang == "go":
+        from .go import run_go
+        return run_go(script, argv, save=save, open_browser=open_browser)
     raise KeyError(lang)

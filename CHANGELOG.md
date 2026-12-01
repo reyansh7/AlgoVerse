@@ -30,6 +30,12 @@ Versions before 0.2.0 were not published to PyPI.
   gdb 7.6.1 (C++14 baseline; C++17 is experimental/incomplete on 6.3
   and C++20 is rejected). GDB 7.6.1 has no `-catch-throw` MI command;
   the adapter falls back to the CLI form.
+- Go IR v1 adapter (`algoverse run file.go`): `go build -gcflags=all=-N -l`
+  then real Delve JSON-RPC tracing. Compile errors are confirmed
+  diagnostics with file and line; `os.Exit` status is preserved.
+  Official laptop: Go 1.26.7 + user-level Delve 1.27.2 (installed
+  outside the checkout). Without `dlv` on PATH or
+  `ALGOVERSE_TOOLCHAIN_DIR`, doctor reports Go unverified.
 
 ## 0.2.0 — 2026-12-02 (prepare, not published)
 
@@ -42,7 +48,7 @@ it is **not** uploaded to PyPI without a later, explicit approval.
   `doctor` (no stubs). `run` still compiles a script before any import.
 - `doctor` probes nine language toolchains (Python, JavaScript, TypeScript,
   C, C++, Java, Rust, Go, C#) and reports honest verified / unverified /
-  missing status. Shipped IR v1 adapters: Python, JavaScript, TypeScript, C, C++.
+  missing status. Shipped IR v1 adapters: Python, JavaScript, TypeScript, C, C++, Go.
 - Self-contained HTML export and `open`, using the Studio bundled in the
   wheel (`algoverse/_studio`), so a clean venv with no Node can replay a
   recording offline.

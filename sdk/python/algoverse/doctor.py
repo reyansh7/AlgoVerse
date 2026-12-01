@@ -35,6 +35,7 @@ SHIPPED_ADAPTERS = {
     "typescript": "algoverse.adapters.typescript (tsc + JS inspector, source maps)",
     "c": "algoverse.adapters.c (gcc/clang -std=c11 + GDB/MI)",
     "cpp": "algoverse.adapters.cpp (g++/clang++ -std=c++14 + GDB/MI)",
+    "go": "algoverse.adapters.go (go build -N -l + Delve JSON-RPC)",
 }
 
 
@@ -88,6 +89,44 @@ def _require_gdb_if_native(lang_id: str, rec: dict) -> dict:
     return rec
 
 
+
+def _require_dlv_if_go(lang_id: str, rec: dict) -> dict:
+    """Go tracing needs Delve (dlv) in addition to the Go toolchain."""
+    import subprocess
+    if lang_id != "go" or rec.get("status") != "verified":
+        return rec
+    if lang_id not in SHIPPED_ADAPTERS:
+        return rec
+    from algoverse.adapters.go import find_dlv
+    dlv = find_dlv()
+    if not dlv:
+        rec = dict(rec)
+        rec["status"] = "unverified"
+        rec["detail"] = "go is present but dlv is required to trace and was not found"
+        return rec
+    ok, text = _run_version((dlv, "version"))
+    # dlv prints "Delve Debugger" on the first line and "Version: x.y.z" on the second.
+    try:
+        import subprocess
+        proc = subprocess.run([dlv, "version"], check=False, capture_output=True, text=True, timeout=2)
+        blob = (proc.stdout or proc.stderr or "")
+        ver_line = next((ln.strip() for ln in blob.splitlines() if ln.strip().lower().startswith("version:")), "")
+        if ver_line:
+            text = "dlv " + ver_line.split(":", 1)[-1].strip()
+            ok = True
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    if not ok:
+        rec = dict(rec)
+        rec["status"] = "unverified"
+        rec["detail"] = "go is present but dlv version failed"
+        return rec
+    rec = dict(rec)
+    ver = rec.get("version") or ""
+    rec["version"] = (ver + f"; {text}").strip("; ")
+    return rec
+
+
 def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ...]) -> dict:
     if lang_id == "python":
         # The interpreter running doctor is verified by construction.
@@ -126,6 +165,7 @@ def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ..
             rec["detail"] = "binary is on PATH but the version command did not succeed"
         if ok:
             rec = _require_gdb_if_native(lang_id, rec)
+            rec = _require_dlv_if_go(lang_id, rec)
             return rec
         found.append(rec)
     if found:

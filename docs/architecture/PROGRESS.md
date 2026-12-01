@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-Last updated: 2026-12-02 04:01 IST (Asia/Calcutta). M8 C++ adapter landed this slice. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
+Last updated: 2026-12-02 04:10 IST (Asia/Calcutta). M8 Go adapter landed this slice. C++ at d5196d7. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
 ## Where the work lives
@@ -328,6 +328,7 @@ on 3.11.9). Unofficial box Node v24.22.1 also green. Studio evidence:
 | a4a7203 | M8: JavaScript IR v1 adapter with real Node inspector tracing |
 | d1c8239 | M8: TypeScript IR v1 adapter (tsc + JS inspector, source maps) |
 | 37da6be | M8: C IR v1 adapter with real GDB/MI tracing |
+| d5196d7 | M8: C++ IR v1 adapter with real GDB/MI tracing |
 
 ## How to run (laptop worktree)
 
@@ -676,10 +677,29 @@ evidence. One held-out label error found during diagnosis (check_cycle
     on 3.13.5. Studio still:
     `docs/architecture/m8-evidence/cpp-studio.png` (mid-sort bars from
     `visual.cpp`, C++ source with iostream visible).
-18. Next: Go (last language in this return set). Java (`javac` 26.0.2
-    is on the laptop) follows after that. Rust is missing on the laptop
-    (rustc 1.85.1 is on the box). C# stays unverified (`dotnet` without
-    an SDK).
+18. (done) Go IR v1 adapter (this slice): `go build -gcflags=all=-N -l`,
+    then real Delve JSON-RPC tracing (not a source-level fake).
+    `algoverse run file.go` auto-detects Go, reports compile errors as
+    confirmed diagnostics with file and line (the program is not
+    executed), preserves `os.Exit` status, and writes IR v1 that passes
+    `add`/`exc`/`list_mut`. Panics are observed as `exc.raise` via
+    `runtime.gopanic`; a recovered panic is `exc.handled`. Integer
+    return values are read from RAX after `stepOut` (amd64). User-level
+    Delve **1.27.2** was installed outside the checkout (no admin) at
+    `C:\Users\reyan\Algoverse-m2-staging\toolchains\bin` (laptop)
+    and `/workspace/algoverse-toolchains/bin` (box). Official laptop
+    (with `ALGOVERSE_TOOLCHAIN_DIR` set): go 1.26.7 + dlv 1.27.2
+    **verified**, 6/6 tests on 3.13.11 and 3.11.9. Without that env or
+    `dlv` on PATH, `doctor` reports Go **unverified** (go is present
+    but dlv is required to trace) — honest. Box unofficial: go 1.27.3
+    + dlv 1.27.2, 6/6 on 3.13.5 and 3.11.18. Studio still:
+    `docs/architecture/m8-evidence/go-studio.png` (mid-sort bars from
+    `visual.go`, Go source visible).
+19. Next: Java (`javac` 26.0.2 is already on the laptop; no JDK
+    install needed there). Then Rust (missing on the laptop; rustc
+    1.85.1 is on the box; rustup user-level is allowed). Then C#
+    (`dotnet` without an SDK on the laptop; official dotnet-install
+    on the box, laptop if feasible; prefer netcoredbg, not vsdbg).
 
 ## Blockers
 
