@@ -132,6 +132,16 @@ _GETSET = type(type.__dict__["__dict__"])
 _TYPE_MRO = type.__dict__["__mro__"].__get__
 _TYPE_DICT = type.__dict__["__dict__"].__get__
 _TYPE_FLAGS = type.__dict__["__flags__"].__get__
+def _fn_ref(info):
+    """FnRef for frame.enter / checkpoints. `implicit` marks compiler-made scopes (comprehensions,
+    generator expressions, module bodies: code objects named <...>) so consumers can fold them away
+    without ever looking at program names."""
+    d = {"name": info.name, "qualname": info.qualname, "fid": info.fid, "line": info.firstline}
+    if info.name[:1] == "<":
+        d["implicit"] = True
+    return d
+
+
 _TYPE_QUALNAME = type.__dict__["__qualname__"].__get__
 _OBJ_GETATTR = object.__getattribute__
 _HEAPTYPE = 1 << 9
@@ -1096,7 +1106,7 @@ class MonitoringBackend:
             st.keys[nm] = self._key(v)
             args.append({"name": nm, "v": ev})
         e = {"seq": 0, "k": "frame.enter", "t": _now() - self.t0, "p": "observed", "lane": 0, "fr": fr,
-             "fn": {"name": info.name, "qualname": info.qualname, "fid": info.fid, "line": info.firstline},
+             "fn": _fn_ref(info),
              "args": args}
         if parent is not None:
             e["parent"] = parent
@@ -1788,8 +1798,7 @@ class MonitoringBackend:
                 continue
             objs.append({"oid": entry[0], "gen": 1, "type": _obj_typeref(type(obj)),
                          "snap": self._obj_snap(entry[2], entry[3], 0)})
-        frames = [{"fr": st.fr, "fn": {"name": st.info.name, "qualname": st.info.qualname, "fid": st.info.fid,
-                                        "line": st.info.firstline},
+        frames = [{"fr": st.fr, "fn": _fn_ref(st.info),
                    "locals": [{"name": k, "v": v} for k, v in st.vals.items()]} for st in self.frames.values()]
         self._emit("checkpoint", "reconstructed", objects=objs, lanes=[{"lane": 0, "frames": frames}])
         self.next_checkpoint_at = len(self.ev) + self.checkpoint_every

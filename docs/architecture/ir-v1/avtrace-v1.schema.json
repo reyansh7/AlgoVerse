@@ -450,6 +450,10 @@
         "line": {
           "type": "integer",
           "minimum": 1
+        },
+        "implicit": {
+          "type": "boolean",
+          "description": "compiler-made scope (comprehension, generator expression, module body); optional, additive in IR v1"
         }
       }
     },

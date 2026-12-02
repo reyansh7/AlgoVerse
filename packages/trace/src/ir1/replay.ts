@@ -20,6 +20,8 @@ export interface FrameState {
   fr: number;
   name: string;
   qualname?: string;
+  /** compiler-made scope (producer flag), folded away by the call views */
+  implicit?: boolean;
   fid?: number;
   parent?: number;
   line?: number;
@@ -197,7 +199,7 @@ export function apply(s: State, e: IrEvent): void {
     case "frame.enter": {
       const locals: Record<string, Value> = {};
       for (const a of e.args ?? []) locals[a.name] = a.v;
-      s.frames.push({ fr: e.fr, name: e.fn.name, qualname: e.fn.qualname, fid: e.fn.fid, parent: e.parent, locals });
+      s.frames.push({ fr: e.fr, name: e.fn.name, qualname: e.fn.qualname, implicit: e.fn.implicit, fid: e.fn.fid, parent: e.parent, locals });
       break;
     }
     case "frame.exit": {

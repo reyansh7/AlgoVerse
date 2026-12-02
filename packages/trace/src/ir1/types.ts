@@ -32,7 +32,7 @@ export interface Snapshot {
   trunc?: boolean;
   unordered?: boolean;
 }
-export interface FnRef { name: string; qualname?: string; fid?: number; line?: number }
+export interface FnRef { name: string; qualname?: string; fid?: number; line?: number; implicit?: boolean }
 export interface NamedValue { name: string; v: Value }
 /** Product module that raised a diagnostic (ADR-0015). */
 export type DiagComponent = "trace" | "adapter" | "hub" | "semantics" | "motion" | "studio" | "cli" | "core";
