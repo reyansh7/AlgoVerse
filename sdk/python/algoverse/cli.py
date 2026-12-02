@@ -237,6 +237,24 @@ def cmd_doctor(*, as_json: bool) -> int:
     return 0 if rep["studio"]["packaged"] else 1
 
 
+def cmd_toolchain(action: str, directory: str | None) -> int:
+    from .adapters import tools
+
+    if action == "add":
+        d = Path(directory or "").expanduser()
+        if not d.is_dir():
+            _stderr(f"ERROR not a directory: {directory}")
+            return 2
+        cfg = tools.add_toolchain_dir(str(d.resolve()))
+        sys.stdout.write(f"added {d.resolve()} to {cfg}\n")
+        return 0
+    cfgp = tools.config_path()
+    sys.stdout.write(f"config  {cfgp}{'' if cfgp.is_file() else ' (not present)'}\n")
+    for d in tools.toolchain_dirs():
+        sys.stdout.write(f"dir     {d}\n")
+    return 0
+
+
 def cmd_serve(*, port: int, idle: float, open_browser: bool) -> int:
     from .runtime.hub import serve
     from .runtime.paths import data_dir, ensure_private_dir
@@ -320,6 +338,12 @@ def _parser() -> argparse.ArgumentParser:
     insp.add_argument("trace", help="path to a recording")
     insp.add_argument("--json", action="store_true", dest="as_json", help="print a JSON summary")
 
+    tc = sub.add_parser("toolchain", help="manage the directories searched for compilers and debuggers")
+    tcs = tc.add_subparsers(dest="tc_cmd", required=True)
+    tca = tcs.add_parser("add", help="remember a directory that contains toolchains (written to ~/.algoverse/config.toml)")
+    tca.add_argument("dir")
+    tcs.add_parser("list", help="show the config file and the directories searched")
+
     doc = sub.add_parser("doctor", help="report the environment and language toolchains")
     doc.add_argument("--json", action="store_true", dest="as_json", help="print a JSON report")
     return p
@@ -344,5 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_inspect(args.trace, as_json=bool(args.as_json))
     if args.cmd == "doctor":
         return cmd_doctor(as_json=bool(args.as_json))
+    if args.cmd == "toolchain":
+        return cmd_toolchain(args.tc_cmd, getattr(args, "dir", None))
     _stderr(f"unknown command: {args.cmd}")
     return 2

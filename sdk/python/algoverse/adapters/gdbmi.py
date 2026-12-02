@@ -389,6 +389,7 @@ class GdbSession:
     _acc: bytes = b""
     _token: int = 0
     inferior_out: list[str] = field(default_factory=list)
+    env: dict[str, str] | None = None
 
     def start(self) -> None:
         argv = self.launch or [self.gdb, "--interpreter=mi", "--nx", "-q", str(self.binary)]
@@ -398,6 +399,7 @@ class GdbSession:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             bufsize=0,
+            env=self.env,
         )
         threading.Thread(target=self._reader, daemon=True).start()
         self._wait_prompt(timeout=8)

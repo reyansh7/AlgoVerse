@@ -24,13 +24,30 @@ LANGUAGES: tuple[tuple[str, str, tuple[tuple[str, ...], ...]], ...] = (
     ("python", "Python", (("python3", "--version"), ("python", "--version"))),
     ("javascript", "JavaScript", (("node", "--version"), ("bun", "--version"), ("deno", "--version"))),
     ("typescript", "TypeScript", (("tsc", "--version"),)),
-    ("c", "C", (("cc", "--version"), ("gcc", "--version"), ("clang", "--version"))),
-    ("cpp", "C++", (("c++", "--version"), ("g++", "--version"), ("clang++", "--version"))),
+    ("c", "C", (("gcc", "--version"), ("cc", "--version"), ("clang", "--version"))),
+    ("cpp", "C++", (("g++", "--version"), ("c++", "--version"), ("clang++", "--version"))),
     ("java", "Java", (("java", "-version"), ("javac", "-version"))),
     ("rust", "Rust", (("rustc", "--version"),)),
     ("go", "Go", (("go", "version"),)),
     ("csharp", "C#", (("dotnet", "--version"), ("csc", "-version"))),
 )
+
+# env var that pins each tool (see algoverse/adapters/tools.py for the full search order)
+_ENV_VARS = {"node": "ALGOVERSE_NODE", "tsc": "ALGOVERSE_TSC", "gcc": "ALGOVERSE_CC", "cc": "ALGOVERSE_CC",
+             "g++": "ALGOVERSE_CXX", "c++": "ALGOVERSE_CXX", "java": "ALGOVERSE_JAVA", "javac": "ALGOVERSE_JAVAC",
+             "rustc": "ALGOVERSE_RUSTC", "go": "ALGOVERSE_GO", "dotnet": "ALGOVERSE_DOTNET", "gdb": "ALGOVERSE_GDB",
+             "dlv": "ALGOVERSE_DLV", "netcoredbg": "ALGOVERSE_NETCOREDBG"}
+
+INSTALL_HINTS = {
+    "javascript": "install Node.js (https://nodejs.org) or add it to PATH",
+    "typescript": "npm install -g typescript  (or put tsc in a directory listed under [toolchains] in ~/.algoverse/config.toml)",
+    "c": "install gcc or clang (MinGW-w64/MSYS2 on Windows, build-essential on Linux, Xcode tools on macOS) and gdb",
+    "cpp": "install g++ or clang++ and gdb",
+    "java": "install a JDK 11+ (a JRE is not enough); JAVA_HOME is honoured",
+    "rust": "install rustup (https://rustup.rs) and a gdb that matches the target (64-bit gdb on Windows)",
+    "go": "install Go, then: go install github.com/go-delve/delve/cmd/dlv@latest  (GOPATH/bin is searched)",
+    "csharp": "install the .NET SDK 8+ and netcoredbg (https://github.com/Samsung/netcoredbg/releases)",
+}
 
 # Shipped IR v1 adapters. Everything else is planned, not present.
 SHIPPED_ADAPTERS = {
@@ -213,31 +230,26 @@ def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ..
             "path": sys.executable,
         }
     found: list[dict] = []
-    extra_exe = None
-    if lang_id == "typescript":
-        try:
-            from algoverse.adapters.typescript import find_tsc
-            extra_exe = find_tsc()
-        except Exception:  # noqa: BLE001
-            extra_exe = None
-    if lang_id == "rust":
-        try:
-            from algoverse.adapters.rust import find_rustc
-            extra_exe = find_rustc()
-        except Exception:  # noqa: BLE001
-            extra_exe = None
-    if lang_id == "csharp":
-        try:
-            from algoverse.adapters.csharp import find_dotnet
-            extra_exe = find_dotnet()
-        except Exception:  # noqa: BLE001
-            extra_exe = None
     for argv in commands:
-        exe = shutil.which(argv[0]) or (extra_exe if argv[0] in {"tsc", "rustc", "dotnet"} else None)
-        if not exe:
+        from algoverse.adapters import tools as _tools
+        hits = _tools.which_all(argv[0], env_var=_ENV_VARS.get(argv[0]))
+        if lang_id in ("c", "cpp") and hits:
+            from algoverse.adapters.c import find_cc
+            from algoverse.adapters.cpp import find_cxx
+            pick = find_cc() if lang_id == "c" else find_cxx()
+            if pick:  # the adapter's choice (newest version) is what runs, so it is what we verify
+                hits = [(pick, "newest of PATH / toolchain dirs / standard locations")] + [h for h in hits if h[0] != pick]
+        if not hits:
             continue
-        # Probe the resolved binary (tsc.cmd on Windows), not the bare name.
-        ok, text = _run_version((exe, *argv[1:]))
+        # first candidate whose version command works (a PATH `dotnet` host without an SDK
+        # must not hide a working SDK found in a toolchain dir)
+        probed = []
+        for exe, via in hits:
+            ok, text = _run_version((exe, *argv[1:]))
+            probed.append((exe, via, ok, text))
+            if ok:
+                break
+        exe, via, ok, text = next((x for x in probed if x[2]), probed[0])
         rec = {
             "id": lang_id,
             "name": title,
@@ -245,15 +257,19 @@ def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ..
             "tool": argv[0],
             "version": text or ("version command failed" if not ok else ""),
             "path": exe,
+            "found_via": via,
         }
         if not ok:
-            rec["detail"] = "binary is on PATH but the version command did not succeed"
+            rec["detail"] = "binary was found but the version command did not succeed"
         if ok:
             rec = _require_gdb_if_native(lang_id, rec)
             rec = _require_dlv_if_go(lang_id, rec)
             rec = _require_javac_if_java(lang_id, rec)
             rec = _require_netcoredbg_if_csharp(lang_id, rec)
+            if rec["status"] != "verified":
+                rec["hint"] = INSTALL_HINTS.get(lang_id)
             return rec
+        rec["hint"] = INSTALL_HINTS.get(lang_id)
         found.append(rec)
     if found:
         return found[0]
@@ -264,6 +280,7 @@ def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ..
         "tool": commands[0][0] if commands else None,
         "version": None,
         "path": None,
+        "hint": INSTALL_HINTS.get(lang_id),
     }
 
 
@@ -271,6 +288,12 @@ def _backend() -> str:
     if sys.version_info >= (3, 12) and hasattr(sys, "monitoring"):
         return "sys.monitoring (CPython 3.12+)"
     return "sys.settrace (CPython 3.11, or forced)"
+
+
+def _config_info() -> dict:
+    from algoverse.adapters import tools
+    p = tools.config_path()
+    return {"path": str(p), "exists": p.is_file(), "toolchain_dirs": [str(d) for d in tools.toolchain_dirs()]}
 
 
 def report() -> dict:
@@ -308,6 +331,7 @@ def report() -> dict:
             "path": str(studio) if studio else str(studio_dir()),
         },
         "data_dir": home,
+        "config": _config_info(),
         "path_has_node": shutil.which("node") is not None or shutil.which("npm") is not None,
         "languages": languages,
         "adapters": adapters,
@@ -322,13 +346,18 @@ def render(rep: dict) -> str:
         f"Studio     {'packaged at ' + rep['studio']['path'] if rep['studio']['packaged'] else 'NOT packaged (' + rep['studio']['path'] + ')'}",
         f"data dir   {rep['data_dir'] or '(unavailable)'}",
         f"Node on PATH  {'yes' if rep['path_has_node'] else 'no'}",
+        f"config     {rep['config']['path']}{'' if rep['config']['exists'] else ' (not present; optional)'}",
+        f"toolchain dirs  {', '.join(rep['config']['toolchain_dirs']) or '(none; PATH and standard install locations are searched)'}",
         "",
         "Toolchains (verified = a version command succeeded this run; unverified = found but the version command failed; missing = not on PATH)",
     ]
     for lang in rep["languages"]:
         ver = lang.get("version") or ""
         path = f"  {lang['path']}" if lang.get("path") else ""
-        lines.append(f"  {lang['id']:<12} {lang['status']:<12} {ver}{path}".rstrip())
+        via = f"  [{lang['found_via']}]" if lang.get("found_via") and lang["found_via"] != "PATH" else ""
+        lines.append(f"  {lang['id']:<12} {lang['status']:<12} {ver}{path}{via}".rstrip())
+        if lang["status"] != "verified" and lang.get("hint"):
+            lines.append(f"  {'':<12} hint: {lang['hint']}")
     lines.append("")
     lines.append("IR v1 adapters (independent of whether a toolchain is installed)")
     for a in rep["adapters"]:

@@ -163,6 +163,7 @@ def trace_csharp(
     argv: list[str],
     out: Path,
     runtime: str,
+    env: dict[str, str] | None = None,
 ) -> int:
     src_text = source.read_text(encoding="utf-8", errors="replace")
     user_files = {_norm_path(str(source.resolve()))}
@@ -202,6 +203,7 @@ def trace_csharp(
         binary=binary,
         args=argv,
         launch=[netcoredbg, "--interpreter=mi", "--", str(binary), *argv],
+        env=env,
     )
     outcome = "return"
     exit_code = 0

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -11,12 +10,13 @@ from pathlib import Path
 from algoverse.diagnostics import format_location
 
 from . import runtime_js_trace
+from .tools import which
 
 _SYNTAX_AT = re.compile(r"^(?P<file>.+):(?P<line>\d+)(?::(?P<col>\d+))?\s*$")
 
 
 def find_node() -> str | None:
-    return shutil.which("node")
+    return which("node", env_var="ALGOVERSE_NODE")
 
 
 def _stderr(msg: str) -> None:

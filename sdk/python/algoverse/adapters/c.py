@@ -11,7 +11,7 @@ from pathlib import Path
 
 from algoverse.diagnostics import format_location
 
-from .tools import which
+from .tools import compiler_std, newest, pe_is_64bit, which_all
 
 # Laptop MinGW is GCC 6.3: C11 is supported, C17 is not.
 C_STD = "c11"
@@ -21,11 +21,22 @@ _GCC_ERROR = re.compile(
 
 
 def find_cc() -> str | None:
-    return which("gcc", env_var="ALGOVERSE_CC") or which("cc", env_var="ALGOVERSE_CC") or which("clang")
+    return newest(("gcc", "cc", "clang"), env_var="ALGOVERSE_CC")
 
 
-def find_gdb() -> str | None:
-    return which("gdb", env_var="ALGOVERSE_GDB")
+def find_gdb(prefer_64bit: bool | None = None) -> str | None:
+    """gdb whose bitness matches the compiler's (a 32-bit gdb cannot load a 64-bit PE and vice versa)."""
+    hits = which_all("gdb", env_var="ALGOVERSE_GDB")
+    if not hits:
+        return None
+    if prefer_64bit is None:
+        cc = find_cc()
+        prefer_64bit = pe_is_64bit(cc) if cc and os.name == "nt" else None
+    if prefer_64bit is not None:
+        for path, _how in hits:
+            if pe_is_64bit(path) is prefer_64bit:
+                return path
+    return hits[0][0]
 
 
 def _stderr(msg: str) -> None:
@@ -112,14 +123,16 @@ def run_c(
 ) -> int:
     cc = compiler or find_cc()
     if not cc:
-        _stderr("ERROR toolchain missing: gcc/cc is not on PATH")
+        _stderr("ERROR toolchain missing: no C/C++ compiler found (looked at PATH, ALGOVERSE_CC, ~/.algoverse config, toolchain dirs and standard install locations)")
         _stderr("  confirmed (observed): compile/toolchain; the file was not executed")
         return 2
     gdb = find_gdb()
     if not gdb:
-        _stderr("ERROR toolchain missing: gdb is not on PATH (required to trace C/C++)")
+        _stderr("ERROR toolchain missing: gdb was not found (required to trace C/C++). Run `algoverse doctor` for the places searched")
         _stderr("  confirmed (observed): compile/toolchain; the file was not executed")
         return 2
+    if std in (C_STD, "c++14"):
+        std = compiler_std(cc, lang)  # modern compilers get the newest standard they accept
     tmp = None
     if save:
         out = Path(save)

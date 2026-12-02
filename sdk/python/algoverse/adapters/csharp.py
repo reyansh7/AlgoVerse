@@ -11,40 +11,19 @@ from pathlib import Path
 
 from algoverse.diagnostics import format_location
 
-from .tools import toolchain_dir, which
+from .tools import first_working, which
 
 _CS_ERROR = re.compile(
     r"^(?P<file>.+)\((?P<line>\d+),(?P<col>\d+)\):\s+error\s+(?P<code>CS\d+):\s+(?P<msg>.+)$"
 )
 
 
-def _dotnet_roots() -> list[Path]:
-    roots: list[Path] = []
-    td = toolchain_dir()
-    if td is not None:
-        roots.append(td / "dotnet")
-        roots.append(td / "bin")
-        roots.append(td)
-    return roots
-
-
 def find_dotnet() -> str | None:
-    return which("dotnet", env_var="ALGOVERSE_DOTNET", extra=_dotnet_roots())
+    return first_working("dotnet", ("--version",), env_var="ALGOVERSE_DOTNET") or which("dotnet", env_var="ALGOVERSE_DOTNET")
 
 
 def find_netcoredbg() -> str | None:
-    extra: list[Path] = []
-    td = toolchain_dir()
-    if td is not None:
-        extra.extend(
-            [
-                td / "netcoredbg" / "netcoredbg",
-                td / "netcoredbg",
-                td / "bin",
-                td,
-            ]
-        )
-    return which("netcoredbg", env_var="ALGOVERSE_NETCOREDBG", extra=extra)
+    return which("netcoredbg", env_var="ALGOVERSE_NETCOREDBG")
 
 
 def dotnet_env() -> dict[str, str]:
@@ -180,6 +159,7 @@ def run_csharp(
             argv=argv,
             out=out,
             runtime=_runtime_banner(dotnet),
+            env=dotnet_env(),  # DOTNET_ROOT: the apphost must find the runtime the SDK came with
         )
         if open_browser and out.is_file():
             try:

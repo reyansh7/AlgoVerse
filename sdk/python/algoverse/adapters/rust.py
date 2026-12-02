@@ -11,7 +11,7 @@ from pathlib import Path
 
 from algoverse.diagnostics import format_location
 
-from .tools import toolchain_dir, which
+from .tools import pe_is_64bit, toolchain_dirs, which, which_all
 
 # Fixed crate name so GDB can break on avprog::main rather than the C ABI main
 # that rustc emits as a runtime trampoline.
@@ -24,58 +24,36 @@ _LOC = re.compile(r"^ --> (?P<file>.+):(?P<line>\d+):(?P<col>\d+)")
 
 def find_rustc() -> str | None:
     extra: list[Path] = []
-    td = toolchain_dir()
-    if td is not None:
-        extra.extend(
-            [
-                td / "cargo" / "bin",
-                td / "bin",
-                td,
-            ]
-        )
-    # rustup user-level defaults, if the user installed there themselves
-    home = Path.home()
-    extra.extend([home / ".cargo" / "bin"])
     return which("rustc", env_var="ALGOVERSE_RUSTC", extra=extra)
 
 
 
 def find_gdb() -> str | None:
-    """Prefer a user-level 64-bit gdb over a 32-bit MinGW gdb on PATH.
-
-    Official laptop MinGW gdb 7.6.1 is a 32-bit binary and cannot load
-    rustc's x86_64-pc-windows-gnu PE files. A portable 64-bit gdb may be
-    installed under ALGOVERSE_TOOLCHAIN_DIR (bin/ or w64devkit/bin/).
-    C and C++ keep using the PATH gdb via algoverse.adapters.c.find_gdb.
-    """
-    pinned = os.environ.get("ALGOVERSE_GDB")
-    if pinned and Path(pinned).is_file():
-        return pinned
-    td = toolchain_dir()
-    names = ("gdb.exe", "gdb") if os.name == "nt" else ("gdb", "gdb.exe")
-    roots: list[Path] = []
-    if td is not None:
-        roots.extend([td / "bin", td / "w64devkit" / "bin", td])
-    for root in roots:
-        for name in names:
-            cand = root / name
-            if cand.is_file():
-                return str(cand)
-    return which("gdb", env_var=None)
+    """Prefer a 64-bit gdb on Windows: a 32-bit MinGW gdb (7.x) cannot load rustc's
+    x86_64-pc-windows-gnu PE files. Any gdb on PATH, in a toolchain directory
+    (``w64devkit/bin``, ``bin``) or in a standard MSYS2/MinGW location qualifies."""
+    hits = which_all("gdb", env_var="ALGOVERSE_GDB")
+    if not hits:
+        return None
+    if os.name == "nt":
+        for path, _how in hits:
+            if pe_is_64bit(path):
+                return path
+    return hits[0][0]
 
 
 def rust_home_env() -> dict[str, str]:
     """Point rustup proxies at a user-level install under ALGOVERSE_TOOLCHAIN_DIR."""
     env: dict[str, str] = {}
-    td = toolchain_dir()
-    if td is None:
-        return env
-    cargo = td / "cargo"
-    rustup = td / "rustup"
-    if cargo.is_dir():
-        env["CARGO_HOME"] = str(cargo)
-    if rustup.is_dir():
-        env["RUSTUP_HOME"] = str(rustup)
+    for td in toolchain_dirs():
+        cargo = td / "cargo"
+        rustup = td / "rustup"
+        if cargo.is_dir() and "CARGO_HOME" not in os.environ:
+            env["CARGO_HOME"] = str(cargo)
+        if rustup.is_dir() and "RUSTUP_HOME" not in os.environ:
+            env["RUSTUP_HOME"] = str(rustup)
+        if env:
+            break
     return env
 
 

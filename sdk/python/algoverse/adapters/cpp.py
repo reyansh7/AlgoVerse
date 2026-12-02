@@ -4,20 +4,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from .c import run_c
-from .tools import which
+from .tools import newest
 
 # Laptop MinGW is GCC 6.3: C++14 is the supported baseline. The same
 # compiler accepts -std=c++17 experimentally (incomplete) and rejects
 # -std=c++2a / C++20. The adapter compiles as C++14 and docs flag that.
-CPP_STD = "c++14"
+CPP_STD = "c++14"  # baseline; run_c() raises it with compiler_std() when the compiler accepts more
 
 
 def find_cxx() -> str | None:
-    return (
-        which("g++", env_var="ALGOVERSE_CXX")
-        or which("c++", env_var="ALGOVERSE_CXX")
-        or which("clang++")
-    )
+    return newest(("g++", "c++", "clang++"), env_var="ALGOVERSE_CXX")
 
 
 def run_cpp(
