@@ -32,7 +32,9 @@ describe("barIdentity", () => {
   it("resets identities when length changes or reset is requested", () => {
     const ids = nextBarIdentities(["a", "b"], [1, 2], [1, 2, 3]);
     assert.deepEqual(ids, ["bar-0", "bar-1", "bar-2"]);
-    const scrub = nextBarIdentities(["x", "y"], [2, 1], [1, 2], { reset: true });
+    const scrub = nextBarIdentities(["x", "y"], [2, 1], [1, 2], {
+      reset: true,
+    });
     assert.deepEqual(scrub, ["bar-0", "bar-1"]);
   });
 });

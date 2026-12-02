@@ -4,7 +4,11 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { gsap } from "@/lib/gsap";
 import type { ExecutionState } from "@/core/types/execution";
 import type { TreeNode } from "@/core/types/structures";
-import { MOTION, prefersReducedMotion, stepBudgetSec } from "@/lib/visual-language";
+import {
+  MOTION,
+  prefersReducedMotion,
+  stepBudgetSec,
+} from "@/lib/visual-language";
 
 interface Props {
   state: ExecutionState | null;
@@ -77,14 +81,14 @@ export function TreeRenderer({ state, speed = 1 }: Props) {
   const highlights = useMemo(
     () => new Set(state?.highlights.nodes ?? []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [step],
+    [step]
   );
 
   // Pulse active node radius only — never CSS-transform the <g>, or edges detach.
   useLayoutEffect(() => {
     if (!svgRef.current || step < 0) return;
     const circles = svgRef.current.querySelectorAll<SVGCircleElement>(
-      "circle[data-node-active='true']",
+      "circle[data-node-active='true']"
     );
     if (!circles.length) return;
 
@@ -106,7 +110,7 @@ export function TreeRenderer({ state, speed = 1 }: Props) {
         onComplete: () => {
           circles.forEach((c) => c.setAttribute("r", String(R)));
         },
-      },
+      }
     );
   }, [step, speed]);
 
@@ -119,11 +123,11 @@ export function TreeRenderer({ state, speed = 1 }: Props) {
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full items-center justify-center p-4">
+    <div className="relative h-full min-h-0 w-full">
       <svg
         ref={svgRef}
         viewBox={`0 0 ${VB_W} ${VB_H}`}
-        className="h-full max-h-[480px] w-full max-w-3xl"
+        className="absolute inset-0 h-full w-full"
         role="img"
         aria-label="Binary search tree visualization"
       >
@@ -144,8 +148,7 @@ export function TreeRenderer({ state, speed = 1 }: Props) {
           if (!parentPos || !childPos) return null;
 
           // Light edge only when this child (or its parent) is the active highlight
-          const lit =
-            highlights.has(node.id) || highlights.has(node.parentId);
+          const lit = highlights.has(node.id) || highlights.has(node.parentId);
 
           return (
             <line

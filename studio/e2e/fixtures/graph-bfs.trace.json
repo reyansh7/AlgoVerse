@@ -1,0 +1,54 @@
+{
+  "version": "0.2",
+  "language": "python",
+  "algorithm": "bfs",
+  "metadata": {
+    "initial": {
+      "graph": {
+        "directed": false,
+        "nodes": [
+          { "id": "A", "value": "A" },
+          { "id": "B", "value": "B" },
+          { "id": "C", "value": "C" }
+        ],
+        "edges": [
+          { "id": "e1", "from": "A", "to": "B" },
+          { "id": "e2", "from": "A", "to": "C" }
+        ]
+      },
+      "queue": []
+    }
+  },
+  "events": [
+    {
+      "type": "call",
+      "timestamp": 1,
+      "data": { "frame": "bfs", "phase": "Begin" },
+      "description": "Begin BFS"
+    },
+    {
+      "type": "struct",
+      "timestamp": 2,
+      "data": { "name": "queue", "value": ["A"], "phase": "Explore" },
+      "description": "Enqueue start"
+    },
+    {
+      "type": "focus",
+      "timestamp": 3,
+      "data": { "entity": "A", "structure": "graph", "phase": "Explore" },
+      "description": "Visit A"
+    },
+    {
+      "type": "highlight",
+      "timestamp": 4,
+      "data": { "nodes": ["A"], "phase": "Explore" },
+      "description": "Mark A visited"
+    },
+    {
+      "type": "return",
+      "timestamp": 5,
+      "data": { "frame": "bfs", "phase": "Complete" },
+      "description": "Done"
+    }
+  ]
+}

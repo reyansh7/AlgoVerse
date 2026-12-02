@@ -1,26 +1,60 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "algoverse"
-version = "0.1.0"
+version = "0.2.0"
 description = "AlgoVerse Python SDK — emit language-independent execution traces"
 readme = "README.md"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "AlgoVerse" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
 dependencies = []
 
 [project.urls]
 Homepage = "https://github.com/reyansh7/AlgoVerse"
+Documentation = "https://github.com/reyansh7/AlgoVerse/blob/architecture/v1/docs/architecture/m7.md"
+Changelog = "https://github.com/reyansh7/AlgoVerse/blob/architecture/v1/CHANGELOG.md"
+
+[tool.setuptools]
+include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["algoverse*"]
 
 [tool.setuptools.package-data]
-algoverse = ["viewer/dist/**/*"]
+algoverse = ["viewer/dist/**/*", "_studio/**/*", "adapters/runtime/**/*"]
 
 [project.scripts]
+algoverse = "algoverse.__main__:main"
 algoverse-viewer = "algoverse.viewer.__main__:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "hypothesis>=6",
+    "jsonschema>=4",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+addopts = "-p no:cacheprovider -ra"
+markers = [
+    "transparency: traced vs untraced differential tests (top release gate)",
+    "honesty: the trace reports only what was observed",
+    "scope: async / thread support boundaries, documented honestly",
+    "security: local viewer/hub security contract",
+    "trace_m2: new algoverse.trace path (M2)",
+    "live: hub SSE streaming and live delivery (M2)",
+]
+

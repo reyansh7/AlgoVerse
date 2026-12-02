@@ -121,4 +121,16 @@ describe("TracePlayer", () => {
     player.seek(player.length - 1);
     assert.deepEqual(player.currentFrame?.structures.array, [1, 2, 4, 5]);
   });
+
+  it("seek reconstructs without materializing every frame", () => {
+    const player = new TracePlayer();
+    player.load(minimalDoc());
+    player.seek(2);
+    assert.equal(player.index, 2);
+    assert.ok(player.currentFrame);
+    player.previous();
+    assert.equal(player.index, 1);
+    player.next();
+    assert.equal(player.index, 2);
+  });
 });

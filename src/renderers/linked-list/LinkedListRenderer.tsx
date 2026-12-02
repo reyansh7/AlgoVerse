@@ -26,7 +26,7 @@ export function LinkedListRenderer({ state, speed = 1 }: Props) {
   const step = state?.step;
   const highlights = useMemo(
     () => new Set(state?.highlights.nodes ?? []),
-    [state?.highlights.nodes],
+    [state?.highlights.nodes]
   );
 
   const ordered = useMemo(() => {
@@ -72,7 +72,7 @@ export function LinkedListRenderer({ state, speed = 1 }: Props) {
             scale: 1,
             duration: 0.5,
             ease: MOTION.easeDefault,
-          },
+          }
         );
       } else {
         gsap.to(el, {
@@ -155,7 +155,10 @@ export function LinkedListRenderer({ state, speed = 1 }: Props) {
 
   return (
     <div className="flex h-full min-h-0 w-full items-center justify-center overflow-x-auto px-8">
-      <div className="relative shrink-0" style={{ width: trackWidth, height: 170 }}>
+      <div
+        className="relative shrink-0"
+        style={{ width: trackWidth, height: 170 }}
+      >
         <span className="absolute left-0 top-[86px] -translate-x-full pr-3 font-mono text-xs text-accent-2">
           head
         </span>
@@ -188,7 +191,7 @@ export function LinkedListRenderer({ state, speed = 1 }: Props) {
                   "transition-[border-color,background-color,color,box-shadow] duration-300",
                   active
                     ? "border-accent bg-accent/20 text-accent shadow-[0_0_26px_rgba(46,230,166,0.45)]"
-                    : "border-border-glass bg-white/5 text-text-primary",
+                    : "border-border-glass bg-white/5 text-text-primary"
                 )}
                 style={{ width: NODE_W, left: 0 }}
               >

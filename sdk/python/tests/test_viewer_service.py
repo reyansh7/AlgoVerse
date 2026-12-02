@@ -57,9 +57,14 @@ class ViewerServiceTests(unittest.TestCase):
         else:
             os.environ["ALGOVERSE_TRACE_CACHE"] = self._prev_cache
 
-    def _get(self, path: str):
+    def _get(self, path: str, *, token: bool | None = None):
         url = f"http://127.0.0.1:{self._port}{path}"
-        with urllib.request.urlopen(url, timeout=2) as resp:
+        # /api/trace requires the process session token; other routes do not.
+        headers = {}
+        if token is True or (token is None and path.split("?", 1)[0] == "/api/trace"):
+            headers["X-Algoverse-Token"] = viewer_service._session_token  # noqa: SLF001
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=2) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
 
     def _post(self, path: str, body: dict):

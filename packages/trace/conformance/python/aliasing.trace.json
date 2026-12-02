@@ -1,0 +1,53 @@
+{
+  "algorithm": "aliasing",
+  "events": [
+    {
+      "data": {
+        "frame": "aliasing"
+      },
+      "line": 241,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S241c0",
+        "kind": "function",
+        "name": "aliasing"
+      },
+      "line": 241,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "id": "S241c0"
+      },
+      "line": 241,
+      "timestamp": 3,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "aliasing",
+        "value": [
+          99,
+          2
+        ]
+      },
+      "line": 245,
+      "timestamp": 4,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {
+      "array": [
+        1,
+        2
+      ]
+    }
+  },
+  "version": "0.3"
+}

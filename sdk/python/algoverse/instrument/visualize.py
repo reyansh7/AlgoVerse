@@ -1,16 +1,18 @@
 """
-@visualize — public automatic visualization API (Milestone 3).
+@visualize — public automatic visualization API.
 
-Composition (no AST / bytecode; Trace v0.1 unchanged)::
+Composition::
 
     @visualize
-        → InstrumentationSession
-        → TraceArray (auto-wrap list/tuple args)
-        → TraceRecorder (Trace)
-        → TraceDocument
+        → InstrumentationSession  (AST rewrite + sys.settrace)
+        → TraceRecorder (Trace IR v0.3) on the live arguments
         → Visualization Service (embedded player)  [open_player=True]
         → optional .trace.json                     [write=True]
 
+The default path records what executed and does not wrap arguments in
+``TraceArray`` (that would change identity, mutation, and builtins). Pass
+``story="auto"`` (or a named profile) to opt into the teaching wrap, or pass
+an already-built :class:`~algoverse.instrument.structures.TraceArray`.
 Manual :class:`~algoverse.Trace` APIs continue to work unchanged.
 """
 
@@ -19,6 +21,7 @@ from __future__ import annotations
 import functools
 import inspect
 import os
+import sys
 from pathlib import Path
 from typing import Any, Callable, Optional, TypeVar, Union, overload
 
@@ -189,33 +192,32 @@ def _run_visualized(
     assign_after_swap = not compact if opts.get("assign_after_swap") is None else bool(
         opts["assign_after_swap"]
     )
+    story_opt = opts.get("story") if opts.get("story") is not None else "off"
 
-    from algoverse.story import resolve_profile
+    if story_opt not in (None, "off"):
+        from algoverse.story import resolve_profile
 
-    story_opt = opts.get("story") or "auto"
-    resolved_story = (
-        "off"
-        if story_opt == "off"
-        else (resolve_profile(algorithm) if story_opt == "auto" else story_opt)
-    )
-    # Scan-style algorithms (XOR fold): no false compares; highlight each visit.
+        resolved_story = (
+            resolve_profile(algorithm) if story_opt == "auto" else story_opt
+        )
+    else:
+        resolved_story = "off"
+
     emit_compare = True if opts.get("emit_compare") is None else bool(opts["emit_compare"])
     highlight_reads = (
         False if opts.get("highlight_reads") is None else bool(opts["highlight_reads"])
     )
-    if resolved_story == "single_number":
+    if story_opt not in (None, "off") and resolved_story == "single_number":
         if opts.get("emit_compare") is None:
             emit_compare = False
         if opts.get("highlight_reads") is None:
             highlight_reads = True
-    elif resolved_story == "binary_search":
-        # Probes are single-index reads vs a scalar target — not index pairs.
+    elif story_opt not in (None, "off") and resolved_story == "binary_search":
         if opts.get("emit_compare") is None:
             emit_compare = False
         if opts.get("highlight_reads") is None:
             highlight_reads = True
-    elif resolved_story == "merge":
-        # Half-copy reads (``left = [arr[i] for …]``) are not merge decisions.
+    elif story_opt not in (None, "off") and resolved_story == "merge":
         if opts.get("emit_compare") is None:
             emit_compare = False
 
@@ -226,7 +228,23 @@ def _run_visualized(
         raise TraceError(f"@visualize could not bind arguments for {fn.__name__}: {e}") from e
     bound.apply_defaults()
 
-    param_name, raw = _resolve_track(bound, track)
+    # Explicit track= still validates type; the default path is optional —
+    # functions with no list/tuple argument are still traceable.
+    if track is not None:
+        param_name, raw = _resolve_track(bound, track)
+        have_track = True
+    else:
+        found: Optional[tuple[str, Any]] = None
+        for name, value in bound.arguments.items():
+            if _is_list_like(value):
+                found = (name, value)
+                break
+        if found is not None:
+            param_name, raw = found
+            have_track = True
+        else:
+            param_name, raw = None, None
+            have_track = False
 
     source_path = opts.get("source_path")
     source_code = opts.get("source_code")
@@ -242,32 +260,44 @@ def _run_visualized(
     structure_opt: Optional[str] = opts.get("structure")
     views_opt = opts.get("views")
 
-    if isinstance(raw, TraceArray):
+    # Wrap only when the caller already passed a TraceArray, set wrap=True,
+    # or opted into a teaching story. Default observation must not replace
+    # the live object (identity, in-place mutation, builtins).
+    wrap_opt = opts.get("wrap")
+    if wrap_opt is None:
+        teaching_wrap = story_opt not in (None, "off")
+    else:
+        teaching_wrap = bool(wrap_opt)
+
+    def _apply_presentation(trace_obj: Trace, seed_list: Optional[list[Any]]) -> None:
+        if not (structure_opt or views_opt):
+            return
+        meta = trace_obj.metadata
+        initial = dict(meta.get("initial") or {})
+        if structure_opt and structure_opt != "array" and structure_opt not in initial:
+            seed = list(initial.get("array") or (seed_list or []))
+            initial[structure_opt] = seed
+            meta["initial"] = initial
+        primary = structure_opt or "array"
+        view_list = list(views_opt) if views_opt else (
+            [primary, "array", "output"] if primary != "array" else ["array", "output"]
+        )
+        meta["presentation"] = {
+            "primaryStructure": primary,
+            "views": view_list,
+            "roles": {
+                primary: "active",
+                **({"array": "storage"} if primary != "array" else {}),
+                "output": "destination",
+            },
+        }
+
+    if have_track and isinstance(raw, TraceArray):
         arr = raw
         tr = arr.trace
         arrays.append(arr)
-        # Allow decorator presentation even when a TraceArray was pre-built.
-        if structure_opt or views_opt:
-            meta = tr.metadata
-            initial = dict(meta.get("initial") or {})
-            if structure_opt and structure_opt != "array" and structure_opt not in initial:
-                seed = list(initial.get("array") or list(arr))
-                initial[structure_opt] = seed
-                meta["initial"] = initial
-            primary = structure_opt or "array"
-            view_list = list(views_opt) if views_opt else (
-                [primary, "array", "output"] if primary != "array" else ["array", "output"]
-            )
-            meta["presentation"] = {
-                "primaryStructure": primary,
-                "views": view_list,
-                "roles": {
-                    primary: "active",
-                    **({"array": "storage"} if primary != "array" else {}),
-                    "output": "destination",
-                },
-            }
-    else:
+        _apply_presentation(tr, list(arr))
+    elif have_track and teaching_wrap:
         tr, arr = TraceArray.tracked(
             raw,
             algorithm=algorithm,
@@ -283,12 +313,32 @@ def _run_visualized(
         )
         arrays.append(arr)
         bound.arguments[param_name] = arr
+    else:
+        initial: dict[str, Any] = {}
+        if have_track and isinstance(raw, (list, tuple)):
+            try:
+                initial[array_name] = list(raw)
+            except Exception:
+                initial = {}
+        tr = Trace(
+            algorithm=algorithm,
+            language="python",
+            metadata={"initial": initial},
+            source_path=source_path,
+            source_code=source_code,
+            version="0.3",
+        )
+        seed = initial.get(array_name) if isinstance(initial.get(array_name), list) else None
+        _apply_presentation(tr, seed)
 
-    session = InstrumentationSession(trace=tr, compact=compact)
+    session = InstrumentationSession(
+        trace=tr,
+        compact=compact,
+        control_flow=bool(opts.get("control_flow", True)),
+        timeout=opts.get("timeout"),
+    )
     for a in arrays:
         session.register_structure(a)
-
-    print(f"Running {algorithm}...", flush=True)
 
     try:
         result = session.run(fn, *bound.args, **bound.kwargs)
@@ -309,12 +359,13 @@ def _run_visualized(
             tr,
             profile=None if story_opt == "auto" else story_opt,
         )
+        # Story messages stay off program stdout (transparency contract).
         if report.warnings:
             for w in report.warnings[:3]:
-                print(f"[algoverse] story: {w}", flush=True)
+                print(f"[algoverse] story: {w}", flush=True, file=sys.stderr)
         if report.errors:
             for err in report.errors[:3]:
-                print(f"[algoverse] story: {err}", flush=True)
+                print(f"[algoverse] story: {err}", flush=True, file=sys.stderr)
 
     try:
         doc = tr.to_dict()
@@ -329,7 +380,6 @@ def _run_visualized(
     owner.last_player_url = None
 
     n_frames = len(doc.get("events") or [])
-    print(f"[algoverse] Story ready ({n_frames} teaching frames)", flush=True)
 
     structure_ops = {
         "compare",
@@ -344,12 +394,6 @@ def _run_visualized(
     }
     teaching = sum(1 for e in (doc.get("events") or []) if e.get("type") in structure_ops)
     if n_frames <= 2 or teaching == 0:
-        print(
-            "[algoverse] warning: thin teaching Trace — mostly call/return. "
-            "Mutate the tracked list with indexing (a[i], swaps), avoid silent "
-            "iteration (`for x in a`), or pass highlight_reads=True / a story profile.",
-            flush=True,
-        )
         # Persist on the Trace so later to_dict() still reports quality.
         if not isinstance(tr.metadata, dict):
             tr.metadata = {}
@@ -395,7 +439,10 @@ def visualize(
     sync_assign: bool = True,
     compact: bool = True,
     assign_after_swap: Optional[bool] = None,
-    story: str = "auto",
+    story: str = "off",
+    wrap: Optional[bool] = None,
+    control_flow: bool = True,
+    timeout: Optional[float] = None,
     emit_compare: Optional[bool] = None,
     highlight_reads: Optional[bool] = None,
     source_path: Optional[str] = None,
@@ -418,7 +465,10 @@ def visualize(
     sync_assign: bool = True,
     compact: bool = True,
     assign_after_swap: Optional[bool] = None,
-    story: str = "auto",
+    story: str = "off",
+    wrap: Optional[bool] = None,
+    control_flow: bool = True,
+    timeout: Optional[float] = None,
     emit_compare: Optional[bool] = None,
     highlight_reads: Optional[bool] = None,
     source_path: Optional[str] = None,
@@ -453,15 +503,24 @@ def visualize(
     sync_assign:
         Forwarded to :class:`TraceArray` — emit ``assign`` after non-swap writes.
     compact:
-        When True (default), suppress execution noise before the story layer
-        (no ``line`` spam, no loop-counter assigns).
+        When True (default), suppress ``line`` events. Every local assign is
+        still recorded (observation must not depend on names).
     assign_after_swap:
         If None, defaults to ``not compact``. When False, skip bookkeeping
         ``assign`` after ``swap``.
     story:
-        Algorithm Story profile: ``\"auto\"`` (default, infer from name),
-        ``\"bubble\"``, ``\"selection\"``, ``\"single_number\"``, ``\"generic\"``,
-        or ``\"off\"`` to skip the educational rewrite.
+        Educational rewrite profile. Default ``\"off\"`` — the trace records
+        what executed. Pass ``\"auto\"`` or a named profile (``\"bubble\"``, …)
+        to opt into the legacy name-based story layer. That layer is scheduled
+        for removal; new code should use :func:`algoverse.emit` instead.
+    control_flow:
+        When True (default), AST-rewrite the function so branch / loop / scope
+        events are recorded. Falls back to ``sys.settrace`` alone if rewrite
+        is not possible.
+    timeout:
+        Wall-clock seconds after which execution is aborted with a ``timeout``
+        error event. ``None`` (default) means no limit. This is in-process and
+        is not a sandbox.
     emit_compare / highlight_reads:
         TraceArray options. For ``single_number``, defaults become
         ``emit_compare=False`` and ``highlight_reads=True``.
@@ -494,6 +553,9 @@ def visualize(
         "compact": compact,
         "assign_after_swap": assign_after_swap,
         "story": story,
+        "wrap": wrap,
+        "control_flow": control_flow,
+        "timeout": timeout,
         "emit_compare": emit_compare,
         "highlight_reads": highlight_reads,
         "source_path": source_path,

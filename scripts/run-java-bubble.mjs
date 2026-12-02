@@ -13,13 +13,14 @@ const javaDir = join(root, "sdk", "java");
 const outDir = join(javaDir, "out");
 
 function findJavac() {
+  const exe = process.platform === "win32" ? "javac.exe" : "javac";
+  // 1. JAVA_HOME (canonical)
   const home = process.env.JAVA_HOME;
   if (home) {
-    const cand = join(home, "bin", process.platform === "win32" ? "javac.exe" : "javac");
+    const cand = join(home, "bin", exe);
     if (existsSync(cand)) return cand;
   }
-  const win = "C:\\Program Files\\Java\\jdk-26.0.2\\bin\\javac.exe";
-  if (existsSync(win)) return win;
+  // 2. PATH
   try {
     execSync("javac -version", { stdio: "ignore", shell: true });
     return "javac";
@@ -31,7 +32,7 @@ function findJavac() {
 const javac = findJavac();
 if (!javac) {
   console.error(
-    "javac not found. Install Oracle JDK 26 and open a new terminal, or set JAVA_HOME.",
+    "javac not found. Install a JDK (17+) and open a new terminal, or set JAVA_HOME.",
   );
   process.exit(1);
 }

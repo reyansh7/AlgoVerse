@@ -1,6 +1,6 @@
 {
   "name": "@algoverse/scene",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Framework-free SceneGraph + TimelineSpec for AlgoVerse renderers.",
   "type": "module",
   "main": "./src/index.ts",
@@ -25,12 +25,14 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsup src/index.ts --format esm --dts --clean --sourcemap",
+    "test": "tsx --test src/**/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@algoverse/core": "*"
   },
   "devDependencies": {
+    "tsx": "^4.19.0",
     "tsup": "^8.4.0",
     "typescript": "^5"
   },

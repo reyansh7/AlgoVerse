@@ -1,0 +1,111 @@
+{
+  "algorithm": "array_traversal",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "arr": [
+            5,
+            2,
+            8
+          ]
+        },
+        "frame": "array_traversal"
+      },
+      "line": 44,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S44c0",
+        "kind": "function",
+        "name": "array_traversal"
+      },
+      "line": 44,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "id": "L46c4",
+        "kind": "for",
+        "label": "i in range(len(arr))"
+      },
+      "line": 46,
+      "timestamp": 3,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L46c4",
+        "n": 0,
+        "value": 0
+      },
+      "line": 46,
+      "timestamp": 4,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L46c4",
+        "n": 1,
+        "value": 1
+      },
+      "line": 46,
+      "timestamp": 5,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L46c4",
+        "n": 2,
+        "value": 2
+      },
+      "line": 46,
+      "timestamp": 6,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L46c4",
+        "iterations": 3
+      },
+      "line": 46,
+      "timestamp": 7,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "S44c0"
+      },
+      "line": 44,
+      "timestamp": 8,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "array_traversal",
+        "value": [
+          5,
+          2,
+          8
+        ]
+      },
+      "line": 48,
+      "timestamp": 9,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {
+      "array": [
+        5,
+        2,
+        8
+      ]
+    }
+  },
+  "version": "0.3"
+}

@@ -1,0 +1,1469 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://algoverse.dev/schemas/avtrace-v1.0.json",
+  "title": "Algoverse Execution IR v1.0 - one NDJSON line",
+  "description": "Validates ONE line of an .avtrace stream as written by a v1.0 producer. Readers must be more lenient (spec section 11: ignore unknown kinds/fields). DRAFT - not implemented yet.",
+  "type": "object",
+  "required": [
+    "seq",
+    "k"
+  ],
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "t": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "p": {
+      "$ref": "#/$defs/Provenance"
+    },
+    "lane": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "fr": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "loc": {
+      "$ref": "#/$defs/Loc"
+    },
+    "x": {
+      "type": "object"
+    },
+    "k": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Session"
+    },
+    {
+      "$ref": "#/$defs/Source"
+    },
+    {
+      "$ref": "#/$defs/SessionEnd"
+    },
+    {
+      "$ref": "#/$defs/LaneStart"
+    },
+    {
+      "$ref": "#/$defs/LaneEnd"
+    },
+    {
+      "$ref": "#/$defs/FrameEnter"
+    },
+    {
+      "$ref": "#/$defs/FrameExit"
+    },
+    {
+      "$ref": "#/$defs/FrameResume"
+    },
+    {
+      "$ref": "#/$defs/Line"
+    },
+    {
+      "$ref": "#/$defs/Branch"
+    },
+    {
+      "$ref": "#/$defs/VarSet"
+    },
+    {
+      "$ref": "#/$defs/VarDel"
+    },
+    {
+      "$ref": "#/$defs/ObjNew"
+    },
+    {
+      "$ref": "#/$defs/ObjMut"
+    },
+    {
+      "$ref": "#/$defs/ObjFree"
+    },
+    {
+      "$ref": "#/$defs/CallNative"
+    },
+    {
+      "$ref": "#/$defs/Compare"
+    },
+    {
+      "$ref": "#/$defs/ExcRaise"
+    },
+    {
+      "$ref": "#/$defs/ExcHandled"
+    },
+    {
+      "$ref": "#/$defs/ExcReraise"
+    },
+    {
+      "$ref": "#/$defs/Annotate"
+    },
+    {
+      "$ref": "#/$defs/Checkpoint"
+    },
+    {
+      "$ref": "#/$defs/Gap"
+    },
+    {
+      "$ref": "#/$defs/Diag"
+    },
+    {
+      "$ref": "#/$defs/Extension"
+    }
+  ],
+  "$defs": {
+    "Provenance": {
+      "enum": [
+        "observed",
+        "reconstructed",
+        "inferred",
+        "annotated"
+      ]
+    },
+    "ProducerProvenance": {
+      "enum": [
+        "observed",
+        "reconstructed",
+        "annotated"
+      ],
+      "description": "Producers never emit 'inferred' (spec section 4)."
+    },
+    "Loc": {
+      "type": "object",
+      "required": [
+        "f",
+        "l"
+      ],
+      "properties": {
+        "f": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "l": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "c": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "el": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ec": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "Value": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "t"
+          ],
+          "properties": {
+            "t": {
+              "const": "none"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "t",
+            "v"
+          ],
+          "properties": {
+            "t": {
+              "const": "bool"
+            },
+            "v": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "t"
+          ],
+          "properties": {
+            "t": {
+              "const": "int"
+            },
+            "v": {
+              "type": "integer"
+            },
+            "s": {
+              "type": "string",
+              "pattern": "^-?[0-9]+$"
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "v"
+              ]
+            },
+            {
+              "required": [
+                "s"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "t"
+          ],
+          "properties": {
+            "t": {
+              "const": "float"
+            },
+            "v": {
+              "type": "number"
+            },
+            "s": {
+              "enum": [
+                "nan",
+                "inf",
+                "-inf"
+              ]
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "v"
+              ]
+            },
+            {
+              "required": [
+                "s"
+              ]
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "required": [
+            "t",
+            "v"
+          ],
+          "properties": {
+            "t": {
+              "const": "str"
+            },
+            "v": {
+              "type": "string"
+            },
+            "len": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "trunc": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "t",
+            "b64"
+          ],
+          "properties": {
+            "t": {
+              "const": "bytes"
+            },
+            "b64": {
+              "type": "string"
+            },
+            "len": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "trunc": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "t",
+            "oid"
+          ],
+          "properties": {
+            "t": {
+              "const": "ref"
+            },
+            "oid": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "t",
+            "type"
+          ],
+          "properties": {
+            "t": {
+              "const": "opaque"
+            },
+            "type": {
+              "type": "string"
+            },
+            "oid": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "t"
+          ],
+          "properties": {
+            "t": {
+              "const": "redacted"
+            }
+          }
+        }
+      ]
+    },
+    "TypeRef": {
+      "type": "object",
+      "required": [
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "module": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "list",
+            "tuple",
+            "dict",
+            "set",
+            "frozenset",
+            "str",
+            "bytes",
+            "object",
+            "opaque"
+          ]
+        }
+      }
+    },
+    "Snapshot": {
+      "type": "object",
+      "required": [
+        "kind",
+        "len"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "list",
+            "tuple",
+            "dict",
+            "set",
+            "frozenset",
+            "object",
+            "opaque"
+          ]
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Value"
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "$ref": "#/$defs/Value"
+              },
+              {
+                "$ref": "#/$defs/Value"
+              }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Value"
+          }
+        },
+        "len": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "trunc": {
+          "type": "boolean"
+        },
+        "unordered": {
+          "type": "boolean"
+        }
+      }
+    },
+    "FnRef": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "qualname": {
+          "type": "string"
+        },
+        "fid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "implicit": {
+          "type": "boolean",
+          "description": "compiler-made scope (comprehension, generator expression, module body); optional, additive in IR v1"
+        }
+      }
+    },
+    "NamedValue": {
+      "type": "object",
+      "required": [
+        "name",
+        "v"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "v": {
+          "$ref": "#/$defs/Value"
+        },
+        "receiver": {
+          "type": "boolean",
+          "description": "instance receiver (bound method). Optional, additive in IR v1. Consumers use this flag, not the parameter name."
+        }
+      }
+    },
+    "ExcRef": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "module": {
+          "type": "string"
+        },
+        "oid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Value"
+          }
+        }
+      }
+    },
+    "Path": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "$ref": "#/$defs/Value"
+          }
+        ]
+      }
+    },
+    "Session": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "schema",
+        "version",
+        "session",
+        "created",
+        "producer",
+        "clock"
+      ],
+      "properties": {
+        "k": {
+          "const": "session"
+        },
+        "seq": {
+          "const": 0
+        },
+        "schema": {
+          "const": "algoverse.ir"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^1\\.[0-9]+$"
+        },
+        "session": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "created": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "producer": {
+          "type": "object",
+          "required": [
+            "lang",
+            "runtime",
+            "adapter",
+            "adapter_version",
+            "backend"
+          ],
+          "properties": {
+            "lang": {
+              "type": "string"
+            },
+            "runtime": {
+              "type": "string"
+            },
+            "adapter": {
+              "type": "string"
+            },
+            "adapter_version": {
+              "type": "string"
+            },
+            "backend": {
+              "type": "string"
+            },
+            "capabilities": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "clock": {
+          "type": "object",
+          "required": [
+            "unit",
+            "kind"
+          ],
+          "properties": {
+            "unit": {
+              "const": "ns"
+            },
+            "kind": {
+              "const": "monotonic"
+            }
+          }
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "options": {
+          "type": "object"
+        },
+        "limits": {
+          "type": "object"
+        },
+        "entry": {
+          "type": "string"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "Source": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "fid",
+        "path",
+        "sha256",
+        "lang"
+      ],
+      "properties": {
+        "k": {
+          "const": "source"
+        },
+        "fid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "lang": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "SessionEnd": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "outcome",
+        "complete",
+        "events",
+        "dropped"
+      ],
+      "properties": {
+        "k": {
+          "const": "session.end"
+        },
+        "outcome": {
+          "enum": [
+            "return",
+            "exception",
+            "timeout",
+            "cancelled",
+            "tracer_error",
+            "detached"
+          ]
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "events": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dropped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "LaneStart": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "lane",
+        "kind",
+        "name"
+      ],
+      "properties": {
+        "k": {
+          "const": "lane.start"
+        },
+        "kind": {
+          "enum": [
+            "main",
+            "thread",
+            "task"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "native": {},
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "LaneEnd": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "lane"
+      ],
+      "properties": {
+        "k": {
+          "const": "lane.end"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "FrameEnter": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "fr",
+        "fn",
+        "lane"
+      ],
+      "properties": {
+        "k": {
+          "const": "frame.enter"
+        },
+        "parent": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "fn": {
+          "$ref": "#/$defs/FnRef"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedValue"
+          }
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "FrameExit": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "fr",
+        "how"
+      ],
+      "properties": {
+        "k": {
+          "const": "frame.exit"
+        },
+        "how": {
+          "enum": [
+            "return",
+            "unwind",
+            "yield"
+          ]
+        },
+        "v": {
+          "$ref": "#/$defs/Value"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "FrameResume": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "fr",
+        "how"
+      ],
+      "properties": {
+        "k": {
+          "const": "frame.resume"
+        },
+        "how": {
+          "enum": [
+            "next",
+            "send",
+            "throw"
+          ]
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "Line": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "fr",
+        "loc"
+      ],
+      "properties": {
+        "k": {
+          "const": "line"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "Branch": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "fr",
+        "loc",
+        "dir"
+      ],
+      "properties": {
+        "k": {
+          "const": "branch"
+        },
+        "dir": {
+          "enum": [
+            "taken",
+            "not_taken",
+            "left",
+            "right"
+          ]
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "VarSet": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "scope",
+        "name",
+        "v"
+      ],
+      "properties": {
+        "k": {
+          "const": "var.set"
+        },
+        "scope": {
+          "enum": [
+            "local",
+            "global",
+            "nonlocal",
+            "cell"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "v": {
+          "$ref": "#/$defs/Value"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "VarDel": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "scope",
+        "name"
+      ],
+      "properties": {
+        "k": {
+          "const": "var.del"
+        },
+        "scope": {
+          "enum": [
+            "local",
+            "global",
+            "nonlocal",
+            "cell"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "ObjNew": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "oid",
+        "gen",
+        "type",
+        "snap"
+      ],
+      "properties": {
+        "k": {
+          "const": "obj.new"
+        },
+        "oid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "gen": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "type": {
+          "$ref": "#/$defs/TypeRef"
+        },
+        "snap": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "ObjMut": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "oid",
+        "op"
+      ],
+      "properties": {
+        "k": {
+          "const": "obj.mut"
+        },
+        "oid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "op": {
+          "enum": [
+            "set",
+            "insert",
+            "delete",
+            "append",
+            "extend",
+            "pop",
+            "clear",
+            "reorder",
+            "swap",
+            "attr.set",
+            "attr.del",
+            "replace"
+          ]
+        },
+        "path": {
+          "$ref": "#/$defs/Path"
+        },
+        "v": {
+          "$ref": "#/$defs/Value"
+        },
+        "old": {
+          "$ref": "#/$defs/Value"
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "perm": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "snap": {
+          "$ref": "#/$defs/Snapshot"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "ObjFree": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "oid",
+        "gen"
+      ],
+      "properties": {
+        "k": {
+          "const": "obj.free"
+        },
+        "oid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "gen": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "CallNative": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "fr",
+        "fn",
+        "args"
+      ],
+      "properties": {
+        "k": {
+          "const": "call.native"
+        },
+        "fn": {
+          "type": "string"
+        },
+        "self": {
+          "$ref": "#/$defs/Value"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Value"
+          }
+        },
+        "v": {
+          "$ref": "#/$defs/Value"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "Compare": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "fr",
+        "loc",
+        "op",
+        "l",
+        "r",
+        "result"
+      ],
+      "properties": {
+        "k": {
+          "const": "compare"
+        },
+        "op": {
+          "enum": [
+            "<",
+            "<=",
+            ">",
+            ">=",
+            "==",
+            "!=",
+            "is",
+            "is not",
+            "in",
+            "not in"
+          ]
+        },
+        "l": {
+          "$ref": "#/$defs/Value"
+        },
+        "r": {
+          "$ref": "#/$defs/Value"
+        },
+        "result": {
+          "type": "boolean"
+        },
+        "p": {
+          "const": "observed"
+        }
+      }
+    },
+    "ExcRaise": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "fr",
+        "exc"
+      ],
+      "properties": {
+        "k": {
+          "const": "exc.raise"
+        },
+        "exc": {
+          "$ref": "#/$defs/ExcRef"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "ExcHandled": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "fr",
+        "exc"
+      ],
+      "properties": {
+        "k": {
+          "const": "exc.handled"
+        },
+        "exc": {
+          "$ref": "#/$defs/ExcRef"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "ExcReraise": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "fr",
+        "exc"
+      ],
+      "properties": {
+        "k": {
+          "const": "exc.reraise"
+        },
+        "exc": {
+          "$ref": "#/$defs/ExcRef"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "Annotate": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "label"
+      ],
+      "properties": {
+        "k": {
+          "const": "annotate"
+        },
+        "label": {
+          "type": "string"
+        },
+        "targets": {
+          "type": "array"
+        },
+        "data": {},
+        "p": {
+          "const": "annotated"
+        }
+      }
+    },
+    "Checkpoint": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "objects",
+        "lanes"
+      ],
+      "properties": {
+        "k": {
+          "const": "checkpoint"
+        },
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "oid",
+              "gen",
+              "type",
+              "snap"
+            ],
+            "properties": {
+              "oid": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "gen": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "type": {
+                "$ref": "#/$defs/TypeRef"
+              },
+              "snap": {
+                "$ref": "#/$defs/Snapshot"
+              }
+            }
+          }
+        },
+        "lanes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "lane",
+              "frames"
+            ],
+            "properties": {
+              "lane": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "frames": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "fr",
+                    "fn",
+                    "locals"
+                  ],
+                  "properties": {
+                    "fr": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "fn": {
+                      "$ref": "#/$defs/FnRef"
+                    },
+                    "locals": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/NamedValue"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "globals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedValue"
+          }
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "Gap": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "reason",
+        "scope"
+      ],
+      "properties": {
+        "k": {
+          "const": "gap"
+        },
+        "reason": {
+          "enum": [
+            "max_events",
+            "max_bytes",
+            "backpressure",
+            "tracer_error",
+            "unsupported",
+            "timeout",
+            "redacted",
+            "detached"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "events",
+            "values",
+            "objects",
+            "lanes"
+          ]
+        },
+        "from_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dropped_events": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "detail": {
+          "type": "string"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "Diag": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p",
+        "level",
+        "code",
+        "message"
+      ],
+      "properties": {
+        "k": {
+          "const": "diag"
+        },
+        "level": {
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "description": "stable machine code, snake_case, e.g. limit_max_events"
+        },
+        "message": {
+          "type": "string",
+          "description": "one human sentence, no stack traces"
+        },
+        "component": {
+          "enum": [
+            "trace",
+            "adapter",
+            "hub",
+            "semantics",
+            "motion",
+            "studio",
+            "cli",
+            "core"
+          ],
+          "description": "product module that raised it (ADR-0015)"
+        },
+        "hint": {
+          "type": "string",
+          "description": "actionable next step for the user"
+        },
+        "loc": {
+          "$ref": "#/$defs/Loc"
+        },
+        "fr": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "exc": {
+          "$ref": "#/$defs/ExcRef"
+        },
+        "data": {
+          "type": "object",
+          "description": "structured, language-agnostic details"
+        },
+        "p": {
+          "$ref": "#/$defs/ProducerProvenance"
+        }
+      }
+    },
+    "Extension": {
+      "type": "object",
+      "required": [
+        "seq",
+        "k",
+        "t",
+        "p"
+      ],
+      "properties": {
+        "k": {
+          "type": "string",
+          "pattern": "^x-"
+        }
+      }
+    }
+  }
+}

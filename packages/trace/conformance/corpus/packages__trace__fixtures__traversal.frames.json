@@ -1,0 +1,840 @@
+{
+  "algorithm": "array_traversal",
+  "eventCount": 18,
+  "frameCount": 18,
+  "frames": [
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [],
+        "scopes": []
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 1,
+      "links": {},
+      "operation": "program.start",
+      "step": 0,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": []
+      },
+      "variables": {}
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 1,
+      "links": {},
+      "operation": "scope.enter",
+      "step": 1,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": []
+      },
+      "variables": {}
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": -1,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 2,
+      "links": {},
+      "operation": "loop.enter",
+      "step": 2,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": []
+      },
+      "variables": {}
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 0,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 2,
+      "links": {},
+      "operation": "loop.iteration",
+      "step": 3,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": []
+      },
+      "variables": {}
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 0,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 2,
+      "links": {},
+      "operation": "assign",
+      "step": 4,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": []
+      },
+      "variables": {
+        "i": 0
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 0,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "searching"
+        },
+        "indices": [
+          0
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 3,
+      "links": {},
+      "operation": "index.read",
+      "step": 5,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": []
+      },
+      "variables": {
+        "i": 0
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 0,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "searching"
+        },
+        "indices": [
+          0
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 3,
+      "links": {},
+      "operation": "struct",
+      "step": 6,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5
+        ]
+      },
+      "variables": {
+        "i": 0
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 1,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "searching"
+        },
+        "indices": [
+          0
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 2,
+      "links": {},
+      "operation": "loop.iteration",
+      "step": 7,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5
+        ]
+      },
+      "variables": {
+        "i": 0
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 1,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "searching"
+        },
+        "indices": [
+          0
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 2,
+      "links": {},
+      "operation": "assign",
+      "step": 8,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5
+        ]
+      },
+      "variables": {
+        "i": 1
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 1,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "searching"
+        },
+        "indices": [
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 3,
+      "links": {},
+      "operation": "index.read",
+      "step": 9,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5
+        ]
+      },
+      "variables": {
+        "i": 1
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 1,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "searching"
+        },
+        "indices": [
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 3,
+      "links": {},
+      "operation": "struct",
+      "step": 10,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5,
+          2
+        ]
+      },
+      "variables": {
+        "i": 1
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 2,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "searching"
+        },
+        "indices": [
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 2,
+      "links": {},
+      "operation": "loop.iteration",
+      "step": 11,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5,
+          2
+        ]
+      },
+      "variables": {
+        "i": 1
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 2,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "searching"
+        },
+        "indices": [
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 2,
+      "links": {},
+      "operation": "assign",
+      "step": 12,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5,
+          2
+        ]
+      },
+      "variables": {
+        "i": 2
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 2,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "2": "searching"
+        },
+        "indices": [
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 3,
+      "links": {},
+      "operation": "index.read",
+      "step": 13,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5,
+          2
+        ]
+      },
+      "variables": {
+        "i": 2
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [
+          {
+            "id": "L1",
+            "iteration": 2,
+            "kind": "for",
+            "label": "i in range(len(arr))"
+          }
+        ],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "2": "searching"
+        },
+        "indices": [
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 3,
+      "links": {},
+      "operation": "struct",
+      "step": 14,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5,
+          2,
+          8
+        ]
+      },
+      "variables": {
+        "i": 2
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [],
+        "scopes": [
+          {
+            "id": "s0",
+            "kind": "module",
+            "name": "<module>"
+          }
+        ]
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "2": "searching"
+        },
+        "indices": [
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 2,
+      "links": {},
+      "operation": "loop.exit",
+      "step": 15,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5,
+          2,
+          8
+        ]
+      },
+      "variables": {
+        "i": 2
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [],
+        "scopes": []
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "2": "searching"
+        },
+        "indices": [
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 3,
+      "links": {},
+      "operation": "scope.exit",
+      "step": 16,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5,
+          2,
+          8
+        ]
+      },
+      "variables": {
+        "i": 2
+      }
+    },
+    {
+      "algorithm": "array_traversal",
+      "callStack": [],
+      "description": "Program started",
+      "execution": {
+        "loops": [],
+        "scopes": [],
+        "status": "success"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "2": "searching"
+        },
+        "indices": [
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 3,
+      "links": {},
+      "operation": "program.end",
+      "step": 17,
+      "structures": {
+        "array": [
+          5,
+          2,
+          8
+        ],
+        "output": [
+          5,
+          2,
+          8
+        ]
+      },
+      "variables": {
+        "i": 2
+      }
+    }
+  ],
+  "language": "python",
+  "stats": {
+    "accesses": 0,
+    "assignments": 3,
+    "calls": 0,
+    "comparisons": 0,
+    "duration": 17,
+    "eventCount": 18,
+    "maxDepth": 0,
+    "returns": 0,
+    "swaps": 0
+  },
+  "version": "0.3"
+}

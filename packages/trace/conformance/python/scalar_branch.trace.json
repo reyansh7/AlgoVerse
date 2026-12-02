@@ -1,0 +1,58 @@
+{
+  "algorithm": "scalar_branch",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "x": 10
+        },
+        "frame": "scalar_branch"
+      },
+      "line": 251,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S251c0",
+        "kind": "function",
+        "name": "scalar_branch"
+      },
+      "line": 251,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "x > 5",
+        "taken": true
+      },
+      "line": 252,
+      "timestamp": 3,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "S251c0"
+      },
+      "line": 251,
+      "timestamp": 4,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "scalar_branch",
+        "value": 12
+      },
+      "line": 256,
+      "timestamp": 5,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {}
+  },
+  "version": "0.3"
+}

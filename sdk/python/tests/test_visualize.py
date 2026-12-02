@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from algoverse import Trace, TraceError, visualize
+from algoverse import Trace, visualize
 
 
 class VisualizeDecoratorTests(unittest.TestCase):
@@ -35,8 +35,10 @@ class VisualizeDecoratorTests(unittest.TestCase):
             self.assertEqual(doc["metadata"]["initial"]["array"], [5, 4, 3, 2])
             types = [e["type"] for e in doc["events"]]
             self.assertIn("call", types)
-            self.assertIn("swap", types)
             self.assertIn("return", types)
+            # Default path is observation-first: it does not wrap in TraceArray,
+            # so it must not invent swap/compare events.
+            self.assertNotIn("swap", types)
             self.assertEqual(bubble_sort.last_path, out.resolve())
 
     def test_write_false_keeps_in_memory_only(self) -> None:
@@ -80,13 +82,18 @@ class VisualizeDecoratorTests(unittest.TestCase):
             [3, 4],
         )
 
-    def test_missing_list_raises(self) -> None:
+    def test_missing_list_is_still_traceable(self) -> None:
         @visualize(write=False, open_player=False)
         def add(a, b):
             return a + b
 
-        with self.assertRaises(TraceError):
-            add(1, 2)
+        self.assertEqual(add(1, 2), 3)
+        self.assertIsNotNone(add.last_trace)
+        doc = add.last_trace.to_dict()
+        self.assertEqual(doc["version"], "0.3")
+        types = [e["type"] for e in doc["events"]]
+        self.assertIn("call", types)
+        self.assertIn("return", types)
 
     def test_exception_restores_and_does_not_write(self) -> None:
         @visualize(write=True, open_player=False)
@@ -102,6 +109,10 @@ class VisualizeDecoratorTests(unittest.TestCase):
             self.assertFalse(out.exists())
             self.assertIsNotNone(boom.last_trace)
             self.assertIsNone(boom.last_path)
+            doc = boom.last_trace.to_dict()
+            kinds = [e["data"]["kind"] for e in doc["events"] if e["type"] == "error"]
+            self.assertIn("runtime_error", kinds)
+            self.assertEqual(doc["outcome"]["status"], "runtime_error")
 
     def test_open_player_invokes_viewer(self) -> None:
         @visualize(write=False, open_player=True)
@@ -146,7 +157,7 @@ class VisualizeDecoratorTests(unittest.TestCase):
         sort_me([2, 1])
         self.assertEqual(sort_me.last_trace.algorithm, "custom_id")
 
-    def test_compact_bubble_is_short_and_semantic(self) -> None:
+    def test_default_records_execution_not_a_story_profile(self) -> None:
         @visualize(write=False, open_player=False)
         def bubble_sort(arr):
             n = len(arr)
@@ -159,25 +170,28 @@ class VisualizeDecoratorTests(unittest.TestCase):
         bubble_sort([5, 4, 3, 2])
         doc = bubble_sort.last_trace.to_dict()
         types = [e["type"] for e in doc["events"]]
-        # Educational story — no debugger noise.
         self.assertNotIn("line", types)
-        self.assertEqual(types[0], "call")
-        self.assertEqual(types[-1], "return")
-        self.assertIn("compare", types)
-        self.assertIn("swap", types)
-        self.assertIn("highlight", types)  # pass-complete locks
-        self.assertLessEqual(len(types), 30)
-        self.assertEqual(types.count("call"), 1)
-        self.assertEqual(types.count("return"), 1)
-        self.assertEqual(types.count("swap"), 6)
-        self.assertEqual(types.count("compare"), 6)
-        # Every decision carries a WHY description.
-        for e in doc["events"]:
-            if e["type"] in ("compare", "swap", "highlight", "call", "return"):
-                self.assertTrue(
-                    (e.get("description") or "").strip(),
-                    msg=f"missing teaching text on {e['type']}",
-                )
+        self.assertIn("call", types)
+        self.assertIn("return", types)
+        # Observation-first default: no invented structure events, no story rewrite.
+        self.assertNotIn("compare", types)
+        self.assertNotIn("swap", types)
+        self.assertNotIn("story", doc.get("metadata") or {})
+        self.assertIn(types[0], ("program.start", "call", "scope.enter"))
+        self.assertIn(types[-1], ("program.end", "return", "scope.exit"))
+
+    def test_story_auto_is_opt_in(self) -> None:
+        @visualize(write=False, open_player=False, story="auto", control_flow=False)
+        def bubble_sort(arr):
+            n = len(arr)
+            for i in range(n - 1):
+                for j in range(n - i - 1):
+                    if arr[j] > arr[j + 1]:
+                        arr[j], arr[j + 1] = arr[j + 1], arr[j]
+            return arr
+
+        bubble_sort([5, 4, 3, 2])
+        doc = bubble_sort.last_trace.to_dict()
         self.assertEqual(doc["metadata"]["story"]["profile"], "bubble")
 
     def test_story_off_skips_narrative_rewrite(self) -> None:

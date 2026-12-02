@@ -93,7 +93,11 @@ function derivedWhatHappened(event: TraceEvent): string {
   switch (event.type) {
     case "compare": {
       const vals = event.data.values;
+      const isScalarCompare = event.data.j === -1;
       if (vals && vals.length >= 2) {
+        if (isScalarCompare) {
+          return `${phase}Compared ${formatValue(vals[0])} at [${event.data.i}] with ${formatValue(vals[1])}.`;
+        }
         return `${phase}Examined ${formatValue(vals[0])} at [${event.data.i}] against ${formatValue(vals[1])} at [${event.data.j}].`;
       }
       return `${phase}Examined indices [${event.data.i}] and [${event.data.j}].`;
@@ -151,6 +155,61 @@ function derivedWhatHappened(event: TraceEvent): string {
       return "Updated focus.";
     case "struct":
       return `Updated structure ${event.data.name}.`;
+    case "program.start":
+      return event.data.entry
+        ? `Started execution at ${event.data.entry}.`
+        : "Started execution.";
+    case "program.end":
+      return event.data.status && event.data.status !== "success"
+        ? `Execution ended with status ${event.data.status}.`
+        : "Finished execution.";
+    case "branch": {
+      const cond = event.data.label ? event.data.label : "condition";
+      return `${phase}${cond} evaluated to ${event.data.taken}.`;
+    }
+    case "loop.enter":
+      return event.data.label
+        ? `${phase}Entered loop (${event.data.label}).`
+        : `${phase}Entered loop.`;
+    case "loop.iteration":
+      return event.data.value !== undefined
+        ? `${phase}Loop iteration ${event.data.n} (value ${formatValue(event.data.value)}).`
+        : `${phase}Loop iteration ${event.data.n}.`;
+    case "loop.exit":
+      return event.data.iterations !== undefined
+        ? `${phase}Exited loop after ${event.data.iterations} iteration(s).`
+        : `${phase}Exited loop.`;
+    case "break":
+      return `${phase}Broke out of the loop.`;
+    case "continue":
+      return `${phase}Continued to the next iteration.`;
+    case "scope.enter":
+      return event.data.name
+        ? `${phase}Entered scope ${event.data.name}.`
+        : `${phase}Entered a new scope.`;
+    case "scope.exit":
+      return `${phase}Left the current scope.`;
+    case "variable.read":
+      return event.data.value !== undefined
+        ? `${phase}Read ${event.data.name} = ${formatValue(event.data.value)}.`
+        : `${phase}Read ${event.data.name}.`;
+    case "variable.delete":
+      return `${phase}Deleted ${event.data.name}.`;
+    case "index.read":
+      return event.data.value !== undefined
+        ? `${phase}Read index [${event.data.i}] = ${formatValue(event.data.value)}.`
+        : `${phase}Read index [${event.data.i}].`;
+    case "semantic": {
+      const op = event.data.op;
+      const targets = event.data.targets?.length
+        ? ` (${event.data.targets.join(", ")})`
+        : "";
+      return event.data.note
+        ? `${phase}${event.data.note}`
+        : `${phase}${op}${targets}.`;
+    }
+    case "error":
+      return `${event.data.kind}: ${event.data.message}`;
     default:
       return "Execution advanced one step.";
   }
@@ -164,7 +223,11 @@ function whatChangedFromEvent(
 
   switch (event.type) {
     case "compare":
-      items.push(`[${event.data.i}] compared with [${event.data.j}]`);
+      if (event.data.j === -1) {
+        items.push(`[${event.data.i}] compared with ${formatValue(event.data.values?.[1])}`);
+      } else {
+        items.push(`[${event.data.i}] compared with [${event.data.j}]`);
+      }
       break;
     case "swap":
       items.push(`[${event.data.i}] ↔ [${event.data.j}]`);
@@ -215,6 +278,18 @@ function whatChangedFromEvent(
         items.push(`sorted [${event.data.sorted.join(", ")}]`);
       }
       break;
+    case "branch":
+      items.push(`${event.data.label ?? "condition"} → ${event.data.taken}`);
+      break;
+    case "loop.iteration":
+      items.push(`iteration ${event.data.n}`);
+      break;
+    case "semantic":
+      items.push(event.data.op);
+      break;
+    case "error":
+      items.push(`${event.data.kind}: ${event.data.message}`);
+      break;
   }
 
   if (diff) {
@@ -244,6 +319,9 @@ function buildNotice(
   state: ExecutionState | null,
 ): string | null {
   if (event.type === "compare") {
+    if (event.data.j === -1) {
+      return `Watch [${event.data.i}] compared with ${formatValue(event.data.values?.[1])}.`;
+    }
     return `Watch indices [${event.data.i}] and [${event.data.j}].`;
   }
   if (event.type === "swap") {
@@ -300,8 +378,18 @@ function structureHints(
 
   switch (event.type) {
     case "compare":
-      pushIndex(event.data.i, "compare", "comparing");
-      pushIndex(event.data.j, "compare", "comparing");
+      if (event.data.j === -1) {
+        pushIndex(event.data.i, "compare", "comparing");
+        hints.push({
+          kind: "variable",
+          label: formatValue(event.data.values?.[1]),
+          detail: "compared with",
+          colorKey: "selected",
+        });
+      } else {
+        pushIndex(event.data.i, "compare", "comparing");
+        pushIndex(event.data.j, "compare", "comparing");
+      }
       break;
     case "swap":
       pushIndex(event.data.i, "swap", "swapped");

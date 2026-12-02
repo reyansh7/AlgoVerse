@@ -1,0 +1,315 @@
+{
+  "algorithm": "merge_sort",
+  "eventCount": 8,
+  "frameCount": 8,
+  "frames": [
+    {
+      "algorithm": "merge_sort",
+      "callStack": [
+        "merge_sort"
+      ],
+      "description": "Call merge_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "call",
+      "step": 0,
+      "structures": {
+        "array": [
+          3,
+          1,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "merge_sort"
+        ]
+      }
+    },
+    {
+      "algorithm": "merge_sort",
+      "callStack": [
+        "merge_sort"
+      ],
+      "description": "Call merge_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "assign",
+      "step": 1,
+      "structures": {
+        "array": [
+          3,
+          1,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "merge_sort"
+        ],
+        "mid": 1
+      }
+    },
+    {
+      "algorithm": "merge_sort",
+      "callStack": [
+        "merge_sort"
+      ],
+      "description": "Divide left half",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "left",
+          "1": "left"
+        },
+        "indices": [
+          0,
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "highlight",
+      "step": 2,
+      "structures": {
+        "array": [
+          3,
+          1,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "merge_sort"
+        ],
+        "mid": 1
+      }
+    },
+    {
+      "algorithm": "merge_sort",
+      "callStack": [
+        "merge_sort"
+      ],
+      "description": "Divide left half",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "write"
+        },
+        "indices": [
+          0
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "write",
+      "step": 3,
+      "structures": {
+        "array": [
+          1,
+          1,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "merge_sort"
+        ],
+        "mid": 1
+      }
+    },
+    {
+      "algorithm": "merge_sort",
+      "callStack": [
+        "merge_sort"
+      ],
+      "description": "Divide left half",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "write"
+        },
+        "indices": [
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "write",
+      "step": 4,
+      "structures": {
+        "array": [
+          1,
+          2,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "merge_sort"
+        ],
+        "mid": 1
+      }
+    },
+    {
+      "algorithm": "merge_sort",
+      "callStack": [
+        "merge_sort"
+      ],
+      "description": "Divide left half",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "2": "write"
+        },
+        "indices": [
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "write",
+      "step": 5,
+      "structures": {
+        "array": [
+          1,
+          2,
+          3
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "merge_sort"
+        ],
+        "mid": 1
+      }
+    },
+    {
+      "algorithm": "merge_sort",
+      "callStack": [
+        "merge_sort"
+      ],
+      "description": "Divide left half",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "merged",
+          "1": "merged",
+          "2": "merged"
+        },
+        "indices": [
+          0,
+          1,
+          2
+        ],
+        "nodes": [],
+        "sorted": [
+          0,
+          1,
+          2
+        ]
+      },
+      "line": 0,
+      "links": {},
+      "operation": "highlight",
+      "step": 6,
+      "structures": {
+        "array": [
+          1,
+          2,
+          3
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "merge_sort"
+        ],
+        "mid": 1
+      }
+    },
+    {
+      "algorithm": "merge_sort",
+      "callStack": [],
+      "description": "Divide left half",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "merged",
+          "1": "merged",
+          "2": "merged"
+        },
+        "indices": [
+          0,
+          1,
+          2
+        ],
+        "nodes": [],
+        "sorted": [
+          0,
+          1,
+          2
+        ]
+      },
+      "line": 0,
+      "links": {},
+      "operation": "return",
+      "step": 7,
+      "structures": {
+        "array": [
+          1,
+          2,
+          3
+        ],
+        "output": [
+          1,
+          2,
+          3
+        ]
+      },
+      "variables": {
+        "__callStack": [],
+        "mid": 1,
+        "result": [
+          1,
+          2,
+          3
+        ]
+      }
+    }
+  ],
+  "language": "python",
+  "stats": {
+    "accesses": 3,
+    "assignments": 1,
+    "calls": 1,
+    "comparisons": 0,
+    "duration": 7,
+    "eventCount": 8,
+    "maxDepth": 1,
+    "returns": 1,
+    "swaps": 0
+  },
+  "version": "0.1"
+}

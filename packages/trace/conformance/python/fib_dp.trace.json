@@ -1,0 +1,171 @@
+{
+  "algorithm": "fib_dp",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "n": 10
+        },
+        "frame": "fib_dp"
+      },
+      "line": 215,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S215c0",
+        "kind": "function",
+        "name": "fib_dp"
+      },
+      "line": 215,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "n >= 1",
+        "taken": true
+      },
+      "line": 217,
+      "timestamp": 3,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L219c4",
+        "kind": "for",
+        "label": "i in range(2, n + 1)"
+      },
+      "line": 219,
+      "timestamp": 4,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L219c4",
+        "n": 0,
+        "value": 2
+      },
+      "line": 219,
+      "timestamp": 5,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L219c4",
+        "n": 1,
+        "value": 3
+      },
+      "line": 219,
+      "timestamp": 6,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L219c4",
+        "n": 2,
+        "value": 4
+      },
+      "line": 219,
+      "timestamp": 7,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L219c4",
+        "n": 3,
+        "value": 5
+      },
+      "line": 219,
+      "timestamp": 8,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L219c4",
+        "n": 4,
+        "value": 6
+      },
+      "line": 219,
+      "timestamp": 9,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L219c4",
+        "n": 5,
+        "value": 7
+      },
+      "line": 219,
+      "timestamp": 10,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L219c4",
+        "n": 6,
+        "value": 8
+      },
+      "line": 219,
+      "timestamp": 11,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L219c4",
+        "n": 7,
+        "value": 9
+      },
+      "line": 219,
+      "timestamp": 12,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L219c4",
+        "n": 8,
+        "value": 10
+      },
+      "line": 219,
+      "timestamp": 13,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L219c4",
+        "iterations": 9
+      },
+      "line": 219,
+      "timestamp": 14,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "S215c0"
+      },
+      "line": 215,
+      "timestamp": 15,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "fib_dp",
+        "value": 55
+      },
+      "line": 221,
+      "timestamp": 16,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {
+      "array": [
+        0
+      ]
+    }
+  },
+  "version": "0.3"
+}

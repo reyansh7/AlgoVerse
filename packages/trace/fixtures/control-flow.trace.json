@@ -1,0 +1,69 @@
+{
+  "version": "0.3",
+  "language": "python",
+  "algorithm": "control_flow",
+  "source": {
+    "path": "program2.py",
+    "code": "x = 10\nif x > 5:\n    x += 2\nelse:\n    x -= 2\n"
+  },
+  "runtime": { "name": "cpython", "version": "3.11" },
+  "metadata": {
+    "initial": {},
+    "presentation": { "primaryStructure": "variables", "views": ["variables", "source"] }
+  },
+  "outcome": { "status": "success", "durationMs": 0.4 },
+  "events": [
+    {
+      "type": "program.start",
+      "timestamp": 0,
+      "line": 1,
+      "data": { "entry": "<module>" }
+    },
+    {
+      "type": "scope.enter",
+      "timestamp": 1,
+      "line": 1,
+      "data": { "id": "s0", "kind": "module", "name": "<module>" }
+    },
+    {
+      "type": "assign",
+      "timestamp": 2,
+      "line": 1,
+      "source": { "path": "program2.py", "line": 1, "column": 0, "endLine": 1, "endColumn": 6 },
+      "data": { "name": "x", "value": 10 }
+    },
+    {
+      "type": "variable.read",
+      "timestamp": 3,
+      "line": 2,
+      "source": { "path": "program2.py", "line": 2, "column": 3, "endLine": 2, "endColumn": 4 },
+      "data": { "name": "x", "value": 10 }
+    },
+    {
+      "type": "branch",
+      "timestamp": 4,
+      "line": 2,
+      "source": { "path": "program2.py", "line": 2, "column": 3, "endLine": 2, "endColumn": 9 },
+      "data": { "taken": true, "kind": "if", "label": "x > 5" }
+    },
+    {
+      "type": "assign",
+      "timestamp": 5,
+      "line": 3,
+      "source": { "path": "program2.py", "line": 3, "column": 4, "endLine": 3, "endColumn": 10 },
+      "data": { "name": "x", "value": 12 }
+    },
+    {
+      "type": "scope.exit",
+      "timestamp": 6,
+      "line": 5,
+      "data": { "id": "s0" }
+    },
+    {
+      "type": "program.end",
+      "timestamp": 7,
+      "line": 5,
+      "data": { "status": "success" }
+    }
+  ]
+}

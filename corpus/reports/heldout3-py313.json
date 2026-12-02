@@ -1,0 +1,822 @@
+{
+ "split": "heldout3",
+ "traces": "C:\\Users\\reyan\\Algoverse-m2-staging\\m9\\corpus313b",
+ "python": "3.13.11",
+ "programs": 21,
+ "evaluated": 21,
+ "missing": [],
+ "granularity": "program",
+ "ops": {
+  "swap": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": null,
+   "recall": null
+  },
+  "compare": {
+   "tp": 10,
+   "fp": 0,
+   "fn": 2,
+   "fpIds": [],
+   "fnIds": [
+    "kth_order_statistic",
+    "sum_of_subsets"
+   ],
+   "precision": 1,
+   "recall": 0.8333333333333334
+  },
+  "read": {
+   "tp": 13,
+   "fp": 2,
+   "fn": 1,
+   "fpIds": [
+    "partition_linked_list",
+    "remove_nth_from_end"
+   ],
+   "fnIds": [
+    "prefix_evaluation"
+   ],
+   "precision": 0.8666666666666667,
+   "recall": 0.9285714285714286
+  },
+  "write": {
+   "tp": 5,
+   "fp": 1,
+   "fn": 2,
+   "fpIds": [
+    "partition_linked_list"
+   ],
+   "fnIds": [
+    "integer_partition",
+    "matrix_chain_order"
+   ],
+   "precision": 0.8333333333333334,
+   "recall": 0.7142857142857143
+  },
+  "push": {
+   "tp": 4,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "monotonic_window"
+   ],
+   "precision": 1,
+   "recall": 0.8
+  },
+  "pop": {
+   "tp": 4,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "monotonic_window"
+   ],
+   "precision": 1,
+   "recall": 0.8
+  },
+  "enqueue": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "monotonic_window"
+   ],
+   "precision": null,
+   "recall": 0
+  },
+  "dequeue": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "monotonic_window"
+   ],
+   "precision": null,
+   "recall": 0
+  },
+  "insert": {
+   "tp": 3,
+   "fp": 1,
+   "fn": 0,
+   "fpIds": [
+    "partition_linked_list"
+   ],
+   "fnIds": [],
+   "precision": 0.75,
+   "recall": 1
+  },
+  "delete": {
+   "tp": 0,
+   "fp": 1,
+   "fn": 0,
+   "fpIds": [
+    "monotonic_window"
+   ],
+   "fnIds": [],
+   "precision": 0,
+   "recall": null
+  },
+  "link": {
+   "tp": 4,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "unlink": {
+   "tp": 2,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "visit": {
+   "tp": 0,
+   "fp": 1,
+   "fn": 1,
+   "fpIds": [
+    "palindrome_partitioning"
+   ],
+   "fnIds": [
+    "dijkstra_matrix"
+   ],
+   "precision": 0,
+   "recall": 0
+  },
+  "relax": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "dijkstra_matrix"
+   ],
+   "precision": null,
+   "recall": 0
+  },
+  "cell_update": {
+   "tp": 2,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "palindrome_partitioning"
+   ],
+   "precision": 1,
+   "recall": 0.6666666666666666
+  }
+ },
+ "structures": {
+  "array": {
+   "tp": 13,
+   "fp": 1,
+   "fn": 0,
+   "fpIds": [
+    "partition_linked_list"
+   ],
+   "fnIds": [],
+   "precision": 0.9285714285714286,
+   "recall": 1
+  },
+  "string": {
+   "tp": 2,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "matrix": {
+   "tp": 4,
+   "fp": 1,
+   "fn": 0,
+   "fpIds": [
+    "boruvka_mst"
+   ],
+   "fnIds": [],
+   "precision": 0.8,
+   "recall": 1
+  },
+  "map": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "prefix_evaluation"
+   ],
+   "precision": 1,
+   "recall": 0.5
+  },
+  "set": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": null,
+   "recall": null
+  },
+  "linked_list": {
+   "tp": 3,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "stack": {
+   "tp": 4,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "queue": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "monotonic_window"
+   ],
+   "precision": null,
+   "recall": 0
+  },
+  "tree": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "heap": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": null,
+   "recall": null
+  },
+  "graph": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "dijkstra_matrix"
+   ],
+   "precision": 1,
+   "recall": 0.5
+  },
+  "call_tree": {
+   "tp": 7,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  }
+ },
+ "microOps": {
+  "tp": 47,
+  "fp": 6,
+  "fn": 12,
+  "precision": 0.8867924528301887,
+  "recall": 0.7966101694915254
+ },
+ "microStructures": {
+  "tp": 36,
+  "fp": 2,
+  "fn": 3,
+  "precision": 0.9473684210526315,
+  "recall": 0.9230769230769231
+ },
+ "integrity": {
+  "ops": 931,
+  "observedOps": 0,
+  "basisMismatch": 0,
+  "missingEvidence": 0
+ },
+ "perProgram": [
+  {
+   "id": "largest_rectangle",
+   "labels": {
+    "structures": [
+     "array",
+     "stack"
+    ],
+    "ops": [
+     "compare",
+     "pop",
+     "push",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "stack"
+    ],
+    "ops": {
+     "read": 17,
+     "push": 7,
+     "compare": 10,
+     "pop": 6
+    }
+   }
+  },
+  {
+   "id": "max_non_adjacent_sum",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 7
+    }
+   }
+  },
+  {
+   "id": "min_steps_to_one",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "write": 13,
+     "read": 22
+    }
+   }
+  },
+  {
+   "id": "palindrome_partitioning",
+   "labels": {
+    "structures": [
+     "array",
+     "matrix",
+     "string"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "matrix",
+     "string"
+    ],
+    "ops": {
+     "read": 40,
+     "visit": 11,
+     "compare": 14,
+     "write": 5
+    }
+   }
+  },
+  {
+   "id": "peak_divide",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {
+     "read": 12,
+     "compare": 5
+    }
+   }
+  },
+  {
+   "id": "kth_order_statistic",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {}
+   }
+  },
+  {
+   "id": "monotonic_window",
+   "labels": {
+    "structures": [
+     "array",
+     "queue"
+    ],
+    "ops": [
+     "compare",
+     "dequeue",
+     "enqueue",
+     "insert",
+     "pop",
+     "push",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 27,
+     "insert": 14,
+     "compare": 16,
+     "delete": 7
+    }
+   }
+  },
+  {
+   "id": "integer_partition",
+   "labels": {
+    "structures": [
+     "matrix"
+    ],
+    "ops": [
+     "cell_update",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "matrix"
+    ],
+    "ops": {
+     "cell_update": 57,
+     "read": 51
+    }
+   }
+  },
+  {
+   "id": "tribonacci",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "write": 8,
+     "read": 7
+    }
+   }
+  },
+  {
+   "id": "matrix_chain_order",
+   "labels": {
+    "structures": [
+     "array",
+     "matrix"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "matrix"
+    ],
+    "ops": {
+     "cell_update": 63,
+     "read": 70,
+     "compare": 20
+    }
+   }
+  },
+  {
+   "id": "sum_of_subsets",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {
+     "read": 38,
+     "insert": 2
+    }
+   }
+  },
+  {
+   "id": "power_sum",
+   "labels": {
+    "structures": [
+     "call_tree"
+    ],
+    "ops": []
+   },
+   "got": {
+    "structures": [
+     "call_tree"
+    ],
+    "ops": {}
+   }
+  },
+  {
+   "id": "all_subsequences",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree",
+     "stack"
+    ],
+    "ops": [
+     "pop",
+     "push",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree",
+     "stack"
+    ],
+    "ops": {
+     "read": 7,
+     "push": 7,
+     "pop": 7
+    }
+   }
+  },
+  {
+   "id": "symmetric_tree",
+   "labels": {
+    "structures": [
+     "call_tree",
+     "tree"
+    ],
+    "ops": [
+     "compare",
+     "link"
+    ]
+   },
+   "got": {
+    "structures": [
+     "call_tree",
+     "tree"
+    ],
+    "ops": {
+     "link": 6,
+     "compare": 1
+    }
+   }
+  },
+  {
+   "id": "is_palindrome_list",
+   "labels": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": [
+     "compare",
+     "link",
+     "unlink"
+    ]
+   },
+   "got": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": {
+     "unlink": 2,
+     "link": 1,
+     "compare": 2
+    }
+   }
+  },
+  {
+   "id": "partition_linked_list",
+   "labels": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": [
+     "compare",
+     "link",
+     "unlink"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "linked_list"
+    ],
+    "ops": {
+     "read": 8,
+     "write": 6,
+     "compare": 5,
+     "link": 6,
+     "unlink": 1,
+     "insert": 6
+    }
+   }
+  },
+  {
+   "id": "remove_nth_from_end",
+   "labels": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": [
+     "link"
+    ]
+   },
+   "got": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": {
+     "read": 7,
+     "link": 5
+    }
+   }
+  },
+  {
+   "id": "prefix_evaluation",
+   "labels": {
+    "structures": [
+     "map",
+     "stack"
+    ],
+    "ops": [
+     "pop",
+     "push",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "stack"
+    ],
+    "ops": {
+     "push": 9,
+     "pop": 9
+    }
+   }
+  },
+  {
+   "id": "postfix_to_infix",
+   "labels": {
+    "structures": [
+     "stack",
+     "string"
+    ],
+    "ops": [
+     "pop",
+     "push"
+    ]
+   },
+   "got": {
+    "structures": [
+     "stack",
+     "string"
+    ],
+    "ops": {
+     "push": 9,
+     "pop": 9
+    }
+   }
+  },
+  {
+   "id": "boruvka_mst",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph",
+     "map"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph",
+     "map",
+     "matrix"
+    ],
+    "ops": {
+     "read": 105,
+     "insert": 16,
+     "compare": 53,
+     "write": 16
+    }
+   }
+  },
+  {
+   "id": "dijkstra_matrix",
+   "labels": {
+    "structures": [
+     "array",
+     "graph",
+     "matrix"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "relax",
+     "visit",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "matrix"
+    ],
+    "ops": {
+     "write": 9,
+     "read": 65,
+     "compare": 5
+    }
+   }
+  }
+ ]
+}

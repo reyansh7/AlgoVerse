@@ -12,7 +12,7 @@ export type ArrayValue = number | string;
 /** Detect an exact two-index exchange between consecutive array snapshots. */
 export function detectSwap(
   prev?: readonly ArrayValue[] | null,
-  curr?: readonly ArrayValue[] | null,
+  curr?: readonly ArrayValue[] | null
 ): [number, number] | null {
   return detectPairSwap(prev, curr);
 }
@@ -27,12 +27,17 @@ export function nextBarIdentities(
   previousIds: readonly string[],
   prevArray: readonly ArrayValue[] | null | undefined,
   nextArray: readonly ArrayValue[],
-  opts?: { reset?: boolean },
+  opts?: { reset?: boolean }
 ): string[] {
   const n = nextArray.length;
   if (n === 0) return [];
 
-  if (opts?.reset || previousIds.length !== n || !prevArray || prevArray.length !== n) {
+  if (
+    opts?.reset ||
+    previousIds.length !== n ||
+    !prevArray ||
+    prevArray.length !== n
+  ) {
     return Array.from({ length: n }, (_, i) => `bar-${i}`);
   }
 

@@ -1,0 +1,33 @@
+{
+  "method": "Playwright Chromium; t0 = spawn of `python examples/m2/bubble_sort.py` (interpreter start included); url = production webbrowser.open request observed by the driver; first_step = stage shows a step",
+  "machine": {
+    "platform": "win32",
+    "release": "10.0.26300",
+    "cpu": "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics     ",
+    "cores": 16
+  },
+  "runs": [
+    {
+      "url_ms": 635.6,
+      "first_step_ms": 787.9
+    },
+    {
+      "url_ms": 586.1,
+      "first_step_ms": 670
+    },
+    {
+      "url_ms": 584.5,
+      "first_step_ms": 677.4
+    },
+    {
+      "url_ms": 557.8,
+      "first_step_ms": 634.8
+    },
+    {
+      "url_ms": 556.7,
+      "first_step_ms": 645
+    }
+  ],
+  "median_url_ms": 584.5,
+  "median_first_step_ms": 670
+}

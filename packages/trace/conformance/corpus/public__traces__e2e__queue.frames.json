@@ -1,0 +1,208 @@
+{
+  "algorithm": "queue_ops",
+  "eventCount": 6,
+  "frameCount": 6,
+  "frames": [
+    {
+      "algorithm": "queue_ops",
+      "callStack": [
+        "queue_ops"
+      ],
+      "description": "Enqueue two, dequeue one",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "call",
+      "step": 0,
+      "structures": {
+        "queue": []
+      },
+      "variables": {
+        "__callStack": [
+          "queue_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "queue_ops",
+      "callStack": [
+        "queue_ops"
+      ],
+      "description": "Enqueue 11",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 1,
+      "structures": {
+        "queue": [
+          11
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "queue_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "queue_ops",
+      "callStack": [
+        "queue_ops"
+      ],
+      "description": "Enqueue 5",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 2,
+      "structures": {
+        "queue": [
+          11,
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "queue_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "queue_ops",
+      "callStack": [
+        "queue_ops"
+      ],
+      "description": "Inspect front",
+      "focus": {
+        "index": 0,
+        "structure": "queue"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "focus"
+        },
+        "indices": [
+          0
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "focus",
+      "step": 3,
+      "structures": {
+        "queue": [
+          11,
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "queue_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "queue_ops",
+      "callStack": [
+        "queue_ops"
+      ],
+      "description": "Dequeue 11",
+      "focus": {
+        "index": 0,
+        "structure": "queue"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "focus"
+        },
+        "indices": [
+          0
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 4,
+      "structures": {
+        "queue": [
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "queue_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "queue_ops",
+      "callStack": [],
+      "description": "Dequeue 11",
+      "focus": {
+        "index": 0,
+        "structure": "queue"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "focus"
+        },
+        "indices": [
+          0
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "return",
+      "step": 5,
+      "structures": {
+        "queue": [
+          5
+        ]
+      },
+      "variables": {
+        "__callStack": []
+      }
+    }
+  ],
+  "language": "python",
+  "stats": {
+    "accesses": 0,
+    "assignments": 0,
+    "calls": 1,
+    "comparisons": 0,
+    "duration": 5,
+    "eventCount": 6,
+    "maxDepth": 1,
+    "returns": 1,
+    "swaps": 0
+  },
+  "version": "0.2"
+}

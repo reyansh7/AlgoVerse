@@ -1,0 +1,635 @@
+{
+  "algorithm": "trie_insert",
+  "eventCount": 12,
+  "frameCount": 12,
+  "frames": [
+    {
+      "algorithm": "trie_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Insert \"cat\"",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "call",
+      "step": 0,
+      "structures": {
+        "trie": {
+          "nodes": [],
+          "root": null
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ],
+        "word": "cat"
+      }
+    },
+    {
+      "algorithm": "trie_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Root child 'c'",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n-c"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "node",
+      "step": 1,
+      "structures": {
+        "trie": {
+          "nodes": [
+            {
+              "id": "n-c",
+              "left": null,
+              "right": null,
+              "value": "c"
+            }
+          ],
+          "root": "n-c"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ],
+        "word": "cat"
+      }
+    },
+    {
+      "algorithm": "trie_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Child 'a'",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n-a"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "node",
+      "step": 2,
+      "structures": {
+        "trie": {
+          "nodes": [
+            {
+              "id": "n-c",
+              "left": "n-a",
+              "right": null,
+              "value": "c"
+            },
+            {
+              "id": "n-a",
+              "left": null,
+              "right": null,
+              "value": "a"
+            }
+          ],
+          "root": "n-c"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ],
+        "word": "cat"
+      }
+    },
+    {
+      "algorithm": "trie_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Terminal 't'",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n-t"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "node",
+      "step": 3,
+      "structures": {
+        "trie": {
+          "nodes": [
+            {
+              "id": "n-c",
+              "left": "n-a",
+              "right": null,
+              "value": "c"
+            },
+            {
+              "id": "n-a",
+              "left": "n-t",
+              "right": null,
+              "value": "a"
+            },
+            {
+              "id": "n-t",
+              "left": null,
+              "right": null,
+              "value": "t"
+            }
+          ],
+          "root": "n-c"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ],
+        "word": "cat"
+      }
+    },
+    {
+      "algorithm": "trie_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "\"cat\" complete",
+      "focus": {
+        "entity": "n-t",
+        "structure": "trie"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n-t"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "focus",
+      "step": 4,
+      "structures": {
+        "trie": {
+          "nodes": [
+            {
+              "id": "n-c",
+              "left": "n-a",
+              "right": null,
+              "value": "c"
+            },
+            {
+              "id": "n-a",
+              "left": "n-t",
+              "right": null,
+              "value": "a"
+            },
+            {
+              "id": "n-t",
+              "left": null,
+              "right": null,
+              "value": "t"
+            }
+          ],
+          "root": "n-c"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ],
+        "word": "cat"
+      }
+    },
+    {
+      "algorithm": "trie_insert",
+      "callStack": [],
+      "description": "\"cat\" complete",
+      "focus": {
+        "entity": "n-t",
+        "structure": "trie"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n-t"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "return",
+      "step": 5,
+      "structures": {
+        "trie": {
+          "nodes": [
+            {
+              "id": "n-c",
+              "left": "n-a",
+              "right": null,
+              "value": "c"
+            },
+            {
+              "id": "n-a",
+              "left": "n-t",
+              "right": null,
+              "value": "a"
+            },
+            {
+              "id": "n-t",
+              "left": null,
+              "right": null,
+              "value": "t"
+            }
+          ],
+          "root": "n-c"
+        }
+      },
+      "variables": {
+        "__callStack": [],
+        "word": "cat"
+      }
+    },
+    {
+      "algorithm": "trie_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Insert \"car\"",
+      "focus": {
+        "entity": "n-t",
+        "structure": "trie"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n-t"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "call",
+      "step": 6,
+      "structures": {
+        "trie": {
+          "nodes": [
+            {
+              "id": "n-c",
+              "left": "n-a",
+              "right": null,
+              "value": "c"
+            },
+            {
+              "id": "n-a",
+              "left": "n-t",
+              "right": null,
+              "value": "a"
+            },
+            {
+              "id": "n-t",
+              "left": null,
+              "right": null,
+              "value": "t"
+            }
+          ],
+          "root": "n-c"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ],
+        "word": "car"
+      }
+    },
+    {
+      "algorithm": "trie_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Walk 'c'",
+      "focus": {
+        "entity": "n-t",
+        "structure": "trie"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n-c"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "highlight",
+      "step": 7,
+      "structures": {
+        "trie": {
+          "nodes": [
+            {
+              "id": "n-c",
+              "left": "n-a",
+              "right": null,
+              "value": "c"
+            },
+            {
+              "id": "n-a",
+              "left": "n-t",
+              "right": null,
+              "value": "a"
+            },
+            {
+              "id": "n-t",
+              "left": null,
+              "right": null,
+              "value": "t"
+            }
+          ],
+          "root": "n-c"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ],
+        "word": "car"
+      }
+    },
+    {
+      "algorithm": "trie_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Walk 'a'",
+      "focus": {
+        "entity": "n-t",
+        "structure": "trie"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n-a"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "highlight",
+      "step": 8,
+      "structures": {
+        "trie": {
+          "nodes": [
+            {
+              "id": "n-c",
+              "left": "n-a",
+              "right": null,
+              "value": "c"
+            },
+            {
+              "id": "n-a",
+              "left": "n-t",
+              "right": null,
+              "value": "a"
+            },
+            {
+              "id": "n-t",
+              "left": null,
+              "right": null,
+              "value": "t"
+            }
+          ],
+          "root": "n-c"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ],
+        "word": "car"
+      }
+    },
+    {
+      "algorithm": "trie_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "Branch 'r'",
+      "focus": {
+        "entity": "n-t",
+        "structure": "trie"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n-r"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "node",
+      "step": 9,
+      "structures": {
+        "trie": {
+          "nodes": [
+            {
+              "id": "n-c",
+              "left": "n-a",
+              "right": null,
+              "value": "c"
+            },
+            {
+              "id": "n-a",
+              "left": "n-t",
+              "right": "n-r",
+              "value": "a"
+            },
+            {
+              "id": "n-t",
+              "left": null,
+              "right": null,
+              "value": "t"
+            },
+            {
+              "id": "n-r",
+              "left": null,
+              "right": null,
+              "value": "r"
+            }
+          ],
+          "root": "n-c"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ],
+        "word": "car"
+      }
+    },
+    {
+      "algorithm": "trie_insert",
+      "callStack": [
+        "insert"
+      ],
+      "description": "\"car\" complete",
+      "focus": {
+        "entity": "n-r",
+        "structure": "trie"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n-r"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "focus",
+      "step": 10,
+      "structures": {
+        "trie": {
+          "nodes": [
+            {
+              "id": "n-c",
+              "left": "n-a",
+              "right": null,
+              "value": "c"
+            },
+            {
+              "id": "n-a",
+              "left": "n-t",
+              "right": "n-r",
+              "value": "a"
+            },
+            {
+              "id": "n-t",
+              "left": null,
+              "right": null,
+              "value": "t"
+            },
+            {
+              "id": "n-r",
+              "left": null,
+              "right": null,
+              "value": "r"
+            }
+          ],
+          "root": "n-c"
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "insert"
+        ],
+        "word": "car"
+      }
+    },
+    {
+      "algorithm": "trie_insert",
+      "callStack": [],
+      "description": "\"car\" complete",
+      "focus": {
+        "entity": "n-r",
+        "structure": "trie"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "n-r"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "return",
+      "step": 11,
+      "structures": {
+        "trie": {
+          "nodes": [
+            {
+              "id": "n-c",
+              "left": "n-a",
+              "right": null,
+              "value": "c"
+            },
+            {
+              "id": "n-a",
+              "left": "n-t",
+              "right": "n-r",
+              "value": "a"
+            },
+            {
+              "id": "n-t",
+              "left": null,
+              "right": null,
+              "value": "t"
+            },
+            {
+              "id": "n-r",
+              "left": null,
+              "right": null,
+              "value": "r"
+            }
+          ],
+          "root": "n-c"
+        }
+      },
+      "variables": {
+        "__callStack": [],
+        "word": "car"
+      }
+    }
+  ],
+  "language": "python",
+  "stats": {
+    "accesses": 0,
+    "assignments": 0,
+    "calls": 2,
+    "comparisons": 0,
+    "duration": 11,
+    "eventCount": 12,
+    "maxDepth": 1,
+    "returns": 2,
+    "swaps": 0
+  },
+  "version": "0.2"
+}

@@ -1,14 +1,44 @@
 /**
  * Parse / stringify / validate TraceDocument JSON.
- * Accepts Trace IR v0.1 and v0.2.
+ * Accepts Trace IR v0.1, v0.2 and v0.3.
  */
 
-import { TRACE_EVENT_TYPES, type TraceEvent, type TraceEventType } from "./events";
+import {
+  TRACE_EVENT_TYPES,
+  minVersionForEvent,
+  type TraceEvent,
+  type TraceEventType,
+  type TraceErrorKind,
+  type TraceOutcomeStatus,
+  type TraceSourceSpan,
+} from "./events";
 import {
   TRACE_VERSIONS,
   type TraceDocument,
+  type TraceOutcome,
   type TraceVersion,
 } from "./schema";
+
+const OUTCOME_STATUSES: readonly TraceOutcomeStatus[] = [
+  "success",
+  "syntax_error",
+  "compile_error",
+  "runtime_error",
+  "timeout",
+  "memory_limit",
+  "recursion_limit",
+  "cancelled",
+];
+
+const ERROR_KINDS: readonly TraceErrorKind[] = [
+  "syntax_error",
+  "compile_error",
+  "runtime_error",
+  "timeout",
+  "memory_limit",
+  "recursion_limit",
+  "cancelled",
+];
 
 export class TraceValidationError extends Error {
   constructor(
@@ -38,7 +68,55 @@ const STRUCTURE_KEYS = [
   "output",
 ] as const;
 
-function assertEvent(raw: unknown, path: string): TraceEvent {
+/**
+ * Validate an optional `event.source` span.
+ *
+ * The type has existed since v0.2 but was never checked, so no producer could
+ * rely on it being well-formed. Validating it is a prerequisite for column-
+ * accurate source mapping from AST-based instrumentation.
+ */
+function assertSourceSpan(raw: unknown, path: string): void {
+  if (!isObject(raw)) {
+    throw new TraceValidationError(
+      "optional source must be an object { path?, line?, column?, endLine?, endColumn? }",
+      path,
+    );
+  }
+  if (raw.path !== undefined && typeof raw.path !== "string") {
+    throw new TraceValidationError("source.path must be a string", `${path}.path`);
+  }
+  for (const key of ["line", "column", "endLine", "endColumn"] as const) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0) {
+      throw new TraceValidationError(
+        `source.${key} must be a non-negative integer`,
+        `${path}.${key}`,
+      );
+    }
+  }
+  const { line, endLine, column, endColumn } = raw as Record<string, number | undefined>;
+  if (line !== undefined && endLine !== undefined && endLine < line) {
+    throw new TraceValidationError(
+      "source.endLine must not precede source.line",
+      `${path}.endLine`,
+    );
+  }
+  if (
+    line !== undefined &&
+    endLine === line &&
+    column !== undefined &&
+    endColumn !== undefined &&
+    endColumn < column
+  ) {
+    throw new TraceValidationError(
+      "source.endColumn must not precede source.column on the same line",
+      `${path}.endColumn`,
+    );
+  }
+}
+
+function assertEvent(raw: unknown, path: string, version: TraceVersion): TraceEvent {
   if (!isObject(raw)) {
     throw new TraceValidationError(
       "event must be an object — each events[] item needs type, timestamp, and data",
@@ -49,6 +127,16 @@ function assertEvent(raw: unknown, path: string): TraceEvent {
   if (typeof type !== "string" || !TRACE_EVENT_TYPES.includes(type as TraceEventType)) {
     throw new TraceValidationError(
       `type must be one of: ${TRACE_EVENT_TYPES.join(", ")}`,
+      `${path}.type`,
+    );
+  }
+  // A document must declare a version high enough to express its own contents.
+  // Without this a v0.3 producer could ship control-flow events under
+  // version "0.2", and an older reader would drop them without any signal.
+  const required = minVersionForEvent(type as TraceEventType);
+  if (required > version) {
+    throw new TraceValidationError(
+      `event type "${type}" was introduced in Trace IR v${required} but the document declares version ${version} — raise the document version`,
       `${path}.type`,
     );
   }
@@ -63,6 +151,9 @@ function assertEvent(raw: unknown, path: string): TraceEvent {
   }
   if (raw.description !== undefined && typeof raw.description !== "string") {
     throw new TraceValidationError("optional description must be a string", `${path}.description`);
+  }
+  if (raw.source !== undefined) {
+    assertSourceSpan(raw.source, `${path}.source`);
   }
   if (!isObject(raw.data)) {
     throw new TraceValidationError("data must be an object", `${path}.data`);
@@ -153,15 +244,186 @@ function assertEvent(raw: unknown, path: string): TraceEvent {
         );
       }
       break;
+
+    /* ------------------------------------------------------------- v0.3 --- */
+    case "program.start":
+    case "program.end":
+      break;
+    case "branch":
+      if (typeof data.taken !== "boolean") {
+        throw new TraceValidationError(
+          "branch requires data.taken (boolean) — the observed outcome, never an assumed one",
+          `${path}.data.taken`,
+        );
+      }
+      break;
+    case "loop.enter":
+    case "loop.exit":
+      if (typeof data.id !== "string" || !data.id) {
+        throw new TraceValidationError(
+          `${type} requires data.id (string) identifying the syntactic loop`,
+          `${path}.data.id`,
+        );
+      }
+      break;
+    case "loop.iteration":
+      if (typeof data.id !== "string" || !data.id) {
+        throw new TraceValidationError(
+          "loop.iteration requires data.id (string)",
+          `${path}.data.id`,
+        );
+      }
+      if (typeof data.n !== "number" || !Number.isInteger(data.n) || data.n < 0) {
+        throw new TraceValidationError(
+          "loop.iteration requires data.n (non-negative integer, 0-based)",
+          `${path}.data.n`,
+        );
+      }
+      break;
+    case "break":
+    case "continue":
+      if (data.loopId !== undefined && typeof data.loopId !== "string") {
+        throw new TraceValidationError(
+          `${type} data.loopId must be a string when present`,
+          `${path}.data.loopId`,
+        );
+      }
+      break;
+    case "scope.enter":
+    case "scope.exit":
+      if (typeof data.id !== "string" || !data.id) {
+        throw new TraceValidationError(
+          `${type} requires data.id (string) identifying the scope instance`,
+          `${path}.data.id`,
+        );
+      }
+      break;
+    case "variable.read":
+    case "variable.delete":
+      if (typeof data.name !== "string" || !data.name) {
+        throw new TraceValidationError(
+          `${type} requires data.name (string)`,
+          `${path}.data.name`,
+        );
+      }
+      break;
+    case "index.read":
+      if (typeof data.i !== "number") {
+        throw new TraceValidationError("index.read requires numeric data.i", `${path}.data.i`);
+      }
+      break;
+    case "semantic":
+      if (typeof data.op !== "string" || !data.op) {
+        throw new TraceValidationError(
+          "semantic requires data.op (non-empty string label)",
+          `${path}.data.op`,
+        );
+      }
+      if (data.targets !== undefined && !Array.isArray(data.targets)) {
+        throw new TraceValidationError(
+          "semantic data.targets must be an array of indices or ids",
+          `${path}.data.targets`,
+        );
+      }
+      break;
+    case "error":
+      if (typeof data.kind !== "string" || !ERROR_KINDS.includes(data.kind as TraceErrorKind)) {
+        throw new TraceValidationError(
+          `error requires data.kind — one of: ${ERROR_KINDS.join(", ")}`,
+          `${path}.data.kind`,
+        );
+      }
+      if (typeof data.message !== "string") {
+        throw new TraceValidationError(
+          "error requires data.message (string)",
+          `${path}.data.message`,
+        );
+      }
+      break;
   }
 
   return raw as unknown as TraceEvent;
+}
+
+/** Validate the optional v0.3 `outcome` envelope. */
+function assertOutcome(raw: unknown, path: string): TraceOutcome {
+  if (!isObject(raw)) {
+    throw new TraceValidationError("outcome must be an object", path);
+  }
+  const status = raw.status;
+  if (typeof status !== "string" || !OUTCOME_STATUSES.includes(status as TraceOutcomeStatus)) {
+    throw new TraceValidationError(
+      `outcome.status must be one of: ${OUTCOME_STATUSES.join(", ")}`,
+      `${path}.status`,
+    );
+  }
+  const outcome: TraceOutcome = { status: status as TraceOutcomeStatus };
+
+  if (raw.durationMs !== undefined) {
+    if (typeof raw.durationMs !== "number" || !Number.isFinite(raw.durationMs) || raw.durationMs < 0) {
+      throw new TraceValidationError(
+        "outcome.durationMs must be a non-negative finite number",
+        `${path}.durationMs`,
+      );
+    }
+    outcome.durationMs = raw.durationMs;
+  }
+
+  if (raw.error !== undefined) {
+    const err = raw.error;
+    if (!isObject(err)) {
+      throw new TraceValidationError("outcome.error must be an object", `${path}.error`);
+    }
+    if (typeof err.kind !== "string" || !ERROR_KINDS.includes(err.kind as TraceErrorKind)) {
+      throw new TraceValidationError(
+        `outcome.error.kind must be one of: ${ERROR_KINDS.join(", ")}`,
+        `${path}.error.kind`,
+      );
+    }
+    if (typeof err.message !== "string") {
+      throw new TraceValidationError(
+        "outcome.error.message must be a string",
+        `${path}.error.message`,
+      );
+    }
+    if (err.source !== undefined) assertSourceSpan(err.source, `${path}.error.source`);
+    if (
+      err.atEvent !== undefined &&
+      (typeof err.atEvent !== "number" || !Number.isInteger(err.atEvent) || err.atEvent < 0)
+    ) {
+      throw new TraceValidationError(
+        "outcome.error.atEvent must be a non-negative integer index into events[]",
+        `${path}.error.atEvent`,
+      );
+    }
+    outcome.error = {
+      kind: err.kind as TraceErrorKind,
+      message: err.message,
+      name: typeof err.name === "string" ? err.name : undefined,
+      source: err.source as TraceSourceSpan | undefined,
+      atEvent: err.atEvent as number | undefined,
+    };
+  }
+
+  if (outcome.status !== "success" && !outcome.error) {
+    throw new TraceValidationError(
+      `outcome.status "${outcome.status}" requires outcome.error describing the failure`,
+      `${path}.error`,
+    );
+  }
+
+  return outcome;
 }
 
 function hasBootstrap(initial: Record<string, unknown>, version: TraceVersion): boolean {
   if (version === "0.1") {
     return Array.isArray(initial.array);
   }
+  // v0.3 relaxation: a program may legitimately touch no visualizable
+  // structure at all (`x = 10; if x > 5: x += 2`). Requiring a structure key
+  // would force such traces to fabricate an empty array they never had, so
+  // v0.3 requires only that `initial` be present.
+  if (version === "0.3") return true;
   return STRUCTURE_KEYS.some((k) => initial[k] !== undefined);
 }
 
@@ -199,15 +461,17 @@ export function validateTrace(raw: unknown): TraceDocument {
     throw new TraceValidationError("events must be an array of Trace events", "events");
   }
 
-  const events = raw.events.map((e, i) => assertEvent(e, `events[${i}]`));
+  const events = raw.events.map((e, i) => assertEvent(e, `events[${i}]`, ver));
 
   const meta = isObject(raw.metadata) ? raw.metadata : undefined;
   const initial = meta && isObject(meta.initial) ? meta.initial : undefined;
   if (!initial || !hasBootstrap(initial, ver)) {
     throw new TraceValidationError(
       ver === "0.1"
-        ? 'v0.1 requires metadata.initial.array — see docs/TRACE.md'
-        : "v0.2 requires metadata.initial with at least one structure key (array|list|stack|queue|map|tree|heap|graph|trie|table) — see docs/TRACE_IR.md",
+        ? "v0.1 requires metadata.initial.array — see docs/TRACE.md"
+        : ver === "0.2"
+          ? "v0.2 requires metadata.initial with at least one structure key (array|list|stack|queue|map|tree|heap|graph|trie|table) — see docs/TRACE_IR.md"
+          : "v0.3 requires metadata.initial to be an object (it may be empty) — see docs/TRACE_IR.md",
       "metadata.initial",
     );
   }
@@ -244,6 +508,15 @@ export function validateTrace(raw: unknown): TraceDocument {
       name: typeof raw.runtime.name === "string" ? raw.runtime.name : undefined,
       version: typeof raw.runtime.version === "string" ? raw.runtime.version : undefined,
     };
+  }
+  if (raw.outcome !== undefined) {
+    if (ver !== "0.3") {
+      throw new TraceValidationError(
+        `outcome was introduced in Trace IR v0.3 but the document declares version ${ver}`,
+        "outcome",
+      );
+    }
+    doc.outcome = assertOutcome(raw.outcome, "outcome");
   }
 
   return doc;

@@ -1,0 +1,489 @@
+{
+  "algorithm": "inorder",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "tree": {
+            "left": {
+              "left": null,
+              "right": null,
+              "value": 1
+            },
+            "right": {
+              "left": null,
+              "right": null,
+              "value": 3
+            },
+            "value": 2
+          }
+        },
+        "frame": "inorder"
+      },
+      "line": 198,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S198c0",
+        "kind": "function",
+        "name": "inorder"
+      },
+      "line": 198,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "name": "out",
+        "value": [
+          1
+        ]
+      },
+      "line": 200,
+      "timestamp": 3,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          {
+            "left": {
+              "left": null,
+              "right": null,
+              "value": 1
+            },
+            "right": {
+              "left": null,
+              "right": null,
+              "value": 3
+            },
+            "value": 2
+          }
+        ]
+      },
+      "line": 201,
+      "timestamp": 4,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": {
+          "left": {
+            "left": null,
+            "right": null,
+            "value": 1
+          },
+          "right": {
+            "left": null,
+            "right": null,
+            "value": 3
+          },
+          "value": 2
+        }
+      },
+      "line": 202,
+      "timestamp": 5,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L202c4",
+        "kind": "while",
+        "label": "stack or node is not None"
+      },
+      "line": 202,
+      "timestamp": 6,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L202c4",
+        "n": 0
+      },
+      "line": 202,
+      "timestamp": 7,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "kind": "while",
+        "label": "node is not None"
+      },
+      "line": 203,
+      "timestamp": 8,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "n": 0
+      },
+      "line": 203,
+      "timestamp": 9,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          {
+            "left": {
+              "left": null,
+              "right": null,
+              "value": 1
+            },
+            "right": {
+              "left": null,
+              "right": null,
+              "value": 3
+            },
+            "value": 2
+          },
+          {
+            "left": null,
+            "right": null,
+            "value": 1
+          }
+        ]
+      },
+      "line": 205,
+      "timestamp": 10,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": {
+          "left": null,
+          "right": null,
+          "value": 1
+        }
+      },
+      "line": 203,
+      "timestamp": 11,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "n": 1
+      },
+      "line": 203,
+      "timestamp": 12,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          {
+            "left": {
+              "left": null,
+              "right": null,
+              "value": 1
+            },
+            "right": {
+              "left": null,
+              "right": null,
+              "value": 3
+            },
+            "value": 2
+          }
+        ]
+      },
+      "line": 205,
+      "timestamp": 13,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": null
+      },
+      "line": 203,
+      "timestamp": 14,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "iterations": 2
+      },
+      "line": 203,
+      "timestamp": 15,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": []
+      },
+      "line": 207,
+      "timestamp": 16,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": {
+          "left": null,
+          "right": null,
+          "value": 1
+        }
+      },
+      "line": 207,
+      "timestamp": 17,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "out",
+        "value": [
+          1,
+          2
+        ]
+      },
+      "line": 208,
+      "timestamp": 18,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": null
+      },
+      "line": 202,
+      "timestamp": 19,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L202c4",
+        "n": 1
+      },
+      "line": 202,
+      "timestamp": 20,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "kind": "while",
+        "label": "node is not None"
+      },
+      "line": 203,
+      "timestamp": 21,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "iterations": 0
+      },
+      "line": 203,
+      "timestamp": 22,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          {
+            "left": null,
+            "right": null,
+            "value": 3
+          }
+        ]
+      },
+      "line": 207,
+      "timestamp": 23,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": {
+          "left": {
+            "left": null,
+            "right": null,
+            "value": 1
+          },
+          "right": {
+            "left": null,
+            "right": null,
+            "value": 3
+          },
+          "value": 2
+        }
+      },
+      "line": 207,
+      "timestamp": 24,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "out",
+        "value": [
+          1,
+          2,
+          3
+        ]
+      },
+      "line": 208,
+      "timestamp": 25,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": {
+          "left": null,
+          "right": null,
+          "value": 3
+        }
+      },
+      "line": 202,
+      "timestamp": 26,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L202c4",
+        "n": 2
+      },
+      "line": 202,
+      "timestamp": 27,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "kind": "while",
+        "label": "node is not None"
+      },
+      "line": 203,
+      "timestamp": 28,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "n": 0
+      },
+      "line": 203,
+      "timestamp": 29,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": []
+      },
+      "line": 205,
+      "timestamp": 30,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": null
+      },
+      "line": 203,
+      "timestamp": 31,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "iterations": 1
+      },
+      "line": 203,
+      "timestamp": 32,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": []
+      },
+      "line": 207,
+      "timestamp": 33,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": {
+          "left": null,
+          "right": null,
+          "value": 3
+        }
+      },
+      "line": 207,
+      "timestamp": 34,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "out",
+        "value": [
+          1,
+          2,
+          3
+        ]
+      },
+      "line": 208,
+      "timestamp": 35,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": null
+      },
+      "line": 202,
+      "timestamp": 36,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L202c4",
+        "iterations": 3
+      },
+      "line": 202,
+      "timestamp": 37,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "S198c0"
+      },
+      "line": 198,
+      "timestamp": 38,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "inorder",
+        "value": [
+          1,
+          2,
+          3
+        ]
+      },
+      "line": 209,
+      "timestamp": 39,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {}
+  },
+  "version": "0.3"
+}

@@ -1,6 +1,7 @@
 /**
  * Typed error hierarchy for @algoverse/core.
- * TraceValidationError remains in @algoverse/trace and is re-exported for compatibility.
+ * Trace validation errors live in @algoverse/trace (TraceValidationError) —
+ * they are NOT re-exported here; import them from @algoverse/trace directly.
  */
 declare class AlgoVerseError extends Error {
     readonly code: string;

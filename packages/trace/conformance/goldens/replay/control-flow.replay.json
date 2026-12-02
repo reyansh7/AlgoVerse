@@ -1,0 +1,196 @@
+[
+  {
+    "step": 0,
+    "operation": "program.start",
+    "array": [],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [],
+    "plan": {
+      "phases": [
+        "highlight",
+        "action",
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "program.start"
+    }
+  },
+  {
+    "step": 1,
+    "operation": "scope.enter",
+    "array": [],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [],
+    "plan": {
+      "phases": [
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "scope.enter"
+    }
+  },
+  {
+    "step": 2,
+    "operation": "assign",
+    "array": [],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [],
+    "plan": {
+      "phases": [
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "assign"
+    }
+  },
+  {
+    "step": 3,
+    "operation": "variable.read",
+    "array": [],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [],
+    "plan": {
+      "phases": [
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "variable.read"
+    }
+  },
+  {
+    "step": 4,
+    "operation": "branch",
+    "array": [],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [],
+    "plan": {
+      "phases": [
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "branch"
+    }
+  },
+  {
+    "step": 5,
+    "operation": "assign",
+    "array": [],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [],
+    "plan": {
+      "phases": [
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "assign"
+    }
+  },
+  {
+    "step": 6,
+    "operation": "scope.exit",
+    "array": [],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [],
+    "plan": {
+      "phases": [
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "scope.exit"
+    }
+  },
+  {
+    "step": 7,
+    "operation": "program.end",
+    "array": [],
+    "heap": null,
+    "queue": null,
+    "graphNodes": null,
+    "highlights": {
+      "nodes": [],
+      "edges": [],
+      "indices": [],
+      "indexKinds": {},
+      "sorted": []
+    },
+    "callStack": [],
+    "plan": {
+      "phases": [
+        "settle"
+      ],
+      "swap": null,
+      "pulseIndices": [],
+      "emphasizeOperation": "program.end"
+    }
+  }
+]

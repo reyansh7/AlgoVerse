@@ -15,7 +15,7 @@ class OrphanProbeTests(unittest.TestCase):
     def test_scalar_compare_emits_probe_highlight(self) -> None:
         """arr[j] > key must not vanish — orphan single-index reads become probes."""
 
-        @visualize(open_player=False, story="off")
+        @visualize(open_player=False, story="off", wrap=True, highlight_reads=True)
         def insertion_step(arr):
             key = arr[1]
             j = 0

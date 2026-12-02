@@ -1,74 +1,59 @@
 /**
- * Run the full AlgoVerse baseline benchmark suite and merge JSON results.
+ * Benchmark suite entry point.
  *
- * Usage (repo root):
- *   node benchmarks/run.mjs
- *   node benchmarks/run.mjs --sizes=100,1000
- *   npm run bench
+ *   npm run bench                  # all suites
+ *   npm run bench -- replay        # one suite
+ *
+ * Prefer `npm run bench:mem` (adds --expose-gc) when memory numbers matter.
  */
 
-import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const RESULTS = join(ROOT, "benchmarks", "results");
+const here = dirname(fileURLToPath(import.meta.url));
 
-function ensureDir(dir) {
-  // OneDrive reparse-point dirs throw EEXIST from mkdirSync(recursive) on Windows.
-  if (existsSync(dir)) return;
-  try {
-    mkdirSync(dir, { recursive: true });
-  } catch (e) {
-    if (!e || e.code !== "EEXIST") throw e;
+const SUITES = [
+  { name: "replay", file: "replay.mjs", about: "eager reduction vs checkpointed replay" },
+  {
+    name: "instrumentation",
+    file: "instrumentation.py",
+    about: "execution overhead and trace size of Python instrumentation",
+  },
+];
+
+const requested = process.argv.slice(2).filter((a) => !a.startsWith("-"));
+const selected = requested.length
+  ? SUITES.filter((s) => requested.includes(s.name))
+  : SUITES;
+
+if (selected.length === 0) {
+  console.error(`unknown suite. available: ${SUITES.map((s) => s.name).join(", ")}`);
+  process.exit(1);
+}
+
+for (const suite of selected) {
+  const path = join(here, suite.file);
+  if (!existsSync(path)) {
+    console.error(`missing benchmark file: ${path}`);
+    process.exit(1);
   }
-}
-
-function run(cmd, args, opts = {}) {
-  console.log(`\n> ${cmd} ${args.join(" ")}`);
-  const r = spawnSync(cmd, args, {
-    cwd: ROOT,
-    stdio: "inherit",
-    shell: process.platform === "win32",
-    ...opts,
-  });
-  if (r.status !== 0) {
-    process.exit(r.status ?? 1);
+  if (path.endsWith(".py")) {
+    // Python suites measure the SDK in its own runtime; timing them from Node
+    // would only measure the bridge.
+    const python = process.env.PYTHON || "python";
+    const result = spawnSync(python, [path], { stdio: "inherit" });
+    if (result.error || result.status !== 0) {
+      console.error(
+        `benchmark ${suite.name} failed` +
+          (result.error ? `: ${result.error.message}` : ` (exit ${result.status})`),
+      );
+      process.exitCode = 1;
+    }
+  } else {
+    await import(pathToFileURL(path).href);
   }
+  console.log();
 }
-
-function main() {
-  ensureDir(RESULTS);
-  const passthrough = process.argv.slice(2);
-  const sizesArg = passthrough.find((a) => a.startsWith("--sizes="));
-  const pyArgs = [join("benchmarks", "python", "bench_emit_write.py")];
-  if (sizesArg) pyArgs.push("--sizes", sizesArg.slice("--sizes=".length));
-
-  run("python", pyArgs);
-
-  const tsArgs = [join("benchmarks", "ts", "bench_pipeline.ts")];
-  if (sizesArg) tsArgs.push(sizesArg);
-  run("npx", ["tsx", ...tsArgs]);
-
-  const pyPath = join(RESULTS, "python_emit_write.json");
-  const tsPath = join(RESULTS, "ts_pipeline.json");
-  const merged = {
-    generated_at: new Date().toISOString(),
-    platform: {
-      node: process.version,
-      platform: process.platform,
-      arch: process.arch,
-    },
-    python: existsSync(pyPath) ? JSON.parse(readFileSync(pyPath, "utf8")) : null,
-    typescript: existsSync(tsPath)
-      ? JSON.parse(readFileSync(tsPath, "utf8"))
-      : null,
-  };
-  const out = join(RESULTS, "latest.json");
-  writeFileSync(out, JSON.stringify(merged, null, 2), "utf8");
-  console.log(`\n[bench] merged results → ${out}`);
-  console.log("[bench] Update benchmarks/BASELINE.md with observations after reviewing numbers.");
-}
-
-main();

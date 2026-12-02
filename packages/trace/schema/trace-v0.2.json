@@ -17,16 +17,7 @@
         "code": { "type": "string" },
         "locations": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "path": { "type": "string" },
-              "line": { "type": "integer" },
-              "column": { "type": "integer" },
-              "endLine": { "type": "integer" },
-              "endColumn": { "type": "integer" }
-            }
-          }
+          "items": { "$ref": "#/$defs/SourceSpan" }
         }
       }
     },
@@ -69,6 +60,17 @@
     }
   },
   "$defs": {
+    "SourceSpan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "line": { "type": "integer", "minimum": 0 },
+        "column": { "type": "integer", "minimum": 0 },
+        "endLine": { "type": "integer", "minimum": 0 },
+        "endColumn": { "type": "integer", "minimum": 0 }
+      }
+    },
     "TraceEvent": {
       "type": "object",
       "required": ["type", "timestamp", "data"],
@@ -93,6 +95,7 @@
         "timestamp": { "type": "number" },
         "line": { "type": "integer" },
         "description": { "type": "string" },
+        "source": { "$ref": "#/$defs/SourceSpan" },
         "data": { "type": "object" }
       }
     }

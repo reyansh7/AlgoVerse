@@ -1,0 +1,1139 @@
+{
+ "split": "heldout2",
+ "traces": "/workspace/av-m2/corpus/out-heldout2-py311",
+ "python": "3.11.18",
+ "programs": 32,
+ "evaluated": 32,
+ "missing": [],
+ "granularity": "program",
+ "ops": {
+  "swap": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "compare": {
+   "tp": 16,
+   "fp": 2,
+   "fn": 8,
+   "fpIds": [
+    "pigeonhole_sort",
+    "min_window_substring"
+   ],
+   "fnIds": [
+    "rabin_karp",
+    "levenshtein_distance",
+    "fenwick_tree",
+    "fractional_knapsack",
+    "matrix_chain_order",
+    "trapped_water",
+    "word_break",
+    "knapsack"
+   ],
+   "precision": 0.8888888888888888,
+   "recall": 0.6666666666666666
+  },
+  "read": {
+   "tp": 28,
+   "fp": 0,
+   "fn": 3,
+   "fpIds": [],
+   "fnIds": [
+    "matrix_chain_order",
+    "word_break",
+    "knapsack"
+   ],
+   "precision": 1,
+   "recall": 0.9032258064516129
+  },
+  "write": {
+   "tp": 13,
+   "fp": 0,
+   "fn": 7,
+   "fpIds": [],
+   "fnIds": [
+    "merge_intervals",
+    "levenshtein_distance",
+    "is_isomorphic",
+    "scc_kosaraju",
+    "longest_palindromic_subsequence",
+    "matrix_chain_order",
+    "max_product_subarray"
+   ],
+   "precision": 1,
+   "recall": 0.65
+  },
+  "push": {
+   "tp": 0,
+   "fp": 1,
+   "fn": 0,
+   "fpIds": [
+    "combination_sum"
+   ],
+   "fnIds": [],
+   "precision": 0,
+   "recall": null
+  },
+  "pop": {
+   "tp": 0,
+   "fp": 1,
+   "fn": 0,
+   "fpIds": [
+    "combination_sum"
+   ],
+   "fnIds": [],
+   "precision": 0,
+   "recall": null
+  },
+  "enqueue": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "dequeue": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "insert": {
+   "tp": 12,
+   "fp": 5,
+   "fn": 0,
+   "fpIds": [
+    "levenshtein_distance",
+    "min_window_substring",
+    "is_isomorphic",
+    "mst_kruskal",
+    "hash_table"
+   ],
+   "fnIds": [],
+   "precision": 0.7058823529411765,
+   "recall": 1
+  },
+  "delete": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 1,
+   "fpIds": [],
+   "fnIds": [
+    "combination_sum"
+   ],
+   "precision": 1,
+   "recall": 0.5
+  },
+  "link": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "unlink": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": null,
+   "recall": null
+  },
+  "visit": {
+   "tp": 3,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "relax": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": null,
+   "recall": null
+  },
+  "cell_update": {
+   "tp": 1,
+   "fp": 2,
+   "fn": 2,
+   "fpIds": [
+    "merge_intervals",
+    "lowest_common_ancestor"
+   ],
+   "fnIds": [
+    "levenshtein_distance",
+    "matrix_chain_order"
+   ],
+   "precision": 0.3333333333333333,
+   "recall": 0.3333333333333333
+  }
+ },
+ "structures": {
+  "array": {
+   "tp": 21,
+   "fp": 5,
+   "fn": 1,
+   "fpIds": [
+    "levenshtein_distance",
+    "min_window_substring",
+    "trie",
+    "linked_list_has_loop",
+    "word_break"
+   ],
+   "fnIds": [
+    "activity_selection"
+   ],
+   "precision": 0.8076923076923077,
+   "recall": 0.9545454545454546
+  },
+  "string": {
+   "tp": 5,
+   "fp": 0,
+   "fn": 3,
+   "fpIds": [],
+   "fnIds": [
+    "levenshtein_distance",
+    "is_isomorphic",
+    "word_break"
+   ],
+   "precision": 1,
+   "recall": 0.625
+  },
+  "matrix": {
+   "tp": 2,
+   "fp": 2,
+   "fn": 2,
+   "fpIds": [
+    "merge_intervals",
+    "mst_kruskal"
+   ],
+   "fnIds": [
+    "levenshtein_distance",
+    "matrix_chain_order"
+   ],
+   "precision": 0.5,
+   "recall": 0.5
+  },
+  "map": {
+   "tp": 3,
+   "fp": 1,
+   "fn": 0,
+   "fpIds": [
+    "hash_table"
+   ],
+   "fnIds": [],
+   "precision": 0.75,
+   "recall": 1
+  },
+  "set": {
+   "tp": 2,
+   "fp": 1,
+   "fn": 0,
+   "fpIds": [
+    "is_isomorphic"
+   ],
+   "fnIds": [],
+   "precision": 0.6666666666666666,
+   "recall": 1
+  },
+  "linked_list": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "stack": {
+   "tp": 0,
+   "fp": 1,
+   "fn": 0,
+   "fpIds": [
+    "combination_sum"
+   ],
+   "fnIds": [],
+   "precision": 0,
+   "recall": null
+  },
+  "queue": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": 1,
+   "recall": 1
+  },
+  "tree": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 2,
+   "fpIds": [],
+   "fnIds": [
+    "trie",
+    "lowest_common_ancestor"
+   ],
+   "precision": null,
+   "recall": 0
+  },
+  "heap": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 0,
+   "fpIds": [],
+   "fnIds": [],
+   "precision": null,
+   "recall": null
+  },
+  "graph": {
+   "tp": 5,
+   "fp": 1,
+   "fn": 0,
+   "fpIds": [
+    "alternate_disjoint_set"
+   ],
+   "fnIds": [],
+   "precision": 0.8333333333333334,
+   "recall": 1
+  },
+  "call_tree": {
+   "tp": 10,
+   "fp": 3,
+   "fn": 0,
+   "fpIds": [
+    "levenshtein_distance",
+    "mst_kruskal",
+    "matrix_chain_order"
+   ],
+   "fnIds": [],
+   "precision": 0.7692307692307693,
+   "recall": 1
+  }
+ },
+ "microOps": {
+  "tp": 78,
+  "fp": 11,
+  "fn": 21,
+  "precision": 0.8764044943820225,
+  "recall": 0.7878787878787878
+ },
+ "microStructures": {
+  "tp": 50,
+  "fp": 14,
+  "fn": 8,
+  "precision": 0.78125,
+  "recall": 0.8620689655172413
+ },
+ "integrity": {
+  "ops": 1544,
+  "observedOps": 0,
+  "basisMismatch": 0,
+  "missingEvidence": 0
+ },
+ "perProgram": [
+  {
+   "id": "radix_sort",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "insert",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 78,
+     "insert": 24,
+     "write": 21
+    }
+   }
+  },
+  {
+   "id": "pigeonhole_sort",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "write": 19,
+     "read": 14,
+     "compare": 14
+    }
+   }
+  },
+  {
+   "id": "rotate_array",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "swap"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "swap": 4
+    }
+   }
+  },
+  {
+   "id": "merge_intervals",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "matrix"
+    ],
+    "ops": {
+     "read": 19,
+     "compare": 3,
+     "cell_update": 1,
+     "insert": 2
+    }
+   }
+  },
+  {
+   "id": "prefix_sum",
+   "labels": {
+    "structures": [
+     "array",
+     "set"
+    ],
+    "ops": [
+     "insert",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "set"
+    ],
+    "ops": {
+     "read": 7,
+     "write": 6,
+     "insert": 3
+    }
+   }
+  },
+  {
+   "id": "exponential_search",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {
+     "read": 5,
+     "compare": 5
+    }
+   }
+  },
+  {
+   "id": "fibonacci_search",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 2,
+     "compare": 3
+    }
+   }
+  },
+  {
+   "id": "rabin_karp",
+   "labels": {
+    "structures": [
+     "string"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "string"
+    ],
+    "ops": {
+     "read": 12
+    }
+   }
+  },
+  {
+   "id": "boyer_moore_search",
+   "labels": {
+    "structures": [
+     "array",
+     "string"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "string"
+    ],
+    "ops": {
+     "read": 50,
+     "compare": 41,
+     "insert": 1
+    }
+   }
+  },
+  {
+   "id": "levenshtein_distance",
+   "labels": {
+    "structures": [
+     "matrix",
+     "string"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {
+     "read": 127,
+     "insert": 42
+    }
+   }
+  },
+  {
+   "id": "min_window_substring",
+   "labels": {
+    "structures": [
+     "map",
+     "string"
+    ],
+    "ops": [
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "map",
+     "string"
+    ],
+    "ops": {
+     "insert": 3,
+     "read": 34,
+     "write": 10,
+     "compare": 10
+    }
+   }
+  },
+  {
+   "id": "is_isomorphic",
+   "labels": {
+    "structures": [
+     "map",
+     "string"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "map",
+     "set"
+    ],
+    "ops": {
+     "insert": 4,
+     "read": 1,
+     "compare": 1
+    }
+   }
+  },
+  {
+   "id": "mst_kruskal",
+   "labels": {
+    "structures": [
+     "array",
+     "graph"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph",
+     "matrix"
+    ],
+    "ops": {
+     "read": 18,
+     "compare": 5,
+     "insert": 3,
+     "write": 4
+    }
+   }
+  },
+  {
+   "id": "finding_bridges",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read",
+     "visit",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph"
+    ],
+    "ops": {
+     "insert": 12,
+     "read": 5,
+     "visit": 5,
+     "compare": 10,
+     "write": 6
+    }
+   }
+  },
+  {
+   "id": "scc_kosaraju",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph"
+    ],
+    "ops": [
+     "insert",
+     "read",
+     "visit",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph"
+    ],
+    "ops": {
+     "visit": 9,
+     "insert": 11,
+     "read": 5
+    }
+   }
+  },
+  {
+   "id": "articulation_points",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read",
+     "visit",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph"
+    ],
+    "ops": {
+     "insert": 20,
+     "read": 18,
+     "visit": 14,
+     "compare": 20,
+     "write": 13
+    }
+   }
+  },
+  {
+   "id": "alternate_disjoint_set",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph"
+    ],
+    "ops": {
+     "read": 31,
+     "compare": 19,
+     "write": 13
+    }
+   }
+  },
+  {
+   "id": "trie",
+   "labels": {
+    "structures": [
+     "call_tree",
+     "map",
+     "string",
+     "tree"
+    ],
+    "ops": [
+     "delete",
+     "insert",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree",
+     "map",
+     "string"
+    ],
+    "ops": {
+     "insert": 15,
+     "read": 70,
+     "write": 7,
+     "delete": 2
+    }
+   }
+  },
+  {
+   "id": "lowest_common_ancestor",
+   "labels": {
+    "structures": [
+     "array",
+     "graph",
+     "matrix",
+     "queue",
+     "tree"
+    ],
+    "ops": [
+     "compare",
+     "dequeue",
+     "enqueue",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "graph",
+     "matrix",
+     "queue"
+    ],
+    "ops": {
+     "write": 26,
+     "enqueue": 13,
+     "dequeue": 13,
+     "read": 129,
+     "compare": 13,
+     "cell_update": 21
+    }
+   }
+  },
+  {
+   "id": "fenwick_tree",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 10,
+     "write": 5
+    }
+   }
+  },
+  {
+   "id": "linked_list_has_loop",
+   "labels": {
+    "structures": [
+     "linked_list",
+     "set"
+    ],
+    "ops": [
+     "insert",
+     "link",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "linked_list",
+     "set"
+    ],
+    "ops": {
+     "read": 6,
+     "link": 4,
+     "insert": 4
+    }
+   }
+  },
+  {
+   "id": "hash_table",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "map"
+    ],
+    "ops": {
+     "read": 9,
+     "write": 5,
+     "insert": 5,
+     "compare": 2
+    }
+   }
+  },
+  {
+   "id": "activity_selection",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [],
+    "ops": {
+     "read": 11,
+     "compare": 4,
+     "insert": 1
+    }
+   }
+  },
+  {
+   "id": "fractional_knapsack",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 10
+    }
+   }
+  },
+  {
+   "id": "longest_palindromic_subsequence",
+   "labels": {
+    "structures": [
+     "matrix",
+     "string"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "matrix",
+     "string"
+    ],
+    "ops": {
+     "cell_update": 36,
+     "read": 51,
+     "compare": 25
+    }
+   }
+  },
+  {
+   "id": "matrix_chain_order",
+   "labels": {
+    "structures": [
+     "matrix"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "call_tree"
+    ],
+    "ops": {}
+   }
+  },
+  {
+   "id": "trapped_water",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 36,
+     "write": 23
+    }
+   }
+  },
+  {
+   "id": "max_product_subarray",
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array"
+    ],
+    "ops": {
+     "read": 5,
+     "compare": 4
+    }
+   }
+  },
+  {
+   "id": "count_inversions",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {
+     "read": 46,
+     "compare": 14,
+     "insert": 20
+    }
+   }
+  },
+  {
+   "id": "combination_sum",
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "delete",
+     "insert",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree",
+     "stack"
+    ],
+    "ops": {
+     "read": 45,
+     "compare": 27,
+     "push": 9,
+     "pop": 9,
+     "insert": 2
+    }
+   }
+  },
+  {
+   "id": "word_break",
+   "labels": {
+    "structures": [
+     "call_tree",
+     "string"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": {}
+   }
+  },
+  {
+   "id": "knapsack",
+   "labels": {
+    "structures": [
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "got": {
+    "structures": [
+     "call_tree"
+    ],
+    "ops": {}
+   }
+  }
+ ]
+}

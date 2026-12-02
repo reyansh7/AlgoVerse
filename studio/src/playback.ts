@@ -1,0 +1,150 @@
+/**
+ * Playback clock. The only thing that owns time; the stage renders
+ * frameAt(timeline, p) purely from p (ADR-0006). While playing, each step takes
+ * STEP_MS / speed: the first 62% animates (p goes i -> i+1), the rest holds so
+ * the sentence can be read. Next/Prev animate one step forward/backward
+ * (backward = the same transition with t running 1 -> 0).
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+
+export const SPEEDS = [0.5, 1, 1.5, 2, 4] as const;
+const STEP_MS = 1100;
+const ANIM = 0.62;
+/** Stay just short of the next integer during the hold, or the next frame treats it as a new step. */
+const HOLD = 1 - 1e-4;
+
+/**
+ * One playback frame. `p` moves through the step for the first 62% of `dur`,
+ * then holds. It becomes the next integer only when the full duration elapses.
+ * Landing on that integer early makes the following frame skip another step.
+ */
+export function advancePlay(p: number, phase: number, dt: number, dur: number, max: number): { p: number; phase: number } {
+  const base = Math.floor(p + 1e-9);
+  if (base >= max) return { p: max, phase: 0 };
+  const next = phase + dt;
+  if (next >= dur) return { p: Math.min(max, base + 1), phase: 0 };
+  const f = Math.min(1, next / (dur * ANIM));
+  return { p: base + (f >= 1 ? HOLD : f), phase: next };
+}
+
+export interface Playback {
+  p: number;
+  playing: boolean;
+  speed: number;
+  setSpeed(s: number): void;
+  play(): void;
+  pause(): void;
+  toggle(): void;
+  next(): void;
+  prev(): void;
+  seek(i: number): void;
+  home(): void;
+  end(): void;
+}
+
+export function usePlayback(n: number, complete: boolean, autoplay: boolean): Playback {
+  const [p, setP] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const pRef = useRef(0);
+  const playRef = useRef(false);
+  const phase = useRef(0); // ms into current step while playing
+  const target = useRef<number | null>(null);
+  const nRef = useRef(n);
+  const speedRef = useRef(speed);
+  const autoStarted = useRef(false);
+  nRef.current = n;
+  speedRef.current = speed;
+
+  const commit = (v: number) => {
+    pRef.current = v;
+    setP(v);
+  };
+
+  useEffect(() => {
+    if (autoplay && !autoStarted.current && n > 1) {
+      autoStarted.current = true;
+      playRef.current = true;
+      setPlaying(true);
+    }
+  }, [autoplay, n]);
+
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(64, now - last);
+      last = now;
+      const max = Math.max(0, nRef.current - 1);
+      const dur = STEP_MS / speedRef.current;
+      if (target.current !== null) {
+        const dir = Math.sign(target.current - pRef.current);
+        let v = pRef.current + (dir * dt) / (dur * ANIM);
+        if ((dir > 0 && v >= target.current) || (dir < 0 && v <= target.current) || dir === 0) {
+          v = target.current;
+          target.current = null;
+        }
+        commit(Math.max(0, Math.min(max, v)));
+      } else if (playRef.current) {
+        const base = Math.floor(pRef.current + 1e-9);
+        if (base >= max) {
+          if (complete) {
+            playRef.current = false;
+            setPlaying(false);
+          }
+          if (pRef.current !== max) commit(max);
+        } else {
+          const stepped = advancePlay(pRef.current, phase.current, dt, dur, max);
+          phase.current = stepped.phase;
+          if (stepped.p !== pRef.current) commit(stepped.p);
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [complete]);
+
+  const pause = useCallback(() => {
+    playRef.current = false;
+    setPlaying(false);
+    target.current = null;
+    phase.current = 0;
+    commit(Math.round(pRef.current));
+  }, []);
+  const play = useCallback(() => {
+    target.current = null;
+    phase.current = 0;
+    if (Math.floor(pRef.current) >= nRef.current - 1) commit(0);
+    else commit(Math.floor(pRef.current));
+    playRef.current = true;
+    setPlaying(true);
+  }, []);
+  const toggle = useCallback(() => (playRef.current ? pause() : play()), [pause, play]);
+  const step = (d: number) => {
+    playRef.current = false;
+    setPlaying(false);
+    phase.current = 0;
+    const max = Math.max(0, nRef.current - 1);
+    const from = target.current ?? pRef.current;
+    const to = d > 0 ? Math.min(max, Math.floor(from + 1e-9) + 1) : Math.max(0, Math.ceil(from - 1e-9) - 1);
+    target.current = to;
+  };
+  const next = useCallback(() => step(1), []);
+  const prev = useCallback(() => step(-1), []);
+  const seek = useCallback((i: number) => {
+    target.current = null;
+    phase.current = 0;
+    commit(Math.max(0, Math.min(nRef.current - 1, Math.round(i))));
+  }, []);
+  const home = useCallback(() => {
+    pause();
+    commit(0);
+  }, [pause]);
+  const end = useCallback(() => {
+    pause();
+    commit(Math.max(0, nRef.current - 1));
+  }, [pause]);
+
+  return { p, playing, speed, setSpeed, play, pause, toggle, next, prev, seek, home, end };
+}

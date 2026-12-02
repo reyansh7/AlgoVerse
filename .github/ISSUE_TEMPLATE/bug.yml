@@ -1,0 +1,40 @@
+name: Bug
+description: A trace, a diagnosis, or a playback that does not match the program
+title: ""
+labels: ["bug"]
+body:
+  - type: textarea
+    id: did
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: algoverse --version
+    validations:
+      required: true
+  - type: dropdown
+    id: lang
+    attributes:
+      label: Language
+      options:
+        - Python
+        - JavaScript
+        - TypeScript
+        - C
+        - C++
+        - Java
+        - Rust
+        - Go
+        - C#
+        - Other
+    validations:
+      required: true

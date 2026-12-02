@@ -1,0 +1,54 @@
+{
+  "official": false,
+  "note": "Official 50k Canvas FPS is measured on the owner's laptop with this script. Box/CI numbers are unofficial.",
+  "machine": {
+    "platform": "win32",
+    "release": "10.0.26300",
+    "cpu": "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics     ",
+    "cores": 16,
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+  },
+  "method": "Playwright Chromium, interpolate + paintFrame, getImageData(0,0,1,1) flush after every frame",
+  "representative_48_marks": {
+    "marks": 48,
+    "frames": 40,
+    "width": 1000,
+    "height": 560,
+    "dpr": 1,
+    "p50_ms": 0.4000000059604645,
+    "p95_ms": 0.800000011920929,
+    "max_ms": 6.5999999940395355,
+    "fps_if_frame_is_p95": 1249.9999813735487,
+    "target_fps": 60,
+    "met_60fps": true,
+    "method": "Chromium Canvas 2D: interpolate + paintFrame + getImageData flush"
+  },
+  "svg_budget_2k": {
+    "marks": 2000,
+    "frames": 30,
+    "width": 1000,
+    "height": 560,
+    "dpr": 1,
+    "p50_ms": 11.5,
+    "p95_ms": 14.099999994039536,
+    "max_ms": 14.099999994039536,
+    "fps_if_frame_is_p95": 70.92198584558355,
+    "target_fps": 60,
+    "met_60fps": true,
+    "method": "Chromium Canvas 2D: interpolate + paintFrame + getImageData flush"
+  },
+  "canvas_50k": {
+    "marks": 50000,
+    "frames": 20,
+    "width": 1000,
+    "height": 560,
+    "dpr": 1,
+    "p50_ms": 26.099999994039536,
+    "p95_ms": 30.599999994039536,
+    "max_ms": 42.900000005960464,
+    "fps_if_frame_is_p95": 32.679738568457076,
+    "target_fps": 60,
+    "met_60fps": false,
+    "method": "Chromium Canvas 2D: interpolate + paintFrame + getImageData flush"
+  }
+}

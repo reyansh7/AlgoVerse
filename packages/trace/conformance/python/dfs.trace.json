@@ -1,0 +1,437 @@
+{
+  "algorithm": "dfs",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "graph": {
+            "a": [
+              "b",
+              "c"
+            ],
+            "b": [
+              "d"
+            ],
+            "c": [
+              "d"
+            ],
+            "d": []
+          },
+          "start": "a"
+        },
+        "frame": "dfs"
+      },
+      "line": 179,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S179c0",
+        "kind": "function",
+        "name": "dfs"
+      },
+      "line": 179,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": []
+      },
+      "line": 183,
+      "timestamp": 3,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L183c4",
+        "kind": "while",
+        "label": "stack"
+      },
+      "line": 183,
+      "timestamp": 4,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L183c4",
+        "n": 0
+      },
+      "line": 183,
+      "timestamp": 5,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          "c"
+        ]
+      },
+      "line": 185,
+      "timestamp": 6,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": "a"
+      },
+      "line": 185,
+      "timestamp": 7,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "node in visited",
+        "taken": false
+      },
+      "line": 185,
+      "timestamp": 8,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "kind": "for",
+        "label": "neighbour in reversed(graph.get(node, []))"
+      },
+      "line": 189,
+      "timestamp": 9,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "n": 0,
+        "value": "c"
+      },
+      "line": 189,
+      "timestamp": 10,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "neighbour not in visited",
+        "taken": true
+      },
+      "line": 190,
+      "timestamp": 11,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          "c",
+          "b"
+        ]
+      },
+      "line": 189,
+      "timestamp": 12,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "n": 1,
+        "value": "b"
+      },
+      "line": 189,
+      "timestamp": 13,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "neighbour not in visited",
+        "taken": true
+      },
+      "line": 190,
+      "timestamp": 14,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          "c"
+        ]
+      },
+      "line": 189,
+      "timestamp": 15,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "iterations": 2
+      },
+      "line": 189,
+      "timestamp": 16,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L183c4",
+        "n": 1
+      },
+      "line": 183,
+      "timestamp": 17,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          "c",
+          "d"
+        ]
+      },
+      "line": 185,
+      "timestamp": 18,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": "b"
+      },
+      "line": 185,
+      "timestamp": 19,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "node in visited",
+        "taken": false
+      },
+      "line": 185,
+      "timestamp": 20,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "kind": "for",
+        "label": "neighbour in reversed(graph.get(node, []))"
+      },
+      "line": 189,
+      "timestamp": 21,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "n": 0,
+        "value": "d"
+      },
+      "line": 189,
+      "timestamp": 22,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "neighbour not in visited",
+        "taken": true
+      },
+      "line": 190,
+      "timestamp": 23,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          "c"
+        ]
+      },
+      "line": 189,
+      "timestamp": 24,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "iterations": 1
+      },
+      "line": 189,
+      "timestamp": 25,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L183c4",
+        "n": 2
+      },
+      "line": 183,
+      "timestamp": 26,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": []
+      },
+      "line": 185,
+      "timestamp": 27,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": "d"
+      },
+      "line": 185,
+      "timestamp": 28,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "node in visited",
+        "taken": false
+      },
+      "line": 185,
+      "timestamp": 29,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "kind": "for",
+        "label": "neighbour in reversed(graph.get(node, []))"
+      },
+      "line": 189,
+      "timestamp": 30,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "iterations": 0
+      },
+      "line": 189,
+      "timestamp": 31,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L183c4",
+        "n": 3
+      },
+      "line": 183,
+      "timestamp": 32,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": []
+      },
+      "line": 185,
+      "timestamp": 33,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": "c"
+      },
+      "line": 185,
+      "timestamp": 34,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "node in visited",
+        "taken": false
+      },
+      "line": 185,
+      "timestamp": 35,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "kind": "for",
+        "label": "neighbour in reversed(graph.get(node, []))"
+      },
+      "line": 189,
+      "timestamp": 36,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "n": 0,
+        "value": "d"
+      },
+      "line": 189,
+      "timestamp": 37,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "neighbour not in visited",
+        "taken": false
+      },
+      "line": 190,
+      "timestamp": 38,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "iterations": 1
+      },
+      "line": 189,
+      "timestamp": 39,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L183c4",
+        "iterations": 4
+      },
+      "line": 183,
+      "timestamp": 40,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "S179c0"
+      },
+      "line": 179,
+      "timestamp": 41,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "dfs",
+        "value": [
+          "a",
+          "b",
+          "d",
+          "c"
+        ]
+      },
+      "line": 192,
+      "timestamp": 42,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {}
+  },
+  "version": "0.3"
+}

@@ -44,7 +44,7 @@ describe("reduceTrace event kinds", () => {
     );
     assert.deepEqual(f.structures.array, [1, 9, 3]);
     assert.deepEqual(f.structures.heap, [1, 9, 3]);
-    assert.equal(f.highlights.indexKinds[1], "write");
+    assert.equal(f.highlights.indexKinds?.[1], "write");
   });
 
   it("compare highlights both indices", () => {
@@ -54,7 +54,7 @@ describe("reduceTrace event kinds", () => {
       ]),
     );
     assert.deepEqual(f.highlights.indices, [0, 1]);
-    assert.equal(f.highlights.indexKinds[0], "comparing");
+    assert.equal(f.highlights.indexKinds?.[0], "comparing");
   });
 
   it("swap exchanges two slots", () => {
@@ -62,7 +62,7 @@ describe("reduceTrace event kinds", () => {
       doc({ array: [4, 1] }, [{ type: "swap", data: { i: 0, j: 1 } }]),
     );
     assert.deepEqual(f.structures.array, [1, 4]);
-    assert.equal(f.highlights.indexKinds[0], "swapped");
+    assert.equal(f.highlights.indexKinds?.[0], "swapped");
   });
 
   it("call / return maintain the call stack", () => {
@@ -99,7 +99,7 @@ describe("reduceTrace event kinds", () => {
         },
       ]),
     );
-    assert.equal(f.highlights.indexKinds[0], "found");
+    assert.equal(f.highlights.indexKinds?.[0], "found");
     assert.deepEqual(f.highlights.sorted, [2]);
     assert.deepEqual(f.highlights.nodes, ["n1"]);
   });
@@ -163,7 +163,7 @@ describe("reduceTrace event kinds", () => {
       ]),
     );
     assert.equal(f.focus?.index, 1);
-    assert.equal(f.highlights.indexKinds[1], "focus");
+    assert.equal(f.highlights.indexKinds?.[1], "focus");
   });
 
   it("struct replaces a named structure", () => {

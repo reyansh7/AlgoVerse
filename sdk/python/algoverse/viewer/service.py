@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ import webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import parse_qs, urlparse
 
 DEFAULT_PORT = 3210
 _HEALTH_PATH = "/health"
@@ -47,20 +49,84 @@ _KNOWN_EVENT_TYPES = frozenset(
         "link",
         "focus",
         "struct",
+        # Trace v0.3
+        "error",
+        "program.start",
+        "program.end",
+        "branch",
+        "loop.enter",
+        "loop.iteration",
+        "loop.exit",
+        "break",
+        "continue",
+        "scope.enter",
+        "scope.exit",
+        "variable.read",
+        "variable.delete",
+        "index.read",
+        "semantic",
     }
 )
+_SUPPORTED_VERSIONS = frozenset({"0.1", "0.2", "0.3"})
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
 
 # Process-local latest trace (server process only).
 _latest_trace: Optional[dict[str, Any]] = None
 _latest_lock = threading.Lock()
 
+# Required on GET /api/trace. Override with ALGOVERSE_VIEWER_TOKEN for a
+# known local token; otherwise a process-unique secret is generated.
+_session_token = (os.environ.get("ALGOVERSE_VIEWER_TOKEN") or "").strip() or secrets.token_urlsafe(24)
+
+
+def _host_name(host_header: str) -> str:
+    host = (host_header or "").strip().lower()
+    if not host:
+        return ""
+    if host.startswith("["):
+        end = host.find("]")
+        return host[: end + 1] if end != -1 else host
+    # hostname:port — but not IPv6 without brackets (those use many colons)
+    if host.count(":") == 1:
+        return host.split(":", 1)[0]
+    return host
+
+
+def _is_loopback_host(host_header: str) -> bool:
+    return _host_name(host_header) in _LOOPBACK_HOSTS
+
+
+def _is_loopback_origin(origin: str) -> bool:
+    try:
+        parsed = urlparse(origin)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower()
+    return parsed.scheme in {"http", "https"} and host in {"127.0.0.1", "localhost", "::1"}
+
+
+def _request_token(handler: SimpleHTTPRequestHandler) -> str:
+    auth = handler.headers.get("Authorization") or ""
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    explicit = handler.headers.get("X-Algoverse-Token") or ""
+    if explicit.strip():
+        return explicit.strip()
+    query = urlparse(handler.path).query
+    vals = parse_qs(query).get("token") or []
+    return vals[0] if vals else ""
+
 
 def trace_cache_path() -> Path:
-    """Where the latest trace is mirrored so a restarted viewer can still serve it."""
+    """Where the latest trace is mirrored so a restarted viewer can still serve it.
+
+    The path is process-unique. A fixed shared name would let one run clobber
+    or read another user's trace in a shared temp directory.
+    """
     override = os.environ.get("ALGOVERSE_TRACE_CACHE")
     if override:
         return Path(override)
-    return Path(tempfile.gettempdir()) / "algoverse-latest-trace.json"
+    return Path(tempfile.gettempdir()) / f"algoverse-trace-{os.getpid()}.json"
 
 
 def _write_trace_cache(trace: dict[str, Any]) -> None:
@@ -96,8 +162,8 @@ def validate_trace_payload(
         return 413, f"trace body exceeds {MAX_BODY_BYTES} bytes"
     if not isinstance(trace, dict):
         return 400, 'body must be {"trace": {...}}'
-    if trace.get("version") not in ("0.1", "0.2"):
-        return 400, "not a Trace v0.1/v0.2 document"
+    if trace.get("version") not in _SUPPORTED_VERSIONS:
+        return 400, "not a Trace v0.1/v0.2/v0.3 document"
     events = trace.get("events")
     if not isinstance(events, list):
         return 400, "events must be an array"
@@ -155,13 +221,9 @@ def ensure_viewer(port: int = DEFAULT_PORT) -> str:
 
     env = os.environ.copy()
     env["ALGOVERSE_VIEWER_PORT"] = str(port)
-    # Detached-ish background process; stdout/stderr discarded so user script stays clean.
-    creationflags = 0
-    if sys.platform == "win32":
-        creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
-            subprocess, "DETACHED_PROCESS", 0
-        )
-
+    # Stay in the parent's process group so the viewer is owned: a detached
+    # process (DETACHED_PROCESS / start_new_session) would outlive the caller
+    # with no idle shutdown.
     subprocess.Popen(
         [
             sys.executable,
@@ -176,8 +238,6 @@ def ensure_viewer(port: int = DEFAULT_PORT) -> str:
         stderr=subprocess.DEVNULL,
         stdin=subprocess.DEVNULL,
         env=env,
-        creationflags=creationflags,
-        start_new_session=(sys.platform != "win32"),
     )
 
     if not wait_for_viewer(port):
@@ -246,27 +306,82 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
     def _send_json(self, code: int, payload: dict[str, Any]) -> None:
         raw = json.dumps(payload).encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin")
+        if origin and _is_loopback_origin(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.end_headers()
         self.wfile.write(raw)
 
+    def _forbid_untrusted(self, *, require_token: bool = False) -> bool:
+        """Send an error and return True when the request must stop."""
+        host = self.headers.get("Host", "")
+        if not _is_loopback_host(host):
+            self._send_json(403, {"ok": False, "error": "invalid host"})
+            return True
+        origin = self.headers.get("Origin")
+        if origin and not _is_loopback_origin(origin):
+            self._send_json(403, {"ok": False, "error": "origin not allowed"})
+            return True
+        if require_token and _request_token(self) != _session_token:
+            self._send_json(401, {"ok": False, "error": "token required"})
+            return True
+        return False
+
+    def send_head(self):
+        """Override to add charset to text-based responses."""
+        path = self.translate_path(self.path)
+        try:
+            f = open(path, "rb")
+        except OSError:
+            self.send_error(404, "File not found")
+            return None
+        
+        try:
+            fs = os.fstat(f.fileno())
+            content_type = self.guess_type(path)
+            if content_type and content_type.startswith("text/") and "charset=" not in content_type:
+                content_type = f"{content_type}; charset=utf-8"
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(fs.st_size))
+            self.send_header("Last-Modified", self.date_time_string(fs.st_mtime))
+            self.end_headers()
+            return f
+        except OSError:
+            f.close()
+            raise
+
     def do_OPTIONS(self) -> None:  # noqa: N802
+        host = self.headers.get("Host", "")
+        origin = self.headers.get("Origin")
+        if not _is_loopback_host(host) or (origin and not _is_loopback_origin(origin)):
+            self.send_response(403)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            return
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Algoverse-Token")
         self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
         global _latest_trace
         path = self.path.split("?", 1)[0]
         if path == _HEALTH_PATH:
+            if self._forbid_untrusted():
+                return
             self._send_json(200, {"ok": True, "service": "algoverse-viewer"})
             return
         if path == _TRACE_PATH:
+            if self._forbid_untrusted(require_token=True):
+                return
             with _latest_lock:
                 doc = _latest_trace
             if doc is None:
@@ -287,6 +402,8 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path != _LOAD_PATH:
             self._send_json(404, {"ok": False, "error": "not found"})
+            return
+        if self._forbid_untrusted():
             return
         try:
             length = int(self.headers.get("Content-Length") or "0")

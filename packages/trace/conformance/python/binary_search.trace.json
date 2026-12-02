@@ -1,0 +1,175 @@
+{
+  "algorithm": "binary_search",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "arr": [
+            1,
+            3,
+            5,
+            7,
+            9
+          ],
+          "target": 7
+        },
+        "frame": "binary_search"
+      },
+      "line": 64,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S64c0",
+        "kind": "function",
+        "name": "binary_search"
+      },
+      "line": 64,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "name": "lo",
+        "value": 0
+      },
+      "line": 66,
+      "timestamp": 3,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "hi",
+        "value": 4
+      },
+      "line": 66,
+      "timestamp": 4,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L66c4",
+        "kind": "while",
+        "label": "lo <= hi"
+      },
+      "line": 66,
+      "timestamp": 5,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L66c4",
+        "n": 0
+      },
+      "line": 66,
+      "timestamp": 6,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "mid",
+        "value": 2
+      },
+      "line": 68,
+      "timestamp": 7,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "arr[mid] == target",
+        "taken": false
+      },
+      "line": 68,
+      "timestamp": 8,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "arr[mid] < target",
+        "taken": true
+      },
+      "line": 70,
+      "timestamp": 9,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "name": "lo",
+        "value": 3
+      },
+      "line": 66,
+      "timestamp": 10,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L66c4",
+        "n": 1
+      },
+      "line": 66,
+      "timestamp": 11,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "mid",
+        "value": 3
+      },
+      "line": 68,
+      "timestamp": 12,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "arr[mid] == target",
+        "taken": true
+      },
+      "line": 68,
+      "timestamp": 13,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L66c4",
+        "iterations": 2
+      },
+      "line": 66,
+      "timestamp": 14,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "S64c0"
+      },
+      "line": 64,
+      "timestamp": 15,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "binary_search",
+        "value": 3
+      },
+      "line": 74,
+      "timestamp": 16,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {
+      "array": [
+        1,
+        3,
+        5,
+        7,
+        9
+      ]
+    }
+  },
+  "version": "0.3"
+}

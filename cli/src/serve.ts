@@ -14,13 +14,18 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 function openBrowser(url: string): void {
   const platform = process.platform;
+  let child;
   if (platform === "win32") {
-    spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore" });
+    child = spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore" });
   } else if (platform === "darwin") {
-    spawn("open", [url], { detached: true, stdio: "ignore" });
+    child = spawn("open", [url], { detached: true, stdio: "ignore" });
   } else {
-    spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
+    child = spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
   }
+  // Surface (don't swallow) the case where no opener exists (e.g. headless Linux).
+  child.on("error", () => {
+    console.log(`[algoverse] could not launch a browser automatically — open ${url}`);
+  });
 }
 
 async function probePlayer(port: number): Promise<boolean> {

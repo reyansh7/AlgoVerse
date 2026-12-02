@@ -6,7 +6,8 @@
 - Trace IR is the single source of truth for visualization.
 - Player / renderers / orchestrator are algorithm-agnostic.
 
-See [`docs/TRACE_IR.md`](./TRACE_IR.md).
+See [`docs/TRACE_IR.md`](./TRACE_IR.md) and the authoritative contracts under
+[`docs/contracts/`](./contracts/) ([MASTER_SPEC](./MASTER_SPEC.md)).
 
 ## v0.1 — shipped
 

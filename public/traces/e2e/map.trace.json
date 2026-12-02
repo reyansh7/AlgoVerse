@@ -1,0 +1,85 @@
+{
+  "version": "0.2",
+  "language": "python",
+  "algorithm": "map_ops",
+  "metadata": {
+    "initial": {
+      "map": {}
+    }
+  },
+  "events": [
+    {
+      "type": "call",
+      "timestamp": 1,
+      "data": {
+        "frame": "map_ops"
+      },
+      "description": "Put, overwrite, delete"
+    },
+    {
+      "type": "struct",
+      "timestamp": 2,
+      "data": {
+        "name": "map",
+        "value": {
+          "a": 1
+        },
+        "phase": "put"
+      },
+      "description": "a = 1"
+    },
+    {
+      "type": "struct",
+      "timestamp": 3,
+      "data": {
+        "name": "map",
+        "value": {
+          "a": 1,
+          "b": 2
+        },
+        "phase": "put"
+      },
+      "description": "b = 2"
+    },
+    {
+      "type": "focus",
+      "timestamp": 4,
+      "data": {
+        "structure": "map"
+      },
+      "description": "Lookup b"
+    },
+    {
+      "type": "struct",
+      "timestamp": 5,
+      "data": {
+        "name": "map",
+        "value": {
+          "a": 9,
+          "b": 2
+        },
+        "phase": "overwrite"
+      },
+      "description": "a \u2190 9"
+    },
+    {
+      "type": "struct",
+      "timestamp": 6,
+      "data": {
+        "name": "map",
+        "value": {
+          "b": 2
+        },
+        "phase": "delete"
+      },
+      "description": "Delete a"
+    },
+    {
+      "type": "return",
+      "timestamp": 7,
+      "data": {
+        "frame": "map_ops"
+      }
+    }
+  ]
+}

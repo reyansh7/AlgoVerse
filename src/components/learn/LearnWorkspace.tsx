@@ -45,31 +45,50 @@ export function LearnWorkspace({ problem }: Props) {
   const monacoLang =
     EDITOR_LANGUAGES.find((l) => l.id === lang)?.monaco ?? "typescript";
 
-  const [editorCode, setEditorCode] = useState("");
   const [caseIndex, setCaseIndex] = useState(0);
   const [caseJson, setCaseJson] = useState(
     stringifyInput(problem.testcases[0]?.input ?? {}),
   );
   const [parseError, setParseError] = useState<string | null>(null);
 
-  const loadReference = useCallback(
-    (nextLang: EditorLanguage = lang) => {
-      if (!solution) return;
-      setEditorCode(getSolutionCode(solution, nextLang));
-    },
-    [lang, solution],
-  );
-
-  useEffect(() => {
+  // Per-problem state resets when the problem changes. Done via render-time
+  // adjustment (React's recommended alternative to setState-in-effect).
+  const [resetForSlug, setResetForSlug] = useState(problem.metadata.slug);
+  if (resetForSlug !== problem.metadata.slug) {
+    setResetForSlug(problem.metadata.slug);
     setSolutionId(problem.solutions[0]?.id ?? "");
     setCaseIndex(0);
     setCaseJson(stringifyInput(problem.testcases[0]?.input ?? {}));
     setLang("typescript");
-  }, [problem.metadata.slug, problem.solutions, problem.testcases]);
+  }
 
-  useEffect(() => {
-    if (solution) setEditorCode(getSolutionCode(solution, lang));
-  }, [solution, lang]);
+  // Editor content mirrors the reference solution until the user edits it.
+  // Tracked via a keyed snapshot so solution/language changes re-derive the
+  // buffer during render instead of inside an effect.
+  const [editorView, setEditorView] = useState(() => ({
+    solutionId: solution?.id ?? null,
+    lang,
+    code: solution ? getSolutionCode(solution, lang) : "",
+  }));
+  if (
+    editorView.solutionId !== (solution?.id ?? null) ||
+    editorView.lang !== lang
+  ) {
+    const nextCode = solution ? getSolutionCode(solution, lang) : "";
+    setEditorView({ solutionId: solution?.id ?? null, lang, code: nextCode });
+  }
+  const { code: editorCode } = editorView;
+
+  const loadReference = useCallback(
+    (nextLang: EditorLanguage = lang) => {
+      if (!solution) return;
+      setEditorView((prev) => ({
+        ...prev,
+        code: getSolutionCode(solution, nextLang),
+      }));
+    },
+    [lang, solution],
+  );
 
   const animate = useCallback(() => {
     if (!solution) return;
@@ -213,7 +232,9 @@ export function LearnWorkspace({ problem }: Props) {
             <MonacoPane
               value={editorCode}
               language={monacoLang}
-              onChange={setEditorCode}
+              onChange={(value) =>
+                setEditorView((prev) => ({ ...prev, code: value ?? "" }))
+              }
               readOnlyHint="Write or edit in TypeScript, Java, Python, or C++ for study. Animate always runs the curated reference engine — never your buffer."
             />
           </div>

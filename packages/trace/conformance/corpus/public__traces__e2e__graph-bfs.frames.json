@@ -1,0 +1,317 @@
+{
+  "algorithm": "bfs",
+  "eventCount": 5,
+  "frameCount": 5,
+  "frames": [
+    {
+      "algorithm": "bfs",
+      "callStack": [
+        "bfs"
+      ],
+      "description": "Begin BFS",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "call",
+      "step": 0,
+      "structures": {
+        "graph": {
+          "directed": false,
+          "edges": [
+            {
+              "from": "A",
+              "id": "e1",
+              "to": "B"
+            },
+            {
+              "from": "A",
+              "id": "e2",
+              "to": "C"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "A",
+              "value": "A"
+            },
+            {
+              "id": "B",
+              "value": "B"
+            },
+            {
+              "id": "C",
+              "value": "C"
+            }
+          ]
+        },
+        "queue": []
+      },
+      "variables": {
+        "__callStack": [
+          "bfs"
+        ]
+      }
+    },
+    {
+      "algorithm": "bfs",
+      "callStack": [
+        "bfs"
+      ],
+      "description": "Enqueue start",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 1,
+      "structures": {
+        "graph": {
+          "directed": false,
+          "edges": [
+            {
+              "from": "A",
+              "id": "e1",
+              "to": "B"
+            },
+            {
+              "from": "A",
+              "id": "e2",
+              "to": "C"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "A",
+              "value": "A"
+            },
+            {
+              "id": "B",
+              "value": "B"
+            },
+            {
+              "id": "C",
+              "value": "C"
+            }
+          ]
+        },
+        "queue": [
+          "A"
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bfs"
+        ]
+      }
+    },
+    {
+      "algorithm": "bfs",
+      "callStack": [
+        "bfs"
+      ],
+      "description": "Visit A",
+      "focus": {
+        "entity": "A",
+        "structure": "graph"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "A"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "focus",
+      "step": 2,
+      "structures": {
+        "graph": {
+          "directed": false,
+          "edges": [
+            {
+              "from": "A",
+              "id": "e1",
+              "to": "B"
+            },
+            {
+              "from": "A",
+              "id": "e2",
+              "to": "C"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "A",
+              "value": "A"
+            },
+            {
+              "id": "B",
+              "value": "B"
+            },
+            {
+              "id": "C",
+              "value": "C"
+            }
+          ]
+        },
+        "queue": [
+          "A"
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bfs"
+        ]
+      }
+    },
+    {
+      "algorithm": "bfs",
+      "callStack": [
+        "bfs"
+      ],
+      "description": "Mark A visited",
+      "focus": {
+        "entity": "A",
+        "structure": "graph"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "A"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "highlight",
+      "step": 3,
+      "structures": {
+        "graph": {
+          "directed": false,
+          "edges": [
+            {
+              "from": "A",
+              "id": "e1",
+              "to": "B"
+            },
+            {
+              "from": "A",
+              "id": "e2",
+              "to": "C"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "A",
+              "value": "A"
+            },
+            {
+              "id": "B",
+              "value": "B"
+            },
+            {
+              "id": "C",
+              "value": "C"
+            }
+          ]
+        },
+        "queue": [
+          "A"
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "bfs"
+        ]
+      }
+    },
+    {
+      "algorithm": "bfs",
+      "callStack": [],
+      "description": "Done",
+      "focus": {
+        "entity": "A",
+        "structure": "graph"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [
+          "A"
+        ],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "return",
+      "step": 4,
+      "structures": {
+        "graph": {
+          "directed": false,
+          "edges": [
+            {
+              "from": "A",
+              "id": "e1",
+              "to": "B"
+            },
+            {
+              "from": "A",
+              "id": "e2",
+              "to": "C"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "A",
+              "value": "A"
+            },
+            {
+              "id": "B",
+              "value": "B"
+            },
+            {
+              "id": "C",
+              "value": "C"
+            }
+          ]
+        },
+        "queue": [
+          "A"
+        ]
+      },
+      "variables": {
+        "__callStack": []
+      }
+    }
+  ],
+  "language": "python",
+  "stats": {
+    "accesses": 0,
+    "assignments": 0,
+    "calls": 1,
+    "comparisons": 0,
+    "duration": 4,
+    "eventCount": 5,
+    "maxDepth": 1,
+    "returns": 1,
+    "swaps": 0
+  },
+  "version": "0.2"
+}

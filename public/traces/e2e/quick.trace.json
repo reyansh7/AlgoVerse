@@ -1,0 +1,46 @@
+{
+  "version": "0.1",
+  "language": "python",
+  "algorithm": "quick_sort",
+  "metadata": {
+    "initial": { "array": [3, 1, 2] }
+  },
+  "events": [
+    {
+      "type": "call",
+      "timestamp": 1,
+      "data": { "frame": "quick_sort" }
+    },
+    {
+      "type": "assign",
+      "timestamp": 2,
+      "data": { "name": "pivot_index", "value": 2 }
+    },
+    {
+      "type": "highlight",
+      "timestamp": 3,
+      "data": { "indices": [2], "kinds": { "2": "pivot" } },
+      "description": "Choose pivot"
+    },
+    {
+      "type": "compare",
+      "timestamp": 4,
+      "data": { "i": 0, "j": 2, "values": [3, 2] }
+    },
+    {
+      "type": "swap",
+      "timestamp": 5,
+      "data": { "i": 0, "j": 1 }
+    },
+    {
+      "type": "swap",
+      "timestamp": 6,
+      "data": { "i": 1, "j": 2 }
+    },
+    {
+      "type": "return",
+      "timestamp": 7,
+      "data": { "frame": "quick_sort", "value": [1, 2, 3] }
+    }
+  ]
+}

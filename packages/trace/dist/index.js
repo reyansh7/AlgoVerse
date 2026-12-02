@@ -207,17 +207,18 @@ function applyTraceEvent(frame, event) {
     case "compare": {
       const { i, j, values, kinds: dataKinds } = event.data;
       frame.variables.__compare = { i, j, values };
-      const indexKinds = dataKinds ? parseKinds(dataKinds) : { [i]: "comparing", [j]: "comparing" };
-      const indices = Object.keys(indexKinds).map(Number).filter((n) => !Number.isNaN(n));
+      const isScalarCompare = j === -1;
+      const indexKinds = dataKinds ? parseKinds(dataKinds) : isScalarCompare ? { [i]: "comparing" } : { [i]: "comparing", [j]: "comparing" };
+      const indices = isScalarCompare ? [i] : Object.keys(indexKinds).map(Number).filter((n) => !Number.isNaN(n));
       frame.highlights = {
         ...emptyHighlights(frame.highlights.sorted),
-        indices: indices.length ? indices : [i, j],
+        indices: indices.length ? indices : isScalarCompare ? [i] : [i, j],
         indexKinds
       };
       if (!frame.description) {
         const source = frame.structures.heap ?? frame.structures.array;
         const left = values?.[0] ?? source?.[i];
-        const right = values?.[1] ?? source?.[j];
+        const right = isScalarCompare ? values?.[1] : values?.[1] ?? source?.[j];
         frame.description = `Compare indices ${i} and ${j}` + (left !== void 0 && right !== void 0 ? ` (${String(left)} vs ${String(right)})` : ".");
       }
       break;

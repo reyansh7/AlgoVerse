@@ -5,7 +5,7 @@
  * `assign` is variables-only and never seeds structures.
  */
 
-import type { TraceEvent } from "./events";
+import { minVersionForEvent, type TraceEvent } from "./events";
 import {
   TRACE_VERSION_V01,
   type TraceDocument,
@@ -30,7 +30,11 @@ export class TraceRecorder {
     language?: string;
     source?: TraceSource;
     runtime?: TraceRuntime;
-    /** Default 0.1 for array teaching; use 0.2 for multi-structure. */
+    /**
+     * Floor for the emitted version. The recorder raises this automatically if
+     * the events it recorded need a newer IR, so it can never emit a document
+     * whose header understates its own contents.
+     */
     version?: TraceVersion;
     metadata: TraceDocument["metadata"];
   }) {
@@ -303,9 +307,24 @@ export class TraceRecorder {
     return this;
   }
 
+  /**
+   * The declared floor, raised to whatever the recorded events actually need.
+   *
+   * Emitting e.g. a `struct` event under a v0.1 header would make older
+   * readers drop it with no signal, so the header follows the payload.
+   */
+  private effectiveVersion(): TraceVersion {
+    let v: TraceVersion = this.version;
+    for (const e of this.events) {
+      const need = minVersionForEvent(e.type);
+      if (need > v) v = need;
+    }
+    return v;
+  }
+
   toDocument(): TraceDocument {
     return {
-      version: this.version,
+      version: this.effectiveVersion(),
       language: this.language,
       algorithm: this.algorithm,
       source: this.source,

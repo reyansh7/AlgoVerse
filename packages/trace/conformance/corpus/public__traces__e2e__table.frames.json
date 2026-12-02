@@ -1,0 +1,284 @@
+{
+  "algorithm": "dp_fill",
+  "eventCount": 7,
+  "frameCount": 7,
+  "frames": [
+    {
+      "algorithm": "dp_fill",
+      "callStack": [
+        "dp_fill"
+      ],
+      "description": "Fill DP cells row-major",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "call",
+      "step": 0,
+      "structures": {
+        "table": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "dp_fill"
+        ]
+      }
+    },
+    {
+      "algorithm": "dp_fill",
+      "callStack": [
+        "dp_fill"
+      ],
+      "description": "Fill DP cells row-major",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "assign",
+      "step": 1,
+      "structures": {
+        "table": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "dp_fill"
+        ],
+        "i": 0
+      }
+    },
+    {
+      "algorithm": "dp_fill",
+      "callStack": [
+        "dp_fill"
+      ],
+      "description": "dp[0][*] = row 0",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 2,
+      "structures": {
+        "table": [
+          [
+            6,
+            6
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "dp_fill"
+        ],
+        "i": 0
+      }
+    },
+    {
+      "algorithm": "dp_fill",
+      "callStack": [
+        "dp_fill"
+      ],
+      "description": "dp[0][*] = row 0",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "assign",
+      "step": 3,
+      "structures": {
+        "table": [
+          [
+            6,
+            6
+          ],
+          [
+            0,
+            0
+          ]
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "dp_fill"
+        ],
+        "i": 1
+      }
+    },
+    {
+      "algorithm": "dp_fill",
+      "callStack": [
+        "dp_fill"
+      ],
+      "description": "dp[1][*] relaxed",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 4,
+      "structures": {
+        "table": [
+          [
+            6,
+            6
+          ],
+          [
+            6,
+            10
+          ]
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "dp_fill"
+        ],
+        "i": 1
+      }
+    },
+    {
+      "algorithm": "dp_fill",
+      "callStack": [
+        "dp_fill"
+      ],
+      "description": "Answer at dp[1][1]",
+      "focus": {
+        "index": 3,
+        "structure": "table"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "3": "focus"
+        },
+        "indices": [
+          3
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "focus",
+      "step": 5,
+      "structures": {
+        "table": [
+          [
+            6,
+            6
+          ],
+          [
+            6,
+            10
+          ]
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "dp_fill"
+        ],
+        "i": 1
+      }
+    },
+    {
+      "algorithm": "dp_fill",
+      "callStack": [],
+      "description": "Answer at dp[1][1]",
+      "focus": {
+        "index": 3,
+        "structure": "table"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "3": "focus"
+        },
+        "indices": [
+          3
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "return",
+      "step": 6,
+      "structures": {
+        "table": [
+          [
+            6,
+            6
+          ],
+          [
+            6,
+            10
+          ]
+        ]
+      },
+      "variables": {
+        "__callStack": [],
+        "i": 1,
+        "result": 10
+      }
+    }
+  ],
+  "language": "python",
+  "stats": {
+    "accesses": 0,
+    "assignments": 2,
+    "calls": 1,
+    "comparisons": 0,
+    "duration": 6,
+    "eventCount": 7,
+    "maxDepth": 1,
+    "returns": 1,
+    "swaps": 0
+  },
+  "version": "0.2"
+}

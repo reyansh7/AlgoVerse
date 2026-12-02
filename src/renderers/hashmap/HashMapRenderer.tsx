@@ -33,7 +33,7 @@ export function HashMapRenderer({ state, speed = 1 }: Props) {
     gsap.fromTo(
       hot,
       { scale: 1.08, backgroundColor: "rgba(96,165,250,0.35)" },
-      { scale: 1, duration: Math.min(0.35, budget * 0.5), ease: "power2.out" },
+      { scale: 1, duration: Math.min(0.35, budget * 0.5), ease: "power2.out" }
     );
     return () => {
       gsap.killTweensOf(hot);

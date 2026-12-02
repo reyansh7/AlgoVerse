@@ -6,6 +6,7 @@
 import type { TraceEvent } from "./events";
 import type {
   Frame,
+  FrameExecution,
   FrameFocus,
   FrameHighlights,
   FrameStructures,
@@ -27,7 +28,13 @@ export interface ExecutionStats {
   eventCount: number;
 }
 
-interface MutableFrame {
+/**
+ * Working state threaded through a reduction.
+ *
+ * Exported for ./replay, which needs to snapshot and resume it. Not part of
+ * the package's public API — consumers see `Frame`.
+ */
+export interface MutableFrame {
   line: number;
   variables: Record<string, unknown>;
   structures: FrameStructures;
@@ -37,6 +44,7 @@ interface MutableFrame {
   operation: string;
   description: string;
   callStack: string[];
+  execution?: FrameExecution;
 }
 
 function emptyHighlights(sorted: number[] = []): FrameHighlights {
@@ -104,7 +112,8 @@ function cloneInitialStructures(
   return out;
 }
 
-function createMutableFrame(doc: TraceDocument): MutableFrame {
+/** @internal — used by ./replay to bootstrap a reduction. */
+export function createMutableFrame(doc: TraceDocument): MutableFrame {
   return {
     line: 0,
     variables: {},
@@ -153,7 +162,46 @@ function cloneStructures(structures: FrameStructures): FrameStructures {
   return out;
 }
 
-function cloneFrame(frame: MutableFrame, step: number, algorithm: string): Frame {
+/**
+ * Deep-copy the working state so it can be stored as a checkpoint and resumed
+ * later. Must copy everything `applyTraceEvent` can mutate in place, or a
+ * checkpoint would alias live state and replay would diverge.
+ *
+ * @internal — used by ./replay.
+ */
+export function cloneMutableFrame(frame: MutableFrame): MutableFrame {
+  return {
+    line: frame.line,
+    variables: { ...frame.variables },
+    structures: cloneStructures(frame.structures),
+    highlights: {
+      nodes: [...frame.highlights.nodes],
+      edges: [...frame.highlights.edges],
+      indices: [...frame.highlights.indices],
+      indexKinds: { ...(frame.highlights.indexKinds ?? {}) },
+      sorted: [...(frame.highlights.sorted ?? [])],
+    },
+    focus: frame.focus ? { ...frame.focus } : undefined,
+    links: Object.fromEntries(
+      Object.entries(frame.links).map(([k, v]) => [k, { ...v }]),
+    ),
+    operation: frame.operation,
+    description: frame.description,
+    callStack: [...frame.callStack],
+    execution: frame.execution
+      ? {
+          loops: frame.execution.loops.map((l) => ({ ...l })),
+          scopes: frame.execution.scopes.map((s) => ({ ...s })),
+          branch: frame.execution.branch ? { ...frame.execution.branch } : undefined,
+          status: frame.execution.status,
+          error: frame.execution.error ? { ...frame.execution.error } : undefined,
+        }
+      : undefined,
+  };
+}
+
+/** @internal — used by ./replay to materialize a frame from working state. */
+export function cloneFrame(frame: MutableFrame, step: number, algorithm: string): Frame {
   return {
     step,
     line: frame.line,
@@ -172,6 +220,19 @@ function cloneFrame(frame: MutableFrame, step: number, algorithm: string): Frame
     operation: frame.operation,
     description: frame.description,
     callStack: [...frame.callStack],
+    // Stays absent unless a v0.3 event created it, so v0.1/v0.2 traces reduce
+    // to exactly the frames they always did.
+    ...(frame.execution
+      ? {
+          execution: {
+            loops: frame.execution.loops.map((l) => ({ ...l })),
+            scopes: frame.execution.scopes.map((s) => ({ ...s })),
+            branch: frame.execution.branch ? { ...frame.execution.branch } : undefined,
+            status: frame.execution.status,
+            error: frame.execution.error ? { ...frame.execution.error } : undefined,
+          },
+        }
+      : {}),
   };
 }
 
@@ -192,6 +253,11 @@ function ensureGraph(frame: MutableFrame): NonNullable<FrameStructures["graph"]>
     frame.structures.graph = { nodes: [], edges: [], directed: false };
   }
   return frame.structures.graph;
+}
+
+function ensureExecution(frame: MutableFrame): FrameExecution {
+  if (!frame.execution) frame.execution = { loops: [], scopes: [] };
+  return frame.execution;
 }
 
 function ensureTree(
@@ -241,21 +307,27 @@ export function applyTraceEvent(frame: MutableFrame, event: TraceEvent): void {
     case "compare": {
       const { i, j, values, kinds: dataKinds } = event.data;
       frame.variables.__compare = { i, j, values };
+      const isScalarCompare = j === -1;
       const indexKinds = dataKinds
         ? parseKinds(dataKinds)
-        : { [i]: "comparing", [j]: "comparing" };
-      const indices =
-        Object.keys(indexKinds).map(Number).filter((n) => !Number.isNaN(n));
+        : isScalarCompare
+          ? { [i]: "comparing" }
+          : { [i]: "comparing", [j]: "comparing" };
+      const indices = isScalarCompare
+        ? [i]
+        : Object.keys(indexKinds).map(Number).filter((n) => !Number.isNaN(n));
       frame.highlights = {
         ...emptyHighlights(frame.highlights.sorted),
-        indices: indices.length ? indices : [i, j],
+        indices: indices.length ? indices : (isScalarCompare ? [i] : [i, j]),
         indexKinds,
       };
       if (!frame.description) {
         const source =
           frame.structures.heap ?? frame.structures.array;
         const left = values?.[0] ?? source?.[i];
-        const right = values?.[1] ?? source?.[j];
+        const right = isScalarCompare
+          ? values?.[1]
+          : values?.[1] ?? source?.[j];
         frame.description =
           `Compare indices ${i} and ${j}` +
           (left !== undefined && right !== undefined
@@ -464,6 +536,145 @@ export function applyTraceEvent(frame: MutableFrame, event: TraceEvent): void {
       const { name, value } = event.data;
       frame.structures = { ...frame.structures, [name]: value };
       if (!frame.description) frame.description = `Update ${name}`;
+      break;
+    }
+    /* ------------------------------------------------------------- v0.3 --- */
+    case "program.start": {
+      const x = ensureExecution(frame);
+      x.status = undefined;
+      if (!frame.description) frame.description = "Program started";
+      break;
+    }
+    case "program.end": {
+      const x = ensureExecution(frame);
+      x.status = event.data.status ?? "success";
+      if (!frame.description) frame.description = "Program finished";
+      break;
+    }
+    case "branch": {
+      const x = ensureExecution(frame);
+      x.branch = {
+        taken: event.data.taken,
+        kind: event.data.kind,
+        label: event.data.label,
+      };
+      if (!frame.description) {
+        frame.description = event.data.label
+          ? `Condition ${event.data.label} evaluated to ${event.data.taken}`
+          : `Condition evaluated to ${event.data.taken}`;
+      }
+      break;
+    }
+    case "loop.enter": {
+      const x = ensureExecution(frame);
+      x.loops = [
+        ...x.loops,
+        {
+          id: event.data.id,
+          kind: event.data.kind,
+          label: event.data.label,
+          iteration: -1,
+        },
+      ];
+      if (!frame.description) frame.description = "Entered loop";
+      break;
+    }
+    case "loop.iteration": {
+      const x = ensureExecution(frame);
+      x.loops = x.loops.map((l) =>
+        l.id === event.data.id ? { ...l, iteration: event.data.n } : l,
+      );
+      if (!frame.description) frame.description = `Loop iteration ${event.data.n}`;
+      break;
+    }
+    case "loop.exit": {
+      const x = ensureExecution(frame);
+      x.loops = x.loops.filter((l) => l.id !== event.data.id);
+      if (!frame.description) frame.description = "Exited loop";
+      break;
+    }
+    case "break": {
+      if (!frame.description) frame.description = "break";
+      break;
+    }
+    case "continue": {
+      if (!frame.description) frame.description = "continue";
+      break;
+    }
+    case "scope.enter": {
+      const x = ensureExecution(frame);
+      x.scopes = [
+        ...x.scopes,
+        { id: event.data.id, kind: event.data.kind, name: event.data.name },
+      ];
+      if (!frame.description) {
+        frame.description = event.data.name
+          ? `Entered scope ${event.data.name}`
+          : "Entered scope";
+      }
+      break;
+    }
+    case "scope.exit": {
+      const x = ensureExecution(frame);
+      x.scopes = x.scopes.filter((s) => s.id !== event.data.id);
+      if (!frame.description) frame.description = "Left scope";
+      break;
+    }
+    case "variable.read": {
+      // Reads observe, they never mutate. Recording the value here would make
+      // a read indistinguishable from a write in the reconstructed state.
+      if (!frame.description) frame.description = `Read ${event.data.name}`;
+      break;
+    }
+    case "variable.delete": {
+      const next = { ...frame.variables };
+      delete next[event.data.name];
+      frame.variables = next;
+      if (!frame.description) frame.description = `Deleted ${event.data.name}`;
+      break;
+    }
+    case "index.read": {
+      const { i } = event.data;
+      frame.highlights = {
+        ...emptyHighlights(frame.highlights.sorted),
+        indices: [i],
+        indexKinds: { [i]: "searching" },
+      };
+      if (!frame.description) frame.description = `Read index ${i}`;
+      break;
+    }
+    case "semantic": {
+      // An annotation, not a mutation. A semantic "swap" does NOT move data —
+      // the producer must also emit the swap/write that actually happened.
+      // Otherwise the reducer would be inventing a transition.
+      const { op, targets, structure, note } = event.data;
+      const numeric = (targets ?? []).filter((t): t is number => typeof t === "number");
+      const named = (targets ?? []).filter((t): t is string => typeof t === "string");
+      frame.highlights = {
+        ...emptyHighlights(frame.highlights.sorted),
+        indices: numeric,
+        indexKinds: Object.fromEntries(numeric.map((i) => [i, "active"])),
+        nodes: named,
+      };
+      if (structure) frame.focus = { ...frame.focus, structure };
+      if (!frame.description) {
+        frame.description =
+          note ?? (targets?.length ? `${op}: ${targets.join(", ")}` : op);
+      }
+      break;
+    }
+    case "error": {
+      const x = ensureExecution(frame);
+      x.status = event.data.kind;
+      x.error = {
+        kind: event.data.kind,
+        message: event.data.message,
+        name: event.data.name,
+      };
+      if (event.data.stack) frame.callStack = [...event.data.stack];
+      if (!frame.description) {
+        frame.description = `${event.data.name ?? event.data.kind}: ${event.data.message}`;
+      }
       break;
     }
     default: {

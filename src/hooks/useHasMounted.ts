@@ -1,12 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
-/** Avoid SSR/client mismatches from zustand persist / localStorage. */
+const subscribe = () => () => {};
+
+/**
+ * Avoid SSR/client mismatches from zustand persist / localStorage.
+ *
+ * Uses a server snapshot of `false` and a client snapshot of `true`, so the
+ * flag flips exactly at hydration without an effect or a cascading re-render.
+ */
 export function useHasMounted() {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-  return mounted;
+  return useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  );
 }

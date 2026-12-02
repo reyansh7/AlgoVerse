@@ -49,7 +49,54 @@ function entityIdsFromStructures(s: Structures | undefined): Set<string> {
   if (s.linkedList) {
     for (const n of s.linkedList.nodes) ids.add(n.id);
   }
+  if (s.tree) {
+    const collect = (node: any) => {
+      if (!node) return;
+      ids.add(node.id);
+      if (node.left) collect(node.left);
+      if (node.right) collect(node.right);
+      if (node.children) node.children.forEach(collect);
+    };
+    collect(s.tree);
+  }
+  if (s.trie) {
+    const collect = (node: any) => {
+      if (!node) return;
+      ids.add(node.id);
+      if (node.children) Object.values(node.children).forEach(collect);
+    };
+    collect(s.trie);
+  }
   return ids;
+}
+
+/** Fast shallow equality check for primitive arrays/objects */
+function shallowEqual<T>(a: T, b: T): boolean {
+  if (a === b) return true;
+  if (a == null || b == null) return a === b;
+  if (typeof a !== "object" || typeof b !== "object") return a === b;
+  
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return false;
+    }
+    return true;
+  }
+  
+  if (!Array.isArray(a) && !Array.isArray(b)) {
+    const keysA = Object.keys(a as object);
+    const keysB = Object.keys(b as object);
+    if (keysA.length !== keysB.length) return false;
+    for (const key of keysA) {
+      if (!keysB.includes(key) || (a as any)[key] !== (b as any)[key]) {
+        return false;
+      }
+    }
+    return true;
+  }
+  
+  return false;
 }
 
 function focusFromState(
@@ -93,11 +140,10 @@ export function diffStates(
 
   const variableChanges: string[] = [];
   const prevVars = prev?.variables ?? {};
-  for (const key of new Set([
-    ...Object.keys(prevVars),
-    ...Object.keys(curr.variables),
-  ])) {
-    if (JSON.stringify(prevVars[key]) !== JSON.stringify(curr.variables[key])) {
+  const currVars = curr.variables ?? {};
+  const allVarKeys = new Set([...Object.keys(prevVars), ...Object.keys(currVars)]);
+  for (const key of allVarKeys) {
+    if (!shallowEqual(prevVars[key], currVars[key])) {
       variableChanges.push(key);
     }
   }
@@ -105,10 +151,7 @@ export function diffStates(
   const structureKeysChanged = (
     Object.keys(curr.structures) as (keyof Structures)[]
   ).filter((key) => {
-    return (
-      JSON.stringify(prev?.structures[key]) !==
-      JSON.stringify(curr.structures[key])
-    );
+    return !shallowEqual(prev?.structures[key], curr.structures[key]);
   });
 
   const prevIds = entityIdsFromStructures(prev?.structures);

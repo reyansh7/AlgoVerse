@@ -1,0 +1,1066 @@
+/**
+ * Semantic recognizer v1 (M4, contract C5): IR v1 events -> structure labels
+ * and semantic operations, from evidence only.
+ *
+ * Pure function of the event stream (ADR-0005). It routes ONLY on observed
+ * shapes: object kinds and snapshots, mutation positions and values, frame
+ * nesting, branch outcomes, and the source text of lines that actually ran
+ * (to evaluate a comparison against replayed state, or to see that a
+ * subscript was loaded). It never routes on function, type, file, module or
+ * variable NAMES; identifiers in source are only resolved to their replayed
+ * values, never compared against words. `scripts/check-no-algorithm-branching.mjs`
+ * scans this file.
+ *
+ * Provenance (ADR-0003 / ADR-0016): an op label is always an interpretation,
+ * so every op and structure has `p: "inferred"`. `basis` is the weakest
+ * provenance of the producer events it rests on (observed > reconstructed),
+ * downgraded to "reconstructed" when a value was read from replayed state. No
+ * op is ever stamped "observed".
+ */
+import type { IrStream } from "./stream";
+import { apply, emptyState, numeric, valueKey, type ObjState, type State } from "./replay";
+import type { IrEvent, SemanticOp, SemanticOpKind, SemanticStructureKind, Value } from "./types";
+
+export const STRUCTURE_KINDS = ["array", "string", "matrix", "map", "set", "linked_list", "stack", "queue", "tree", "heap", "graph", "call_tree"] as const;
+export const OP_KINDS = ["swap", "compare", "read", "write", "push", "pop", "enqueue", "dequeue", "insert", "delete", "link", "unlink", "visit", "relax", "cell_update"] as const;
+export type StructureKind = (typeof STRUCTURE_KINDS)[number];
+export type OpKind = (typeof OP_KINDS)[number];
+export type Basis = "observed" | "reconstructed";
+
+export interface OpTarget { oid: number; path?: (number | Value)[] }
+
+/** C5 SemanticOp v1 (frozen, additive only; see docs/architecture/adr/0016-semantic-op-c5.md). */
+export interface SemanticOpV1 extends SemanticOp {
+  op: OpKind | `x-${string}`;
+  p: "inferred" | "annotated";
+  basis: Basis;
+  confidence: number;
+  evidence: number[];
+  targets: OpTarget[];
+  seq: number;
+  fr?: number;
+  fid?: number;
+  line?: number;
+  structure?: StructureKind;
+  why: string;
+}
+
+export interface StructureLabel {
+  kind: StructureKind;
+  oids: number[];
+  p: "inferred";
+  basis: Basis;
+  confidence: number;
+  evidence: number[];
+  why: string;
+}
+
+export interface Recognition {
+  structures: StructureLabel[];
+  ops: SemanticOpV1[];
+}
+
+// ---------------------------------------------------------------- facts
+interface Mut { seq: number; p: string; oid: number; op: string; key?: number | Value; key2?: number | Value; v?: Value; old?: Value; lenBefore: number; lenAfter?: number; existed: boolean }
+interface Batch { seq: number; fr?: number; fid?: number; line?: number; muts: Mut[] }
+interface CompareFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; text: string; partial?: boolean }
+interface ReadFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; conditional: boolean }
+interface HeapCheck { minOk: boolean; maxOk: boolean; min1: boolean; max1: boolean; sorted: boolean; len: number }
+
+const REL = ["<=", ">=", "==", "!=", "<", ">"] as const;
+type Rel = (typeof REL)[number];
+
+function rank(p: string): number {
+  return p === "observed" ? 2 : p === "reconstructed" ? 1 : 0;
+}
+function weakest(ps: string[]): Basis {
+  return ps.some((p) => rank(p) < 2) ? "reconstructed" : "observed";
+}
+const keyId = (k: unknown) => (typeof k === "number" ? `n:${k}` : valueKey(k as Value));
+const isRef = (v?: Value): v is { t: "ref"; oid: number } => !!v && v.t === "ref";
+const isScalar = (v?: Value) => !!v && (v.t === "int" || v.t === "float" || v.t === "str" || v.t === "bool" || v.t === "none");
+function num(v?: Value): number | null {
+  if (!v) return null;
+  if (v.t === "float" && "s" in v) return v.s === "inf" ? Infinity : v.s === "-inf" ? -Infinity : null;
+  return numeric(v);
+}
+
+// ------------------------------------------------- tiny expression evaluator
+type EV = { kind: "num"; v: number } | { kind: "str"; v: string } | { kind: "ref"; oid: number } | { kind: "none" } | { kind: "bool"; v: boolean };
+interface Ctx { state: State; fr?: number; reads: OpTarget[] }
+
+function toEV(v: Value | undefined): EV | null {
+  if (!v) return null;
+  if (v.t === "ref") return { kind: "ref", oid: v.oid };
+  if (v.t === "none") return { kind: "none" };
+  if (v.t === "bool") return { kind: "bool", v: v.v };
+  if (v.t === "str") return v.trunc ? null : { kind: "str", v: v.v };
+  const n = num(v);
+  return n === null ? null : { kind: "num", v: n };
+}
+
+class Parser {
+  i = 0;
+  constructor(private s: string, private ctx: Ctx) {}
+  ws() { while (this.s[this.i] === " ") this.i++; }
+  peek(t: string) { this.ws(); return this.s.startsWith(t, this.i); }
+  eat(t: string) { if (this.peek(t)) { this.i += t.length; return true; } return false; }
+  done() { this.ws(); return this.i >= this.s.length; }
+  // additive
+  expr(): EV | null {
+    let a = this.term();
+    for (;;) {
+      if (this.eat("+")) { const b = this.term(); a = arith(a, b, (x, y) => x + y); }
+      else if (this.peek("-")) { this.i++; const b = this.term(); a = arith(a, b, (x, y) => x - y); }
+      else return a;
+    }
+  }
+  term(): EV | null {
+    let a = this.unary();
+    for (;;) {
+      if (this.eat("//")) { const b = this.unary(); a = arith(a, b, (x, y) => (y === 0 ? NaN : Math.floor(x / y))); }
+      else if (this.peek("*") && !this.peek("**")) { this.i++; const b = this.unary(); a = arith(a, b, (x, y) => x * y); }
+      else if (this.eat("%")) { const b = this.unary(); a = arith(a, b, (x, y) => (y === 0 ? NaN : ((x % y) + y) % y)); }
+      else return a;
+    }
+  }
+  unary(): EV | null {
+    if (this.eat("-")) { const a = this.unary(); return a && a.kind === "num" ? { kind: "num", v: -a.v } : null; }
+    return this.postfix(this.atom());
+  }
+  atom(): EV | null {
+    this.ws();
+    const rest = this.s.slice(this.i);
+    let m = /^\d+(\.\d+)?/.exec(rest);
+    if (m) { this.i += m[0].length; return { kind: "num", v: Number(m[0]) }; }
+    m = /^(['"])((?:(?!\1).)*)\1/.exec(rest);
+    if (m) { this.i += m[0].length; return { kind: "str", v: m[2] }; }
+    if (this.eat("float('inf')") || this.eat('float("inf")')) return { kind: "num", v: Infinity };
+    if (this.eat("(")) { const a = this.expr(); return this.eat(")") ? a : null; }
+    m = /^len\(/.exec(rest);
+    if (m) {
+      this.i += 4;
+      const a = this.expr();
+      if (!this.eat(")") || !a) return null;
+      if (a.kind === "str") return { kind: "num", v: a.v.length };
+      if (a.kind === "ref") { const o = this.ctx.state.objects.get(a.oid); return o && !o.trunc ? { kind: "num", v: o.kind === "dict" ? o.entries.length : o.items.length } : null; }
+      return null;
+    }
+    m = /^[A-Za-z_][A-Za-z_0-9]*/.exec(rest);
+    if (m) {
+      const id = m[0];
+      if (id === "None") { this.i += 4; return { kind: "none" }; }
+      if (id === "True" || id === "False") { this.i += id.length; return { kind: "bool", v: id === "True" }; }
+      if (["and", "or", "not", "in", "is", "if", "else", "for", "lambda"].includes(id)) return null;
+      this.i += id.length;
+      if (this.s[this.i] === "(") return null; // calls are not evaluated (no side effects, no guessing)
+      const f = this.ctx.state.frames.find((x) => x.fr === this.ctx.fr);
+      return f ? toEV(f.locals[id]) : null;
+    }
+    return null;
+  }
+  postfix(a: EV | null): EV | null {
+    for (;;) {
+      if (this.peek("[")) {
+        this.ws(); this.i++;
+        const k = this.expr();
+        if (!this.eat("]")) return null;
+        a = subscript(this.ctx, a, k);
+      } else if (this.peek(".") && /^\.[A-Za-z_]/.test(this.s.slice(this.i))) {
+        const m = /^\.([A-Za-z_][A-Za-z_0-9]*)/.exec(this.s.slice(this.i))!;
+        if (this.s[this.i + m[0].length] === "(") return null;
+        this.i += m[0].length;
+        a = attribute(this.ctx, a, m[1]);
+      } else return a;
+    }
+  }
+}
+function arith(a: EV | null, b: EV | null, f: (x: number, y: number) => number): EV | null {
+  if (!a || !b || a.kind !== "num" || b.kind !== "num") return null;
+  const v = f(a.v, b.v);
+  return Number.isNaN(v) ? null : { kind: "num", v };
+}
+function subscript(ctx: Ctx, a: EV | null, k: EV | null): EV | null {
+  if (!a || !k) return null;
+  if (a.kind === "str" && k.kind === "num" && Number.isInteger(k.v)) {
+    const i = k.v < 0 ? a.v.length + k.v : k.v;
+    return i >= 0 && i < a.v.length ? { kind: "str", v: a.v[i] } : null;
+  }
+  if (a.kind !== "ref") return null;
+  const o = ctx.state.objects.get(a.oid);
+  if (!o || o.trunc) return null;
+  if (o.kind === "dict") {
+    const kk = k.kind === "num" ? [`i:${k.v}`, `f:${k.v}`] : k.kind === "str" ? [`s:${k.v}`] : k.kind === "ref" ? [`r:${k.oid}`] : [];
+    const en = o.entries.find((e) => kk.includes(valueKey(e[0])));
+    if (!en) return null;
+    ctx.reads.push({ oid: o.oid, path: [en[0]] });
+    return toEV(en[1]);
+  }
+  if ((o.kind === "list" || o.kind === "tuple") && k.kind === "num" && Number.isInteger(k.v)) {
+    const i = k.v < 0 ? o.items.length + k.v : k.v;
+    if (i < 0 || i >= o.items.length) return null;
+    ctx.reads.push({ oid: o.oid, path: [i] });
+    return toEV(o.items[i]);
+  }
+  return null;
+}
+function attribute(ctx: Ctx, a: EV | null, name: string): EV | null {
+  if (!a || a.kind !== "ref") return null;
+  const o = ctx.state.objects.get(a.oid);
+  if (!o || o.kind !== "object") return null;
+  // Python name mangling: `__x` inside a class body is stored as `_<Class>__x`
+  const stored = name.startsWith("__") && !name.endsWith("__") ? [name, `_${o.type.name.replace(/^_+/, "")}${name}`] : [name];
+  const en = o.entries.find((e) => e[0].t === "str" && stored.includes(e[0].v));
+  if (!en) return null;
+  ctx.reads.push({ oid: o.oid, path: [en[0]] });
+  return toEV(en[1]);
+}
+function relate(a: EV, b: EV, op: Rel): boolean | null {
+  if (op === "==" || op === "!=") {
+    let eq: boolean;
+    if (a.kind === "num" && b.kind === "num") eq = a.v === b.v;
+    else if (a.kind === "str" && b.kind === "str") eq = a.v === b.v;
+    else if (a.kind === "none" || b.kind === "none") eq = a.kind === b.kind;
+    else if (a.kind === "bool" && b.kind === "bool") eq = a.v === b.v;
+    else return null;
+    return op === "==" ? eq : !eq;
+  }
+  let x: number | string, y: number | string;
+  if (a.kind === "num" && b.kind === "num") { x = a.v; y = b.v; }
+  else if (a.kind === "str" && b.kind === "str") { x = a.v; y = b.v; }
+  else return null;
+  return op === "<" ? x < y : op === "<=" ? x <= y : op === ">" ? x > y : x >= y;
+}
+
+/** Split `s` on a top-level token (outside brackets/strings). */
+function splitTop(s: string, tok: string): string[] {
+  const out: string[] = [];
+  let depth = 0, q = "", start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === q) q = ""; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (depth === 0 && s.startsWith(tok, i) && /\s/.test(s[i - 1] ?? " ") && /\s/.test(s[i + tok.length] ?? " ")) {
+      out.push(s.slice(start, i)); start = i + tok.length; i += tok.length - 1;
+    }
+  }
+  out.push(s.slice(start));
+  return out.map((x) => x.trim());
+}
+function splitRel(s: string): [string, Rel, string] | null {
+  let depth = 0, q = "";
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === q) q = ""; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (depth === 0) {
+      for (const op of REL) if (s.startsWith(op, i)) {
+        const l = s.slice(0, i).trim(), r = s.slice(i + op.length).trim();
+        if (!l || !r || /[<>=!]$/.test(l) || /^[<>=]/.test(r)) return null;
+        if (splitRel(r)) return null; // chained comparisons are not evaluated
+        return [l, op, r];
+      }
+    }
+  }
+  return null;
+}
+function evalFull(src: string, ctx: Ctx): EV | null {
+  const p = new Parser(src, ctx);
+  const v = p.expr();
+  return p.done() ? v : null;
+}
+/** A comparison written inside an expression (`return a if x.v == y.v + z.v else b`),
+ * evaluated only from values the tracer already captured. */
+function expressionCompare(text: string, ctx: Ctx): { targets: OpTarget[]; text: string } | null {
+  const body = text.replace(/#.*$/, "").trim();
+  const tern = /^return\b[\s\S]*?\bif\s+(.+?)\s+else\b/.exec(body);
+  const expr = (tern ? tern[1] : (/^return\s+(.+)$/.exec(body)?.[1] ?? "")).trim();
+  if (!expr || /\b(lambda|if)\b/.test(expr)) return null;
+  const rel = splitRel(expr);
+  if (!rel) return null;
+  if (![rel[0], rel[2]].some((s) => s.includes(".") || s.includes("["))) return null;
+  const targets: OpTarget[] = [];
+  const a = evalFull(rel[0], { state: ctx.state, fr: ctx.fr, reads: targets });
+  const b = evalFull(rel[2], { state: ctx.state, fr: ctx.fr, reads: targets });
+  if (!a || !b || relate(a, b, rel[1]) === null || !targets.length) return null;
+  const shown = (v: EV) => v.kind === "num" || v.kind === "bool" ? String(v.v) : "";
+  const av = shown(a), bv = shown(b);
+  const textOut = av && bv ? `${rel[0].trim()} ${rel[1]} ${rel[2].trim()} (${av} ${rel[1]} ${bv})` : expr;
+  return { targets, text: textOut };
+}
+/** A non-final conjunct: a comparison, `X is (not) None`, or a bare truthy operand. */
+function evalCond(src: string, ctx: Ctx): boolean | null {
+  const t = src.trim();
+  let m = /^(.*)\sis\s+not\s+None$/.exec(t);
+  if (m) { const a = evalFull(m[1], ctx); return a ? a.kind !== "none" : null; }
+  m = /^(.*)\sis\s+None$/.exec(t);
+  if (m) { const a = evalFull(m[1], ctx); return a ? a.kind === "none" : null; }
+  const r = splitRel(t);
+  if (r) { const a = evalFull(r[0], ctx), b = evalFull(r[2], ctx); return a && b ? relate(a, b, r[1]) : null; }
+  m = /^not\s+(.*)$/.exec(t);
+  if (m) { const v = truthy(evalFull(m[1], ctx), ctx); return v === null ? null : !v; }
+  return truthy(evalFull(t, ctx), ctx);
+}
+function truthy(a: EV | null, ctx: Ctx): boolean | null {
+  if (!a) return null;
+  if (a.kind === "none") return false;
+  if (a.kind === "bool") return a.v;
+  if (a.kind === "num") return a.v !== 0;
+  if (a.kind === "str") return a.v.length > 0;
+  const o = ctx.state.objects.get(a.oid);
+  if (!o || o.trunc) return null;
+  if (o.kind === "object") return null; // user objects may define __bool__/__len__
+  return (o.kind === "dict" ? o.entries.length : o.items.length) > 0;
+}
+
+// ------------------------------------------------------------ the recogniser
+const FOR_RE = /^\s*for\s+(.+?)\s+in\s+(.+):\s*(#.*)?$/;
+const COND_RE = /^\s*(?:if|elif|while)\s+(.+?):\s*(#.*)?$/;
+
+export function recognize(stream: IrStream): Recognition {
+  const events = stream.events;
+  const srcLines = new Map<number, string[]>();
+  const lineText = (fid?: number, l?: number): string | null => {
+    if (!fid || !l) return null;
+    let ls = srcLines.get(fid);
+    if (!ls) {
+      const t = stream.sources.get(fid)?.text;
+      if (!t) return null;
+      ls = t.replace(/\r\n?/g, "\n").split("\n");
+      srcLines.set(fid, ls);
+    }
+    return ls[l - 1] ?? null;
+  };
+
+  const state = emptyState();
+  const batches: Batch[] = [];
+  const compares: CompareFact[] = [];
+  const reads: ReadFact[] = [];
+  const heapChecks = new Map<number, HeapCheck[]>();
+  const recursion: number[] = [];
+  const strIter: { seq: number }[] = [];
+  const strRead: number[] = [];
+  const touchedOids = new Set<number>();
+  const rowJoin = new Map<number, number>();
+  /** per frame: names whose current value was loaded from a container element */
+  const derived = new Map<number, Set<string>>();
+  const fnKey = new Map<number, string>();
+  const selfRefAttrs = new Map<string, Set<string>>(); // type key -> attr names that pointed to the same type
+  const typeKey = (o?: ObjState) => (o ? `${o.type.module ?? ""}:${o.type.name}` : "");
+
+  const restChecks = new Map<number, HeapCheck[]>();
+  const mutatedBy = new Map<number, Set<number>>();
+  const check = (oid: number, into: Map<number, HeapCheck[]>) => {
+    {
+      const o = state.objects.get(oid);
+      if (o && o.kind === "list" && o.items.length <= 256) {
+        const ks = o.items.map((v) => heapKey(state, v));
+        if (ks.every((k) => k !== null)) {
+          const a = ks as number[];
+          let minOk = true, maxOk = true, min1 = true, max1 = true, asc = true, desc = true;
+          for (let i = 1; i < a.length; i++) {
+            const p = (i - 1) >> 1;
+            if (a[p] > a[i]) minOk = false;
+            if (a[p] < a[i]) maxOk = false;
+            if (i >= 2) { const q = i >> 1; if (a[q] > a[i]) min1 = false; if (a[q] < a[i]) max1 = false; }
+            if (a[i - 1] > a[i]) asc = false;
+            if (a[i - 1] < a[i]) desc = false;
+          }
+          const sorted = asc || desc;
+          let arr = into.get(oid);
+          if (!arr) into.set(oid, (arr = []));
+          arr.push({ minOk, maxOk, min1, max1, sorted, len: a.length });
+        }
+      }
+    }
+  };
+  let cur: Batch | null = null;
+  const flush = () => {
+    if (!cur) return;
+    batches.push(cur);
+    for (const oid of new Set(cur.muts.map((m) => m.oid))) {
+      check(oid, heapChecks);
+      if (cur.fr !== undefined) (mutatedBy.get(cur.fr) ?? mutatedBy.set(cur.fr, new Set()).get(cur.fr)!).add(oid);
+    }
+    cur = null;
+  };
+
+  const superseded = new Set<number>();
+  for (let i = 0; i + 1 < events.length; i++) {
+    const a = events[i], b = events[i + 1];
+    if (a.k === "branch" && b.k === "branch" && a.fr === b.fr && a.loc?.l === b.loc?.l && a.loc?.f === b.loc?.f) superseded.add(a.seq);
+  }
+  for (const e of events) {
+    if (e.k !== "obj.mut") flush();
+    switch (e.k) {
+      case "frame.enter": {
+        const key = `${e.fn.fid ?? 0}:${e.fn.line ?? 0}:${e.fn.qualname ?? e.fn.name}`;
+        fnKey.set(e.fr, key);
+        const onStack = state.frames.some((f) => fnKey.get(f.fr) === key && !f.suspended);
+        if (onStack) recursion.push(e.seq);
+        derived.set(e.fr, new Set());
+        break;
+      }
+      case "frame.exit": {
+        // a "rest state": the frame that changed a list hands control back
+        for (const oid of mutatedBy.get(e.fr) ?? []) check(oid, restChecks);
+        break;
+      }
+      case "var.set": {
+        if (e.fr === undefined) break;
+        const d = derived.get(e.fr) ?? new Set<string>();
+        derived.set(e.fr, d);
+        const text = lineText(e.loc?.f, e.loc?.l) ?? "";
+        const fm = FOR_RE.exec(text);
+        let isDerived = false;
+        if (fm) {
+          const it = fm[2].trim();
+          isDerived = !/^(reversed\()?range\(/.test(it) && !/^enumerate\(range\(/.test(it);
+          // iterating a str value: string evidence
+          const base = /^([A-Za-z_][A-Za-z_0-9]*)$/.exec(it)?.[1];
+          const f = state.frames.find((x) => x.fr === e.fr);
+          const bv = base && f ? f.locals[base] : undefined;
+          if (bv && bv.t === "str" && (bv.len ?? bv.v.length) >= 2) strIter.push({ seq: e.seq });
+        } else {
+          const eq = text.search(/[^=!<>]=[^=]/);
+          const rhs = eq >= 0 ? text.slice(eq + 2) : "";
+          isDerived = /\[|\bpop\(|\bpopleft\(|heappop\(/.test(rhs);
+        }
+        if (isDerived) d.add(e.name); else d.delete(e.name);
+        break;
+      }
+      case "obj.mut": {
+        const key = `${e.fr ?? ""}|${e.loc?.f ?? ""}|${e.loc?.l ?? ""}`;
+        if (cur && `${cur.fr ?? ""}|${cur.fid ?? ""}|${cur.line ?? ""}` !== key) flush();
+        if (!cur) cur = { seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, muts: [] };
+        const o = state.objects.get(e.oid);
+        const k0 = e.path?.[0];
+        let existed = false;
+        if (o && (o.kind === "dict" || o.kind === "object") && k0 !== undefined) {
+          const kk = valueKey(k0 as Value);
+          existed = o.entries.some((en) => valueKey(en[0]) === kk);
+        }
+        const lenAfter = e.op === "replace" && e.snap ? (e.snap.items ?? e.snap.entries ?? []).length : undefined;
+        cur.muts.push({ seq: e.seq, p: e.p, oid: e.oid, op: e.op, key: k0, key2: e.path?.[1], v: e.v, old: e.old, lenBefore: o ? (o.kind === "dict" || o.kind === "object" ? o.entries.length : o.items.length) : 0, lenAfter, existed });
+        if (o && o.kind === "object" && e.op === "attr.set" && isRef(e.v)) {
+          const t = state.objects.get(e.v.oid);
+          if (t && typeKey(t) === typeKey(o) && k0 && (k0 as Value).t === "str") {
+            const tk = typeKey(o);
+            let s = selfRefAttrs.get(tk);
+            if (!s) selfRefAttrs.set(tk, (s = new Set()));
+            s.add(((k0 as Value) as { v: string }).v);
+          }
+        }
+        break;
+      }
+      case "branch": {
+        const text = lineText(e.loc?.f, e.loc?.l);
+        const jumpIf = (e.x as { py?: { jump_if?: boolean } } | undefined)?.py?.jump_if;
+        const cm = text ? COND_RE.exec(text) : null;
+        if (cm && typeof jumpIf === "boolean" && !superseded.has(e.seq)) {
+          const outcome = e.dir === "taken" ? jumpIf : !jumpIf;
+          const fact = compareFact(cm[1], outcome, { state, fr: e.fr, reads: [] }, derived.get(e.fr ?? -1), state);
+          if (fact) compares.push({ seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, targets: fact.targets, text: fact.text, partial: fact.partial });
+        }
+        break;
+      }
+      case "line": {
+        const text = lineText(e.loc.f, e.loc.l);
+        if (text) {
+          const r = scanReads(text, { state, fr: e.fr, reads: [] });
+          if (r.targets.length || r.strRead) reads.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: r.targets, conditional: r.conditional });
+          if (r.strRead) strRead.push(e.seq);
+          for (const t of r.touched) touchedOids.add(t);
+          // A one-line comparison (`return a.x == b.y + c.z`) has no `if` statement, so the
+          // branch rule never sees it. Evaluate it against the values already captured.
+          // This does not run the expression again.
+          if (e.fr !== undefined && !COND_RE.test(text)) {
+            const cmp = expressionCompare(text, { state, fr: e.fr, reads: [] });
+            if (cmp) {
+              compares.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: cmp.targets, text: cmp.text });
+              const seen = new Set(r.targets.map((t) => `${t.oid}:${t.path?.[0] === undefined ? "" : typeof t.path[0] === "number" ? t.path[0] : valueKey(t.path[0])}`));
+              const extra = cmp.targets.filter((t) => {
+                const k = `${t.oid}:${t.path?.[0] === undefined ? "" : typeof t.path[0] === "number" ? t.path[0] : valueKey(t.path[0])}`;
+                return !seen.has(k);
+              });
+              for (const t of extra) reads.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: [t], conditional: false });
+            }
+          }
+        }
+        break;
+      }
+    }
+    apply(state, e);
+    if (e.k === "obj.new" && e.snap.kind === "list") for (const v of e.snap.items ?? []) if (isRef(v) && !rowJoin.has(v.oid)) rowJoin.set(v.oid, e.seq);
+    if (e.k === "obj.mut" && isRef(e.v) && (e.op === "append" || e.op === "insert" || e.op === "set") && !rowJoin.has(e.v.oid)) rowJoin.set(e.v.oid, e.seq);
+    if (e.k === "obj.new" && e.snap.kind === "object") {
+      // attributes captured at first sighting (e.g. constructor-built links)
+      for (const [name, v] of Object.entries(e.snap.attrs ?? {})) {
+        if (!isRef(v)) continue;
+        const t = state.objects.get(v.oid);
+        const o = state.objects.get(e.oid);
+        if (t && o && typeKey(t) === typeKey(o)) {
+          let s = selfRefAttrs.get(typeKey(o));
+          if (!s) selfRefAttrs.set(typeKey(o), (s = new Set()));
+          s.add(name);
+        }
+      }
+    }
+  }
+  flush();
+  return classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin);
+}
+
+function heapKey(state: State, v: Value): number | null {
+  const n = num(v);
+  if (n !== null && v.t !== "bool") return n;
+  if (isRef(v)) {
+    const o = state.objects.get(v.oid);
+    if (o && o.kind === "object") {
+      // an object whose only numeric field is its ordering key
+      const nums = o.entries.filter(([, x]) => num(x) !== null && x.t !== "bool");
+      return nums.length === 1 ? num(nums[0][1]) : null;
+    }
+    if (o && o.kind === "tuple" && o.items.length) {
+      const k = num(o.items[0]);
+      return k !== null && o.items[0].t !== "bool" ? k : null;
+    }
+  }
+  return null;
+}
+
+/** Evaluate an if/elif/while condition against replayed state. Returns a
+ * compare fact only when the deciding comparison involves element data and
+ * its replayed result agrees with the OBSERVED branch outcome. */
+function compareFact(cond: string, outcome: boolean, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string; partial?: boolean } | null {
+  if (/\blambda\b|\bif\b/.test(cond)) return null; // conditional expressions are not plain conditions
+  const ors = splitTop(cond, "or");
+  if (ors.length > 1) {
+    // short-circuit: an `or` that held was decided by its first true disjunct; one that failed, by all of them (the last is reported)
+    if (!outcome) return compareFact(ors[ors.length - 1], false, ctx, der, state);
+    for (const d of ors) {
+      const v = clauseTruth(d, ctx);
+      if (v === false) continue;
+      return v === true ? compareFact(d, true, ctx, der, state) : null;
+    }
+    return null;
+  }
+  const parts = splitTop(cond, "and");
+  for (let i = 0; i < parts.length - 1; i++) {
+    const v = evalCond(parts[i], ctx);
+    if (v === false && !outcome) return decideOne(parts[i], false, ctx, der, state); // the first failing conjunct decided
+    if (v !== true) return null; // the last conjunct only decides when every earlier one held
+  }
+  return decideOne(parts[parts.length - 1], outcome, ctx, der, state);
+}
+/** Truth of an `and` chain, or null when any part cannot be evaluated. */
+function clauseTruth(src: string, ctx: Ctx): boolean | null {
+  let all = true;
+  for (const p of splitTop(src, "and")) {
+    const v = evalCond(p, ctx);
+    if (v === false) return false;
+    if (v === null) all = false;
+  }
+  return all ? true : null;
+}
+function decideOne(last0: string, outcome0: boolean, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string; partial?: boolean } | null {
+  let last = last0, outcome = outcome0;
+  const neg = /^not\s+(.*)$/.exec(last);
+  if (neg && !/\b(not|and|or)\b/.test(neg[1].replace(/\bis\s+not\b/g, "is_not"))) { last = neg[1]; } // jump polarity already folds the `not`: the observed outcome is that of the tested operand
+  if (/\bnot\b/.test(last.replace(/\bis\s+not\b/g, "is_not"))) return null; // other negations are not evaluated
+  const r = splitRel(last);
+  if (!r) return null;
+  const reads: OpTarget[] = [];
+  const c2: Ctx = { state: ctx.state, fr: ctx.fr, reads };
+  const a = evalFull(r[0], c2), b = evalFull(r[2], c2);
+  const nodeOperand = (s: string) => {
+    const m = /^([A-Za-z_][A-Za-z_0-9]*)\.([A-Za-z_][A-Za-z_0-9]*)$/.exec(s.trim());
+    if (!m) return false;
+    const f = state.frames.find((x) => x.fr === ctx.fr);
+    const base = f?.locals[m[1]];
+    if (!isRef(base)) return false;
+    const o = state.objects.get(base.oid);
+    if (!o || o.kind !== "object") return false;
+    // a field of an object that links to objects of its own type (a node)
+    return o.entries.some(([, v]) => isRef(v) && state.objects.get(v.oid)?.type.name === o.type.name && state.objects.get(v.oid)?.type.module === o.type.module);
+  };
+  const dataOperand = (s: string) => /\[/.test(s) || nodeOperand(s) || (/^[A-Za-z_][A-Za-z_0-9]*$/.test(s.trim()) && !!der?.has(s.trim()));
+  if (!dataOperand(r[0]) && !dataOperand(r[2])) return null;
+  if (!a || !b) {
+    // one side is outside the traced frame (a global, a call): keep the comparison only when the side we
+    // can evaluate is element data that was really read, and say so (lower confidence)
+    const known = a ? r[0] : r[2];
+    return a || b ? (reads.length && /\[/.test(known) ? { targets: reads, text: last, partial: true } : null) : null;
+  }
+  const res = relate(a, b, r[1]);
+  if (res === null || res !== outcome) return null;
+  return { targets: reads, text: last };
+}
+
+const ASSIGN_LHS = /^\s*([^=]+?)\s*(\+=|-=|\*=|\/\/=|=)(?!=)/;
+/** Subscript loads on an executed line, resolved against replayed state. */
+function scanReads(text: string, ctx: Ctx): { targets: OpTarget[]; conditional: boolean; strRead: boolean; touched: number[] } {
+  let body = text.replace(/#.*$/, "");
+  const m = ASSIGN_LHS.exec(body);
+  if (m && !/^\s*(if|elif|while|for|return)\b/.test(body)) body = body.slice(m[0].length);
+  const fm = FOR_RE.exec(text);
+  if (fm) body = fm[2];
+  const cm = COND_RE.exec(text);
+  if (cm) body = cm[1];
+  const targets: OpTarget[] = [];
+  let strRead = false;
+  const re = /([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*)\[/g;
+  let mm: RegExpExecArray | null;
+  while ((mm = re.exec(body))) {
+    // evaluate the base and its first subscript only
+    const start = mm.index;
+    let depth = 0, end = -1;
+    for (let i = start + mm[1].length; i < body.length; i++) {
+      if (body[i] === "[") depth++;
+      else if (body[i] === "]") { depth--; if (depth === 0) { end = i; break; } }
+    }
+    if (end < 0) continue;
+    const expr = body.slice(start, end + 1);
+    if (/:/.test(expr)) {
+      // slice load: a read of the base container as a whole
+      const base = evalFull(mm[1], { state: ctx.state, fr: ctx.fr, reads: [] });
+      if (base?.kind === "ref") targets.push({ oid: base.oid });
+      continue;
+    }
+    const c2: Ctx = { state: ctx.state, fr: ctx.fr, reads: [] };
+    const base = evalFull(mm[1], c2);
+    if (base?.kind === "str" && base.v.length >= 2) { strRead = true; continue; }
+    evalFull(expr, c2);
+    for (const t of c2.reads) targets.push(t);
+  }
+  // membership tests touch a container without a subscript
+  const memb = /\bin\s+([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*)/g;
+  const touched: number[] = [];
+  if (!fm) while ((mm = memb.exec(body))) {
+    const b = evalFull(mm[1], { state: ctx.state, fr: ctx.fr, reads: [] });
+    if (b?.kind === "ref") touched.push(b.oid);
+  }
+  return { targets, conditional: /\b(and|or|if)\b/.test(body), strRead, touched };
+}
+
+// --------------------------------------------------------------- classify
+function classify(
+  state: State, batches: Batch[], compares: CompareFact[], reads: ReadFact[], heapChecks: Map<number, HeapCheck[]>, restChecks: Map<number, HeapCheck[]>,
+  recursion: number[], strIter: { seq: number }[], strRead: number[], selfRefAttrs: Map<string, Set<string>>, typeKey: (o?: ObjState) => string,
+  touchedOids: Set<number>, rowJoin: Map<number, number>,
+): Recognition {
+  const structures: StructureLabel[] = [];
+  const ops: SemanticOpV1[] = [];
+  const objs = state.objects;
+  const mutsBy = new Map<number, Mut[]>();
+  const mutBatch = new Map<number, Batch>();
+  for (const b of batches) for (const m of b.muts) { (mutsBy.get(m.oid) ?? mutsBy.set(m.oid, []).get(m.oid)!).push(m); mutBatch.set(m.seq, b); }
+  const readOids = new Set<number>();
+  for (const r of reads) for (const t of r.targets) readOids.add(t.oid);
+  for (const c of compares) for (const t of c.targets) readOids.add(t.oid);
+  for (const t of touchedOids) readOids.add(t);
+  const label = (kind: StructureKind, oids: number[], confidence: number, evidence: number[], basis: Basis, why: string) =>
+    structures.push({ kind, oids, p: "inferred", basis, confidence, evidence: evidence.slice(0, 64), why });
+
+  // ---- swaps (needed for the heap rule)
+  const swapPairs = new Map<number, [number, number][]>();
+  const swapSeqs = new Set<number>();
+  const swapOps: SemanticOpV1[] = [];
+  for (const b of batches) {
+    const byOid = new Map<number, Mut[]>();
+    for (const m of b.muts) (byOid.get(m.oid) ?? byOid.set(m.oid, []).get(m.oid)!).push(m);
+    for (const [oid, ms] of byOid) {
+      for (const m of ms) {
+        if (m.op === "swap" && typeof m.key === "number" && typeof m.key2 === "number") {
+          swapSeqs.add(m.seq);
+          (swapPairs.get(oid) ?? swapPairs.set(oid, []).get(oid)!).push([m.key, m.key2]);
+          swapOps.push(op("swap", b, [m], 0.95, [{ oid, path: [m.key] }, { oid, path: [m.key2] }], "a recorded two-slot exchange"));
+        }
+      }
+      const sets = ms.filter((m) => m.op === "set" && m.old && m.v);
+      if (sets.length !== 2) continue;
+      const [x, y] = sets;
+      if (valueKey(x.v) === valueKey(y.old) && valueKey(y.v) === valueKey(x.old) && keyId(x.key) !== keyId(y.key)) {
+        swapSeqs.add(x.seq); swapSeqs.add(y.seq);
+        if (typeof x.key === "number" && typeof y.key === "number") (swapPairs.get(oid) ?? swapPairs.set(oid, []).get(oid)!).push([x.key, y.key]);
+        swapOps.push(op("swap", b, [x, y], 0.95, [{ oid, path: [x.key as number | Value] }, { oid, path: [y.key as number | Value] }], "two writes on one line exchange the two values"));
+      }
+    }
+    // the same field of two objects exchanged on one line
+    const attrs = b.muts.filter((m) => m.op === "attr.set" && m.old && m.v && !swapSeqs.has(m.seq));
+    for (let i = 0; i < attrs.length; i++) for (let j = i + 1; j < attrs.length; j++) {
+      const x = attrs[i], y = attrs[j];
+      if (x.oid !== y.oid && keyId(x.key) === keyId(y.key) && valueKey(x.v) === valueKey(y.old) && valueKey(y.v) === valueKey(x.old)) {
+        swapSeqs.add(x.seq); swapSeqs.add(y.seq);
+        swapOps.push(op("swap", b, [x, y], 0.9, [{ oid: x.oid, path: [x.key as Value] }, { oid: y.oid, path: [y.key as Value] }], "one field of two objects exchanged on one line"));
+      }
+    }
+  }
+
+  // ---- linked node types
+  const nodeType = new Map<string, "linked_list" | "tree">();
+  for (const [tk, names] of selfRefAttrs) {
+    const insts = [...objs.values()].filter((o) => o.kind === "object" && typeKey(o) === tk);
+    if (insts.length < 2) continue;
+    const ns = [...names];
+    if (ns.length === 1) { nodeType.set(tk, "linked_list"); continue; }
+    // two fields that are mutual inverses (a.f = b  <=>  b.g = a) form a doubly linked list
+    const ptr = (o: ObjState, n: string) => { const en = o.entries.find((e) => e[0].t === "str" && e[0].v === n); return isRef(en?.[1]) ? en![1].oid : null; };
+    let inversePair = false;
+    if (ns.length === 2) {
+      let ok = 0, tot = 0;
+      for (const o of insts) { const b = ptr(o, ns[0]); if (b === null) continue; tot++; const back = objs.get(b); if (back && ptr(back, ns[1]) === o.oid) ok++; }
+      inversePair = tot > 0 && ok / tot >= 0.8;
+    }
+    nodeType.set(tk, inversePair ? "linked_list" : "tree");
+  }
+  // nodes that reach their own kind through a container field (a dict or list of children): a tree
+  // when every child hangs under exactly one parent; anything shared is left to the generic view
+  const treeEdgeContainers = new Set<number>(); // child dicts/lists of tree nodes: tree edges, not a separate map
+  {
+    const parents = new Map<number, number>();
+    const holders = new Map<string, Set<number>>();
+    const conts = new Map<string, number[]>();
+    for (const o of objs.values()) {
+      if (o.kind !== "object") continue;
+      const tk = typeKey(o);
+      for (const [, v] of o.entries) {
+        if (!isRef(v)) continue;
+        const c = objs.get(v.oid);
+        const els = !c ? [] : c.kind === "dict" ? c.entries.map((e) => e[1]) : c.kind === "list" || c.kind === "tuple" || c.kind === "set" ? c.items : [];
+        for (const x of els) {
+          if (!isRef(x)) continue;
+          const t = objs.get(x.oid);
+          if (!t || t.kind !== "object" || typeKey(t) !== tk) continue;
+          parents.set(x.oid, (parents.get(x.oid) ?? 0) + 1);
+          let h = holders.get(tk);
+          if (!h) holders.set(tk, (h = new Set()));
+          h.add(o.oid);
+          const cl = conts.get(tk);
+          if (cl) cl.push(v.oid); else conts.set(tk, [v.oid]);
+        }
+      }
+    }
+    for (const [tk, h] of holders) {
+      if (nodeType.has(tk) || h.size < 2) continue;
+      const shared = [...objs.values()].some((o) => o.kind === "object" && typeKey(o) === tk && (parents.get(o.oid) ?? 0) > 1);
+      if (!shared) { nodeType.set(tk, "tree"); for (const c of conts.get(tk) ?? []) treeEdgeContainers.add(c); }
+    }
+  }
+  const nodeOf = (oid: number) => { const o = objs.get(oid); return o && o.kind === "object" ? nodeType.get(typeKey(o)) : undefined; };
+  const linkAttrs = (o: ObjState) => selfRefAttrs.get(typeKey(o)) ?? new Set<string>();
+  for (const kind of ["linked_list", "tree"] as const) {
+    const oids = [...objs.values()].filter((o) => nodeOf(o.oid) === kind).map((o) => o.oid);
+    if (oids.length >= 2) {
+      const ev = oids.flatMap((oid) => (mutsBy.get(oid) ?? []).filter((m) => m.op === "attr.set" && isRef(m.v)).map((m) => m.seq));
+      label(kind, oids, 0.85, ev, "reconstructed", kind === "tree" ? "objects of one type link to several objects of their own type (directly, or through a dict/list of children)" : "objects of one type link to one object of their own type (or a mutual next/prev pair)");
+    }
+  }
+
+  // ---- matrices (list of row lists with cell access)
+  const rowOf = new Map<number, { outer: number; row: number }>();
+  const matrixOids: number[] = [];
+  for (const o of objs.values()) {
+    if (o.kind !== "list" || o.items.length < 2 || !o.items.every(isRef)) continue;
+    const rows = o.items.map((v) => objs.get((v as { oid: number }).oid));
+    if (!rows.every((r) => r && r.kind === "list" && r.items.every((x) => isScalar(x)))) continue;
+    const rowSet = rows.some((r) => (mutsBy.get(r!.oid) ?? []).some((m) => m.op === "set"));
+    const lens = new Set(rows.map((r) => r!.items.length));
+    const outerGrows = (mutsBy.get(o.oid) ?? []).some((m) => m.op === "append" || m.op === "insert" || m.op === "extend");
+    const rectangular = rows.length >= 3 && lens.size === 1 && [...lens][0] >= 3 && !outerGrows;
+    const rowsAppended = rows.some((r) => (mutsBy.get(r!.oid) ?? []).some((m) => m.op === "append" || m.op === "insert"));
+    if ((rowSet && !rowsAppended) || rectangular) {
+      matrixOids.push(o.oid);
+      rows.forEach((r, i) => rowOf.set(r!.oid, { outer: o.oid, row: i }));
+    }
+  }
+  if (matrixOids.length) label("matrix", matrixOids, 0.85, matrixOids.flatMap((m) => (mutsBy.get(m) ?? []).map((x) => x.seq)), "reconstructed", "a list of equal-role row lists accessed cell by cell");
+
+  // ---- graphs and dict trees
+  const graphNodes = new Set<string>();
+  const graphOids: number[] = [];
+  const treeDicts: number[] = [];
+  const childLists = new Set<number>();
+  for (const o of objs.values()) {
+    if (o.kind !== "dict" || o.entries.length < 2) continue;
+    const nbrs: string[][] = [];
+    let ok = true;
+    for (const [, v] of o.entries) {
+      if (!isRef(v)) { ok = false; break; }
+      const c = objs.get(v.oid);
+      if (!c) { ok = false; break; }
+      if (c.kind === "dict") nbrs.push(c.entries.map((e) => valueKey(e[0])));
+      else if (c.kind === "list" || c.kind === "tuple" || c.kind === "set") {
+        nbrs.push(c.items.map((x) => {
+          if (isScalar(x)) return valueKey(x);
+          if (isRef(x)) { const t = objs.get(x.oid); if (t && t.kind === "tuple" && t.items.length >= 2 && isScalar(t.items[0])) return valueKey(t.items[0]); }
+          return "\u0000";
+        }));
+      } else { ok = false; break; }
+    }
+    if (!ok) continue;
+    const keys = new Set(o.entries.map((e) => valueKey(e[0])));
+    const all = nbrs.flat();
+    if (!all.length || all.includes("\u0000")) continue;
+    // forest of child lists (each child has one parent, at most two children)?
+    const parentCount = new Map<string, number>();
+    for (const x of all) parentCount.set(x, (parentCount.get(x) ?? 0) + 1);
+    const forest = [...parentCount.values()].every((c) => c === 1) && nbrs.every((n) => n.length <= 2) && [...keys].some((k) => !parentCount.has(k)) && ![...keys].every((k) => parentCount.has(k));
+    const inKeys = all.filter((x) => keys.has(x)).length / all.length;
+    for (const [, v] of o.entries) childLists.add((v as { oid: number }).oid);
+    if (forest && inKeys < 1) { treeDicts.push(o.oid); continue; }
+    if (inKeys >= 0.5) { graphOids.push(o.oid); for (const k of keys) graphNodes.add(k); for (const x of all) if (keys.has(x)) graphNodes.add(x); }
+    else for (const [, v] of o.entries) childLists.delete((v as { oid: number }).oid);
+  }
+  if (treeDicts.length) label("tree", treeDicts, 0.7, [], "reconstructed", "a dict maps each node to at most two children; every child has one parent");
+  // edge list: >= 3 unmutated records with two same-typed node fields, and a node-indexed container that is written
+  const writtenLists = [...objs.values()].filter((o) => o.kind === "list" && (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set"));
+  for (const o of objs.values()) {
+    if (graphOids.length || o.kind !== "list" || o.items.length < 3 || !o.items.every(isRef) || mutsBy.has(o.oid)) continue;
+    const recs = o.items.map((v) => objs.get((v as { oid: number }).oid));
+    if (!recs.every((r) => r && (r.kind === "dict" || r.kind === "tuple" || r.kind === "list") && (r.kind === "dict" ? r.entries.length : r.items.length) >= 2 && (r.kind === "dict" ? r.entries.length : r.items.length) <= 3)) continue;
+    const vals = (r: ObjState) => (r.kind === "dict" ? r.entries.map((e) => e[1]) : r.items);
+    const ends = recs.map((r) => vals(r!).slice(0, 2));
+    if (!ends.every((e) => e.every((x) => x.t === "int"))) continue;
+    const ids = ends.flat().map((x) => num(x)!);
+    const n = Math.max(...ids) + 1;
+    if (Math.min(...ids) < 0 || !writtenLists.some((w) => w.items.length === n)) continue;
+    graphOids.push(o.oid);
+    for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
+  }
+  // adjacency matrix: square, unmutated, zero diagonal, read; plus a written matrix of the same size
+  for (const o of objs.values()) {
+    if (graphOids.length || o.kind !== "list" || o.items.length < 3 || !o.items.every(isRef) || mutsBy.has(o.oid)) continue;
+    const rows = o.items.map((v) => objs.get((v as { oid: number }).oid));
+    const n = rows.length;
+    if (!rows.every((r) => r && r.kind === "list" && r.items.length === n && r.items.every((x) => num(x) !== null)) ) continue;
+    if (!rows.every((r, i) => num(r!.items[i]) === 0) || rows.some((r) => (mutsBy.get(r!.oid) ?? []).length)) continue;
+    if (!matrixOids.some((m) => m !== o.oid && objs.get(m)!.items.length === n)) continue;
+    graphOids.push(o.oid);
+    for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
+  }
+  const hasGraph = graphOids.length > 0;
+  if (hasGraph) label("graph", graphOids, 0.8, [], "reconstructed", "an adjacency structure whose entries name its own nodes");
+
+  // ---- container roles (stack / queue / heap)
+  const role = new Map<number, "stack" | "queue" | "heap">();
+  for (const [oid, ms] of mutsBy) {
+    const o = objs.get(oid);
+    if (!o || o.kind !== "list" || rowOf.has(oid) || childLists.has(oid)) continue;
+    const adds = ms.filter((m) => m.op === "append" || m.op === "insert" || (m.op === "replace" && (m.lenAfter ?? 0) > m.lenBefore));
+    const rems = ms.filter((m) => m.op === "pop" || m.op === "delete" || (m.op === "replace" && (m.lenAfter ?? Infinity) < m.lenBefore));
+    const hc0 = heapChecks.get(oid) ?? [];
+    const rest = restChecks.get(oid) ?? [];
+    const hc = rest.length >= 2 ? rest : hc0;
+    const pairs = swapPairs.get(oid) ?? [];
+    // parent/child index pairs (0- or 1-based), counted only when not adjacent so
+    // that neighbour swaps at small indices cannot look like heap moves
+    const rel0 = (p: number, c: number) => c === 2 * p + 1 || c === 2 * p + 2;
+    const rel1 = (p: number, c: number) => p > 0 && (c === 2 * p || c === 2 * p + 1);
+    const far = pairs.map(([a, b]) => (a < b ? [a, b] : [b, a])).filter(([p, c]) => c - p >= 2);
+    const pc = Math.max(far.filter(([p, c]) => rel0(p, c)).length, far.filter(([p, c]) => rel1(p, c)).length);
+    // sift chains: the next parent/child swap continues from the previous child (down) or parent (up)
+    let chain = 0;
+    for (const rel of [rel0, rel1]) {
+      let links = 0;
+      const pcs = pairs.map(([a, b]) => (a < b ? [a, b] : [b, a])).filter(([p, c]) => rel(p, c));
+      for (let i = 1; i < pcs.length; i++) if (pcs[i][0] === pcs[i - 1][1] || pcs[i][1] === pcs[i - 1][0]) links++;
+      chain = Math.max(chain, links);
+    }
+    // heap order after (nearly) every change, in one orientation and one indexing
+    const share = (f: (h: HeapCheck) => boolean) => hc.filter(f).length / Math.max(1, hc.length);
+    const orient = ([(h: HeapCheck) => h.minOk, (h: HeapCheck) => h.maxOk, (h: HeapCheck) => h.min1, (h: HeapCheck) => h.max1] as const)
+      .reduce((best, f) => (share(f) > share(best) ? f : best));
+    const invAlways = hc.length >= 2 && share(orient) >= 0.9;
+    const unsortedHeap = hc.some((h) => h.len >= 3 && !h.sorted && orient(h));
+    const plainEnds = adds.every((m) => m.op === "append" || m.key === m.lenBefore) && (rems.every((m) => m.key === m.lenBefore - 1) || rems.every((m) => m.key === 0)) && !ms.some((m) => m.op === "set" || m.op === "replace");
+    const pcOk = pc >= 2 && chain >= 2 && pc / Math.max(1, far.length) >= 0.5 && (hc.length ? unsortedHeap : pc >= 3);
+    if (pcOk || (adds.length >= 1 && rems.length >= 1 && invAlways && unsortedHeap && !plainEnds)) { role.set(oid, "heap"); continue; }
+    if (adds.length < 1 || rems.length < 2) continue;
+    const atEndAdd = adds.every((m) => m.op === "append" || m.key === m.lenBefore);
+    const atEndRem = rems.every((m) => m.key === m.lenBefore - 1);
+    const atFrontRem = rems.every((m) => m.key === 0);
+    const atFrontAdd = adds.every((m) => m.key === 0);
+    const decisive = rems.some((m) => m.lenBefore >= 2);
+    if (!decisive) continue;
+    if (atEndAdd && atEndRem && !atFrontRem) role.set(oid, "stack");
+    else if (atEndAdd && atFrontRem && !atEndRem) role.set(oid, "queue");
+    else if (atFrontAdd && atEndRem && !atFrontRem) role.set(oid, "queue");
+    else if (atEndAdd && atEndRem && atFrontRem) {
+      // every removal happened at both ends at once (length 1): undecidable
+    }
+  }
+  for (const r of ["stack", "queue", "heap"] as const) {
+    const oids = [...role].filter(([, v]) => v === r).map(([k]) => k);
+    if (oids.length) label(r, oids, r === "heap" ? 0.75 : 0.85, oids.flatMap((o) => (mutsBy.get(o) ?? []).map((m) => m.seq)), "reconstructed",
+      r === "stack" ? "elements are added and removed only at the same end (LIFO)" : r === "queue" ? "elements are added at one end and removed at the other (FIFO)" : "the list keeps the binary-heap order (parent/child swaps or the invariant after every change)");
+  }
+
+  // ---- relax containers and visit flags
+  const relaxOid = new Set<number>();
+  const flagOid = new Set<number>();
+  if (hasGraph) {
+    for (const [oid, ms] of mutsBy) {
+      const o = objs.get(oid);
+      if (!o || role.has(oid) || graphOids.includes(oid) || childLists.has(oid)) continue;
+      const keyed = o.kind === "dict" ? o.entries.length > 0 && o.entries.every((e) => graphNodes.has(valueKey(e[0])))
+        : o.kind === "list" ? graphNodes.has(`i:${o.items.length - 1}`) && !graphNodes.has(`i:${o.items.length}`) : false;
+      if (!keyed) continue;
+      const writes = ms.filter((m) => m.op === "set");
+      if (!writes.length) continue;
+      const numericW = writes.every((m) => num(m.v) !== null && m.v!.t !== "bool");
+      const overwrites = writes.filter((m) => m.old !== undefined || (o.kind === "dict" && m.existed));
+      const decreasing = overwrites.every((m) => { const a = num(m.old), b = num(m.v); return a !== null && b !== null && b < a; });
+      if (numericW && decreasing && writes.some((m) => m.old === undefined || num(m.old) === Infinity || overwrites.length > 0)) relaxOid.add(oid);
+      else if (writes.every((m) => m.v?.t === "bool" || (m.v?.t === "int" && (m.old === undefined || (num(m.old) ?? 0) < 0)))) flagOid.add(oid);
+    }
+  }
+  const boolGrid = new Set<number>();
+  for (const [row, { outer }] of rowOf) {
+    const ms = mutsBy.get(row) ?? [];
+    if (ms.length && ms.every((m) => m.op === "set" && m.v?.t === "bool" && m.v.v === true && m.old?.t === "bool")) boolGrid.add(outer);
+  }
+
+  // ---- op emission per mutation
+  for (const s of swapOps) ops.push(s);
+  for (const b of batches) {
+    for (const m of b.muts) {
+      if (swapSeqs.has(m.seq)) continue;
+      const o = objs.get(m.oid);
+      if (!o) continue;
+      const tgt: OpTarget = { oid: m.oid, path: m.key !== undefined ? [m.key] : undefined };
+      const r = role.get(m.oid);
+      if (o.kind === "object") {
+        if (m.op !== "attr.set") continue;
+        const name = m.key && (m.key as Value).t === "str" ? ((m.key as Value) as { v: string }).v : "";
+        if (nodeOf(m.oid) && linkAttrs(o).has(name)) {
+          if (isRef(m.v) && nodeOf(m.v.oid)) ops.push(op("link", b, [m], 0.9, [tgt, { oid: m.v.oid }], "a node field now points to another node of its type"));
+          else if (m.v?.t === "none" && isRef(m.old)) ops.push(op("unlink", b, [m], 0.9, [tgt, { oid: m.old.oid }], "a node field that pointed to a node is cleared"));
+        } else if (m.existed && m.v && !isRef(m.v) && m.old !== undefined && !isRef(m.old)) {
+          ops.push(op("write", b, [m], 0.85, [tgt], "an existing data field is overwritten"));
+        }
+        continue;
+      }
+      if (o.kind === "set" || o.kind === "frozenset") {
+        if (m.op === "insert") {
+          if (hasGraph && m.v && graphNodes.has(valueKey(m.v))) ops.push(op("visit", b, [m], 0.75, [{ oid: m.oid, path: [m.v] }], "a graph node is added to a set"));
+          else ops.push(op("insert", b, [m], 0.9, [{ oid: m.oid, path: m.v ? [m.v] : undefined }], "an element is added to a set"));
+        } else if (m.op === "delete" || m.op === "pop") ops.push(op("delete", b, [m], 0.9, [tgt], "an element leaves a set"));
+        continue;
+      }
+      if (o.kind === "dict") {
+        if (m.op === "set") {
+          if (relaxOid.has(m.oid)) ops.push(op("relax", b, [m], 0.75, [tgt], "a node's numeric estimate is set lower"));
+          else if (flagOid.has(m.oid)) ops.push(op("visit", b, [m], 0.7, [tgt], "a node is marked in a node-keyed flag map"));
+          else if (!m.existed) ops.push(op("insert", b, [m], 0.9, [tgt], "a new key is added"));
+          else ops.push(op("write", b, [m], 0.9, [tgt], "an existing key is overwritten"));
+        } else if (m.op === "delete" || m.op === "pop") ops.push(op("delete", b, [m], 0.9, [tgt], "a key is removed"));
+        else if (m.op === "replace" || m.op === "clear") ops.push(op("write", b, [m], 0.6, [{ oid: m.oid }], "the dict contents are replaced"));
+        continue;
+      }
+      if (o.kind !== "list") continue;
+      const adds = m.op === "append" || m.op === "insert" || m.op === "extend";
+      const rems = m.op === "pop" || m.op === "delete";
+      if (r === "heap" && (adds || rems)) {
+        ops.push(op(adds ? "push" : "pop", b, [m], 0.75, [tgt], adds ? "an element enters a heap-ordered list" : "an element leaves a heap-ordered list"));
+        continue;
+      }
+      if (adds) {
+        if (r === "stack") ops.push(op("push", b, [m], 0.85, [tgt], "added at the end of a LIFO list"));
+        else if (r === "queue") ops.push(op("enqueue", b, [m], 0.85, [tgt], "added at the back of a FIFO list"));
+        else ops.push(op("insert", b, [m], 0.9, [tgt], "an element is added to a list"));
+        continue;
+      }
+      if (rems) {
+        if (r === "stack") ops.push(op("pop", b, [m], 0.85, [tgt], "removed from the end of a LIFO list"));
+        else if (r === "queue") ops.push(op("dequeue", b, [m], 0.85, [tgt], "removed from the front of a FIFO list"));
+        else ops.push(op("delete", b, [m], 0.9, [tgt], "an element is removed from a list"));
+        continue;
+      }
+      if (m.op === "swap") {
+        ops.push(op("swap", b, [m], 0.95, [tgt, { oid: m.oid, path: [m.key2 as number | Value] }], "a recorded two-slot exchange"));
+        continue;
+      }
+      if (m.op === "set") {
+        const cell0 = rowOf.get(m.oid);
+        const cell = cell0 && (rowJoin.get(m.oid) ?? Infinity) < m.seq ? cell0 : undefined;
+        if (cell) {
+          const t2: OpTarget = { oid: cell.outer, path: [cell.row, m.key as number] };
+          if (boolGrid.has(cell.outer)) ops.push(op("visit", b, [m], 0.7, [t2], "a grid cell is marked (boolean flag)"));
+          else if (hasGraph && triangle(objs, cell.outer, cell.row, m.key as number, m.v, m.old)) ops.push(op("relax", b, [m], 0.8, [t2], "a cell is lowered to the sum of two cells through an intermediate index"));
+          else ops.push(op("cell_update", b, [m], 0.9, [t2], "a matrix cell is written"));
+        } else if (relaxOid.has(m.oid)) ops.push(op("relax", b, [m], 0.75, [tgt], "a node's numeric estimate is set lower"));
+        else if (flagOid.has(m.oid)) ops.push(op("visit", b, [m], 0.7, [tgt], "a node is marked in a node-indexed flag list"));
+        else ops.push(op("write", b, [m], 0.9, [tgt], "an existing slot is overwritten"));
+      } else if (m.op === "replace" && m.lenAfter !== undefined && m.lenAfter !== m.lenBefore) {
+        const grow = m.lenAfter > m.lenBefore;
+        const kind: OpKind = r === "heap" || r === "stack" ? (grow ? "push" : "pop") : r === "queue" ? (grow ? "enqueue" : "dequeue") : grow ? "insert" : "delete";
+        for (let k = 0; k < Math.abs(m.lenAfter - m.lenBefore); k++)
+          ops.push(op(kind, b, [m], 0.6, [{ oid: m.oid }], `inferred from a whole-list replacement whose length changed by ${m.lenAfter - m.lenBefore}`));
+      } else if (m.op === "reorder" || m.op === "replace" || m.op === "clear") {
+        ops.push(op("write", b, [m], 0.6, [{ oid: m.oid }], "the list contents are rewritten in bulk"));
+      }
+    }
+  }
+
+  // ---- compares and reads
+  for (const c of compares) {
+    ops.push({ op: "compare", p: "inferred", basis: "reconstructed", confidence: c.partial ? 0.7 : 0.9, evidence: [c.seq], targets: c.targets, seq: c.seq, fr: c.fr, fid: c.fid, line: c.line,
+      why: c.partial ? `branch on ${c.text}: one operand is not a local of the traced frame, so only the data side was evaluated` : `branch outcome agrees with ${c.text} evaluated on replayed state` });
+  }
+  for (const r of reads) {
+    ops.push({ op: "read", p: "inferred", basis: "reconstructed", confidence: r.conditional ? 0.6 : 0.8, evidence: [r.seq], targets: r.targets, seq: r.seq, fr: r.fr, fid: r.fid, line: r.line,
+      why: r.conditional ? "a subscript on this executed line (short-circuit or conditional: may not have been evaluated)" : "a subscript loaded on this executed line" });
+  }
+  ops.sort((a, b) => a.seq - b.seq || Number(a.op !== "read") - Number(b.op !== "read"));
+
+  // ---- remaining structures
+  const opOids = new Map<number, Set<string>>();
+  for (const o of ops) for (const t of o.targets) (opOids.get(t.oid) ?? opOids.set(t.oid, new Set()).get(t.oid)!).add(o.op);
+  const arrays: number[] = [], maps: number[] = [], sets: number[] = [];
+  for (const o of objs.values()) {
+    const heapArray = role.get(o.oid) === "heap" && (readOids.has(o.oid) || (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set"));
+    if ((role.has(o.oid) && !heapArray) || rowOf.has(o.oid) || childLists.has(o.oid) || graphOids.includes(o.oid) || matrixOids.includes(o.oid) || treeDicts.includes(o.oid) || treeEdgeContainers.has(o.oid)) continue;
+    const touched = mutsBy.has(o.oid) || readOids.has(o.oid);
+    if (!touched) continue;
+    if (o.kind === "list" && o.items.every((x) => isScalar(x))) arrays.push(o.oid);
+    else if (o.kind === "dict") maps.push(o.oid);
+    else if (o.kind === "set" && mutsBy.has(o.oid)) sets.push(o.oid);
+  }
+  if (arrays.length) label("array", arrays, 0.85, arrays.flatMap((a) => (mutsBy.get(a) ?? []).map((m) => m.seq)), "reconstructed", "a flat list of values accessed by position or mutated as a sequence");
+  if (maps.length) label("map", maps, 0.85, maps.flatMap((a) => (mutsBy.get(a) ?? []).map((m) => m.seq)), "reconstructed", "a dict read or written by key");
+  if (sets.length) label("set", sets, 0.9, sets.flatMap((a) => (mutsBy.get(a) ?? []).map((m) => m.seq)), "reconstructed", "a set that gains or loses members");
+  if (strRead.length || strIter.length) label("string", [], 0.8, [...strRead, ...strIter.map((s) => s.seq)], "reconstructed", "a text value is indexed or iterated character by character");
+  if (recursion.length) label("call_tree", [], 1, recursion, "observed", "a function was entered while already active on the call stack (recursion)");
+  return { structures, ops };
+}
+
+function triangle(objs: Map<number, ObjState>, outer: number, i: number, j: number, v?: Value, old?: Value): boolean {
+  const nv = num(v), ov = num(old);
+  if (nv === null || ov === null || !(nv < ov)) return false;
+  const M = objs.get(outer);
+  if (!M) return false;
+  const row = (r: number) => { const ref = M.items[r]; return isRef(ref) ? objs.get(ref.oid) : undefined; };
+  const n = M.items.length;
+  for (let k = 0; k < n; k++) {
+    const a = num(row(i)?.items[k]), b = num(row(k)?.items[j]);
+    if (a !== null && b !== null && a + b === nv && k !== i && k !== j) return true;
+  }
+  return false;
+}
+
+function op(kind: OpKind, b: Batch, ms: Mut[], confidence: number, targets: OpTarget[], why: string): SemanticOpV1 {
+  return { op: kind, p: "inferred", basis: weakest(ms.map((m) => m.p)), confidence, evidence: ms.map((m) => m.seq), targets, seq: ms[0].seq, fr: b.fr, fid: b.fid, line: b.line, why };
+}
+
+export type { IrEvent };
+
+// compile-time proof that the engine's kind lists equal the frozen C5 unions
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const _opKindsFrozen: Same<OpKind, SemanticOpKind> = true;
+const _structureKindsFrozen: Same<StructureKind, SemanticStructureKind> = true;
+void _opKindsFrozen; void _structureKindsFrozen;

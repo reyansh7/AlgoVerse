@@ -21,13 +21,15 @@ export function OutputRegion({ state, label = "Result" }: Props) {
     );
   }
   return (
-    <div className="flex h-full flex-col justify-center gap-2 px-3 py-2">
-      <p className="text-[11px] uppercase tracking-wide text-text-muted">{label}</p>
+    <div className="flex h-full items-center gap-3 px-3 py-1">
+      <p className="shrink-0 text-[11px] uppercase tracking-wide text-text-muted">
+        {label}
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         {out.map((v, i) => (
           <div
             key={`${i}-${String(v)}`}
-            className="flex h-9 min-w-9 items-center justify-center rounded-md border border-emerald-400/30 bg-emerald-500/15 px-2 font-mono text-sm"
+            className="flex h-8 min-w-8 items-center justify-center rounded-md border border-emerald-400/30 bg-emerald-500/15 px-2 font-mono text-sm"
           >
             {String(v)}
           </div>

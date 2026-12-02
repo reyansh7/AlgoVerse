@@ -1,0 +1,302 @@
+{
+  "algorithm": "quick_sort",
+  "eventCount": 7,
+  "frameCount": 7,
+  "frames": [
+    {
+      "algorithm": "quick_sort",
+      "callStack": [
+        "quick_sort"
+      ],
+      "description": "Call quick_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "call",
+      "step": 0,
+      "structures": {
+        "array": [
+          3,
+          1,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "quick_sort"
+        ]
+      }
+    },
+    {
+      "algorithm": "quick_sort",
+      "callStack": [
+        "quick_sort"
+      ],
+      "description": "Call quick_sort",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "assign",
+      "step": 1,
+      "structures": {
+        "array": [
+          3,
+          1,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "quick_sort"
+        ],
+        "pivot_index": 2
+      }
+    },
+    {
+      "algorithm": "quick_sort",
+      "callStack": [
+        "quick_sort"
+      ],
+      "description": "Choose pivot",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "2": "pivot"
+        },
+        "indices": [
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "highlight",
+      "step": 2,
+      "structures": {
+        "array": [
+          3,
+          1,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "quick_sort"
+        ],
+        "pivot_index": 2
+      }
+    },
+    {
+      "algorithm": "quick_sort",
+      "callStack": [
+        "quick_sort"
+      ],
+      "description": "Choose pivot",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "comparing",
+          "2": "comparing"
+        },
+        "indices": [
+          0,
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "compare",
+      "step": 3,
+      "structures": {
+        "array": [
+          3,
+          1,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "quick_sort"
+        ],
+        "__compare": {
+          "i": 0,
+          "j": 2,
+          "values": [
+            3,
+            2
+          ]
+        },
+        "pivot_index": 2
+      }
+    },
+    {
+      "algorithm": "quick_sort",
+      "callStack": [
+        "quick_sort"
+      ],
+      "description": "Choose pivot",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "0": "swapped",
+          "1": "swapped"
+        },
+        "indices": [
+          0,
+          1
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "swap",
+      "step": 4,
+      "structures": {
+        "array": [
+          1,
+          3,
+          2
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "quick_sort"
+        ],
+        "__compare": {
+          "i": 0,
+          "j": 2,
+          "values": [
+            3,
+            2
+          ]
+        },
+        "pivot_index": 2
+      }
+    },
+    {
+      "algorithm": "quick_sort",
+      "callStack": [
+        "quick_sort"
+      ],
+      "description": "Choose pivot",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "swapped",
+          "2": "swapped"
+        },
+        "indices": [
+          1,
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "swap",
+      "step": 5,
+      "structures": {
+        "array": [
+          1,
+          2,
+          3
+        ]
+      },
+      "variables": {
+        "__callStack": [
+          "quick_sort"
+        ],
+        "__compare": {
+          "i": 0,
+          "j": 2,
+          "values": [
+            3,
+            2
+          ]
+        },
+        "pivot_index": 2
+      }
+    },
+    {
+      "algorithm": "quick_sort",
+      "callStack": [],
+      "description": "Choose pivot",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {
+          "1": "swapped",
+          "2": "swapped"
+        },
+        "indices": [
+          1,
+          2
+        ],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "return",
+      "step": 6,
+      "structures": {
+        "array": [
+          1,
+          2,
+          3
+        ],
+        "output": [
+          1,
+          2,
+          3
+        ]
+      },
+      "variables": {
+        "__callStack": [],
+        "__compare": {
+          "i": 0,
+          "j": 2,
+          "values": [
+            3,
+            2
+          ]
+        },
+        "pivot_index": 2,
+        "result": [
+          1,
+          2,
+          3
+        ]
+      }
+    }
+  ],
+  "language": "python",
+  "stats": {
+    "accesses": 0,
+    "assignments": 1,
+    "calls": 1,
+    "comparisons": 1,
+    "duration": 6,
+    "eventCount": 7,
+    "maxDepth": 1,
+    "returns": 1,
+    "swaps": 2
+  },
+  "version": "0.1"
+}

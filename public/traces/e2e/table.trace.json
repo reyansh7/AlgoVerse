@@ -1,0 +1,100 @@
+{
+  "version": "0.2",
+  "language": "python",
+  "algorithm": "dp_fill",
+  "metadata": {
+    "initial": {
+      "table": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          0
+        ]
+      ]
+    }
+  },
+  "events": [
+    {
+      "type": "call",
+      "timestamp": 1,
+      "data": {
+        "frame": "dp_fill"
+      },
+      "description": "Fill DP cells row-major"
+    },
+    {
+      "type": "assign",
+      "timestamp": 2,
+      "data": {
+        "name": "i",
+        "value": 0
+      }
+    },
+    {
+      "type": "struct",
+      "timestamp": 3,
+      "data": {
+        "name": "table",
+        "value": [
+          [
+            6,
+            6
+          ],
+          [
+            0,
+            0
+          ]
+        ],
+        "phase": "row 0"
+      },
+      "description": "dp[0][*] = row 0"
+    },
+    {
+      "type": "assign",
+      "timestamp": 4,
+      "data": {
+        "name": "i",
+        "value": 1
+      }
+    },
+    {
+      "type": "struct",
+      "timestamp": 5,
+      "data": {
+        "name": "table",
+        "value": [
+          [
+            6,
+            6
+          ],
+          [
+            6,
+            10
+          ]
+        ],
+        "phase": "row 1"
+      },
+      "description": "dp[1][*] relaxed"
+    },
+    {
+      "type": "focus",
+      "timestamp": 6,
+      "data": {
+        "structure": "table",
+        "index": 3
+      },
+      "description": "Answer at dp[1][1]"
+    },
+    {
+      "type": "return",
+      "timestamp": 7,
+      "data": {
+        "frame": "dp_fill",
+        "value": 10
+      }
+    }
+  ]
+}

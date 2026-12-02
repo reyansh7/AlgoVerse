@@ -75,6 +75,45 @@ describe("explainStep", () => {
     const lesson = explainStep(events[4], null, null);
     assert.equal(lesson.operationTitle, "Mark complete");
   });
+
+  it("narrates control-flow and semantic events from the Trace, not a name", () => {
+    const branch = explainStep(
+      {
+        type: "branch",
+        timestamp: 10,
+        line: 2,
+        data: { taken: true, kind: "if", label: "x > 5" },
+      },
+      null,
+      null,
+    );
+    assert.match(branch.whatHappened, /evaluated to true/);
+
+    const loop = explainStep(
+      {
+        type: "loop.iteration",
+        timestamp: 11,
+        line: 4,
+        data: { id: "L0", n: 3 },
+      },
+      null,
+      null,
+    );
+    assert.match(loop.whatHappened, /iteration 3/);
+
+    const semantic = explainStep(
+      {
+        type: "semantic",
+        timestamp: 12,
+        line: 6,
+        data: { op: "swap", targets: [2, 5] },
+      },
+      null,
+      null,
+    );
+    assert.match(semantic.whatHappened, /swap/);
+    assert.match(semantic.whatHappened, /2/);
+  });
 });
 
 describe("collectLegend", () => {

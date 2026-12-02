@@ -1,34 +1,57 @@
 /**
  * Pure TracePlayer — seek/step only. Hosts own play/pause clocks.
  * Zero React. Zero browser APIs.
+ *
+ * Reconstruction goes through TraceReplay (checkpointed). Sequential step
+ * reuses the cursor inside TraceReplay. `frames` materializes the full array
+ * on first access because the web timeline still lists every step.
  */
 
-import { reduceTrace } from "./reduce";
+import { DEFAULT_CHECKPOINT_INTERVAL, TraceReplay } from "./replay";
 import type { Frame, TraceDocument } from "./schema";
+
+export interface TracePlayerLoadOptions {
+  /** Frames between stored checkpoints. Default 64. */
+  checkpointInterval?: number;
+}
 
 export class TracePlayer {
   private doc: TraceDocument | null = null;
-  private _frames: Frame[] = [];
+  private _replay: TraceReplay | null = null;
+  private _frames: Frame[] | null = null;
   private _index = 0;
+  private _current: Frame | null = null;
+  private _previous: Frame | null = null;
 
-  /** Load a validated document and materialize frames. Resets index to 0. */
-  load(doc: TraceDocument): void {
+  /** Load a validated document. Resets index to 0. */
+  load(doc: TraceDocument, opts: TracePlayerLoadOptions = {}): void {
     this.doc = doc;
-    this._frames = reduceTrace(doc);
+    this._replay = new TraceReplay(doc, {
+      checkpointInterval: opts.checkpointInterval ?? DEFAULT_CHECKPOINT_INTERVAL,
+    });
+    this._frames = null;
     this._index = 0;
+    this._current = this._replay.frameAt(0);
+    this._previous = null;
   }
 
   get document(): TraceDocument | null {
     return this.doc;
   }
 
+  /**
+   * All frames, materialized on first access. Prefer {@link currentFrame} /
+   * {@link frameAt} when you only need one step — that path is checkpointed.
+   */
   get frames(): readonly Frame[] {
+    if (!this._replay) return [];
+    if (!this._frames) this._frames = this._replay.toFrames();
     return this._frames;
   }
 
   /** Number of frames after reduce (one per event). */
   get length(): number {
-    return this._frames.length;
+    return this._replay?.length ?? 0;
   }
 
   /** Current frame index (0-based). */
@@ -38,13 +61,12 @@ export class TracePlayer {
 
   /** Frame at the current index, or null if empty. */
   get current(): Frame | null {
-    if (this._frames.length === 0) return null;
-    return this._frames[this._index] ?? null;
+    return this._current;
   }
 
   /** Alias for {@link current} — public TracePlayer contract. */
   get currentFrame(): Frame | null {
-    return this.current;
+    return this._current;
   }
 
   /**
@@ -52,18 +74,38 @@ export class TracePlayer {
    * Navigation uses {@link previous}().
    */
   get previousFrame(): Frame | null {
-    if (this._index <= 0) return null;
-    return this._frames[this._index - 1] ?? null;
+    return this._previous;
+  }
+
+  /** Reconstruct the frame after event `step`, or null if out of range. */
+  frameAt(step: number): Frame | null {
+    if (!this._replay) return null;
+    if (this._frames) return this._frames[step] ?? null;
+    return this._replay.frameAt(step);
   }
 
   /** Jump to an absolute frame index (clamped). */
   seek(i: number): Frame | null {
-    if (this._frames.length === 0) {
+    if (!this._replay || this._replay.length === 0) {
       this._index = 0;
+      this._current = null;
+      this._previous = null;
       return null;
     }
-    this._index = Math.max(0, Math.min(i, this._frames.length - 1));
-    return this._frames[this._index];
+    const next = Math.max(0, Math.min(i, this._replay.length - 1));
+    if (next === this._index && this._current) return this._current;
+
+    if (next === this._index + 1 && this._current) {
+      this._previous = this._current;
+      this._index = next;
+      this._current = this.frameAt(next);
+      return this._current;
+    }
+
+    this._index = next;
+    this._current = this.frameAt(next);
+    this._previous = next > 0 ? this.frameAt(next - 1) : null;
+    return this._current;
   }
 
   /** Advance one frame. No-ops at the end. */
@@ -87,7 +129,10 @@ export class TracePlayer {
 
   clear(): void {
     this.doc = null;
-    this._frames = [];
+    this._replay = null;
+    this._frames = null;
     this._index = 0;
+    this._current = null;
+    this._previous = null;
   }
 }

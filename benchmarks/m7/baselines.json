@@ -1,0 +1,23 @@
+{
+  "machine": "HP Omen 16, AMD Ryzen 7 7840HS, CPython 3.13.11, Asia/Calcutta",
+  "notes": "Official laptop bands for architecture/v1. CI uses the wider ci_* fields and must not be read as the product AC.",
+  "import_overhead_ms": {
+    "baseline": 18.59,
+    "band": 0.5,
+    "ceiling_ms": 30.0,
+    "ci_ceiling_ms": 200.0,
+    "source": "PROGRESS.md after 00fda90, from algoverse import trace"
+  },
+  "structure_n200_ms": {
+    "baseline": 55.44,
+    "band": 0.25,
+    "min_speedup": 40.0,
+    "source": "PROGRESS.md 7-run median after ef66973, 45.83x, 19914 events"
+  },
+  "canvas_50k_paint_p95_ms": {
+    "baseline": 32.2,
+    "band": 0.35,
+    "met_60fps": false,
+    "source": "benchmarks/m5/results-paint.json official laptop interpolate+paintFrame+getImageData"
+  }
+}

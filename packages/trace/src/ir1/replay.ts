@@ -1,0 +1,297 @@
+/**
+ * IR v1 replay (contract C4, first implementation): state at any `seq`
+ * without re-running the program. State = objects (from `obj.new` snapshots +
+ * `obj.mut` deltas, re-anchored by `checkpoint`) + observed frames and their
+ * locals + current line. Pure data; `seek(seq)` starts from the nearest
+ * in-memory checkpoint (every `every` events) and applies forward.
+ */
+import type { IrEvent, Snapshot, TypeRef, Value } from "./types";
+
+export interface ObjState {
+  oid: number;
+  type: TypeRef;
+  kind: string;
+  items: Value[]; // list/tuple/set items
+  entries: [Value, Value][]; // dict entries in iteration order
+  trunc?: boolean;
+}
+
+export interface FrameState {
+  fr: number;
+  name: string;
+  qualname?: string;
+  /** compiler-made scope (producer flag), folded away by the call views */
+  implicit?: boolean;
+  fid?: number;
+  parent?: number;
+  line?: number;
+  locals: Record<string, Value>;
+  /** bindings the producer marked as the instance receiver */
+  receivers?: string[];
+  suspended?: boolean;
+}
+
+export interface State {
+  seq: number;
+  objects: Map<number, ObjState>;
+  frames: FrameState[];
+  done: boolean;
+}
+
+export function emptyState(): State {
+  return { seq: 0, objects: new Map(), frames: [], done: false };
+}
+
+export function cloneState(s: State): State {
+  const objects = new Map<number, ObjState>();
+  for (const [k, o] of s.objects) objects.set(k, { ...o, items: o.items.slice(), entries: o.entries.slice() });
+  return {
+    seq: s.seq,
+    objects,
+    frames: s.frames.map((f) => ({ ...f, locals: { ...f.locals } })),
+    done: s.done,
+  };
+}
+
+/** Key used to compare/lookup scalar Values (dict keys, set items). */
+export function valueKey(v: Value | undefined): string {
+  if (!v) return "?";
+  switch (v.t) {
+    case "none":
+      return "none";
+    case "bool":
+      return `b:${v.v}`;
+    case "int":
+      return `i:${"v" in v ? v.v : v.s}`;
+    case "float":
+      return `f:${"v" in v ? v.v : v.s}`;
+    case "str":
+      return `s:${v.v}`;
+    case "ref":
+      return `r:${v.oid}`;
+    case "opaque":
+      return `o:${v.type}:${v.oid ?? ""}`;
+    default:
+      return v.t;
+  }
+}
+
+export function numeric(v: Value | undefined): number | null {
+  if (!v) return null;
+  if ((v.t === "int" || v.t === "float") && "v" in v) return v.v;
+  if (v.t === "bool") return v.v ? 1 : 0;
+  return null;
+}
+
+export function display(v: Value | undefined): string {
+  if (!v) return "?";
+  switch (v.t) {
+    case "none":
+      return "None";
+    case "bool":
+      return v.v ? "True" : "False";
+    case "int":
+      return "v" in v ? String(v.v) : v.s;
+    case "float":
+      return "v" in v ? String(v.v) : v.s;
+    case "str":
+      return JSON.stringify(v.v) + (v.trunc ? "…" : "");
+    case "ref":
+      return `#${v.oid}`;
+    case "opaque":
+      return `<${v.type}>`;
+    case "bytes":
+      return "b'…'";
+    default:
+      return v.t;
+  }
+}
+
+function objFromSnap(oid: number, type: TypeRef, snap: Snapshot): ObjState {
+  return {
+    oid,
+    type,
+    kind: snap.kind,
+    items: (snap.items ?? []).slice(),
+    entries: snap.kind === "object"
+      ? Object.entries(snap.attrs ?? {}).map(([k, v]) => [{ t: "str", v: k, len: k.length } as Value, v] as [Value, Value])
+      : (snap.entries ?? []).map((e) => [e[0], e[1]] as [Value, Value]),
+    trunc: snap.trunc,
+  };
+}
+
+/** Apply one event in place. Unknown kinds are ignored (spec section 11). */
+export function apply(s: State, e: IrEvent): void {
+  s.seq = e.seq;
+  switch (e.k) {
+    case "obj.new":
+      s.objects.set(e.oid, objFromSnap(e.oid, e.type, e.snap));
+      break;
+    case "obj.mut": {
+      const o = s.objects.get(e.oid);
+      if (!o) break;
+      const key = e.path?.[0];
+      if (o.kind === "object") {
+        // attributes are kept as [name, value] entries in definition order
+        const kk = valueKey(key as Value);
+        const idx = o.entries.findIndex((en) => valueKey(en[0]) === kk);
+        if (e.op === "attr.set") {
+          if (idx >= 0) o.entries[idx] = [o.entries[idx][0], e.v as Value];
+          else o.entries.push([key as Value, e.v as Value]);
+        } else if (e.op === "attr.del" && idx >= 0) o.entries.splice(idx, 1);
+        else if (e.op === "replace" && e.snap)
+          o.entries = Object.entries(e.snap.attrs ?? {}).map(([k, v]) => [{ t: "str", v: k, len: k.length } as Value, v] as [Value, Value]);
+      } else if (o.kind === "dict") {
+        const kk = valueKey(key as Value);
+        const idx = o.entries.findIndex((en) => valueKey(en[0]) === kk);
+        if (e.op === "set") {
+          if (idx >= 0) o.entries[idx] = [o.entries[idx][0], e.v as Value];
+          else o.entries.push([key as Value, e.v as Value]);
+        } else if (e.op === "delete" && idx >= 0) o.entries.splice(idx, 1);
+        else if (e.op === "clear") o.entries = [];
+        else if (e.op === "replace" && e.snap) o.entries = (e.snap.entries ?? []).slice();
+      } else if (o.kind === "set" || o.kind === "frozenset") {
+        if (e.op === "insert" && e.v) o.items.push(e.v);
+        else if (e.op === "delete") {
+          const kk = valueKey(e.old);
+          const idx = o.items.findIndex((x) => valueKey(x) === kk);
+          if (idx >= 0) o.items.splice(idx, 1);
+        } else if (e.op === "clear") o.items = [];
+        else if (e.op === "replace" && e.snap) o.items = (e.snap.items ?? []).slice();
+      } else {
+        const i = typeof key === "number" ? key : -1;
+        switch (e.op) {
+          case "set":
+            if (i >= 0) o.items[i] = e.v as Value;
+            break;
+          case "insert":
+          case "append":
+            o.items.splice(i >= 0 ? i : o.items.length, 0, e.v as Value);
+            break;
+          case "delete":
+          case "pop":
+            if (i >= 0) o.items.splice(i, 1);
+            break;
+          case "reorder":
+            if (e.perm) {
+              const old = o.items;
+              o.items = e.perm.map((j) => old[j]);
+            }
+            break;
+          case "swap": {
+            const i = typeof e.path?.[0] === "number" ? e.path[0] : -1;
+            const j = typeof e.path?.[1] === "number" ? e.path[1] : -1;
+            if (i >= 0 && j >= 0 && i < o.items.length && j < o.items.length) {
+              const tmp = o.items[i];
+              o.items[i] = o.items[j];
+              o.items[j] = tmp;
+            }
+            break;
+          }
+          case "clear":
+            o.items = [];
+            break;
+          case "replace":
+            if (e.snap) o.items = (e.snap.items ?? []).slice();
+            break;
+        }
+      }
+      break;
+    }
+    case "frame.enter": {
+      const locals: Record<string, Value> = {};
+      const receivers: string[] = [];
+      for (const a of e.args ?? []) {
+        locals[a.name] = a.v;
+        if (a.receiver) receivers.push(a.name);
+      }
+      s.frames.push({ fr: e.fr, name: e.fn.name, qualname: e.fn.qualname, implicit: e.fn.implicit, fid: e.fn.fid, parent: e.parent, locals, receivers: receivers.length ? receivers : undefined });
+      break;
+    }
+    case "frame.exit": {
+      const i = s.frames.findIndex((f) => f.fr === e.fr);
+      if (i >= 0) {
+        if (e.how === "yield") s.frames[i].suspended = true;
+        else s.frames.splice(i, 1);
+      }
+      break;
+    }
+    case "frame.resume": {
+      const f = s.frames.find((x) => x.fr === e.fr);
+      if (f) f.suspended = false;
+      break;
+    }
+    case "line": {
+      const f = s.frames.find((x) => x.fr === e.fr);
+      if (f) f.line = e.loc.l;
+      break;
+    }
+    case "var.set": {
+      const f = e.fr ? s.frames.find((x) => x.fr === e.fr) : undefined;
+      if (f) f.locals[e.name] = e.v;
+      break;
+    }
+    case "var.del": {
+      const f = e.fr ? s.frames.find((x) => x.fr === e.fr) : undefined;
+      if (f) delete f.locals[e.name];
+      break;
+    }
+    case "checkpoint": {
+      for (const o of e.objects) s.objects.set(o.oid, objFromSnap(o.oid, o.type, o.snap));
+      if (e.lanes.length) {
+        const known = new Map(s.frames.map((f) => [f.fr, f]));
+        const frames: FrameState[] = [];
+        for (const lane of e.lanes)
+          for (const f of lane.frames) {
+            const prev = known.get(f.fr);
+            const locals: Record<string, Value> = {};
+            const marked: string[] = [];
+            for (const nv of f.locals) {
+              locals[nv.name] = nv.v;
+              if (nv.receiver) marked.push(nv.name);
+            }
+            frames.push({ ...(prev ?? {}), fr: f.fr, name: f.fn.name, qualname: f.fn.qualname, fid: f.fn.fid, locals, receivers: marked.length ? marked : prev?.receivers });
+          }
+        s.frames = frames;
+      }
+      break;
+    }
+    case "session.end":
+      s.done = true;
+      break;
+    default:
+      break;
+  }
+}
+
+export class Replay {
+  private checkpoints: State[] = [];
+  private head: State = emptyState();
+  constructor(private events: IrEvent[], private every = 2048) {}
+
+  /** Make sure checkpoints cover events appended since the last call (live streams). */
+  private extend(upTo: number) {
+    while (this.head.seq < upTo) {
+      const next = this.events[this.head.seq]; // events[i] has seq i+1
+      if (!next) break;
+      apply(this.head, next);
+      if (next.seq % this.every === 0) this.checkpoints.push(cloneState(this.head));
+    }
+  }
+
+  /** State after applying every event with seq <= target. */
+  seek(target: number): State {
+    const max = this.events.length;
+    const t = Math.max(0, Math.min(target, max));
+    this.extend(t);
+    let base: State = emptyState();
+    for (let i = this.checkpoints.length - 1; i >= 0; i--) {
+      if (this.checkpoints[i].seq <= t) {
+        base = cloneState(this.checkpoints[i]);
+        break;
+      }
+    }
+    for (let seq = base.seq + 1; seq <= t; seq++) apply(base, this.events[seq - 1]);
+    return base;
+  }
+}

@@ -1,3 +1,6 @@
+# architecture/v1. Runs the IR v1 package tests when producer or consumer
+# sources change. Pre-architecture C++/Java example jobs (legacy v0 JSON)
+# are not re-introduced; IR v1 adapter conformance is M8.
 name: Trace conformance
 
 on:
@@ -5,63 +8,45 @@ on:
     paths:
       - "packages/trace/**"
       - "sdk/python/**"
-      - "sdk/cpp/**"
-      - "sdk/java/**"
+      - "studio/**"
+      - "scripts/check-no-algorithm-branching.mjs"
       - ".github/workflows/trace-conformance.yml"
   pull_request:
     paths:
       - "packages/trace/**"
       - "sdk/python/**"
-      - "sdk/cpp/**"
-      - "sdk/java/**"
+      - "studio/**"
+      - "scripts/check-no-algorithm-branching.mjs"
+      - ".github/workflows/trace-conformance.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   trace-package:
+    name: packages/trace unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install SDK (fixture generator imports algoverse)
+        run: python -m pip install -e ./sdk/python
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
-      - run: npm ci
-      - run: npm run test -w @algoverse/trace
-      - run: node packages/trace/conformance/check.mjs
-
-  python-structures:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install -e sdk/python
-      - run: python -m unittest discover -s sdk/python/tests -p "test_structure_plugins.py" -v
-      - run: python -m unittest discover -s sdk/python/tests -p "test_story.py" -v
-
-  cpp-example:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build & emit Trace
-        working-directory: sdk/cpp/examples
-        run: |
-          g++ -I../include -std=c++17 bubble.cpp -o bubble
-          ./bubble
-          test -f bubble_cpp.trace.json
-
-  java-example:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - name: Build & emit Trace
-        working-directory: sdk/java
-        run: |
-          mkdir -p out
-          javac -d out src/main/java/dev/algoverse/*.java examples/BubbleSort.java
-          java -cp out BubbleSort
-          test -f bubble_java.trace.json
+          cache-dependency-path: studio/package-lock.json
+      - name: Install Studio toolchain (tsx)
+        working-directory: studio
+        run: npm ci
+      # packages/trace/tsconfig.json is not a standalone tsc project for the
+      # test files (node:test types, etc.). `npm test` below is the gate.
+      - name: Unit tests
+        working-directory: studio
+        run: npm test
+      - name: Architecture gate
+        run: node scripts/check-no-algorithm-branching.mjs

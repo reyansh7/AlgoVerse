@@ -1,19 +1,126 @@
 # Changelog
 
-All notable changes to AlgoVerse are documented here.
+All notable changes to the Algoverse product (Python SDK + Studio) are
+documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Versions before 0.2.0 were not published to PyPI.
 
-## 0.1.0
+## Unreleased
 
 ### Added
-- `@algoverse/core` — execution state, animation plans, typed errors, stats, plugins, themes
-- `@algoverse/scene` — SceneGraph + TimelineSpec + layout math (3D-ready renderer seam)
-- `@algoverse/react` — React adapter package
-- `@algoverse/player-embed` — vanilla DOM player bundle for the Python SDK
-- Golden replay snapshots for Trace fixtures
-- Unfiltered CI web job (typecheck, lint, test, next build)
-- Route error boundaries, GSAP tween cleanup, hardened trace intake
 
-### Security
-- Embedded player no longer interpolates untrusted trace strings into `innerHTML`
-- `POST /api/load-trace` enforces body size, event count, and event-shape caps
-- `/trace?src=` is same-origin `/traces` + `/samples` only; `?data=` is size-capped
+- `algoverse run` opens Studio unless `--no-open` is set. `--input` and `--expected` feed stdin and compare stdout for Python, JavaScript, TypeScript, C, C++, and Rust.
+- `algoverse test FILE --cases cases.json` runs untraced stdin/stdout cases for Python, JavaScript, C, and C++. `--open` traces the first wrong answer.
+
+### Fixed
+
+- Exported HTML plays when opened as a file. The page does not stay on "Waiting for a trace" if the browser refuses a module worker.
+- Graph nodes keep visited, frontier, current, and unseen apart. A visit order is numbered, and it is drawn as a path only when the returned sequence is a path of observed edges.
+- Call-tree nodes show their arguments and return values. A written table cell stays visible after the write. A string cursor highlights the character it names.
+- GDB console text, including a thread-exit note glued onto program output, is not written to the program's stdout. C, C++, and Rust share that filter.
+
+### Added
+
+- M8 groundwork: ADR-0017 (language adapter contract), a language-independent
+  IR v1 conformance checker (`adapters/conformance/`), and Python-adapter
+  tests for the `add`, `exc`, and `list_mut` fixtures.
+- JavaScript IR v1 adapter (`algoverse run file.js`): real Node inspector
+  tracing, confirmed syntax diagnostics with source location, preserved
+  process exit status, and green `add`/`exc`/`list_mut` conformance.
+- TypeScript IR v1 adapter (`algoverse run file.ts`): `tsc` emits JS and
+  source maps, then the JavaScript inspector traces the emit and remaps
+  locations to the `.ts` source. `tsc` errors are confirmed compile
+  diagnostics with file and line; the program is not executed.
+- C IR v1 adapter (`algoverse run file.c`): gcc/clang `-std=c11 -g -O0`
+  then real GDB/MI stepping. Compile errors are confirmed diagnostics
+  with file and line; the program is not executed; exit status is
+  preserved. Official laptop toolchain is MinGW gcc 6.3.0 + gdb 7.6.1
+  (C11; C17 is not accepted). C has no language exceptions; the
+  conformance exc fixture records a documented gap.
+- C++ IR v1 adapter (`algoverse run file.cpp`): g++ `-std=c++14 -g -O0`
+  then the same GDB/MI tracer, with `catch throw` / `catch catch` for
+  real C++ exceptions. Official laptop toolchain is MinGW g++ 6.3.0 +
+  gdb 7.6.1 (C++14 baseline; C++17 is experimental/incomplete on 6.3
+  and C++20 is rejected). GDB 7.6.1 has no `-catch-throw` MI command;
+  the adapter falls back to the CLI form.
+- Go IR v1 adapter (`algoverse run file.go`): `go build -gcflags=all=-N -l`
+  then real Delve JSON-RPC tracing. Compile errors are confirmed
+  diagnostics with file and line; `os.Exit` status is preserved.
+  Official laptop: Go 1.26.7 + user-level Delve 1.27.2 (installed
+  outside the checkout). Without `dlv` on PATH or
+  `ALGOVERSE_TOOLCHAIN_DIR`, doctor reports Go unverified.
+- Java IR v1 adapter (`algoverse run file.java`): `javac -g` then real
+  JDI/JDWP tracing via a shipped `JavaTrace` helper. Compile errors
+  are confirmed diagnostics with file and line; `System.exit` status
+  is preserved. Official laptop: Oracle JDK 26.0.2 + jdk.jdi
+  (already present; no install this slice). Box unofficial: OpenJDK
+  25.0.5.1.
+- Rust IR v1 adapter (`algoverse run file.rs`): `rustc -g` then real
+  GDB/MI tracing. Compile errors are confirmed diagnostics with file
+  and line; `std::process::exit` status is preserved. Official laptop:
+  user-level rustup rustc 1.100.1 (windows-gnu) + portable 64-bit
+  GDB 18.1 (MinGW gdb 7.6.1 is 32-bit and cannot load the rustc PE).
+  Box unofficial: rustc 1.85.1 + gdb 16.3. Without
+  `ALGOVERSE_TOOLCHAIN_DIR`, doctor reports Rust missing.
+- C# IR v1 adapter (`algoverse run file.cs`): file-based
+  `dotnet build` then real netcoredbg GDB/MI tracing (vsdbg is
+  not used). Compile errors are confirmed diagnostics with file
+  and line; `Environment.Exit` status is preserved. Official
+  laptop: user-level .NET SDK 10.0.404 + netcoredbg 3.2.0-1092
+  (installed outside the checkout). Box unofficial: the same
+  versions. Without `ALGOVERSE_TOOLCHAIN_DIR`, doctor does not
+  claim C# support from a PATH `dotnet` host/runtime alone.
+
+- Hardening pass (2026-12-02): full `tests` + `tests_gate` matrix on
+  official laptop CPython 3.13.11 (500 passed, 1 skipped, 6 xfailed)
+  and 3.11.9 (466 passed, 35 skipped, 6 xfailed), and unofficial box
+  3.13.5 / 3.11.18 at the same counts; `ruff` + architecture gate +
+  Studio `tsc`; Studio unit tests 52/52; Playwright 32/32
+  (`PW_CHANNEL=chrome`) after aligning the M5 string/map e2e checks
+  with the specialised panels shipped in 91263ed; official import
+  gate 10.56–11.86 ms vs 30 ms ceiling (PASS); wheel clean-install
+  re-verified offline at HEAD 2ea8d63
+  (`algoverse-0.2.0-py3-none-any.whl`). README and
+  `docs/architecture/licenses.md` document the verified language
+  matrix and optional user-level toolchains.
+
+## 0.2.0 — 2026-12-02 (prepare, not published)
+
+Prepare-not-publish milestone (M7). This tag is built and verified locally;
+it is **not** uploaded to PyPI without a later, explicit approval.
+
+### Added
+
+- CLI commands `algoverse open`, `serve`, `export --html`, `inspect`, and
+  `doctor` (no stubs). `run` still compiles a script before any import.
+- `doctor` probes nine language toolchains (Python, JavaScript, TypeScript,
+  C, C++, Java, Rust, Go, C#) and reports honest verified / unverified /
+  missing status. Shipped IR v1 adapters: Python, JavaScript, TypeScript, C, C++, Go.
+- Self-contained HTML export and `open`, using the Studio bundled in the
+  wheel (`algoverse/_studio`), so a clean venv with no Node can replay a
+  recording offline.
+- Wheel and sdist packaging of the built Studio. Verification script
+  `scripts/verify_wheel.py` installs the wheel in a venv *outside* the
+  checkout, with Node removed from PATH, and runs the CLI offline.
+- Performance regression gates with tolerance bands
+  (`benchmarks/m7/gate.py`, `benchmarks/m7/baselines.json`).
+- Trusted Publishing workflow file (`.github/workflows/publish.yml`):
+  configured, manual, and it will not upload unless the dispatcher types
+  `publish`.
+- This changelog, an MIT `LICENSE`, and a shipped-dependency licence audit
+  in `docs/architecture/licenses.md`.
+
+### Changed
+
+- Studio initial gzip bundle is 88,731 bytes after the M5 follow-up paint
+  path (was 88,476).
+- `frame.enter` highlights the call site; string / set / map panels and
+  seek-stable empty-panel packing landed in 91263ed (M5 follow-ups).
+
+### Known limitations
+
+- 50k-mark Canvas 60 FPS is not met (official laptop paint p95 32.2 ms /
+  ~31.1 FPS). Representative scenes easily make 60 FPS.
+- Structure-mode 20× overhead is not met (laptop 45.83×, 50× is met).
+- heldout2 generalisation gap is recorded, not retuned.
+- No language adapter other than Python is shipped. Detecting `javac` or
+  `rustc` is not a claim of IR v1 support.

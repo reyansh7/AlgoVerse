@@ -45,6 +45,12 @@ export function collectLegend(doc: TraceDocument | null): LegendEntry[] {
     "return",
     "highlight",
     "line",
+    "branch",
+    "loop.enter",
+    "loop.iteration",
+    "loop.exit",
+    "semantic",
+    "error",
   ] as const) {
     if (!eventTypes.has(t)) continue;
     // Skip line in legend — low teaching value unless alone

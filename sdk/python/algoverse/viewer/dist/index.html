@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AlgoVerse Player</title>
-    <link rel="stylesheet" href="/styles.css?v=6" />
+    <link rel="stylesheet" href="/styles.css?v=7" />
   </head>
   <body>
     <div class="app">
@@ -32,6 +32,30 @@
             <div id="heap-panel" class="heap-panel" hidden>
               <p class="view-label">Structure · index tree</p>
               <svg id="heap-svg" viewBox="0 0 640 320" aria-label="Hierarchical structure"></svg>
+            </div>
+            <div id="tree-panel" class="tree-panel" hidden>
+              <p class="view-label">Structure · tree</p>
+              <svg id="tree-svg" viewBox="0 0 640 340" aria-label="Tree visualization"></svg>
+            </div>
+            <div id="trie-panel" class="tree-panel" hidden>
+              <p class="view-label">Structure · trie</p>
+              <svg id="trie-svg" viewBox="0 0 640 340" aria-label="Trie visualization"></svg>
+            </div>
+            <div id="list-panel" class="list-panel" hidden>
+              <p class="view-label">Structure · linked list</p>
+              <div id="list-lane" class="list-lane"></div>
+            </div>
+            <div id="stack-panel" class="stack-panel" hidden>
+              <p class="view-label">Structure · stack</p>
+              <div id="stack-lane" class="stack-lane"></div>
+            </div>
+            <div id="table-panel" class="table-panel" hidden>
+              <p class="view-label">Structure · table</p>
+              <div id="table-grid" class="table-grid"></div>
+            </div>
+            <div id="map-panel" class="map-panel" hidden>
+              <p class="view-label">Structure · map</p>
+              <div id="map-lane" class="map-lane"></div>
             </div>
             <div id="array-panel" class="array-panel">
               <p id="array-label" class="view-label" hidden>Storage · array</p>
@@ -79,6 +103,6 @@
         </div>
       </footer>
     </div>
-    <script src="/player.js?v=6"></script>
+    <script src="/player.js?v=7"></script>
   </body>
 </html>

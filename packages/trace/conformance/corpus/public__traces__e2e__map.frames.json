@@ -1,0 +1,225 @@
+{
+  "algorithm": "map_ops",
+  "eventCount": 7,
+  "frameCount": 7,
+  "frames": [
+    {
+      "algorithm": "map_ops",
+      "callStack": [
+        "map_ops"
+      ],
+      "description": "Put, overwrite, delete",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "call",
+      "step": 0,
+      "structures": {
+        "map": {}
+      },
+      "variables": {
+        "__callStack": [
+          "map_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "map_ops",
+      "callStack": [
+        "map_ops"
+      ],
+      "description": "a = 1",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 1,
+      "structures": {
+        "map": {
+          "a": 1
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "map_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "map_ops",
+      "callStack": [
+        "map_ops"
+      ],
+      "description": "b = 2",
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 2,
+      "structures": {
+        "map": {
+          "a": 1,
+          "b": 2
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "map_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "map_ops",
+      "callStack": [
+        "map_ops"
+      ],
+      "description": "Lookup b",
+      "focus": {
+        "structure": "map"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "focus",
+      "step": 3,
+      "structures": {
+        "map": {
+          "a": 1,
+          "b": 2
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "map_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "map_ops",
+      "callStack": [
+        "map_ops"
+      ],
+      "description": "a ← 9",
+      "focus": {
+        "structure": "map"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 4,
+      "structures": {
+        "map": {
+          "a": 9,
+          "b": 2
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "map_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "map_ops",
+      "callStack": [
+        "map_ops"
+      ],
+      "description": "Delete a",
+      "focus": {
+        "structure": "map"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "struct",
+      "step": 5,
+      "structures": {
+        "map": {
+          "b": 2
+        }
+      },
+      "variables": {
+        "__callStack": [
+          "map_ops"
+        ]
+      }
+    },
+    {
+      "algorithm": "map_ops",
+      "callStack": [],
+      "description": "Delete a",
+      "focus": {
+        "structure": "map"
+      },
+      "highlights": {
+        "edges": [],
+        "indexKinds": {},
+        "indices": [],
+        "nodes": [],
+        "sorted": []
+      },
+      "line": 0,
+      "links": {},
+      "operation": "return",
+      "step": 6,
+      "structures": {
+        "map": {
+          "b": 2
+        }
+      },
+      "variables": {
+        "__callStack": []
+      }
+    }
+  ],
+  "language": "python",
+  "stats": {
+    "accesses": 0,
+    "assignments": 0,
+    "calls": 1,
+    "comparisons": 0,
+    "duration": 6,
+    "eventCount": 7,
+    "maxDepth": 1,
+    "returns": 1,
+    "swaps": 0
+  },
+  "version": "0.2"
+}

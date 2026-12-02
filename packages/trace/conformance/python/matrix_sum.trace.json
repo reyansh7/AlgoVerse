@@ -1,0 +1,219 @@
+{
+  "algorithm": "matrix_sum",
+  "events": [
+    {
+      "data": {
+        "args": {
+          "grid": [
+            [
+              1,
+              2
+            ],
+            [
+              3,
+              4
+            ]
+          ]
+        },
+        "frame": "matrix_sum"
+      },
+      "line": 151,
+      "timestamp": 1,
+      "type": "call"
+    },
+    {
+      "data": {
+        "id": "S151c0",
+        "kind": "function",
+        "name": "matrix_sum"
+      },
+      "line": 151,
+      "timestamp": 2,
+      "type": "scope.enter"
+    },
+    {
+      "data": {
+        "name": "total",
+        "value": 0
+      },
+      "line": 153,
+      "timestamp": 3,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L153c4",
+        "kind": "for",
+        "label": "row in range(len(grid))"
+      },
+      "line": 153,
+      "timestamp": 4,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L153c4",
+        "n": 0,
+        "value": 0
+      },
+      "line": 153,
+      "timestamp": 5,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L154c8",
+        "kind": "for",
+        "label": "col in range(len(grid[row]))"
+      },
+      "line": 154,
+      "timestamp": 6,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L154c8",
+        "n": 0,
+        "value": 0
+      },
+      "line": 154,
+      "timestamp": 7,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "total",
+        "value": 1
+      },
+      "line": 154,
+      "timestamp": 8,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L154c8",
+        "n": 1,
+        "value": 1
+      },
+      "line": 154,
+      "timestamp": 9,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "total",
+        "value": 3
+      },
+      "line": 154,
+      "timestamp": 10,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L154c8",
+        "iterations": 2
+      },
+      "line": 154,
+      "timestamp": 11,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L153c4",
+        "n": 1,
+        "value": 1
+      },
+      "line": 153,
+      "timestamp": 12,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L154c8",
+        "kind": "for",
+        "label": "col in range(len(grid[row]))"
+      },
+      "line": 154,
+      "timestamp": 13,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L154c8",
+        "n": 0,
+        "value": 0
+      },
+      "line": 154,
+      "timestamp": 14,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "total",
+        "value": 6
+      },
+      "line": 154,
+      "timestamp": 15,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L154c8",
+        "n": 1,
+        "value": 1
+      },
+      "line": 154,
+      "timestamp": 16,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "total",
+        "value": 10
+      },
+      "line": 154,
+      "timestamp": 17,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L154c8",
+        "iterations": 2
+      },
+      "line": 154,
+      "timestamp": 18,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "L153c4",
+        "iterations": 2
+      },
+      "line": 153,
+      "timestamp": 19,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "id": "S151c0"
+      },
+      "line": 151,
+      "timestamp": 20,
+      "type": "scope.exit"
+    },
+    {
+      "data": {
+        "frame": "matrix_sum",
+        "value": 10
+      },
+      "line": 156,
+      "timestamp": 21,
+      "type": "return"
+    }
+  ],
+  "language": "python",
+  "metadata": {
+    "initial": {}
+  },
+  "version": "0.3"
+}

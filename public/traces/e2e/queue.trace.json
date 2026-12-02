@@ -1,0 +1,73 @@
+{
+  "version": "0.2",
+  "language": "python",
+  "algorithm": "queue_ops",
+  "metadata": {
+    "initial": {
+      "queue": []
+    }
+  },
+  "events": [
+    {
+      "type": "call",
+      "timestamp": 1,
+      "data": {
+        "frame": "queue_ops"
+      },
+      "description": "Enqueue two, dequeue one"
+    },
+    {
+      "type": "struct",
+      "timestamp": 2,
+      "data": {
+        "name": "queue",
+        "value": [
+          11
+        ],
+        "phase": "enqueue"
+      },
+      "description": "Enqueue 11"
+    },
+    {
+      "type": "struct",
+      "timestamp": 3,
+      "data": {
+        "name": "queue",
+        "value": [
+          11,
+          5
+        ],
+        "phase": "enqueue"
+      },
+      "description": "Enqueue 5"
+    },
+    {
+      "type": "focus",
+      "timestamp": 4,
+      "data": {
+        "structure": "queue",
+        "index": 0
+      },
+      "description": "Inspect front"
+    },
+    {
+      "type": "struct",
+      "timestamp": 5,
+      "data": {
+        "name": "queue",
+        "value": [
+          5
+        ],
+        "phase": "dequeue"
+      },
+      "description": "Dequeue 11"
+    },
+    {
+      "type": "return",
+      "timestamp": 6,
+      "data": {
+        "frame": "queue_ops"
+      }
+    }
+  ]
+}
