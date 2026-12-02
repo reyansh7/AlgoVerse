@@ -28,6 +28,7 @@ import { Replay } from "./replay";
 import { recognize, type Recognition } from "./recognize";
 import { opRef, streamHasString, wantsStructureScene, type OpRef } from "./structures";
 import { Engine, type EngineStep } from "./engine/engine";
+import { cursorsAt, cursorTargets, discoverCursors } from "./cursors";
 
 export type StepProvenance = "observed" | "reconstructed" | "inferred";
 export type SceneKind = "array" | "graph" | "structures" | "generic";
@@ -65,6 +66,8 @@ export interface ArrayStep extends StepBase {
   active: number[];
   arc?: [number, number];
   result?: boolean;
+  /** M9: int variables that index the list at this step (evidence-derived names -> slot) */
+  cursors?: Record<string, number>;
 }
 
 export interface GraphStep extends StepBase {
@@ -117,7 +120,38 @@ export interface GraphMeta {
   name?: string;
 }
 
+/** One numeric variable's recorded history: [seq, value] per assignment (observed var.set events). */
+export interface NumSeries { name: string; pts: [number, number][] }
+
+/**
+ * Numeric variables that actually move, for programs whose only evidence is scalars (iterations,
+ * accumulations, convergence). Names are captions; a variable is plotted because it takes 3+ values.
+ */
+export function numericSeries(events: IrEvent[], maxVars = 4, maxPts = 400): NumSeries[] {
+  const by = new Map<string, [number, number][]>();
+  for (const e of events) {
+    if (e.k !== "var.set" || e.scope === "global") continue;
+    const v = e.v as { t: string; v?: unknown };
+    if ((v.t !== "int" && v.t !== "float") || typeof v.v !== "number" || !Number.isFinite(v.v)) continue;
+    const a = by.get(e.name) ?? by.set(e.name, []).get(e.name)!;
+    if (a.length === 0 || a[a.length - 1][1] !== v.v) a.push([e.seq, v.v]);
+  }
+  return [...by.entries()]
+    .filter(([, pts]) => pts.length >= 3)
+    .sort((a, b) => b[1].length - a[1].length)
+    .slice(0, maxVars)
+    .map(([name, pts]) => {
+      if (pts.length <= maxPts) return { name, pts };
+      const k = pts.length / maxPts;
+      return { name, pts: Array.from({ length: maxPts }, (_, i) => pts[Math.min(pts.length - 1, Math.floor(i * k))]) };
+    });
+}
+
 export interface Analysis {
+  /** numeric histories for scalar-only programs (generic scene) */
+  series?: NumSeries[];
+  /** M9: int variables that index a sequence (observed subscripts + bounded values) */
+  cursors?: string[];
   scene: SceneKind;
   steps: Step[];
   array?: ArrayMeta;
@@ -364,8 +398,18 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
   const touched: number[][] = [];
   const lastLineSeq = new Map<number, number>();
 
+  const cursorNames = discoverCursors(events, stream.sources.values(), initial.length);
+  const targets = cursorTargets(stream.sources.values());
   const push = (s: Omit<ArrayStep, "i" | "scene" | "p">) => {
-    steps.push({ ...s, i: steps.length, scene: "array", p: "inferred" as StepProvenance });
+    // a cursor that indexes some other sequence (left[i]) is not drawn on this one
+    let names = cursorNames;
+    if (names.length) {
+      const bound = new Set<string>();
+      for (const f of state.frames) for (const [n, v] of Object.entries(f.locals)) if (v.t === "ref" && v.oid === oid) bound.add(n);
+      if (bound.size) names = names.filter((n) => { const t = targets.get(n); return !t || [...bound].some((b) => t.has(b)); });
+    }
+    const cursors = names.length ? cursorsAt(state.frames as never, names, arr.length) : undefined;
+    steps.push({ ...s, ...(cursors && Object.keys(cursors).length ? { cursors } : {}), i: steps.length, scene: "array", p: "inferred" as StepProvenance });
   };
   push({ tone: "start", confidence: 1, evidence: [], seq: 0, sentence: `Start · ${initial.length} values`, active: [] });
   touched.push([]);
@@ -921,6 +965,7 @@ function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
   const sc = scan(stream.events);
   const gaps = stream.events.filter((e) => e.k === "gap").length;
   const base = {
+    cursors: discoverCursors(stream.events, stream.sources.values()),
     entry: sc.entryName ? { name: sc.entryName, fid: sc.entryFid, line: sc.entryLine } : undefined,
     complete: stream.complete,
     outcome: stream.end?.outcome,
@@ -960,7 +1005,7 @@ function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
     const built = engineScene(stream, rec, { callStack: true });
     if (built) return { ...base, ...built };
   }
-  return { ...base, scene: "generic", steps: analyseGeneric(stream) };
+  return { ...base, scene: "generic", steps: analyseGeneric(stream), series: numericSeries(stream.events) };
 }
 
 const ENGINES = new WeakMap<object, Engine>();

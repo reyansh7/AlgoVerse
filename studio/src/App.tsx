@@ -452,7 +452,7 @@ export function App() {
             <div className={`stage ${fault ? "has-fault" : ""}`} data-testid="stage" data-step={si} data-p={pb.p} data-line={step?.line ?? ""} data-evidence={step?.evidence.join(",") ?? ""} data-tone={step?.tone} data-prov={step?.p}>
               <div className="stage-main">
               {a.scene === "generic" ? (
-                <GenericStage view={stateView && stateView.seq === step?.seq ? stateView : null} />
+                <GenericStage view={stateView && stateView.seq === step?.seq ? stateView : null} cursors={snap?.analysis.cursors} series={snap?.analysis.series} />
               ) : a.scene === "structures" && frame?.kind === "structures" ? (
                 <EngineStage frame={frame as StructureFrame} ver={snap!.ver} fetch={fetchScenes} reduced={reduced} renderer={renderer} onRenderer={onRenderer} />
               ) : reduced && lo && hi ? (
@@ -809,6 +809,7 @@ function Legend({ kind, sorting, panels }: { kind: string; sorting: boolean; pan
         : kind === "structures"
           ? [["idle", "Element"], ["active", "Changed"], ["compare", "Compared"],
             ...(panels.some((k) => k === "linked_list" || k === "tree") ? [["node-path", "Link"]] : []),
+            ...(panels.includes("calltree") ? [["node-frontier", "Waiting"], ["node-current", "Running"], ["node-visited", "Returned"]] : []),
             ...(panels.includes("graph") ? [["node-frontier", "Frontier"], ["node-visited", "Visited"]] : [])]
           : [];
   return (

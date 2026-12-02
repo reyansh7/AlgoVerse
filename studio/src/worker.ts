@@ -153,9 +153,10 @@ ctx.onmessage = (ev: MessageEvent<ToWorker>) => {
     // at its last event (seq - 1), flagged, so the final state stays visible.
     let frames = s.frames;
     let returned = false;
-    if (!frames.length && m.seq > 1) {
-      frames = getReplay().seek(m.seq - 1).frames;
-      returned = frames.length > 0;
+    // (only compiler-made scopes such as the module body count as "no frame")
+    if (!frames.some((f) => !f.implicit) && m.seq > 1) {
+      const prev = getReplay().seek(m.seq - 1).frames;
+      if (prev.some((f) => !f.implicit)) { frames = prev; returned = true; }
     }
     post({ type: "state", id: m.id, state: { seq: s.seq, evidence: evidence as never, frames, objects: [...s.objects.entries()], returned } });
   } else if (m.type === "scenes") {

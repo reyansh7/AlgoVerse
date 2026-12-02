@@ -1,0 +1,89 @@
+/**
+ * Cursor discovery (M9): which int variables act as indices into a drawn sequence.
+ *
+ * Evidence only. A variable is a cursor when (a) it holds an int in the recording (frame
+ * arguments and `var.set`), (b) every value it ever held lies inside the longest sequence the
+ * run builds, and (c) its identifier appears inside a subscript (`x[... v ...]`) of the source
+ * text that was executed. Names are only used as captions; no name list is consulted.
+ */
+import type { IrEvent } from "./types";
+
+export interface CursorSource { text?: string }
+
+export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSource>, extraSeqMax = 0): string[] {
+  const stats = new Map<string, { n: number; min: number; max: number }>();
+  let seqMax = extraSeqMax;
+  const see = (name: string, v: { t: string; v?: unknown } | undefined) => {
+    if (!v) return;
+    if (v.t === "int") {
+      const n = Number(v.v);
+      if (!Number.isFinite(n)) return;
+      const c = stats.get(name);
+      if (c) { c.n++; if (n < c.min) c.min = n; if (n > c.max) c.max = n; } else stats.set(name, { n: 1, min: n, max: n });
+    } else if (v.t === "str" && typeof v.v === "string") seqMax = Math.max(seqMax, v.v.length);
+  };
+  let grow = 0;
+  for (const e of events) {
+    if (e.k === "var.set") see(e.name, e.v as never);
+    else if (e.k === "frame.enter") for (const a of e.args ?? []) see(a.name, a.v as never);
+    else if (e.k === "obj.new") seqMax = Math.max(seqMax, e.snap.items?.length ?? 0);
+    else if (e.k === "obj.mut" && (e.op === "append" || e.op === "insert" || e.op === "extend")) grow++;
+  }
+  seqMax += grow;
+  const srcs = [...sources];
+  const subscripted = new Set<string>();
+  const ids = (s: string) => s.replace(/[A-Za-z_]\w*\s*\(/g, " ").matchAll(/[A-Za-z_]\w*/g);
+  for (const src of srcs) {
+    if (!src.text) continue;
+    for (const m of src.text.matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of ids(m[1])) subscripted.add(id[0]);
+  }
+  // One-hop derivation: `mid = (lo + hi) // 2` makes lo and hi indices when mid indexes (two hops).
+  const assigns: [string, string[]][] = [];
+  for (const src of srcs) {
+    if (!src.text) continue;
+    for (const m of src.text.matchAll(/^[ \t]*([A-Za-z_]\w*)[ \t]*(?:[-+*\/%]|\/\/)?=(?!=)[ \t]*([^\n#]+)/gm)) assigns.push([m[1], [...ids(m[2])].map((x) => x[0])]);
+  }
+  for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) if (subscripted.has(lhs)) for (const r of rhs) subscripted.add(r);
+  return [...stats.entries()]
+    .filter(([name, st]) => subscripted.has(name) && st.min >= -1 && st.max <= seqMax && (st.n >= 2 || st.max !== st.min))
+    .sort((a, b) => b[1].n - a[1].n)
+    .slice(0, 4)
+    .map(([name]) => name);
+}
+
+/** Cursor values at one replayed state: top frame only, ints inside [0, len). */
+export function cursorsAt(frames: { locals: Record<string, { t: string; v?: unknown }> }[], names: string[], len: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  const top = frames[frames.length - 1];
+  if (!top) return out;
+  for (const n of names) {
+    const v = top.locals[n];
+    if (v && v.t === "int") {
+      const k = Number(v.v);
+      if (Number.isInteger(k) && k >= 0 && k < len) out[n] = k;
+    }
+  }
+  return out;
+}
+
+
+/**
+ * Which sequence variables each cursor addresses, from the executed source text: `x[... c ...]` puts
+ * c in x's set, and `m = f(a, b)` hands m's sequences to a and b (two hops, as in discoverCursors).
+ * A cursor is only drawn on a panel whose variable is in its set (or when the panel's name is unknown).
+ */
+export function cursorTargets(sources: Iterable<CursorSource>): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const add = (c: string, base: string) => { (out.get(c) ?? out.set(c, new Set()).get(c)!).add(base); };
+  const ids = (s: string) => [...s.replace(/[A-Za-z_]\w*\s*\(/g, " ").matchAll(/[A-Za-z_]\w*/g)].map((m) => m[0]);
+  const assigns: [string, string[]][] = [];
+  for (const src of sources) {
+    if (!src.text) continue;
+    for (const m of src.text.matchAll(/([A-Za-z_]\w*)((?:[ \t]*\[[^\[\]\n]+\])+)/g)) {
+      for (const sub of m[2].matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of ids(sub[1])) add(id, m[1]);
+    }
+    for (const m of src.text.matchAll(/^[ \t]*([A-Za-z_]\w*)[ \t]*(?:[-+*\/%]|\/\/)?=(?!=)[ \t]*([^\n#]+)/gm)) assigns.push([m[1], ids(m[2])]);
+  }
+  for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) { const t = out.get(lhs); if (t) for (const r of rhs) for (const b of t) add(r, b); }
+  return out;
+}

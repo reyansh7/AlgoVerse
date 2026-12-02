@@ -450,3 +450,25 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .chip:hover { color: var(--text); border-color: var(--line-2); }
 .sw-compare { background: transparent !important; border: 2px solid var(--active); }
 .evid .rop { margin-bottom: 6px; } .evid .rop b { font-family: var(--mono); margin-right: 4px; }
+
+/* M9: cursor markers (evidence-derived index variables) */
+.cursor path { fill: var(--active); stroke: none; filter: drop-shadow(0 0 6px var(--active)); }
+.cursor text { fill: var(--active); font-family: var(--mono); font-weight: 650; }
+.engine-stage .m-text.r-current { filter: none; }
+
+/* M9 generic-stage cursors: the index variables that address a cell, drawn under it */
+.gx-cur { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--active); padding: 1px 7px; border-radius: 999px; background: var(--hl); margin-top: -3px; animation: gx-pop 0.42s cubic-bezier(.2,.9,.3,1.2); white-space: nowrap; }
+.gx-tile.cur { border-color: color-mix(in srgb, var(--active) 70%, transparent); background: color-mix(in srgb, var(--active) 9%, var(--panel)); }
+
+/* M9 variable history (scalar-only programs) */
+.sr { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
+.sr-card { margin: 0; width: 236px; padding: 10px 12px 8px; border-radius: 14px; border: 1px solid var(--line-2); background: color-mix(in srgb, var(--panel-2) 80%, transparent); animation: gx-enter 0.5s cubic-bezier(.2,.8,.2,1); }
+.sr-card figcaption { display: flex; justify-content: space-between; align-items: baseline; font-family: var(--mono); }
+.sr-name { color: var(--muted); font-size: 13px; }
+.sr-val { color: var(--text); font-weight: 700; font-size: 14px; }
+.sr-base { stroke: var(--line-2); stroke-width: 1; }
+.sr-line { fill: none; stroke: var(--k, var(--active)); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.sr-area { fill: color-mix(in srgb, var(--k, var(--active)) 14%, transparent); stroke: none; }
+.sr-dot { fill: var(--k, var(--active)); stroke: var(--bg); stroke-width: 2; filter: drop-shadow(0 0 6px var(--k, var(--active))); }
+.sr-range { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--faint); }
+:root { --c0: var(--active); --c1: var(--idle); --c2: #e8a23c; --c3: #e06c9f; }

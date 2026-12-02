@@ -22,6 +22,7 @@ export interface ArrayScene {
   arc: [number, number] | null; // bar ids (from, to)
   settled: number[]; // bar ids
   tone: Step["tone"];
+  cursors?: Record<string, number>; // M9: evidence-derived index variables -> slot
 }
 export type NodeRole = "idle" | "frontier" | "visited" | "current" | "path";
 export interface GraphScene {
@@ -138,6 +139,7 @@ export class Timeline {
       arc: step.arc ? [ids[step.arc[0]], ids[step.arc[1]]] : null,
       settled,
       tone: step.tone,
+      cursors: step.cursors,
     };
   }
 }
@@ -169,6 +171,8 @@ export interface ArrayFrame {
   fromStep: number;
   toStep: number;
   t: number;
+  /** slot position (fractional while gliding) and opacity per cursor name */
+  cursors: { name: string; x: number; opacity: number }[];
 }
 
 export function interpolateArray(a: ArrayScene, b: ArrayScene, tRaw: number): ArrayFrame {
@@ -198,7 +202,14 @@ export function interpolateArray(a: ArrayScene, b: ArrayScene, tRaw: number): Ar
     const toA = posA.get(arcScene.arc[1])?.q ?? 0;
     arc = { from: fromA, to: toA, progress: t };
   }
-  return { kind: "array", bars: out, slots: Math.max(a.bars.length, b.bars.length, 1), arc, fromStep: a.step, toStep: b.step, t: tRaw };
+  const cur: ArrayFrame["cursors"] = [];
+  const ca = a.cursors ?? {}, cb = b.cursors ?? {};
+  for (const name of new Set([...Object.keys(ca), ...Object.keys(cb)])) {
+    if (name in ca && name in cb) cur.push({ name, x: ca[name] + (cb[name] - ca[name]) * t, opacity: 1 });
+    else if (name in cb) cur.push({ name, x: cb[name], opacity: t });
+    else cur.push({ name, x: ca[name], opacity: 1 - t });
+  }
+  return { kind: "array", bars: out, slots: Math.max(a.bars.length, b.bars.length, 1), arc, fromStep: a.step, toStep: b.step, t: tRaw, cursors: cur };
 }
 
 export interface GraphFrame {

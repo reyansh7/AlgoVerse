@@ -7,7 +7,7 @@ import { display, numeric, valueKey, type ObjState, type State } from "../replay
 import type { Value } from "../types";
 import type { Mark, Role } from "./marks";
 
-export type PanelKind = "array" | "stack" | "queue" | "heap" | "matrix" | "linked_list" | "tree" | "graph" | "callstack" | "string" | "set" | "map";
+export type PanelKind = "array" | "stack" | "queue" | "heap" | "matrix" | "linked_list" | "tree" | "graph" | "callstack" | "calltree" | "string" | "set" | "map";
 export interface Box { x: number; y: number; w: number; h: number }
 export interface Ctx {
   state: State;
@@ -449,7 +449,9 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
 
 // ------------------------------------------------------------------ call stack
 export function layoutCallStack(ctx: Ctx, box: Box): Mark[] {
-  const frames = ctx.state.frames;
+  // implicit scopes (<genexpr>, <listcomp>, <module>) are plumbing, not calls the reader made
+  const all = ctx.state.frames;
+  const frames = all.some((f) => !f.implicit) ? all.filter((f) => !f.implicit) : all;
   const out: Mark[] = [];
   const show = frames.slice(-CAP_FRAMES);
   const h = Math.max(26, Math.min(44, (box.h - 20) / Math.max(1, show.length) - 6));
@@ -531,6 +533,46 @@ export function layoutMap(ctx: Ctx, oid: number, box: Box): Mark[] {
     out.push({ id: `mv:${oid}:${key}`, kind: "rect", panel: ctx.panel, x: box.x + 14 + kw, y, w: box.w - 20 - kw, h: rowH, label: short(ctx.state, v, 16), role, fs: 13, anchor: "start" });
   });
   if (entries.length > show.length) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 8, w: 0, h: 0, label: `+${entries.length - show.length} more`, role: "muted", fs: 12, anchor: "start" });
+  return out;
+}
+
+
+
+// ------------------------------------------------------------------ call tree (M9)
+/** One observed call. Positions are run-wide (final tree geometry), so a node never jumps when a sibling appears. */
+export interface CallNode { fr: number; parent?: number; label: string; enter: number; exit?: number; ret?: string; unwound?: boolean; col: number; depth: number }
+
+export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxDepth: number, seq: number, box: Box): Mark[] {
+  const out: Mark[] = [];
+  const live = new Set(ctx.state.frames.map((f) => f.fr));
+  const topVisible = [...ctx.state.frames].reverse().find((f) => !f.implicit)?.fr;
+  const top = topVisible;
+  const slot = Math.max(8, (box.w - 24) / Math.max(1, leaves));
+  const rowH = Math.max(34, Math.min(74, (box.h - 12) / (maxDepth + 1)));
+  const w = Math.max(6, Math.min(96, slot - 6));
+  const h = Math.max(14, Math.min(32, rowH * 0.56));
+  const wide = w >= 52;
+  const pos = (n: CallNode) => ({ x: box.x + 12 + (n.col + 0.5) * slot - w / 2, y: box.y + 6 + n.depth * rowH });
+  const by = new Map(nodes.map((n) => [n.fr, n]));
+  for (const n of nodes) {
+    if (n.enter > seq) continue;
+    const p = pos(n);
+    const par = n.parent !== undefined ? by.get(n.parent) : undefined;
+    if (par) {
+      const q = pos(par);
+      out.push({ id: `cte:${n.fr}`, kind: "edge", panel: ctx.panel, x: q.x + w / 2, y: q.y + h, x2: p.x + w / 2, y2: p.y, w: 0, h: 0, role: n.fr === top ? "current" : "muted" });
+    }
+  }
+  for (const n of nodes) {
+    if (n.enter > seq) continue;
+    const p = pos(n);
+    const done = n.exit !== undefined && n.exit <= seq;
+    const role: Role = n.fr === topVisible ? "current" : done ? "visited" : live.has(n.fr) ? "frontier" : "idle"; // NodeRole vocabulary: written, never matched
+    out.push({ id: `ct:${n.fr}`, kind: wide ? "rect" : "circle", panel: ctx.panel, x: wide ? p.x : p.x + w / 2 - Math.min(w, h) / 2, y: p.y, w: wide ? w : Math.min(w, h), h: wide ? h : Math.min(w, h), label: wide ? n.label : undefined, role, fs: Math.max(9, Math.min(13, w * 0.19)) });
+    if (done && n.ret !== undefined && slot >= 34) {
+      out.push({ id: `ctr:${n.fr}`, kind: "text", panel: ctx.panel, x: p.x + w / 2, y: p.y + h + 11, w: 0, h: 0, label: n.unwound ? "raised" : `→ ${n.ret}`, role: "muted", fs: 11, anchor: "middle" });
+    }
+  }
   return out;
 }
 

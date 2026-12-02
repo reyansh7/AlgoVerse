@@ -1,7 +1,9 @@
-import type { StateView } from "./protocol";
+﻿import type { StateView } from "./protocol";
 import type { ObjState } from "@ir1/replay";
 import { display, valueKey } from "@ir1/replay";
 import type { IrEvent, Value } from "@ir1/types";
+import type { NumSeries } from "@ir1/semantics";
+import { SeriesStrip } from "./SeriesStrip";
 
 /**
  * Generic fallback scene: no algorithm is recognised, so compose the objects
@@ -14,7 +16,7 @@ import type { IrEvent, Value } from "@ir1/types";
  */
 type Mut = IrEvent & { k: "obj.mut" };
 
-export function GenericStage({ view }: { view: StateView | null }) {
+export function GenericStage({ view, cursors = [], series = [] }: { view: StateView | null; cursors?: string[]; series?: NumSeries[] }) {
   if (!view) return <div className="generic-stage muted">Loading state…</div>;
   const top = view.frames[view.frames.length - 1] ?? null;
   const objs = new Map(view.objects);
@@ -27,6 +29,12 @@ export function GenericStage({ view }: { view: StateView | null }) {
   const keyed = (v: Value) => { const k = objs.get((v as { oid: number }).oid)!.kind; return k === "dict" || k === "object"; };
   const seqs = containers.filter(([, v]) => !keyed(v));
   const maps = containers.filter(([, v]) => keyed(v));
+  // Evidence-discovered index variables (see ir1/cursors.ts): drawn under the cell they currently address.
+  const curAt = new Map<number, string[]>();
+  for (const name of cursors) {
+    const v = top.locals[name];
+    if (v && v.t === "int") { const n = "v" in v ? v.v : Number(v.s); (curAt.get(n) ?? curAt.set(n, []).get(n)!).push(name); }
+  }
   return (
     <div className="gx" data-testid="generic-stage">
       {view.returned && <div className="gx-returned">final state · the function has returned</div>}
@@ -34,7 +42,7 @@ export function GenericStage({ view }: { view: StateView | null }) {
         {seqs.length > 0 && (
           <div className="gx-col">
             {seqs.map(([name, v]) => (
-              <Sequence key={name} name={name} o={objs.get((v as { oid: number }).oid)!} objs={objs} mut={mut} />
+              <Sequence key={name} name={name} o={objs.get((v as { oid: number }).oid)!} objs={objs} mut={mut} curAt={curAt} />
             ))}
           </div>
         )}
@@ -46,6 +54,7 @@ export function GenericStage({ view }: { view: StateView | null }) {
           </div>
         )}
       </div>
+      {series.length > 0 && seqs.length === 0 && maps.length === 0 && <SeriesStrip series={series} seq={view.seq} />}
       {scalars.length > 0 && (
         <div className="gx-vars" aria-label="Variables">
           {scalars.map(([k, v]) => (
@@ -75,7 +84,7 @@ function opLabel(op: string): string {
   return ({ "attr.set": "set attribute", "attr.del": "delete attribute", append: "append", set: "update", insert: "insert", delete: "delete", pop: "pop", extend: "extend", reorder: "reorder", replace: "replace", add: "add", discard: "discard", clear: "clear" } as Record<string, string>)[op] ?? op;
 }
 
-function Sequence({ name, o, objs, mut }: { name: string; o: ObjState; objs: Map<number, ObjState>; mut?: Mut }) {
+function Sequence({ name, o, objs, mut, curAt }: { name: string; o: ObjState; objs: Map<number, ObjState>; mut?: Mut; curAt: Map<number, string[]> }) {
   const hot = !!mut && mut.oid === o.oid;
   const p0 = hot ? mut!.path?.[0] : undefined;
   const hotIdx = hot ? (typeof p0 === "number" ? p0 : mut!.op === "append" ? o.items.length - 1 : -1) : -1;
@@ -86,8 +95,9 @@ function Sequence({ name, o, objs, mut }: { name: string; o: ObjState; objs: Map
       <div className="gx-row">
         {shown.map((v, q) => (
           <div key={q} className="gx-slot">
-            <Tile v={v} objs={objs} hot={q === hotIdx} k={`${q}:${valueKey(v)}:${tupleKey(v, objs)}`} />
+            <Tile v={v} objs={objs} hot={q === hotIdx} cur={curAt.has(q)} k={`${q}:${valueKey(v)}:${tupleKey(v, objs)}`} />
             <span className="gx-idx">{q}</span>
+            {curAt.get(q)?.map((c) => <span key={c} className="gx-cur" data-cursor={c}>▲ {c}</span>)}
           </div>
         ))}
         {o.items.length > shown.length && <span className="gx-more">+{o.items.length - shown.length}</span>}
@@ -103,11 +113,11 @@ function tupleKey(v: Value, objs: Map<number, ObjState>): string {
   return o ? o.items.map((x) => valueKey(x)).join(",") + "|" + o.entries.map(([a, b]) => valueKey(a) + ":" + valueKey(b)).join(",") : "";
 }
 
-function Tile({ v, objs, hot, k }: { v: Value; objs: Map<number, ObjState>; hot: boolean; k: string }) {
+function Tile({ v, objs, hot, k, cur }: { v: Value; objs: Map<number, ObjState>; hot: boolean; k: string; cur?: boolean }) {
   const o = v.t === "ref" ? objs.get(v.oid) : undefined;
   if (o && (o.kind === "tuple" || o.kind === "list") && o.items.length > 0 && o.items.length <= 4 && o.items.every((x) => x.t !== "ref")) {
     return (
-      <div key={k} className={`gx-tile seg ${hot ? "hot" : ""}`}>
+      <div key={k} className={`gx-tile seg ${hot ? "hot" : ""} ${cur ? "cur" : ""}`}>
         {o.items.map((x, q) => (
           <span key={q} className={`gx-seg ${q === 0 ? "first" : ""}`}>{display(x)}</span>
         ))}
@@ -115,7 +125,7 @@ function Tile({ v, objs, hot, k }: { v: Value; objs: Map<number, ObjState>; hot:
     );
   }
   return (
-    <div key={k} className={`gx-tile ${hot ? "hot" : ""}`}>
+    <div key={k} className={`gx-tile ${hot ? "hot" : ""} ${cur ? "cur" : ""}`}>
       <span className="gx-seg first">{short(v, objs)}</span>
     </div>
   );
@@ -214,3 +224,4 @@ function short(v: Value, objs: Map<number, ObjState>, depth = 0): string {
   const inner = o.items.slice(0, 4).map((x) => short(x, objs, 1)).join(", ");
   return o.type?.name === "tuple" ? `(${inner})` : `[${inner}${o.items.length > 4 ? ", …" : ""}]`;
 }
+

@@ -3,6 +3,16 @@
 Last updated: 2026-12-02 05:25 IST (Asia/Calcutta). Hardening pass + FINAL REPORT. C# at 2ea8d63. Rust at a51e5a9. Java at 858fc68. Go at d651909. C++ at d5196d7. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 
+## M9 (Final Product Excellence) - STATUS (updated 2026-12-02 14:15 IST)
+
+Start: 7bfdf4a. Scratch/evidence: `C:\Users\reyan\Algoverse-m2-staging\m9\` (galleries g0..g7, patch scripts p*.py, base/perf-first-step.json = baseline latency). Gallery tool: `PW_CHANNEL=chrome node scripts/m9-gallery.mjs <outdir> [--video] [--at=0.4,0.8] <programs...>` (dev gallery programs in `examples/m9/`; NEVER tune the recogniser on heldout/heldout2; heldout3 must be written+labelled BEFORE scoring and scored once).
+TS tests: `cd studio; npm test` (56). Python: `PYTHONPATH=sdk/python .venv\Scripts\python.exe -m pytest sdk/python/tests sdk/python/tests_gate -q` (512 passed, 2 skipped, 6 xfailed at this point). Gate: `node scripts/check-no-algorithm-branching.mjs` (do not match program names; producer flags like `fn.implicit` are the sanctioned route).
+
+DONE (committed): (1) toolchain discovery (tools.py rewrite: env > ~/.algoverse/config.toml > PATH > standard roots; `algoverse toolchain add|list`; doctor verifies the adapter's pick; newest compiler + newest accepted -std; DOTNET_ROOT passed to netcoredbg - this fixed a real hang that only a pre-set DOTNET_ROOT had hidden). User-level config created at `C:\Users\reyan\.algoverse\config.toml` pointing at the staging toolchains dir. (2) additive IR field `fn.implicit` (compiler-made scopes).
+DONE (uncommitted until the next commit below): evidence-only cursors (`ir1/cursors.ts`: index variables incl. one-/two-hop derived bounds, only drawn on the sequence they subscript), recursion call-tree panel (engine `calltree`, implicit scopes folded), call-stack hides implicit frames and splits side panels (no title overlap), negative-rx SVG fix, label fitting in marks, generic stage cursors over list cells, numeric variable-history sparklines (`SeriesStrip.tsx`) for scalar-only programs.
+LEFT (priority order): Playwright e2e re-run + m9 e2e specs; latency spec for heavier workloads + `run FILE` opening; overhead profile + fast path (time-boxed); paint FPS (50k marks) culling/batching; semantics on dev split + heldout3; xfail investigation; conformance expansion for 9 languages; diagnostics (expected output/assert/invariant, confirmed vs inferred); coverage.py; CI; docs/README; release artifacts; final report with before/after table (baselines: import 11 ms, overhead 45.8x, bundle 89 KB gz, 50k marks 31 FPS, op P 0.876 / R 0.788, 427 py tests).
+Observed bundle: 90.2 KB gz after the M9 UI work.
+
 ## Where the work lives
 
 - Worktree (the ONLY place to commit): `C:\Users\reyan\Algoverse-dev`, branch

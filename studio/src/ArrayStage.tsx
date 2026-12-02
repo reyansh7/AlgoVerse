@@ -1,8 +1,8 @@
 import type { ArrayFrame } from "@ir1/scene";
 
 const W = 1000;
-const H = 470;
-const BASE = H - 54;
+const H = 500;
+const BASE = H - 84;
 
 interface Props {
   frame: ArrayFrame;
@@ -65,6 +65,17 @@ export function ArrayStage({ frame, maxAbs, opacity = 1 }: Props) {
             {q}
           </text>
         ))}
+      {(frame.cursors ?? []).map((c, q, all) => {
+        const stack = all.filter((o, r) => r < q && Math.round(o.x) === Math.round(c.x)).length;
+        const x = cx(c.x);
+        const y = BASE + 46 + stack * 17;
+        return (
+          <g key={`cur:${c.name}`} className="cursor" opacity={c.opacity} data-cursor={c.name}>
+            <path d={`M ${x} ${y - 9} l -6 10 h 12 z`} />
+            <text x={x} y={y + 14} textAnchor="middle" fontSize={13}>{c.name}</text>
+          </g>
+        );
+      })}
       {arcPath && (
         <path
           d={arcPath}
