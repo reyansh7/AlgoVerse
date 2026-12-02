@@ -92,6 +92,8 @@ export class Engine {
   private calls = new Map<number, CallNode>();
   private callVis = new Map<number, number | undefined>();
   private tree: { nodes: CallNode[]; leaves: number; depth: number } | null = null;
+  /** String shown at each step. After the frame returns, the last text stays so the panel does not go blank. */
+  private stringAt: string[] = [];
 
   constructor(private stream: IrStream, private rec: Recognition, private opts: EngineOptions = {}) {
     this.width = opts.width ?? 1000;
@@ -187,6 +189,8 @@ export class Engine {
     const push = (s: Omit<EngineStep, "i">) => {
       if (this.steps.length >= maxSteps) return false;
       if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
+      const live = this.pickString(state);
+      this.stringAt.push(live || this.stringAt[this.stringAt.length - 1] || "");
       this.steps.push({ ...s, i: this.steps.length });
       for (const op of s.ids) applyId(ids, op);
       return true;
@@ -553,10 +557,10 @@ export class Engine {
     return undefined;
   }
 
-  private panelEmpty(p: PanelSpec, state: State): boolean {
+  private panelEmpty(p: PanelSpec, state: State, step?: number): boolean {
     if (p.kind === "callstack") return state.frames.length === 0;
     if (p.kind === "calltree") return false;
-    if (p.kind === "string") return !this.pickString(state);
+    if (p.kind === "string") return !(this.pickString(state) || (step !== undefined && this.stringAt[step]));
     if (p.kind === "graph") return !this.graph;
     const o = p.oids[0] !== undefined ? state.objects.get(p.oids[0]) : undefined;
     if (!o) return p.kind === "linked_list" || p.kind === "tree" ? p.oids.every((id) => !state.objects.has(id)) : true;
@@ -570,12 +574,12 @@ export class Engine {
    * bar (or a thin side strip). The primary main panel is never collapsed. Because
    * the result is a pure function of the state (hence of step i), seek stays stable.
    */
-  private layoutBoxes(state: State): Map<string, Box> {
+  private layoutBoxes(state: State, step?: number): Map<string, Box> {
     const W = this.width, H = this.height, pad = 18, top = 30, COLLAPSED = 28;
     const side = this.panels.filter((p) => p.kind === "callstack" || p.kind === "stack");
     const main = this.panels.filter((p) => !side.includes(p));
     const primary = main[0]?.id;
-    const empty = (p: PanelSpec) => p.id !== primary && this.panelEmpty(p, state);
+    const empty = (p: PanelSpec) => p.id !== primary && this.panelEmpty(p, state, step);
     const boxes = new Map<string, Box>();
     let right = W - pad;
     for (const p of side.slice().reverse()) {
@@ -639,7 +643,7 @@ export class Engine {
     const hl = new Map(step.hl);
     const marks: Mark[] = [];
     const panels: PanelBox[] = [];
-    const boxes = this.layoutBoxes(state);
+    const boxes = this.layoutBoxes(state, k);
     for (const p of this.panels) {
       const box = boxes.get(p.id) ?? this.boxes.get(p.id)!;
       const ctx: Ctx = { state, ids, hl, panel: p.id };
@@ -657,7 +661,7 @@ export class Engine {
         case "callstack": marks.push(...layoutCallStack(ctx, box)); break;
         case "calltree": if (this.tree) marks.push(...layoutCallTree(ctx, this.tree.nodes, this.tree.leaves, this.tree.depth, step.seq, box)); break;
         case "string": {
-          const text = this.pickString(state) ?? "";
+          const text = this.pickString(state) || this.stringAt[k] || "";
           marks.push(...layoutString(ctx, text, box, this.stringFocus(hl)));
           if (text.length > CAP_CELLS) note = `${text.length} characters, first ${CAP_CELLS} drawn`;
           break;

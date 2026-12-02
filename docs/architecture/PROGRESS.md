@@ -1,5 +1,7 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
+**Canonical tree (2026-12-02):** `C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse`, branch `architecture/v1`. `C:\Users\reyan\Algoverse-dev` is a detached archive of `cdf4191` and is not the place to commit. Do not delete it, the recovery worktree, or `Algoverse-m2-staging\toolchains` without approval. See `docs/architecture/HANDOVER.md`.
+
 Last updated: 2026-12-02 05:25 IST (Asia/Calcutta). Hardening pass + FINAL REPORT. C# at 2ea8d63. Rust at a51e5a9. Java at 858fc68. Go at d651909. C++ at d5196d7. C at 37da6be. TypeScript at d1c8239. JS at a4a7203. M8 groundwork at 1dc1fa4. M7 at 2645931. CI + lint at 350809f; diagnostics 80c9871; robustness at 1c98a29. M5 accepted at e86c012. M6 accepted at e0ae0b8 (feature 34232e3 + follow-up). Legacy 50 tests_gate failures fixed at 75a56f5. Import latency + structure-mode 50x at c7e437c / ef66973 / c61817e / 00fda90. Independent heldout2 labelled at ac278dd and scored once (this PROGRESS). architecture/v1, local only, no push.
 Keep this file accurate; it is what the next agent reads first.
 

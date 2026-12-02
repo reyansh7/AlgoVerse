@@ -74,6 +74,10 @@ sdk/python/*.egg-info/
 # Benchmark synthetic traces (large); keep timing JSON
 /benchmarks/results/*.trace.json
 
+# Python packaging output
+/dist/
+/sdk/python/build/
+
 # Algoverse Studio (ADR-0007: build output is never committed)
 /studio/node_modules/
 /studio/dist/

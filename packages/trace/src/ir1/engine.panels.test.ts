@@ -41,6 +41,8 @@ test("string, set and map examples get specialised panels and visible marks", ()
     if (needle.split("").every((ch) => labels.includes(ch))) { seen = true; break; }
   }
   assert.ok(seen, "string panel never showed the scanned text");
+  const finished = str.eng.sceneAt(str.eng.steps.length - 1).marks.map((m) => m.label).join("");
+  assert.ok(needle.split("").every((ch) => finished.includes(ch)), "finished step dropped the scanned text");
 
   const set = engine("m5-set_unique.avtrace");
   assert.ok(set.eng.panels.some((p) => p.kind === "set"), `panels=${set.eng.panels.map((p) => p.kind)}`);
