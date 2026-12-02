@@ -66,6 +66,10 @@ export async function follow(
         onStatus("denied");
         return;
       }
+      if (res.status === 404) {
+        onStatus("connecting");
+        throw new Error("HTTP 404");
+      }
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       onStatus("live");
       failures = 0;
@@ -109,9 +113,9 @@ export async function follow(
     } catch {
       if (signal.aborted) return;
       failures++;
-      onStatus(failures > 20 ? "offline" : "reconnecting");
-      if (failures > 20) return;
-      await new Promise((r) => setTimeout(r, Math.min(3000, 250 * failures)));
+      onStatus(failures > 40 ? "offline" : failures > 3 ? "reconnecting" : "connecting");
+      if (failures > 40) return;
+      await new Promise((r) => setTimeout(r, Math.min(1500, 100 * failures)));
     }
   }
 }

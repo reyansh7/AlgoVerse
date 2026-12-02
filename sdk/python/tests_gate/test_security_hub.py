@@ -110,10 +110,15 @@ def test_hub_spawn_is_loopback_and_owned(monkeypatch, tmp_path):
     hub_client.ensure_hub(home=tmp_path, idle=5)
     (args, kwargs), = calls
     assert "--host" not in args  # HubServer refuses non-loopback binds; no host knob exists
-    detached = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-    assert not (kwargs.get("creationflags", 0) & detached)
-    assert not kwargs.get("start_new_session")
     assert "--idle" in args and args[args.index("--idle") + 1] == "5"
+    # The hub must outlive the traced process (Studio opens after the algorithm
+    # returns) and still idle-exit. Windows job objects require breakaway.
+    if sys.platform == "win32":
+        flags = kwargs.get("creationflags", 0)
+        assert flags & hub_client.CREATE_BREAKAWAY_FROM_JOB
+        assert flags & getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    else:
+        assert kwargs.get("start_new_session") is True
 
 
 # --- cross-origin and DNS rebinding ----------------------------------------

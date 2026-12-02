@@ -196,18 +196,24 @@ class _LiveLink:
             self.info = info = hub_client.ensure_hub()
             rec.timings["hub_ready_s"] = time.perf_counter() - self.t_start
             rec.url = info.studio_url(rec.session_id)
-            if self.open_browser:
-                threading.Thread(target=self._open, args=(rec.url,), daemon=True).start()
             sent = 0
             ev = rec._log.events
             last_post = time.monotonic()
+            # Publish the session header before launching the browser so Studio
+            # never lands on GET /stream → 404 ("Waiting for a trace").
+            n0 = len(ev)
+            if n0:
+                hub_client.post_lines(info, rec.session_id, [dumps_line(ev[i]) for i in range(n0)])
+                sent = n0
+                rec.timings["first_post_s"] = time.perf_counter() - self.t_start
+                last_post = time.monotonic()
+            if self.open_browser:
+                self._open(rec.url)
             while True:
                 n = len(ev)
                 if n > sent:
                     hi = min(n, sent + 5000)
                     hub_client.post_lines(info, rec.session_id, [dumps_line(ev[i]) for i in range(sent, hi)])
-                    if sent == 0:
-                        rec.timings["first_post_s"] = time.perf_counter() - self.t_start
                     sent = hi
                     last_post = time.monotonic()
                     continue
@@ -334,6 +340,11 @@ class _Session:
         rec.outcome = outcome
         if rec._live is not None:
             rec._live.done.set()
+            rec._live.thread.join(15.0)
+            if rec._live.thread.is_alive():
+                _stderr("live Studio did not finish sending events before the program exited")
+            elif rec.url and os.environ.get("ALGOVERSE_QUIET") != "1" and _resolve_open(self.options.get("open", False)):
+                _stderr(f"Studio {rec.url}")
         if self.options.get("save"):
             try:
                 rec.save(self.options["save"])

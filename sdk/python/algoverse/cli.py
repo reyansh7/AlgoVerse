@@ -133,26 +133,50 @@ def cmd_export(trace: str, *, html: bool, out: str | None, title: str | None, th
     return 0
 
 
-def cmd_open(trace: str, *, out: str | None, open_browser: bool, theme: str) -> int:
-    loaded = _load_trace(trace)
-    if isinstance(loaded, int):
-        return loaded
-    path, text = loaded
-    from .standalone import TraceError, classify_trace, export_standalone_html
+def _rewrite_session(text: str, sid: str) -> list[str]:
+    import json
 
-    classified = classify_trace(text)
-    if classified["kind"] == "empty":
-        _stderr("ERROR recording is empty")
-        return 2
+    lines: list[str] = []
+    first = True
+    for raw in text.splitlines():
+        if not raw.strip():
+            continue
+        if first:
+            first = False
+            try:
+                ev = json.loads(raw)
+            except json.JSONDecodeError:
+                lines.append(raw)
+                continue
+            if isinstance(ev, dict) and ev.get("k") == "session":
+                ev["session"] = sid
+                raw = json.dumps(ev, ensure_ascii=True, separators=(",", ":"))
+        lines.append(raw)
+    return lines
+
+
+def _open_via_hub(text: str) -> str:
+    import uuid
+
+    from .runtime import hub_client
+
+    sid = str(uuid.uuid4())
+    lines = _rewrite_session(text, sid)
+    if not lines:
+        raise RuntimeError("recording has no events")
+    info = hub_client.ensure_hub()
+    hub_client.post_lines(info, sid, lines)
+    return info.studio_url(sid)
+
+
+def _write_standalone_html(path: Path, text: str, dest: Path, theme: str) -> int:
+    from .standalone import TraceError, export_standalone_html
+
     try:
         html_text = export_standalone_html(text, title=path.stem, theme=theme)
     except TraceError as exc:
         _stderr(f"ERROR {exc}")
         return 2
-    if out:
-        dest = Path(out)
-    else:
-        dest = Path(tempfile.mkdtemp(prefix="algoverse-open-")) / f"{path.stem}.html"
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(html_text, encoding="utf-8")
@@ -160,9 +184,40 @@ def cmd_open(trace: str, *, out: str | None, open_browser: bool, theme: str) -> 
         _stderr(f"ERROR could not write {dest}: {exc}")
         return 2
     sys.stdout.write(str(dest) + "\n")
+    return 0
+
+
+def cmd_open(trace: str, *, out: str | None, open_browser: bool, theme: str) -> int:
+    loaded = _load_trace(trace)
+    if isinstance(loaded, int):
+        return loaded
+    path, text = loaded
+    from .standalone import classify_trace
+
+    classified = classify_trace(text)
+    if classified["kind"] == "empty":
+        _stderr("ERROR recording is empty")
+        return 2
+    if out:
+        dest = Path(out)
+        code = _write_standalone_html(path, text, dest, theme)
+        if code != 0:
+            return code
+        uri = dest.resolve().as_uri()
+    else:
+        try:
+            uri = _open_via_hub(text)
+            sys.stdout.write(uri + "\n")
+            _stderr(f"Studio {uri}")
+        except Exception as exc:  # noqa: BLE001
+            _stderr(f"WARNING hub replay failed ({type(exc).__name__}: {exc}); writing standalone HTML")
+            dest = Path(tempfile.mkdtemp(prefix="algoverse-open-")) / f"{path.stem}.html"
+            code = _write_standalone_html(path, text, dest, theme)
+            if code != 0:
+                return code
+            uri = dest.resolve().as_uri()
     if open_browser:
         import webbrowser
-        uri = dest.resolve().as_uri()
         try:
             ok = webbrowser.open(uri, new=2)
         except Exception as exc:  # noqa: BLE001

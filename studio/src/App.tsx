@@ -167,8 +167,9 @@ export function App() {
     if (typeof boot === "string" && boot.length) loadText(boot);
   }, [workerReady, loadText]);
 
-  // hub connection
+  // hub connection — wait for the worker so the first SSE batch is not dropped
   useEffect(() => {
+    if (!workerReady) return;
     if (!params.token) return;
     const ctl = new AbortController();
     (async () => {
@@ -180,7 +181,7 @@ export function App() {
       await follow(sid, params.token!, onLines, setStatus, ctl.signal);
     })();
     return () => ctl.abort();
-  }, [params, onLines]);
+  }, [params, onLines, workerReady]);
 
   const timeline = useMemo(() => (snap ? new Timeline(snap.analysis) : null), [snap]);
   const n = timeline?.length ?? 0;
@@ -647,17 +648,27 @@ function Diagnostics({ snap, fault }: { snap: Snapshot; fault?: Fault }) {
 }
 
 function Empty({ status, hasToken, dragging, onOpen }: { status: LinkStatus; hasToken: boolean; dragging: boolean; onOpen: () => void }) {
+  const heading = !hasToken
+    ? "Open a trace"
+    : status === "denied"
+      ? "This link has expired"
+      : status === "offline"
+        ? "The local hub is offline"
+        : "Waiting for your program";
+  const detail = !hasToken
+    ? "Run a function decorated with @trace, or open an .avtrace or legacy v0.x JSON file."
+    : status === "denied"
+      ? "Run your program again to get a fresh link."
+      : status === "offline"
+        ? "The program finished before Studio could connect, or the hub exited. Run the traced function again."
+        : status === "connecting" || status === "reconnecting"
+          ? "Connected to the local hub. The first animation appears as soon as events arrive."
+          : "The first step appears here as soon as your traced function starts.";
   return (
     <main className={`empty ${dragging ? "drag" : ""}`}>
       <div className="empty-card">
-        <h1>{hasToken ? (status === "denied" ? "This link has expired" : "Waiting for your program") : "Open a trace"}</h1>
-        <p>
-          {hasToken
-            ? status === "denied"
-              ? "Run your program again to get a fresh link."
-              : "The first step appears here as soon as your traced function starts."
-            : "Run a function decorated with @trace, or open an .avtrace or legacy v0.x JSON file."}
-        </p>
+        <h1>{heading}</h1>
+        <p>{detail}</p>
         {!hasToken && (
           <button className="text-btn primary" onClick={onOpen} data-testid="open-empty">
             Open a file

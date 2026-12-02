@@ -41,6 +41,9 @@ from .paths import data_dir, ensure_private_dir, write_private_file
 
 STUDIO_DIR = Path(__file__).resolve().parent.parent / "_studio"
 TOKEN_HEADER = "X-Algoverse-Token"
+# Bump when the hub's on-disk/session contract changes so ensure_hub replaces a
+# stale process instead of reusing one that still writes zero-byte recordings.
+HUB_PROTOCOL = 2
 MAX_BODY = 16 * 1024 * 1024
 MAX_SESSION_BYTES = 512 * 1024 * 1024
 STORE_MAX_BYTES = 256 * 1024 * 1024
@@ -57,7 +60,7 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
 
 
 class HubSession:
-    def __init__(self, sid: str, store: Path | None) -> None:
+    def __init__(self, sid: str, store: Path | None, *, hydrate: bool = False) -> None:
         self.id = sid
         self.lines: list[str] = []
         self.bytes = 0
@@ -67,14 +70,53 @@ class HubSession:
         self.cond = threading.Condition()
         self.path = (store / f"{sid}.avtrace") if store is not None else None
         self._fh = None
-        if self.path is not None:
-            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0)
-            self._fh = os.fdopen(os.open(self.path, flags, 0o600), "ab", buffering=0)
+        if hydrate:
+            self._hydrate()
+
+    def _hydrate(self) -> None:
+        """Load an existing recording so Studio can reconnect after a hub restart."""
+        path = self.path
+        if path is None:
+            return
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return
+        if not raw:
+            return
+        text = raw.decode("utf-8", errors="replace")
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        self.lines = lines
+        self.bytes = len(raw)
+        for ln in lines:
+            try:
+                ev = json.loads(ln)
+            except (ValueError, TypeError):
+                continue
+            if not isinstance(ev, dict):
+                continue
+            k = ev.get("k")
+            if k == "session":
+                self.entry = str(ev.get("entry") or "")[:200]
+            elif k == "session.end":
+                self.ended = True
+
+    def _ensure_fh(self) -> None:
+        if self._fh is not None or self.path is None:
+            return
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0)
+        self._fh = os.fdopen(os.open(self.path, flags, 0o600), "ab", buffering=0)
 
     def append(self, lines: list[str]) -> None:
         with self.cond:
+            self._ensure_fh()
             if self._fh is not None:
                 self._fh.write(("\n".join(lines) + "\n").encode("utf-8"))
+                self._fh.flush()
+                try:
+                    os.fsync(self._fh.fileno())
+                except OSError:
+                    pass
             self.lines.extend(lines)
             self.cond.notify_all()
 
@@ -121,9 +163,22 @@ class HubServer(ThreadingHTTPServer):
     def session(self, sid: str, create: bool = False) -> HubSession | None:
         with self.lock:
             s = self.sessions.get(sid)
-            if s is None and create:
+            if s is not None:
+                return s
+            if create:
                 s = self.sessions[sid] = HubSession(sid, self.store)
-            return s
+                return s
+        loaded = HubSession(sid, self.store, hydrate=True)
+        if not loaded.lines:
+            loaded.close()
+            return None
+        with self.lock:
+            existing = self.sessions.get(sid)
+            if existing is not None:
+                loaded.close()
+                return existing
+            self.sessions[sid] = loaded
+            return loaded
 
     def _evict(self) -> None:
         try:
@@ -297,7 +352,7 @@ class HubHandler(BaseHTTPRequestHandler):
     def _api_get(self, path: str):
         srv = self.server
         if path == "/v1/health":
-            return self._json(200, {"ok": True, "pid": os.getpid(), "api": 1})
+            return self._json(200, {"ok": True, "pid": os.getpid(), "api": 1, "protocol": HUB_PROTOCOL})
         if path == "/v1/sessions":
             with srv.lock:
                 out = [{"id": s.id, "entry": s.entry, "events": len(s.lines), "ended": s.ended,
@@ -397,7 +452,8 @@ def serve(port: int = 0, idle: float = 600.0, home: Path | None = None, ready_ou
     home = home or data_dir()
     srv = HubServer(("127.0.0.1", port), idle_timeout=idle, home=home)
     if state_file:
-        info = {"port": srv.port, "token": srv.token, "pid": os.getpid(), "api": 1, "started": time.time()}
+        info = {"port": srv.port, "token": srv.token, "pid": os.getpid(), "api": 1,
+                "protocol": HUB_PROTOCOL, "started": time.time()}
         write_private_file(home / "hub.json", json.dumps(info).encode("utf-8"))
     if ready_out is not None:
         ready_out.write(json.dumps({"port": srv.port, "token": srv.token, "pid": os.getpid()}) + "\n")

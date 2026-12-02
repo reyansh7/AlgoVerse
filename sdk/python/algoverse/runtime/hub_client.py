@@ -1,10 +1,14 @@
 """SDK side of the hub: find or start the per-user hub, post events, open the Studio.
 
-Process model (ADR-0004 section 1): the hub is a *non-detached* child process
-(no ``DETACHED_PROCESS``, no ``start_new_session``) that exits by itself after
-an idle timeout. It is reused across programs via ``<data_dir>/hub.json``
-(owner-only file holding port, token and pid), validated with an authenticated
-``/v1/health`` call before reuse.
+Process model (ADR-0004): the hub binds 127.0.0.1, authenticates with a per-hub
+token, and exits after an idle timeout (default 10 min). It is reused across
+programs via ``<data_dir>/hub.json``.
+
+The hub MUST outlive the traced program: Studio is a browser that often lands
+after the algorithm (and the Python process) have already exited. On Windows
+that means breaking away from the parent job object; otherwise the job kills
+the hub when the script ends and Studio sits on an empty "Waiting for a trace"
+page. Idle timeout still reaps the process. Not a sandbox, not a network service.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from .hub import HUB_PROTOCOL
 from .paths import data_dir
 
 TOKEN_HEADER = "X-Algoverse-Token"
@@ -52,9 +57,22 @@ def _request(info: HubInfo, method: str, path: str, body: bytes | None = None, t
 def health(info: HubInfo, timeout: float = 1.0) -> bool:
     try:
         status, body = _request(info, "GET", "/v1/health", timeout=timeout)
-        return status == 200 and json.loads(body).get("ok") is True
-    except (OSError, ValueError, http.client.HTTPException):
+        data = json.loads(body)
+        return status == 200 and data.get("ok") is True and int(data.get("protocol") or 0) >= HUB_PROTOCOL
+    except (OSError, ValueError, TypeError, http.client.HTTPException):
         return False
+
+
+def _kill_pid(pid: int) -> None:
+    if pid <= 0:
+        return
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=5)
+        else:
+            os.kill(pid, 15)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _read_state(home: Path) -> HubInfo | None:
@@ -65,12 +83,24 @@ def _read_state(home: Path) -> HubInfo | None:
         return None
 
 
-def spawn_kwargs() -> dict:
-    """Popen options: owned (not detached, same session), no console window, quiet."""
+# Win32: not exported by subprocess. Child is not a member of the parent's job,
+# so KILL_ON_JOB_CLOSE (Cursor/VS Code/Windows Terminal) cannot take the hub down.
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+
+
+def spawn_kwargs(*, breakaway: bool = True) -> dict:
+    """Popen options: no console, survives the traced process, still idle-reaped."""
     kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL,
                 "close_fds": True}
     if sys.platform == "win32":
-        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        flags |= getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+        if breakaway:
+            flags |= CREATE_BREAKAWAY_FROM_JOB
+        kw["creationflags"] = flags
+    else:
+        kw["start_new_session"] = True
     return kw
 
 
@@ -79,6 +109,8 @@ def ensure_hub(home: Path | None = None, idle: float | None = None, timeout: flo
     existing = _read_state(home)
     if existing is not None and health(existing):
         return existing
+    if existing is not None:
+        _kill_pid(existing.pid)
     if idle is None:
         idle = float(os.environ.get("ALGOVERSE_HUB_IDLE") or 600)
     # The hub always binds 127.0.0.1 (HubServer refuses anything else).
@@ -87,7 +119,10 @@ def ensure_hub(home: Path | None = None, idle: float | None = None, timeout: flo
     env = dict(os.environ)
     pkg_parent = str(Path(__file__).resolve().parent.parent.parent)
     env["PYTHONPATH"] = pkg_parent + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    proc = subprocess.Popen(args, env=env, **spawn_kwargs())
+    try:
+        proc = subprocess.Popen(args, env=env, **spawn_kwargs(breakaway=True))
+    except OSError:
+        proc = subprocess.Popen(args, env=env, **spawn_kwargs(breakaway=False))
     line: list[bytes] = []
 
     def _read():
@@ -115,8 +150,12 @@ def ensure_hub(home: Path | None = None, idle: float | None = None, timeout: flo
     return info
 
 
-def post_lines(info: HubInfo, session_id: str, lines: list[str]) -> None:
-    body = ("\n".join(lines) + "\n").encode("utf-8")
-    status, data = _request(info, "POST", f"/v1/sessions/{session_id}/events", body, timeout=30)
-    if status != 200:
-        raise RuntimeError(f"hub rejected events: HTTP {status} {data[:200]!r}")
+def post_lines(info: HubInfo, session_id: str, lines: list[str], *, batch: int = 5000) -> None:
+    if not lines:
+        return
+    for i in range(0, len(lines), batch):
+        chunk = lines[i:i + batch]
+        body = ("\n".join(chunk) + "\n").encode("utf-8")
+        status, data = _request(info, "POST", f"/v1/sessions/{session_id}/events", body, timeout=30)
+        if status != 200:
+            raise RuntimeError(f"hub rejected events: HTTP {status} {data[:200]!r}")
