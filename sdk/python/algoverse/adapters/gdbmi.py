@@ -706,6 +706,7 @@ def trace_native(
     entry: str = "main",
     exception_kind: str | None = None,
     env: dict[str, str] | None = None,
+    stdin_path: Path | None = None,
 ) -> int:
     """Trace ``binary`` compiled from ``source``. Returns the program exit status."""
     src_text = source.read_text(encoding="utf-8", errors="replace")
@@ -797,7 +798,12 @@ def trace_native(
             recs = sess.cmd(f"-break-insert {entry}")
             if last_error(recs) and entry != "main":
                 sess.cmd("-break-insert main")
-        recs = sess.cmd("-exec-run", running=True, timeout=15)
+        if stdin_path is not None:
+            redirected = str(stdin_path.resolve()).replace("\\", "/").replace('"', "")
+            sess.cli("set startup-with-shell on")
+            recs = sess.cli(f'run < "{redirected}"', running=True, timeout=15)
+        else:
+            recs = sess.cmd("-exec-run", running=True, timeout=15)
         code = _exit_from(recs)
         if code is not None and _stop_reason(last_stop(recs)).startswith("exited"):
             exit_code = code

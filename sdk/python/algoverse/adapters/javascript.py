@@ -72,6 +72,7 @@ def run_javascript(
     adapter: str = "algoverse-javascript",
     source_entry: Path | None = None,
     source_map: Path | None = None,
+    stdin_path: Path | None = None,
 ) -> int:
     node = find_node()
     if not node:
@@ -103,7 +104,12 @@ def run_javascript(
         cmd.extend(["--map", str(source_map)])
     cmd.extend(["--", str(script), *argv])
     try:
-        proc = subprocess.run(cmd, check=False)
+        stdin_fh = open(stdin_path, "rb") if stdin_path is not None else None
+        try:
+            proc = subprocess.run(cmd, check=False, stdin=stdin_fh)
+        finally:
+            if stdin_fh is not None:
+                stdin_fh.close()
         if open_browser and out.is_file():
             try:
                 from algoverse.cli import cmd_open

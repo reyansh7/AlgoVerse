@@ -1,6 +1,6 @@
 """Classify a saved recording and emit a self-contained Studio HTML file (M7).
 
-The HTML inlines the packaged Studio (CSS, module, worker) the same way the
+The HTML inlines the packaged Studio (CSS and the main module) the same way the
 in-browser export does, so ``algoverse open`` / ``export`` work from a clean
 venv with no Node. CSP is not applied to the file; blob URLs for the worker
 are created when the file is opened.
@@ -98,7 +98,11 @@ def export_standalone_html(trace_text: str, *, title: str = "Algoverse replay", 
     studio = require_studio()
     css = _asset(studio, "index-", ".css").read_text(encoding="utf-8")
     js = _asset(studio, "index-", ".js").read_text(encoding="utf-8")
-    worker = _asset(studio, "worker-", ".js").read_text(encoding="utf-8")
+    # The main bundle already contains the replay session so a file:// page can
+    # run it. Inlining the worker as well would ship that session a second time,
+    # and a module worker cannot start from file://. A stub forces the same
+    # main-thread path when the page is served over HTTP.
+    worker = "throw new Error('algoverse: replay runs on the main thread');\n"
     rewritten = rewrite_worker_constructor(js, WORKER_TOKEN)
     safe_title = re.sub(r"[<>&]", "", title) or "Algoverse replay"
     if theme not in ("dark", "light"):

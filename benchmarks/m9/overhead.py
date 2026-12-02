@@ -70,10 +70,8 @@ def main():
     for _ in range(a.runs + 2):
         args = mk(a.n)
         t = time.perf_counter(); traced_fn(*args); tr.append(time.perf_counter() - t)
-        try:
-            events = len(traced_fn.recording.events)  # type: ignore[attr-defined]
-        except Exception:
-            pass
+        rec = getattr(trace, "last", None)
+        events = sum(1 for _ in rec.events()) if rec is not None else 0
     b, t = med(base[2:]), med(tr[2:])
     out = {"workload": a.workload, "n": a.n, "python": sys.version.split()[0], "untraced_ms": round(b * 1000, 3), "traced_ms": round(t * 1000, 3), "overhead_x": round(t / b, 2), "events": events}
     print(json.dumps(out))

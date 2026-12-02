@@ -22,6 +22,7 @@ def run_cpp(
     *,
     save: str | None,
     open_browser: bool,
+    stdin_path: Path | None = None,
 ) -> int:
     cxx = find_cxx()
     return run_c(
@@ -34,4 +35,5 @@ def run_cpp(
         std=CPP_STD,
         compiler=cxx,
         catch_exceptions=True,
+        stdin_path=stdin_path,
     )

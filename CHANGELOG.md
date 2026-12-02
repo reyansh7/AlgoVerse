@@ -6,6 +6,11 @@ Versions before 0.2.0 were not published to PyPI.
 
 ## Unreleased
 
+### Added
+
+- `algoverse run` opens Studio unless `--no-open` is set. `--input` and `--expected` feed stdin and compare stdout for Python, JavaScript, TypeScript, C, C++, and Rust.
+- `algoverse test FILE --cases cases.json` runs untraced stdin/stdout cases for Python, JavaScript, C, and C++. `--open` traces the first wrong answer.
+
 ### Fixed
 
 - Exported HTML plays when opened as a file. The page does not stay on "Waiting for a trace" if the browser refuses a module worker.

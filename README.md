@@ -1,45 +1,83 @@
 # Algoverse
 
-Language-independent algorithm animation and diagnostics. You write a normal
-program; Algoverse traces a real execution into **IR v1** (`.avtrace`) and
-replays it in **Studio** — not a catalogue of hand-built DSA templates.
+See your code run. Algoverse traces a real program, draws what it does, and compares its output with the output you expected.
 
-Status: **0.2.0, prepare-not-publish.** The `architecture/v1` branch is local
-only (not pushed). Nothing has been uploaded to PyPI. The final status
-report is [`docs/architecture/FINAL-REPORT.md`](docs/architecture/FINAL-REPORT.md).
+Python, JavaScript, TypeScript, C, C++, Java, Rust, Go, and C#. One tracing format, one Studio. No animation code, no API key, no cloud.
 
-```text
-program.py / .js / .ts / .c / .cpp / .go / .java / .rs / .cs
-    → algoverse run --save rec.avtrace
-    → IR v1 (frames, lines, values, exceptions)
-    → Studio (bundled in the wheel) or `algoverse export --html`
-```
+Status: **0.2.0, not published.** This branch has not been pushed and the package is not on PyPI. Install the wheel built from this tree. The measured limits are in [Limitations](#limitations).
 
-## Quick start
+<p align="center">
+  <img src="docs/architecture/handover-evidence/accept2-graph-mid.png" alt="A traced graph search. The current node, the frontier, and the visited nodes are different colours." width="720">
+</p>
+
+## Two ways in
+
+Both use the same adapters, the same recording, and the same Studio.
+
+**CLI.** Nothing in the source changes. Algoverse detects the language, compiles if it has to, traces, and opens Studio.
 
 ```bash
-pip install algoverse-0.2.0-py3-none-any.whl   # once a wheel is built locally
+pip install algoverse-0.2.0-py3-none-any.whl
+algoverse run solution.cpp
+algoverse run solution.cpp --no-open          # same trace, no browser
+```
+
+**Python SDK.** Decorate the function you care about, then run the file as usual.
+
+```python
+from algoverse import trace
+
+@trace
+def algorithm(data):
+    # your existing code
+    ...
+
+algorithm([5, 3, 8, 1])
+```
+
+```bash
+python solution.py
+```
+
+## Thirty seconds
+
+```bash
 algoverse doctor
 algoverse run path/to/program.py --save rec.avtrace
 algoverse inspect rec.avtrace
-algoverse open rec.avtrace
 algoverse export --html -o rec.html rec.avtrace
 ```
 
-`rec.html` is one file. Double-click it. It plays with no network, server, Node, or Python. A module worker is used when the browser allows one; a `file://` page runs the same session on the main thread.
+`rec.html` is one file. Double-click it. It plays with no network, server, Node, or Python.
 
-From this repository, after `cd studio && npm run build` so
-`sdk/python/algoverse/_studio` exists:
+## Test cases
+
+Give Algoverse the input and the output you expected. It runs the program, and it says whether the stdout matches. Comparison ignores trailing whitespace and a final blank line.
 
 ```bash
-pip install -e "./sdk/python[dev]"
-algoverse run examples/m5/insertion_shift.py --save rec.avtrace
+algoverse run solution.cpp --input input.txt --expected expected.txt
+algoverse test solution.py --cases cases.json
 ```
 
-The runtime Python package has **zero third-party dependencies**. Node is
-not required to install or use a built wheel. Optional language toolchains
-(compilers and debuggers) live on the machine, not in the wheel — see
-below.
+`cases.json` is a list of input and output strings:
+
+```json
+{"cases": [{"name": "sample", "input": "3 1 2\n", "output": "1 2 3\n"}]}
+```
+
+`algoverse test` runs Python, JavaScript, C, and C++ without the debugger, so a batch stays fast. `--open` traces the first wrong answer and opens Studio. `algoverse run --input` traces that one case directly. Traced stdin works for Python, JavaScript, TypeScript, C, C++, and Rust. Go, Java, and C# are traced, and their stdin is not fed yet.
+
+A wrong answer is a stdout mismatch. Algoverse does not invent the algorithm you meant. It shows the execution that produced the output.
+
+## From this repository
+
+```bash
+cd studio && npm run build
+pip install -e "./sdk/python[dev]"
+algoverse run examples/m5/insertion_shift.py --no-open --save rec.avtrace
+```
+
+The Python package has **no third-party dependencies**. Node is not required to install or use a built wheel. Compilers and debuggers stay on the machine.
 
 ## Verified language matrix
 
@@ -98,6 +136,17 @@ Suggested user-level installs (versions we actually verified):
 
 The .NET adapter sets `DOTNET_CLI_TELEMETRY_OPTOUT=1`.
 
+## Limitations
+
+Measured on this machine while preparing 0.2.0, not a leaderboard claim:
+
+- Importing the installed wheel took a median of 47 ms across seven fresh processes. The budget that was aimed at was 30 ms.
+- A structure-mode bubble sort of 200 reversed numbers took 1.281 ms untraced and 68.695 ms traced (53.6×) on CPython 3.13.14. That recording held 19,914 events. The overhead is the tracing callbacks. It is not the program's contest runtime, and it is not a 20× result.
+- Semantic scores were not remeasured. The last held-out numbers are operations 0.887 precision / 0.797 recall and structures 0.947 / 0.923. The 0.95 / 0.90 operation targets are not met.
+- Generators, coroutines, async, and extra threads run, and the recording says they were not traced.
+- An ordinary subprocess and a timeout are not a security sandbox. Traced code runs as you.
+- The Studio page is larger than an earlier build because the replay session is in the main bundle, which is what lets a double-clicked HTML file play. The exported file no longer also carries a second copy of that session. The hub still has a separate worker file for browser sessions served over loopback.
+
 ## Documentation
 
 | Doc | Contents |
@@ -109,6 +158,8 @@ The .NET adapter sets `DOTNET_CLI_TELEMETRY_OPTOUT=1`.
 | [`docs/architecture/ir-v1/`](docs/architecture/ir-v1/) | IR v1 protocol |
 | [`docs/architecture/licenses.md`](docs/architecture/licenses.md) | Shipped-dependency licence audit |
 | [`CHANGELOG.md`](CHANGELOG.md) | Product changelog |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to work on the tree |
+| [`SECURITY.md`](SECURITY.md) | What the local runtime does and does not isolate |
 | [`sdk/python/README.md`](sdk/python/README.md) | SDK install |
 
 Older v0.x planning documents under `docs/` (and a retired Next.js

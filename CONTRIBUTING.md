@@ -1,50 +1,37 @@
-# Contributing to AlgoVerse
+# Contributing
 
-**Architecture authority:** [`docs/MASTER_SPEC.md`](docs/MASTER_SPEC.md) · contracts in [`docs/contracts/`](docs/contracts/).
-
-## Principles
-
-1. Renderers consume **frames**, never algorithms or languages.
-2. `@algoverse/trace` has **zero React**.
-3. The Trace event vocabulary is frozen at the 13 types defined in
-   [`TRACE_SPEC.md`](docs/contracts/TRACE_SPEC.md); new types require a wire-version decision.
-4. Prefer adapters over deleting Learn / Playground code.
-5. Do not add new Playground snapshot-only adapters — emit Trace instead.
-6. One canonical reducer; no private copies in players/embeds.
+Algoverse traces a program into IR v1 and replays that recording in Studio. A change should keep those two pieces on the same recording.
 
 ## Setup
 
 ```bash
-npm install
-pip install -e sdk/python
-npm run test:trace
-npm run test:python
-npm run dev
-# other terminal — smoke the CLI golden path:
-npm run algoverse -- run examples/bubble.py --no-open
+cd studio && npm ci && npm run build
+pip install -e "./sdk/python[dev]"
+algoverse doctor
 ```
 
-## Packages
+`npm run build` copies Studio into `sdk/python/algoverse/_studio`. That directory is gitignored. A wheel built without it has no Studio.
 
-| Package | Change when… |
-|---------|----------------|
-| `packages/trace` | Schema, reduce, player, validation |
-| `sdk/python` | Python emitter API |
-| `cli` | `algoverse run` UX |
-| `src/renderers` | Visualization of frames |
-| `src/app/trace` | Web Trace Player UI |
-| `src/problems` | Learn website catalog |
+## Checks
 
-## Checklist for Trace changes
+```bash
+cd studio && npm test
+pytest sdk/python/tests
+algoverse run examples/m5/insertion_shift.py --no-open
+```
 
-- [ ] Update `packages/trace/schema/*.json` if the envelope changes (bump carefully)
-- [ ] Add/adjust unit tests in `packages/trace/src/*.test.ts`
-- [ ] Run `npm run test:schemas` — schema and validator must not diverge
-- [ ] Keep Python SDK event methods in sync
-- [ ] Update `docs/TRACE.md` / [`docs/contracts/TRACE_SPEC.md`](docs/contracts/TRACE_SPEC.md)
+## Where a change goes
 
-## Checklist for renderer changes
+| Area | Directory |
+|---|---|
+| Python tracing | `sdk/python/algoverse/tracing` |
+| Another language | `sdk/python/algoverse/adapters` |
+| Stdin and expected output | `sdk/python/algoverse/judge.py` and `cli.py` |
+| What a recording means | `packages/trace/src/ir1` |
+| Studio | `studio/src` |
 
-- [ ] No algorithm-specific branches
-- [ ] Works with frames from `reduceTrace` / golden fixture
-- [ ] Update `docs/FRAMES.md` if the contract changes
+A new language adapter compiles or launches the real toolchain, writes IR v1, preserves the program's exit status, and is reported missing by `algoverse doctor` when the toolchain is absent. Do not mark a language supported until a real program has been traced.
+
+## Pull requests
+
+Keep a request to one change. Say how you ran it. Do not commit `dist/`, `sdk/python/algoverse/_studio/`, or a secret.

@@ -167,6 +167,7 @@ def run_rust(
     *,
     save: str | None,
     open_browser: bool,
+    stdin_path: Path | None = None,
 ) -> int:
     rustc = find_rustc()
     if not rustc:
@@ -210,6 +211,7 @@ def run_rust(
             entry=f"{CRATE}::main",
             exception_kind="rust",
             env=env_extra,
+            stdin_path=stdin_path,
         )
         if open_browser and out.is_file():
             try:

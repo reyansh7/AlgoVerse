@@ -120,6 +120,7 @@ def run_c(
     std: str = C_STD,
     compiler: str | None = None,
     catch_exceptions: bool = False,
+    stdin_path: Path | None = None,
 ) -> int:
     cc = compiler or find_cc()
     if not cc:
@@ -161,6 +162,7 @@ def run_c(
             runtime=_runtime_banner(cc),
             catch_exceptions=catch_exceptions,
             std=std,
+            stdin_path=stdin_path,
         )
         if open_browser and out.is_file():
             try:

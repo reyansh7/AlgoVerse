@@ -45,7 +45,25 @@ def _compile_source(path: Path, source: str) -> tuple[object | None, list[str] |
         return None, compile_report(str(path), f"{type(exc).__name__}: {exc}")
 
 
-def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | None) -> int:
+class _Tee:
+    """Copy writes to the real stdout while keeping them for an expected-output check."""
+
+    def __init__(self, real):
+        self.real = real
+        self.parts: list[str] = []
+
+    def write(self, text: str) -> int:
+        self.parts.append(text)
+        return self.real.write(text)
+
+    def flush(self) -> None:
+        self.real.flush()
+
+    def __getattr__(self, name: str):
+        return getattr(self.real, name)
+
+
+def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | None, stdin_path: str | None = None) -> int:
     path = Path(script)
     if not path.is_file():
         _stderr(f"ERROR file not found: {script}")
@@ -61,7 +79,8 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
             _stderr(f"ERROR no IR v1 adapter is shipped for {lang}")
             _stderr("  confirmed (observed): the file was not executed")
             return 2
-        return run_language(lang, path, argv, save=save, open_browser=open_browser)
+        fed = Path(stdin_path) if stdin_path else None
+        return run_language(lang, path, argv, save=save, open_browser=open_browser, stdin_path=fed)
     source, err = _read_source(path)
     if err is not None:
         for line in err:
@@ -80,7 +99,11 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
     if not open_browser:
         options["live"] = False
     old_argv = sys.argv
+    old_stdin = sys.stdin
+    stdin_fh = open(stdin_path, encoding="utf-8-sig") if stdin_path else None
     sys.argv = [str(path), *argv]
+    if stdin_fh is not None:
+        sys.stdin = stdin_fh
     try:
         with trace(**options):
             runpy.run_path(str(path), run_name="__main__")
@@ -94,6 +117,9 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
         return 1
     finally:
         sys.argv = old_argv
+        sys.stdin = old_stdin
+        if stdin_fh is not None:
+            stdin_fh.close()
 
 
 def _load_trace(path_s: str) -> tuple[Path, str] | int:
@@ -355,6 +381,81 @@ def cmd_serve(*, port: int, idle: float, open_browser: bool) -> int:
     return 0
 
 
+def cmd_test(script: str, cases: str, *, timeout: float, open_browser: bool) -> int:
+    """Run contest-style cases without tracing. ``--open`` traces the first failure."""
+    path = Path(script)
+    if not path.is_file():
+        _stderr(f"ERROR file not found: {script}")
+        return 2
+    import json
+
+    from .judge import compare_output, load_cases, run_untraced
+
+    try:
+        loaded = load_cases(Path(cases))
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        _stderr(f"ERROR could not read cases: {exc}")
+        return 2
+    failed = 0
+    first: dict[str, str] | None = None
+    for i, case in enumerate(loaded, start=1):
+        result = run_untraced(path, case["input"], timeout=timeout)
+        label = f"case {i} ({case['name']})"
+        if result["status"] == "unsupported":
+            _stderr(f"ERROR test cases are untraced for {result['lang']} in this release")
+            _stderr("  supported here: Python, JavaScript, C, C++. Use `algoverse run --input --expected` to trace one case.")
+            return 2
+        if result["status"] == "compile":
+            _stderr(f"{label}  compilation error")
+            if result["stderr"]:
+                _stderr(result["stderr"].splitlines()[0])
+            return 1
+        if result["status"] == "error":
+            _stderr(f"ERROR {result['stderr'] or 'could not run the case'}")
+            return 2
+        if result["status"] == "timeout":
+            failed += 1
+            _stderr(f"{label}  timeout after {timeout:g}s")
+            continue
+        if result["exit"] not in (0, None):
+            failed += 1
+            _stderr(f"{label}  runtime error (exit {result['exit']})")
+            if result["stderr"]:
+                _stderr(result["stderr"].splitlines()[0][:240])
+        elif not compare_output(result["stdout"], case["output"]):
+            failed += 1
+            _stderr(f"{label}  wrong answer")
+            _stderr(f"  expected  {normalize_preview(case['output'])}")
+            _stderr(f"  actual    {normalize_preview(result['stdout'])}")
+            if result["truncated"]:
+                _stderr("  output was truncated")
+            if first is None:
+                first = case
+        else:
+            _stderr(f"{label}  accepted")
+    passed = len(loaded) - failed
+    _stderr(f"{passed}/{len(loaded)} passed")
+    if first is not None and open_browser:
+        import tempfile
+        fd, name = tempfile.mkstemp(prefix="algoverse-case-", suffix=".txt")
+        os_write(fd, first["input"])
+        _stderr("tracing the first wrong answer")
+        cmd_run(script, [], open_browser=True, save=None, stdin_path=name)
+    return 1 if failed else 0
+
+
+def normalize_preview(text: str) -> str:
+    from .judge import normalize
+    shown = normalize(text).replace("\n", "\\n")
+    return shown if len(shown) <= 160 else shown[:157] + "..."
+
+
+def os_write(fd: int, text: str) -> None:
+    import os
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
 def _parser() -> argparse.ArgumentParser:
     from . import __version__
 
@@ -368,8 +469,17 @@ def _parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="compile a script, then trace-execute it")
     run.add_argument("script", help="source file to compile, then trace-execute (language from the extension)")
     run.add_argument("args", nargs="*", help="arguments forwarded to the script")
-    run.add_argument("--open", action="store_true", help="open the Studio (off by default for the CLI)")
+    run.add_argument("--open", action="store_true", help="open Studio (this is already the default)")
+    run.add_argument("--no-open", action="store_true", help="trace without opening Studio")
     run.add_argument("--save", metavar="PATH", help="write an .avtrace on exit")
+    run.add_argument("--input", metavar="FILE", help="file fed to the program's stdin")
+    run.add_argument("--expected", metavar="FILE", help="compare the program's stdout with this file")
+
+    test = sub.add_parser("test", help="run stdin/stdout cases without tracing")
+    test.add_argument("script", help="Python, JavaScript, C or C++ source file")
+    test.add_argument("--cases", required=True, metavar="JSON", help="JSON file with a cases list of input/output strings")
+    test.add_argument("--timeout", type=float, default=5.0, help="seconds per case (default 5)")
+    test.add_argument("--open", action="store_true", help="trace the first wrong answer and open Studio")
 
     op = sub.add_parser("open", help="open a saved .avtrace (or legacy v0.x JSON) in the Studio")
     op.add_argument("trace", help="path to an .avtrace, .avtrace.gz, or v0.x .json recording")
@@ -404,6 +514,58 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _without_bom(path: str) -> str:
+    """A Windows editor often writes a BOM. Feed the program the bytes after it."""
+    raw = Path(path).read_bytes()
+    if not raw.startswith(b"\xef\xbb\xbf"):
+        return path
+    import os
+    import tempfile
+    fd, name = tempfile.mkstemp(prefix="algoverse-stdin-", suffix=".txt")
+    os.write(fd, raw[3:])
+    os.close(fd)
+    return name
+
+
+def _run_and_compare(args) -> int:
+    expected = None
+    if args.expected:
+        try:
+            expected = Path(args.expected).read_text(encoding="utf-8-sig")
+        except OSError as exc:
+            _stderr(f"ERROR could not read --expected: {exc}")
+            return 2
+    if args.input and not Path(args.input).is_file():
+        _stderr(f"ERROR file not found: {args.input}")
+        return 2
+    stdin_path = _without_bom(args.input) if args.input else None
+    tee = _Tee(sys.stdout) if expected is not None else None
+    if tee is not None:
+        sys.stdout = tee
+    try:
+        code = cmd_run(
+            args.script,
+            list(args.args),
+            open_browser=not bool(args.no_open),
+            save=args.save,
+            stdin_path=stdin_path,
+        )
+    finally:
+        if tee is not None:
+            sys.stdout = tee.real
+    if expected is None:
+        return code
+    from .judge import compare_output
+    actual = "".join(tee.parts) if tee is not None else ""
+    if compare_output(actual, expected):
+        _stderr("accepted")
+        return code
+    _stderr("wrong answer")
+    _stderr(f"  expected  {normalize_preview(expected)}")
+    _stderr(f"  actual    {normalize_preview(actual)}")
+    return code if code not in (0, None) else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = _parser()
@@ -412,7 +574,10 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else 1
     if args.cmd == "run":
-        return cmd_run(args.script, list(args.args), open_browser=bool(args.open), save=args.save)
+        code = _run_and_compare(args)
+        return code
+    if args.cmd == "test":
+        return cmd_test(args.script, args.cases, timeout=float(args.timeout), open_browser=bool(args.open))
     if args.cmd == "open":
         return cmd_open(args.trace, out=args.out, open_browser=not args.no_browser, theme=args.theme)
     if args.cmd == "serve":

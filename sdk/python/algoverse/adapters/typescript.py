@@ -70,7 +70,7 @@ def emit_js(tsc: str, script: Path, outdir: Path) -> tuple[int, str]:
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
-def run_typescript(script: Path, argv: list[str], *, save: str | None, open_browser: bool) -> int:
+def run_typescript(script: Path, argv: list[str], *, save: str | None, open_browser: bool, stdin_path: Path | None = None) -> int:
     tsc = find_tsc()
     if not tsc:
         _stderr("ERROR toolchain missing: tsc is not on PATH (install a user-level TypeScript compiler and set ALGOVERSE_TSC or ALGOVERSE_TOOLCHAIN_DIR, or add tsc to PATH)")
@@ -102,6 +102,7 @@ def run_typescript(script: Path, argv: list[str], *, save: str | None, open_brow
             adapter="algoverse-typescript",
             source_entry=script,
             source_map=smap if smap.is_file() else None,
+            stdin_path=stdin_path,
         )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

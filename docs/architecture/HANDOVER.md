@@ -26,7 +26,7 @@ cd .\studio; npm ci; npm run build
 .\scripts\quickstart.ps1
 ```
 
-`@trace` on Windows opens Studio by itself. The program prints `algoverse: Studio http://127.0.0.1:...`. `algoverse run FILE --save TRACE` traces the other eight languages. Add `--open` to launch Studio.
+`@trace` on Windows opens Studio by itself. `algoverse run FILE` does too. `--no-open` traces without a browser. `--input` and `--expected` compare one stdin/stdout case. `algoverse test FILE --cases cases.json` runs a batch without the debugger for Python, JavaScript, C, and C++.
 
 ## Pipeline fixes
 
@@ -93,7 +93,7 @@ Not tagged and not pushed.
 pip install --force-reinstall C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse\dist\algoverse-0.2.0-py3-none-any.whl
 ```
 
-That wheel is 406,747 bytes, sha256 `46dfeb2fa16e4bef8a4ed3eea24f68227bf6070b9478103a4d8d28ed180cd7f0`. Studio bundle: `algoverse/_studio/assets/index-DYUStWvr.js`. It contains the playback hold and the file playback fallback. `dist/` is build output and is not committed.
+That wheel is 410,791 bytes, sha256 `13c55f93efa13f384b868e6ee07f2927121a1b86f8ddf02277d9702a574e2637`. Studio bundle: `algoverse/_studio/assets/index-DYUStWvr.js`. Exported HTML no longer inlines a second copy of the replay session. `dist/` is build output and is not committed.
 
 Installed into a clean venv at `%TEMP%\algoverse-accept2\venv` and checked there, not from the checkout:
 
