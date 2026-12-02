@@ -213,7 +213,7 @@ _PLAIN = frozenset({type(None), bool, int, float, str, bytes, complex})
 
 class _Line:
     __slots__ = ("stores", "loads", "mut", "n_subscr", "other", "hint", "aug", "loc", "call", "pair", "xl",
-                 "range_for")
+                 "range_for", "fast")
 
     def __init__(self) -> None:
         self.stores: list[tuple[str, str]] = []
@@ -229,6 +229,7 @@ class _Line:
         self.pair = False  # hint is exactly two slots of one container, not augmented (swap shape)
         self.xl: tuple = ()  # loads other than the hinted containers
         self.range_for = False  # ``for x in range(...)``: structure mode omits the induction var.set
+        self.fast = None  # swap-shape lines: (container name, idx0(b), idx1(b)) evaluated at LINE-enter on the int snapshot
 
 
 class _Code:
@@ -237,7 +238,7 @@ class _Code:
 
 
 class _Frame:
-    __slots__ = ("fr", "info", "line", "dirty", "keys", "vals", "bind",
+    __slots__ = ("fr", "info", "line", "dirty", "keys", "vals", "bind", "pend",
                  # settrace backend only (3.11): exception / branch bookkeeping
                  "exc_pending", "handled", "jump_off", "propagating", "last_exc_id", "last_exc_ref")
 
@@ -249,6 +250,7 @@ class _Frame:
         self.keys: dict[str, Any] = {}
         self.vals: dict[str, dict[str, Any]] = {}
         self.bind: dict | None = None  # int locals snapshotted at LINE-enter for hinted flush
+        self.pend = None  # (container, i0, i1) resolved at LINE-enter for a swap-shape line (fast flush)
         self.exc_pending = None
         self.handled = False
         self.jump_off = None
@@ -425,6 +427,33 @@ def _index_fn(node):
     return None
 
 
+def _index_src(node):
+    """Source of an index expression over the int snapshot ``b`` (a dict). Same node set as _index_fn."""
+    import ast
+
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return repr(node.value)
+    if isinstance(node, ast.Name):
+        return f"b[{node.id!r}]"
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        s = _index_src(node.operand)
+        return None if s is None else f"(-{s})"
+    if isinstance(node, ast.BinOp):
+        sym = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.FloorDiv: "//", ast.Mod: "%"}.get(type(node.op))
+        a, b = _index_src(node.left), _index_src(node.right)
+        if sym is None or a is None or b is None:
+            return None
+        return f"({a} {sym} {b})"
+    return None
+
+
+def _fast_index(node):
+    src = _index_src(node)
+    if src is None:
+        return None
+    return eval("lambda b: " + src, {"__builtins__": {}})  # noqa: S307 - own AST, ints/names/+-*//% only
+
+
 def _slot_hints(tree_index: dict, code, lines: dict) -> None:
     import ast
 
@@ -462,21 +491,23 @@ def _slot_hints(tree_index: dict, code, lines: dict) -> None:
                 ok = False
                 break
             used = {n.id for n in ast.walk(t.slice) if isinstance(n, ast.Name)}
-            hint.append((t.value.id, f, used))
+            hint.append((t.value.id, f, used, _fast_index(t.slice)))
         if not ok or len(hint) != li.n_subscr:
             continue
-        if any(used & names_stored for _, _, used in hint):
+        if any(used & names_stored for _, _, used, _ in hint):
             continue
-        if any(c in names_stored for c, _, _ in hint):
+        if any(c in names_stored for c, _, _, _ in hint):
             continue  # `a[0], a = ...` rebinds the container itself
         order = {nm: q for q, nm in enumerate(li.loads)}
         # pre-sorted like the full diff walks: containers in load order (stable)
         hint.sort(key=lambda h: order.get(h[0], 1 << 30))
-        li.hint = [(c, f) for c, f, _ in hint]
+        li.hint = [(c, f) for c, f, _, _ in hint]
         # `x[i] += v` on a container slot mutates the element in place: only scalars are hintable
         li.aug = isinstance(stmt, ast.AugAssign)
         names = {c for c, _ in li.hint}
         li.pair = len(li.hint) == 2 and len(names) == 1 and not li.aug
+        if li.pair and hint[0][3] is not None and hint[1][3] is not None:
+            li.fast = (hint[0][0], hint[0][3], hint[1][3])
         li.xl = tuple(nm for nm in li.loads if nm not in names)
 
 
@@ -1129,6 +1160,7 @@ class MonitoringBackend:
         hinted index functions must still see the values from this line."""
         li = st.info.lines.get(ln)
         b = st.bind
+        st.pend = None
         if li is None or li.hint is None:
             if b:
                 b.clear()
@@ -1142,6 +1174,24 @@ class MonitoringBackend:
             v = fl.get(nm, _MISSING)
             if type(v) is int:
                 b[nm] = v
+        fast = li.fast
+        if fast is not None:
+            # swap-shape line: resolve container and both slots now, on the line-start ints (the flush
+            # then needs neither f_locals nor the overlay). Any doubt -> pend stays None -> general path.
+            try:
+                c = fl.get(fast[0], _MISSING)
+                if type(c) is list:
+                    st.pend = (c, fast[1](b), fast[2](b))
+                    reg = self.reg
+                    for nm in li.xl:  # other loaded containers: first sightings register before the flush
+                        o = fl.get(nm, _MISSING)
+                        to = type(o)
+                        if to is list or to is dict or to is set or to is _deque:
+                            e = reg.get(id(o))
+                            if e is None or e[1] is not o:
+                                self.register(o)
+            except (LookupError, ArithmeticError):
+                st.pend = None
 
     def _flush(self, st: _Frame, frame) -> None:
         li = st.info.lines.get(st.line)
@@ -1191,6 +1241,12 @@ class MonitoringBackend:
                      "fr": st.fr, "loc": loc, "scope": scope, "name": nm, "v": ev}
                 self._add(e)
         if li.hint is not None and not st.dirty:
+            p = st.pend
+            if p is not None:
+                st.pend = None
+                if self._pair_fast(p, st.fr, loc):
+                    self.hint_hits += 1
+                    return
             if fl is None:
                 fl = frame.f_locals
             if st.bind:
@@ -1309,6 +1365,51 @@ class MonitoringBackend:
             old[i] = nv
             if tn is list or tn is dict or tn is set or tn is _deque:
                 entry[3] = True
+        return True
+
+    def _pair_fast(self, p, fr: int, loc: dict) -> bool:
+        """Swap-shape flush with the container and slots resolved at LINE-enter (see _capture_bind).
+        Emits exactly what _hinted_pair emits; False -> nothing changed, caller runs the general path."""
+        c, i0, i1 = p
+        entry = self.reg.get(id(c))
+        if entry is None or entry[1] is not c:
+            return False
+        old = entry[2]
+        n = len(c)
+        if len(old) != n:
+            return False
+        if i0 < 0:
+            i0 += n
+        if i1 < 0:
+            i1 += n
+        if not (0 <= i0 < n and 0 <= i1 < n):
+            return False
+        n0 = c[i0]
+        o0 = old[i0]
+        n1 = c[i1]
+        o1 = old[i1]
+        if not (type(n0) is int and type(o0) is int and type(n1) is int and type(o1) is int
+                and -_MAX_SAFE <= n0 <= _MAX_SAFE and -_MAX_SAFE <= o0 <= _MAX_SAFE
+                and -_MAX_SAFE <= n1 <= _MAX_SAFE and -_MAX_SAFE <= o1 <= _MAX_SAFE):
+            return False
+        if i0 > i1:
+            i0, i1, n0, o0, n1, o1 = i1, i0, n1, o1, n0, o0
+        ev = self.ev
+        t = _now() - self.t0
+        f = loc["f"]
+        ln = loc["l"]
+        oid = entry[0]
+        if i0 != i1 and n0 is o1 and n1 is o0 and n0 is not o0:
+            ev.append((4, len(ev), t, fr, f, ln, oid, i0, i1, n0, n1, o0, o1))
+            old[i0] = n0
+            old[i1] = n1
+        else:
+            if n0 is not o0:
+                ev.append((3, len(ev), t, fr, f, ln, oid, i0, n0, o0))
+                old[i0] = n0
+            if i1 != i0 and n1 is not o1:
+                ev.append((3, len(ev), t, fr, f, ln, oid, i1, n1, o1))
+                old[i1] = n1
         return True
 
     def _hinted_pair(self, li, fl, fr: int, loc: dict) -> bool:

@@ -93,6 +93,17 @@ PROGRAMS = {
             return out, seen, xs
         ARGS = ([3, 1, 2],)
     """,
+    "bubble_swaps": """
+        def f(a):
+            n = len(a)
+            for i in range(n):
+                for j in range(0, n - i - 1):
+                    if a[j] > a[j + 1]:
+                        a[j], a[j + 1] = a[j + 1], a[j]
+                    a[j - n], a[j] = a[j], a[j - n]
+            return a
+        ARGS = ([5, 1, 4, 1, -3, 5, 2, 2],)
+    """,
     "hinted_slots": """
         class Idx(int):
             pass
@@ -269,7 +280,7 @@ def test_live_objects_never_share_an_oid_under_address_reuse(tmp_path):
         assert materialise(objs, oid) == real
 
 
-@pytest.mark.parametrize("name", ["hinted_slots", "list_ops", "nested_and_alias", "recursion"])
+@pytest.mark.parametrize("name", ["hinted_slots", "bubble_swaps", "list_ops", "nested_and_alias", "recursion"])
 @pytest.mark.parametrize("detail", ["lines", "structure"])
 def test_slot_hints_produce_exactly_the_same_events_as_the_full_diff(name, detail, tmp_path, monkeypatch):
     """The O(1) slot-hint diff is an optimisation only: the IR must be identical
