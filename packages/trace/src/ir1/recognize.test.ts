@@ -85,3 +85,11 @@ test("generic fallback: a structure-free program gets no ops, and the generic vi
   const a = analyse(s);
   assert.ok(a.steps.length > 5, `generic view has ${a.steps.length} steps`);
 });
+
+test("M9: nodes that reach their own kind through a dict or list of children are a tree, and the child dict is not a separate map", () => {
+  for (const f of ["sem-trie.avtrace", "sem-nary_tree.avtrace", "sem-lca.avtrace"]) {
+    const r = summary(recognize(load(f)));
+    assert.ok(r.structures.includes("tree"), `${f}: ${r.structures.join(",")}`);
+  }
+  assert.ok(!summary(recognize(load("sem-trie.avtrace"))).structures.includes("map"));
+});

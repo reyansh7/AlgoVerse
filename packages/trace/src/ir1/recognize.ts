@@ -63,7 +63,7 @@ export interface Recognition {
 // ---------------------------------------------------------------- facts
 interface Mut { seq: number; p: string; oid: number; op: string; key?: number | Value; key2?: number | Value; v?: Value; old?: Value; lenBefore: number; lenAfter?: number; existed: boolean }
 interface Batch { seq: number; fr?: number; fid?: number; line?: number; muts: Mut[] }
-interface CompareFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; text: string }
+interface CompareFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; text: string; partial?: boolean }
 interface ReadFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; conditional: boolean }
 interface HeapCheck { minOk: boolean; maxOk: boolean; min1: boolean; max1: boolean; sorted: boolean; len: number }
 
@@ -443,7 +443,7 @@ export function recognize(stream: IrStream): Recognition {
         if (cm && typeof jumpIf === "boolean" && !superseded.has(e.seq)) {
           const outcome = e.dir === "taken" ? jumpIf : !jumpIf;
           const fact = compareFact(cm[1], outcome, { state, fr: e.fr, reads: [] }, derived.get(e.fr ?? -1), state);
-          if (fact) compares.push({ seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, targets: fact.targets, text: fact.text });
+          if (fact) compares.push({ seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, targets: fact.targets, text: fact.text, partial: fact.partial });
         }
         break;
       }
@@ -500,23 +500,47 @@ function heapKey(state: State, v: Value): number | null {
 /** Evaluate an if/elif/while condition against replayed state. Returns a
  * compare fact only when the deciding comparison involves element data and
  * its replayed result agrees with the OBSERVED branch outcome. */
-function compareFact(cond: string, outcome: boolean, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string } | null {
-  if (/\bor\b|\blambda\b|\bif\b/.test(cond)) return null;
+function compareFact(cond: string, outcome: boolean, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string; partial?: boolean } | null {
+  if (/\blambda\b|\bif\b/.test(cond)) return null; // conditional expressions are not plain conditions
+  const ors = splitTop(cond, "or");
+  if (ors.length > 1) {
+    // short-circuit: an `or` that held was decided by its first true disjunct; one that failed, by all of them (the last is reported)
+    if (!outcome) return compareFact(ors[ors.length - 1], false, ctx, der, state);
+    for (const d of ors) {
+      const v = clauseTruth(d, ctx);
+      if (v === false) continue;
+      return v === true ? compareFact(d, true, ctx, der, state) : null;
+    }
+    return null;
+  }
   const parts = splitTop(cond, "and");
-  const last = parts[parts.length - 1];
-  if (/\bnot\b/.test(last.replace(/\bis\s+not\b/g, "is_not"))) return null; // a negated decider is not evaluated
-  for (const p of parts.slice(0, -1)) {
-    const v = evalCond(p, ctx);
+  for (let i = 0; i < parts.length - 1; i++) {
+    const v = evalCond(parts[i], ctx);
+    if (v === false && !outcome) return decideOne(parts[i], false, ctx, der, state); // the first failing conjunct decided
     if (v !== true) return null; // the last conjunct only decides when every earlier one held
   }
+  return decideOne(parts[parts.length - 1], outcome, ctx, der, state);
+}
+/** Truth of an `and` chain, or null when any part cannot be evaluated. */
+function clauseTruth(src: string, ctx: Ctx): boolean | null {
+  let all = true;
+  for (const p of splitTop(src, "and")) {
+    const v = evalCond(p, ctx);
+    if (v === false) return false;
+    if (v === null) all = false;
+  }
+  return all ? true : null;
+}
+function decideOne(last0: string, outcome0: boolean, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string; partial?: boolean } | null {
+  let last = last0, outcome = outcome0;
+  const neg = /^not\s+(.*)$/.exec(last);
+  if (neg && !/\b(not|and|or)\b/.test(neg[1].replace(/\bis\s+not\b/g, "is_not"))) { last = neg[1]; } // jump polarity already folds the `not`: the observed outcome is that of the tested operand
+  if (/\bnot\b/.test(last.replace(/\bis\s+not\b/g, "is_not"))) return null; // other negations are not evaluated
   const r = splitRel(last);
   if (!r) return null;
   const reads: OpTarget[] = [];
   const c2: Ctx = { state: ctx.state, fr: ctx.fr, reads };
   const a = evalFull(r[0], c2), b = evalFull(r[2], c2);
-  if (!a || !b) return null;
-  const res = relate(a, b, r[1]);
-  if (res === null || res !== outcome) return null;
   const nodeOperand = (s: string) => {
     const m = /^([A-Za-z_][A-Za-z_0-9]*)\.([A-Za-z_][A-Za-z_0-9]*)$/.exec(s.trim());
     if (!m) return false;
@@ -530,6 +554,14 @@ function compareFact(cond: string, outcome: boolean, ctx: Ctx, der: Set<string> 
   };
   const dataOperand = (s: string) => /\[/.test(s) || nodeOperand(s) || (/^[A-Za-z_][A-Za-z_0-9]*$/.test(s.trim()) && !!der?.has(s.trim()));
   if (!dataOperand(r[0]) && !dataOperand(r[2])) return null;
+  if (!a || !b) {
+    // one side is outside the traced frame (a global, a call): keep the comparison only when the side we
+    // can evaluate is element data that was really read, and say so (lower confidence)
+    const known = a ? r[0] : r[2];
+    return a || b ? (reads.length && /\[/.test(known) ? { targets: reads, text: last, partial: true } : null) : null;
+  }
+  const res = relate(a, b, r[1]);
+  if (res === null || res !== outcome) return null;
   return { targets: reads, text: last };
 }
 
@@ -650,13 +682,46 @@ function classify(
     }
     nodeType.set(tk, inversePair ? "linked_list" : "tree");
   }
+  // nodes that reach their own kind through a container field (a dict or list of children): a tree
+  // when every child hangs under exactly one parent; anything shared is left to the generic view
+  const treeEdgeContainers = new Set<number>(); // child dicts/lists of tree nodes: tree edges, not a separate map
+  {
+    const parents = new Map<number, number>();
+    const holders = new Map<string, Set<number>>();
+    const conts = new Map<string, number[]>();
+    for (const o of objs.values()) {
+      if (o.kind !== "object") continue;
+      const tk = typeKey(o);
+      for (const [, v] of o.entries) {
+        if (!isRef(v)) continue;
+        const c = objs.get(v.oid);
+        const els = !c ? [] : c.kind === "dict" ? c.entries.map((e) => e[1]) : c.kind === "list" || c.kind === "tuple" || c.kind === "set" ? c.items : [];
+        for (const x of els) {
+          if (!isRef(x)) continue;
+          const t = objs.get(x.oid);
+          if (!t || t.kind !== "object" || typeKey(t) !== tk) continue;
+          parents.set(x.oid, (parents.get(x.oid) ?? 0) + 1);
+          let h = holders.get(tk);
+          if (!h) holders.set(tk, (h = new Set()));
+          h.add(o.oid);
+          const cl = conts.get(tk);
+          if (cl) cl.push(v.oid); else conts.set(tk, [v.oid]);
+        }
+      }
+    }
+    for (const [tk, h] of holders) {
+      if (nodeType.has(tk) || h.size < 2) continue;
+      const shared = [...objs.values()].some((o) => o.kind === "object" && typeKey(o) === tk && (parents.get(o.oid) ?? 0) > 1);
+      if (!shared) { nodeType.set(tk, "tree"); for (const c of conts.get(tk) ?? []) treeEdgeContainers.add(c); }
+    }
+  }
   const nodeOf = (oid: number) => { const o = objs.get(oid); return o && o.kind === "object" ? nodeType.get(typeKey(o)) : undefined; };
   const linkAttrs = (o: ObjState) => selfRefAttrs.get(typeKey(o)) ?? new Set<string>();
   for (const kind of ["linked_list", "tree"] as const) {
     const oids = [...objs.values()].filter((o) => nodeOf(o.oid) === kind).map((o) => o.oid);
     if (oids.length >= 2) {
       const ev = oids.flatMap((oid) => (mutsBy.get(oid) ?? []).filter((m) => m.op === "attr.set" && isRef(m.v)).map((m) => m.seq));
-      label(kind, oids, 0.85, ev, "reconstructed", kind === "tree" ? "objects of one type link to several objects of their own type" : "objects of one type link to one object of their own type (or a mutual next/prev pair)");
+      label(kind, oids, 0.85, ev, "reconstructed", kind === "tree" ? "objects of one type link to several objects of their own type (directly, or through a dict/list of children)" : "objects of one type link to one object of their own type (or a mutual next/prev pair)");
     }
   }
 
@@ -908,8 +973,8 @@ function classify(
 
   // ---- compares and reads
   for (const c of compares) {
-    ops.push({ op: "compare", p: "inferred", basis: "reconstructed", confidence: 0.9, evidence: [c.seq], targets: c.targets, seq: c.seq, fr: c.fr, fid: c.fid, line: c.line,
-      why: `branch outcome agrees with ${c.text} evaluated on replayed state` });
+    ops.push({ op: "compare", p: "inferred", basis: "reconstructed", confidence: c.partial ? 0.7 : 0.9, evidence: [c.seq], targets: c.targets, seq: c.seq, fr: c.fr, fid: c.fid, line: c.line,
+      why: c.partial ? `branch on ${c.text}: one operand is not a local of the traced frame, so only the data side was evaluated` : `branch outcome agrees with ${c.text} evaluated on replayed state` });
   }
   for (const r of reads) {
     ops.push({ op: "read", p: "inferred", basis: "reconstructed", confidence: r.conditional ? 0.6 : 0.8, evidence: [r.seq], targets: r.targets, seq: r.seq, fr: r.fr, fid: r.fid, line: r.line,
@@ -923,7 +988,7 @@ function classify(
   const arrays: number[] = [], maps: number[] = [], sets: number[] = [];
   for (const o of objs.values()) {
     const heapArray = role.get(o.oid) === "heap" && (readOids.has(o.oid) || (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set"));
-    if ((role.has(o.oid) && !heapArray) || rowOf.has(o.oid) || childLists.has(o.oid) || graphOids.includes(o.oid) || matrixOids.includes(o.oid) || treeDicts.includes(o.oid)) continue;
+    if ((role.has(o.oid) && !heapArray) || rowOf.has(o.oid) || childLists.has(o.oid) || graphOids.includes(o.oid) || matrixOids.includes(o.oid) || treeDicts.includes(o.oid) || treeEdgeContainers.has(o.oid)) continue;
     const touched = mutsBy.has(o.oid) || readOids.has(o.oid);
     if (!touched) continue;
     if (o.kind === "list" && o.items.every((x) => isScalar(x))) arrays.push(o.oid);
