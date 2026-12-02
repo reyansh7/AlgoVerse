@@ -1,7 +1,7 @@
 | type | TP | FP | FN | precision | recall | false positives | false negatives |
 |---|---|---|---|---|---|---|---|
 | op `swap` | 15 | 2 | 0 | 0.88 | 1.00 | pancake_sort, rotate_matrix |  |
-| op `compare` | 43 | 0 | 10 | 1.00 | 0.81 |  | quick_sort, gnome_sort, dutch_national_flag_sort, wiggle_sort, balanced_parentheses, swap_nodes, min_heap_nodes, bipartite_bfs, bfs_shortest_path, count_islands |
+| op `compare` | 45 | 0 | 8 | 1.00 | 0.85 |  | quick_sort, wiggle_sort, balanced_parentheses, swap_nodes, min_heap_nodes, bipartite_bfs, bfs_shortest_path, count_islands |
 | op `read` | 64 | 0 | 3 | 1.00 | 0.96 |  | quick_select, balanced_parentheses, check_anagrams |
 | op `write` | 20 | 1 | 2 | 0.95 | 0.91 | edit_distance | bellman_ford, check_anagrams |
 | op `push` | 11 | 0 | 1 | 1.00 | 0.92 |  | dijkstra_heapq |
@@ -28,6 +28,6 @@
 | structure `graph` | 10 | 0 | 0 | 1.00 | 1.00 |  |  |
 | structure `call_tree` | 18 | 0 | 0 | 1.00 | 1.00 |  |  |
 
-Micro-average ops: precision 0.965, recall 0.892 (TP 223, FP 8, FN 27).
+Micro-average ops: precision 0.966, recall 0.900 (TP 225, FP 8, FN 25).
 Micro-average structures: precision 0.977, recall 0.903 (TP 130, FP 3, FN 14).
-Integrity: 4445 ops, 0 stamped observed, 0 with a basis stronger than their evidence, 0 without resolvable evidence.
+Integrity: 4495 ops, 0 stamped observed, 0 with a basis stronger than their evidence, 0 without resolvable evidence.

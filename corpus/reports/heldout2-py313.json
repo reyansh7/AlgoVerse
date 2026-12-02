@@ -1,7 +1,7 @@
 {
  "split": "heldout2",
- "traces": "/workspace/av-m2/corpus/out-heldout2-py313",
- "python": "3.13.5",
+ "traces": "C:\\Users\\reyan\\Algoverse-m2-staging\\m9\\corpus313b",
+ "python": "3.13.11",
  "programs": 32,
  "evaluated": 32,
  "missing": [],
@@ -17,38 +17,35 @@
    "recall": 1
   },
   "compare": {
-   "tp": 16,
+   "tp": 18,
    "fp": 2,
-   "fn": 8,
+   "fn": 6,
    "fpIds": [
     "pigeonhole_sort",
     "min_window_substring"
    ],
    "fnIds": [
-    "rabin_karp",
     "levenshtein_distance",
     "fenwick_tree",
     "fractional_knapsack",
-    "matrix_chain_order",
     "trapped_water",
     "word_break",
     "knapsack"
    ],
-   "precision": 0.8888888888888888,
-   "recall": 0.6666666666666666
+   "precision": 0.9,
+   "recall": 0.75
   },
   "read": {
-   "tp": 28,
+   "tp": 29,
    "fp": 0,
-   "fn": 3,
+   "fn": 2,
    "fpIds": [],
    "fnIds": [
-    "matrix_chain_order",
     "word_break",
     "knapsack"
    ],
    "precision": 1,
-   "recall": 0.9032258064516129
+   "recall": 0.9354838709677419
   },
   "write": {
    "tp": 13,
@@ -170,37 +167,37 @@
    "recall": null
   },
   "cell_update": {
-   "tp": 1,
+   "tp": 2,
    "fp": 2,
-   "fn": 2,
+   "fn": 1,
    "fpIds": [
     "merge_intervals",
     "lowest_common_ancestor"
    ],
    "fnIds": [
-    "levenshtein_distance",
-    "matrix_chain_order"
+    "levenshtein_distance"
    ],
-   "precision": 0.3333333333333333,
-   "recall": 0.3333333333333333
+   "precision": 0.5,
+   "recall": 0.6666666666666666
   }
  },
  "structures": {
   "array": {
    "tp": 21,
-   "fp": 5,
+   "fp": 6,
    "fn": 1,
    "fpIds": [
     "levenshtein_distance",
     "min_window_substring",
     "trie",
     "linked_list_has_loop",
+    "matrix_chain_order",
     "word_break"
    ],
    "fnIds": [
     "activity_selection"
    ],
-   "precision": 0.8076923076923077,
+   "precision": 0.7777777777777778,
    "recall": 0.9545454545454546
   },
   "string": {
@@ -217,19 +214,18 @@
    "recall": 0.625
   },
   "matrix": {
-   "tp": 2,
+   "tp": 3,
    "fp": 2,
-   "fn": 2,
+   "fn": 1,
    "fpIds": [
     "merge_intervals",
     "mst_kruskal"
    ],
    "fnIds": [
-    "levenshtein_distance",
-    "matrix_chain_order"
+    "levenshtein_distance"
    ],
-   "precision": 0.5,
-   "recall": 0.5
+   "precision": 0.6,
+   "recall": 0.75
   },
   "map": {
    "tp": 3,
@@ -283,16 +279,15 @@
    "recall": 1
   },
   "tree": {
-   "tp": 0,
+   "tp": 1,
    "fp": 0,
-   "fn": 2,
+   "fn": 1,
    "fpIds": [],
    "fnIds": [
-    "trie",
     "lowest_common_ancestor"
    ],
-   "precision": null,
-   "recall": 0
+   "precision": 1,
+   "recall": 0.5
   },
   "heap": {
    "tp": 0,
@@ -316,34 +311,33 @@
   },
   "call_tree": {
    "tp": 10,
-   "fp": 3,
+   "fp": 2,
    "fn": 0,
    "fpIds": [
     "levenshtein_distance",
-    "mst_kruskal",
-    "matrix_chain_order"
+    "mst_kruskal"
    ],
    "fnIds": [],
-   "precision": 0.7692307692307693,
+   "precision": 0.8333333333333334,
    "recall": 1
   }
  },
  "microOps": {
-  "tp": 78,
+  "tp": 82,
   "fp": 11,
-  "fn": 21,
-  "precision": 0.8764044943820225,
-  "recall": 0.7878787878787878
+  "fn": 17,
+  "precision": 0.8817204301075269,
+  "recall": 0.8282828282828283
  },
  "microStructures": {
-  "tp": 50,
+  "tp": 52,
   "fp": 14,
-  "fn": 8,
-  "precision": 0.78125,
-  "recall": 0.8620689655172413
+  "fn": 6,
+  "precision": 0.7878787878787878,
+  "recall": 0.896551724137931
  },
  "integrity": {
-  "ops": 1538,
+  "ops": 1712,
   "observedOps": 0,
   "basisMismatch": 0,
   "missingEvidence": 0
@@ -524,7 +518,8 @@
      "string"
     ],
     "ops": {
-     "read": 12
+     "read": 12,
+     "compare": 2
     }
    }
   },
@@ -794,7 +789,8 @@
      "array",
      "call_tree",
      "map",
-     "string"
+     "string",
+     "tree"
     ],
     "ops": {
      "insert": 15,
@@ -834,7 +830,7 @@
      "enqueue": 13,
      "dequeue": 13,
      "read": 129,
-     "compare": 13,
+     "compare": 32,
      "cell_update": 21
     }
    }
@@ -994,9 +990,14 @@
    },
    "got": {
     "structures": [
-     "call_tree"
+     "array",
+     "matrix"
     ],
-    "ops": {}
+    "ops": {
+     "cell_update": 63,
+     "read": 70,
+     "compare": 20
+    }
    }
   },
   {

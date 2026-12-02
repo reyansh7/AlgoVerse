@@ -1,7 +1,7 @@
 {
  "split": "dev",
- "traces": "/tmp/m4/out313",
- "python": "3.13.5",
+ "traces": "C:\\Users\\reyan\\Algoverse-m2-staging\\m9\\corpus313b",
+ "python": "3.13.11",
  "programs": 82,
  "evaluated": 82,
  "missing": [],
@@ -20,14 +20,12 @@
    "recall": 1
   },
   "compare": {
-   "tp": 43,
+   "tp": 45,
    "fp": 0,
-   "fn": 10,
+   "fn": 8,
    "fpIds": [],
    "fnIds": [
     "quick_sort",
-    "gnome_sort",
-    "dutch_national_flag_sort",
     "wiggle_sort",
     "balanced_parentheses",
     "swap_nodes",
@@ -37,7 +35,7 @@
     "count_islands"
    ],
    "precision": 1,
-   "recall": 0.8113207547169812
+   "recall": 0.8490566037735849
   },
   "read": {
    "tp": 64,
@@ -330,11 +328,11 @@
   }
  },
  "microOps": {
-  "tp": 223,
+  "tp": 225,
   "fp": 8,
-  "fn": 27,
-  "precision": 0.9653679653679653,
-  "recall": 0.892
+  "fn": 25,
+  "precision": 0.9656652360515021,
+  "recall": 0.9
  },
  "microStructures": {
   "tp": 130,
@@ -344,7 +342,7 @@
   "recall": 0.9027777777777778
  },
  "integrity": {
-  "ops": 4445,
+  "ops": 4495,
   "observedOps": 0,
   "basisMismatch": 0,
   "missingEvidence": 0
@@ -516,7 +514,7 @@
     ],
     "ops": {
      "read": 46,
-     "compare": 20,
+     "compare": 23,
      "write": 18
     }
    }
@@ -562,6 +560,7 @@
     ],
     "ops": {
      "read": 41,
+     "compare": 29,
      "swap": 12
     }
    }
@@ -719,6 +718,7 @@
     ],
     "ops": {
      "read": 20,
+     "compare": 15,
      "swap": 3
     }
    }
@@ -894,7 +894,7 @@
     ],
     "ops": {
      "read": 15,
-     "compare": 12
+     "compare": 15
     }
    }
   },
