@@ -40,16 +40,17 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1000, height: 560 }, deviceScaleFactor: 1 });
     await page.setContent(`<!doctype html><html><body style="margin:0;background:#080b10"><canvas id="c" style="width:1000px;height:560px"></canvas><script>${code}<\/script></body></html>`);
     const ua = await page.evaluate(() => navigator.userAgent);
-    const measure = (marks: number, frames: number) =>
-      page.evaluate(({ marks, frames }) => {
+    const measure = (marks: number, frames: number, moving = 1) =>
+      page.evaluate(({ marks, frames, moving }) => {
         const api = (globalThis as { PaintBench?: { measure: Function } }).PaintBench;
         if (!api) throw new Error("PaintBench IIFE missing");
-        return api.measure({ marks, frames, width: 1000, height: 560, dpr: 1 });
-      }, { marks, frames });
+        return api.measure({ marks, frames, width: 1000, height: 560, dpr: 1, moving });
+      }, { marks, frames, moving });
     // smaller first so a missing paint path fails quickly
     const realish = await measure(48, 40);
     const svgBudget = await measure(2000, 30);
-    const canvas50k = await measure(50_000, 20);
+    const canvas50k = await measure(50_000, 60);
+    const canvas50kTypical = await measure(50_000, 60, 0.02);
     const report = {
       official: false,
       note: "Official 50k Canvas FPS is measured on the owner's laptop with this script. Box/CI numbers are unofficial.",
@@ -58,6 +59,7 @@ async function main() {
       representative_48_marks: realish,
       svg_budget_2k: svgBudget,
       canvas_50k: canvas50k,
+      canvas_50k_typical_2pct_moving: canvas50kTypical,
     };
     const json = JSON.stringify(report, null, 2);
     console.log(json);

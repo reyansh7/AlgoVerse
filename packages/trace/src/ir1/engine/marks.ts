@@ -87,18 +87,31 @@ function exitOffset(p: Primitive): [number, number] {
 export function interpolate(a: Scene, b: Scene, tRaw: number): Frame {
   const t = Math.max(0, Math.min(1, tRaw));
   const p = b.primitive;
-  const byA = new Map(a.marks.map((m) => [m.id, m]));
-  const inB = new Set<string>();
+  const byA = indexOf(a);
   const out: FrameMark[] = [];
-  for (const mb of b.marks) {
-    inB.add(mb.id);
-    const ma = byA.get(mb.id);
+  const am = a.marks, bm = b.marks;
+  for (let i = 0; i < bm.length; i++) {
+    const mb = bm[i];
+    // scenes of one structure keep their mark order, so the same index is almost always the same mark
+    const ma = am[i] !== undefined && am[i].id === mb.id ? am[i] : byA.get(mb.id);
     if (ma) {
+      if (t > 0 && t < 1 && ma !== mb && ma.x === mb.x && ma.y === mb.y && ma.w === mb.w && ma.h === mb.h && ma.x2 === mb.x2 && ma.y2 === mb.y2 && ma.role === mb.role && ma.label === mb.label && ma.sub === mb.sub && ma.fs === mb.fs && ma.anchor === mb.anchor && ma.arrow === mb.arrow) {
+        // unchanged mark: reuse its (immutable) frame form instead of allocating one per frame
+        out.push(frameOf(mb));
+        continue;
+      }
+      const src = t < 0.5 ? ma : mb;
+      // explicit copy (no object spread): this runs once per mark per frame
       const m: FrameMark = {
-        ...(t < 0.5 ? ma : mb),
+        id: src.id, kind: src.kind, panel: src.panel, role: src.role,
         x: lerp(ma.x, mb.x, t), y: lerp(ma.y, mb.y, t), w: lerp(ma.w, mb.w, t), h: lerp(ma.h, mb.h, t),
         opacity: 1,
       };
+      if (src.label !== undefined) m.label = src.label;
+      if (src.sub !== undefined) m.sub = src.sub;
+      if (src.arrow !== undefined) m.arrow = src.arrow;
+      if (src.fs !== undefined) m.fs = src.fs;
+      if (src.anchor !== undefined) m.anchor = src.anchor;
       if (ma.x2 !== undefined && mb.x2 !== undefined) m.x2 = lerp(ma.x2, mb.x2, t);
       if (ma.y2 !== undefined && mb.y2 !== undefined) m.y2 = lerp(ma.y2, mb.y2, t);
       const dx = mb.x - ma.x;
@@ -118,8 +131,9 @@ export function interpolate(a: Scene, b: Scene, tRaw: number): Frame {
     }
   }
   if (t < 1) {
+    const inBIndex = indexOf(b);
     for (const ma of a.marks) {
-      if (inB.has(ma.id)) continue;
+      if (inBIndex.has(ma.id)) continue;
       const [ox, oy] = exitOffset(p);
       const m: FrameMark = { ...ma, x: ma.x + ox * t, y: ma.y + oy * t, opacity: 1 - t };
       if (ma.kind === "edge" && ma.x2 !== undefined && ma.y2 !== undefined) {
@@ -129,6 +143,19 @@ export function interpolate(a: Scene, b: Scene, tRaw: number): Frame {
     }
   }
   return { step: b.step, t, primitive: p, width: b.width, height: b.height, panels: t < 0.5 ? a.panels : b.panels, marks: out };
+}
+
+const INDEX = new WeakMap<Scene, Map<string, Mark>>();
+function indexOf(s: Scene): Map<string, Mark> {
+  let m = INDEX.get(s);
+  if (!m) { m = new Map(s.marks.map((x) => [x.id, x])); INDEX.set(s, m); }
+  return m;
+}
+const FRAME_OF = new WeakMap<Mark, FrameMark>();
+function frameOf(m: Mark): FrameMark {
+  let f = FRAME_OF.get(m);
+  if (!f) { f = { ...m, opacity: 1 }; FRAME_OF.set(m, f); }
+  return f;
 }
 
 /** A completed step as a frame (t = 1). */

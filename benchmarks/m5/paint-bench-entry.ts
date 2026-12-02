@@ -20,23 +20,27 @@ function pct(xs: number[], p: number) {
   return a[Math.min(a.length - 1, Math.max(0, Math.ceil((p / 100) * a.length) - 1))];
 }
 
-export function measure(opts: { marks: number; frames: number; width: number; height: number; dpr: number }) {
+export function measure(opts: { marks: number; frames: number; width: number; height: number; dpr: number; moving?: number }) {
   const canvas = document.getElementById("c") as HTMLCanvasElement;
   const g = canvas.getContext("2d");
   if (!g) throw new Error("no 2d context");
   const a = fakeScene(opts.marks, 0);
   const b = fakeScene(opts.marks, 1);
-  for (const m of b.marks) m.x += 4;
+  // `moving`: share of marks that change between the two scenes (1 = every mark moves, the worst case; a typical step changes a few)
+  const movers = Math.max(1, Math.round(b.marks.length * (opts.moving ?? 1)));
+  for (let i = 0; i < movers; i++) b.marks[Math.floor((i * b.marks.length) / movers)].x += 4;
   const view = { cssWidth: opts.width, cssHeight: opts.height, dpr: opts.dpr };
   // warmup: interpolate + paint + flush
   const warm = interpolate(a, b, 0.5);
   paintFrame(g, warm, DEFAULT_PALETTE, view);
   g.getImageData(0, 0, 1, 1);
   const samples: number[] = [];
+  const interpS: number[] = [];
   for (let i = 0; i < opts.frames; i++) {
     const t = (i + 1) / (opts.frames + 1);
     const t0 = performance.now();
     const frame = interpolate(a, b, t);
+    interpS.push(performance.now() - t0);
     paintFrame(g, frame, DEFAULT_PALETTE, view);
     // Force the 2D rasterizer to finish so we do not report a queued paint.
     g.getImageData(0, 0, 1, 1);
@@ -46,11 +50,13 @@ export function measure(opts: { marks: number; frames: number; width: number; he
   const p95 = pct(samples, 95);
   return {
     marks: opts.marks,
+    moving_share: opts.moving ?? 1,
     frames: opts.frames,
     width: opts.width,
     height: opts.height,
     dpr: opts.dpr,
     p50_ms: p50,
+    interpolate_p50_ms: pct(interpS, 50),
     p95_ms: p95,
     max_ms: Math.max(...samples),
     fps_if_frame_is_p95: 1000 / Math.max(0.001, p95),

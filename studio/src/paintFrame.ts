@@ -77,6 +77,8 @@ export function paintFrame(
   pal: PaintPalette = DEFAULT_PALETTE,
   view?: PaintView,
 ): void {
+  // visible region in scene coordinates (marks fully outside it are not painted)
+  let vx0 = -Infinity, vy0 = -Infinity, vx1 = Infinity, vy1 = Infinity;
   if (view) {
     const dpr = view.dpr ?? 1;
     const cssW = view.cssWidth ?? frame.width;
@@ -90,6 +92,7 @@ export function paintFrame(
     g.clearRect(0, 0, W, H);
     const ox = (cssW - frame.width * scale) / 2, oy = (cssH - frame.height * scale) / 2;
     g.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * ox, dpr * oy);
+    vx0 = -ox / scale - 4; vy0 = -oy / scale - 4; vx1 = (cssW - ox) / scale + 4; vy1 = (cssH - oy) / scale + 4;
   }
   g.textBaseline = "middle";
   for (const pb of frame.panels) {
@@ -100,6 +103,7 @@ export function paintFrame(
   const many = marks.length > 4000;
   for (const m of marks) {
     if (m.kind !== "edge") continue;
+    if (Math.max(m.x, m.x2 ?? m.x) < vx0 || Math.min(m.x, m.x2 ?? m.x) > vx1 || Math.max(m.y, m.y2 ?? m.y) < vy0 || Math.min(m.y, m.y2 ?? m.y) > vy1) continue;
     g.globalAlpha = m.opacity ?? 1;
     const hl = m.role === "link" || m.role === "current" || m.role === "visit";
     g.strokeStyle = hl ? pal.path : pal.edge; g.lineWidth = hl ? 3 : 2;
@@ -110,15 +114,54 @@ export function paintFrame(
       g.beginPath(); g.moveTo(m.x2!, m.y2!); g.lineTo(m.x2! - 9 * Math.cos(a - 0.45), m.y2! - 9 * Math.sin(a - 0.45)); g.lineTo(m.x2! - 9 * Math.cos(a + 0.45), m.y2! - 9 * Math.sin(a + 0.45)); g.fill();
     }
   }
+  const shapes: FrameMark[] = [];
   for (const m of marks) {
     if (m.kind === "edge") continue;
-    g.globalAlpha = m.opacity ?? 1;
+    if (m.x > vx1 || m.y > vy1 || m.x + m.w < vx0 || m.y + m.h < vy0) continue;
     if (m.kind === "text") {
+      g.globalAlpha = m.opacity ?? 1;
       g.fillStyle = m.role === "current" ? pal.active : m.role === "muted" || m.role === "index" ? pal.faint : pal.text;
       g.font = `500 ${m.fs ?? 12}px ${pal.mono}`; g.textAlign = (m.anchor === "start" ? "left" : m.anchor === "end" ? "right" : "center");
       if (m.label) g.fillText(m.label, m.x, m.y);
       continue;
     }
+    shapes.push(m);
+  }
+  if (many) {
+    // batching: one path per (role, opacity) instead of one fill/stroke per mark; strong roles last so they stay on top
+    const groups = new Map<string, FrameMark[]>();
+    for (const m of shapes) {
+      const k = `${m.role}|${Math.round((m.opacity ?? 1) * 10)}`;
+      const gl = groups.get(k);
+      if (gl) gl.push(m); else groups.set(k, [m]);
+    }
+    const ordered = [...groups.entries()].sort((a, b) => Number(STRONG.has(a[1][0].role)) - Number(STRONG.has(b[1][0].role)));
+    for (const [, list] of ordered) {
+      const c0 = colours(pal, list[0].role);
+      g.globalAlpha = list[0].opacity ?? 1;
+      g.fillStyle = c0.fill; g.strokeStyle = c0.stroke; g.lineWidth = c0.lw;
+      g.beginPath();
+      for (const m of list) {
+        if (m.kind === "circle") { const r = Math.max(0, m.w / 2); g.moveTo(m.x + m.w / 2 + r, m.y + m.h / 2); g.arc(m.x + m.w / 2, m.y + m.h / 2, r, 0, Math.PI * 2); }
+        else g.rect(m.x, m.y, m.w, m.h);
+      }
+      g.fill();
+      if (list[0].role !== "idle") g.stroke();
+    }
+    for (const m of shapes) {
+      if (m.label === undefined || !(m.w > 14)) continue;
+      const c0 = colours(pal, m.role);
+      g.globalAlpha = m.opacity ?? 1;
+      g.fillStyle = c0.text; g.font = `600 ${m.fs ?? 14}px ${pal.mono}`;
+      const start = m.anchor === "start";
+      g.textAlign = start ? "left" : "center";
+      g.fillText(m.label, start ? m.x + 12 : m.x + m.w / 2, m.kind === "bar" ? m.y - 8 : m.y + m.h / 2);
+    }
+    g.globalAlpha = 1;
+    return;
+  }
+  for (const m of shapes) {
+    g.globalAlpha = m.opacity ?? 1;
     const c0 = colours(pal, m.role);
     g.fillStyle = c0.fill; g.strokeStyle = c0.stroke; g.lineWidth = c0.lw;
     g.beginPath();
