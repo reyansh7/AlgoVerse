@@ -33,7 +33,7 @@ def _env() -> dict[str, str]:
 
 def _run(script: Path, *extra: str, timeout: float = 120) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, "-m", "algoverse", "run", *extra, str(script)],
+        [sys.executable, "-m", "algoverse", "run", "--no-open", *extra, str(script)],
         check=False,
         capture_output=True,
         text=True,

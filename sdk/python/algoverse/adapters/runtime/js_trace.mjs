@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
-import { resolve, dirname, relative, isAbsolute, sep } from "node:path";
+import { resolve, dirname, basename, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -20,6 +20,9 @@ function dbg(...a) { if (DEBUG) { process.stderr.write("[js_trace] " + a.join(" 
 
 const STR_LEN = 200;
 const MAX_ITEMS = 32;
+// Node wraps a CommonJS file as (exports, require, module, __filename, __dirname).
+// Those bindings are the runtime's, not assignments in the user's source.
+const WRAPPER_BINDINGS = new Set(["arguments", "this", "exports", "require", "module", "__filename", "__dirname"]);
 
 function parseArgs(argv) {
   const out = { out: null, map: null, entry: null, script: null, scriptArgs: [], adapter: "algoverse-javascript", lang: "javascript" };
@@ -414,7 +417,9 @@ async function main() {
   }
 
   function fnInfo(frame) {
-    const name = frame.functionName && frame.functionName !== "" ? frame.functionName : "<module>";
+    const raw = frame.functionName && frame.functionName !== "" ? frame.functionName : "";
+    const stem = basename(entryAbs).replace(/\.[^.]+$/, "");
+    const name = !raw || raw === "<module>" ? (stem || "<module>") : raw;
     const loc = frame.functionLocation || frame.location;
     return { name, qualname: name, fid, line: (loc?.lineNumber ?? 0) + 1 };
   }
@@ -513,7 +518,7 @@ async function main() {
       const ps = await props(scope.object?.objectId);
       for (const p of ps) {
         if (!p.value || p.configurable === false && p.name.startsWith("arguments")) continue;
-        if (p.name === "arguments" || p.name === "this" || p.name === "module" || p.name === "exports" || p.name === "require") continue;
+        if (WRAPPER_BINDINGS.has(p.name)) continue;
         if (p.value.subtype === "array" && p.value.objectId) {
           const oid = await trackArray(p.value.objectId, loc, fr, `${fr}:${p.name}`);
           log.add("var.set", "reconstructed", {
@@ -535,8 +540,7 @@ async function main() {
       const ps = await props(scope.object?.objectId);
       for (const p of ps) {
         if (!p.value) continue;
-        if (p.name === "arguments" || p.name === "this") continue;
-        if (["exports", "require", "module", "__filename", "__dirname"].includes(p.name)) continue;
+        if (WRAPPER_BINDINGS.has(p.name)) continue;
         args.push({ name: p.name, v: encRemote(p.value, oids) });
         if (args.length >= 16) return args;
       }

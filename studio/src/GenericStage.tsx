@@ -22,10 +22,17 @@ export function GenericStage({ view, cursors = [], series = [] }: { view: StateV
   const objs = new Map(view.objects);
   const mut = view.evidence.find((e) => e.k === "obj.mut") as Mut | undefined;
   const setVar = view.evidence.find((e) => e.k === "var.set") as (IrEvent & { k: "var.set"; name: string }) | undefined;
-  const locals = top ? Object.entries(top.locals) : [];
+  const locals = (top ? Object.entries(top.locals) : []).filter(([name, v]) => {
+    if (name !== "self" || v.t !== "ref") return true;
+    const o = objs.get(v.oid);
+    if (!o || o.kind !== "object") return true;
+    return o.entries.some(([, x]) => x.t !== "none" && x.t !== "ref");
+  });
   const containers = locals.filter(([, v]) => v.t === "ref" && objs.has(v.oid));
   const scalars = locals.filter(([, v]) => v.t !== "ref");
-  if (!top) return <div className="generic-stage muted">The function has returned. Step back to inspect its state.</div>;
+  if (!top) {
+    return <div className="generic-stage muted">{view.returned ? "The function has returned." : "Waiting for the call."}</div>;
+  }
   const keyed = (v: Value) => { const k = objs.get((v as { oid: number }).oid)!.kind; return k === "dict" || k === "object"; };
   const seqs = containers.filter(([, v]) => !keyed(v));
   const maps = containers.filter(([, v]) => keyed(v));

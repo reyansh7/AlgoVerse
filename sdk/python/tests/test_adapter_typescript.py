@@ -24,7 +24,7 @@ def _run(script: Path, *extra: str, timeout: float = 45) -> subprocess.Completed
     env = os.environ.copy()
     env["PYTHONPATH"] = str(REPO / "sdk" / "python")
     return subprocess.run(
-        [sys.executable, "-m", "algoverse", "run", *extra, str(script)],
+        [sys.executable, "-m", "algoverse", "run", "--no-open", *extra, str(script)],
         check=False,
         capture_output=True,
         text=True,

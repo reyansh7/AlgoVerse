@@ -310,7 +310,7 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   if (!nodes.size) return out;
   const slots = slotsHint.length ? slotsHint : nodeSlots(state, nodes);
   const pos = new Map<number, { x: number; y: number }>();
-  const edges: [number, number][] = [];
+  const edges: [number, number, string][] = [];
   let next = 0;
   const binary = slots.length === 2;
   const seen = new Set<number>();
@@ -320,14 +320,14 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     const kids = childList(state, n, slots, nodes);
     if (binary) {
       // slot order = attribute order: first child slot left, second right
-      if (kids[0] !== null) { place(kids[0], d + 1); edges.push([n, kids[0]]); }
+      if (kids[0] !== null) { place(kids[0], d + 1); edges.push([n, kids[0], slots[0] ?? ""]); }
       const me = next++;
       pos.set(n, { x: me, y: d });
-      if (kids[1] !== null) { place(kids[1], d + 1); edges.push([n, kids[1]]); }
+      if (kids[1] !== null) { place(kids[1], d + 1); edges.push([n, kids[1], slots[1] ?? ""]); }
       return me;
     }
     const xs: number[] = [];
-    kids.forEach((k) => { if (k !== null) { xs.push(place(k, d + 1)); edges.push([n, k]); } });
+    kids.forEach((k, i) => { if (k !== null) { xs.push(place(k, d + 1)); edges.push([n, k, slots[i] ?? ""]); } });
     const me = xs.length ? (xs[0] + xs[xs.length - 1]) / 2 : next++;
     pos.set(n, { x: me, y: d });
     return me;
@@ -337,10 +337,11 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   const maxY = Math.max(0, ...[...pos.values()].map((p) => p.y));
   const r = Math.max(12, Math.min(25, box.w / ((maxX + 1) * 2.5), box.h / ((maxY + 1) * 2.6)));
   const xy = (p: { x: number; y: number }) => ({ x: box.x + ((p.x + 0.5) / (maxX + 1)) * box.w, y: box.y + r + 4 + (maxY ? (p.y / maxY) * (box.h - 2 * r - 10) : 0) });
-  for (const [a, b] of edges) {
+  for (const [a, b, slot] of edges) {
     const p = xy(pos.get(a)!), q = xy(pos.get(b)!);
     const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     out.push({ id: `ne:${a}>${b}`, kind: "edge", panel: ctx.panel, x: p.x + ((q.x - p.x) / d) * r, y: p.y + ((q.y - p.y) / d) * r, x2: q.x - ((q.x - p.x) / d) * r, y2: q.y - ((q.y - p.y) / d) * r, w: 0, h: 0, role: roleOf(ctx, `e:${a}>${b}`, "muted") });
+    if (slot) out.push({ id: `nl:${a}>${b}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 6, w: 0, h: 0, label: slot, role: "muted", fs: 11, anchor: "middle" });
   }
   for (const [id, p] of pos) {
     const c = xy(p);

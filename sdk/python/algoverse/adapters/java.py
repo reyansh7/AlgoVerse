@@ -123,7 +123,7 @@ def compile_tracer(javac: str, src: Path, out_dir: Path) -> Path | None:
     return out_dir
 
 
-def run_java(script: Path, argv: list[str], *, save: str | None, open_browser: bool) -> int:
+def run_java(script: Path, argv: list[str], *, save: str | None, open_browser: bool, stdin_path: Path | None = None) -> int:
     javac = find_javac()
     java = find_java()
     if not javac or not java:
@@ -164,10 +164,14 @@ def run_java(script: Path, argv: list[str], *, save: str | None, open_browser: b
             "--source", str(script.resolve()),
             "--main", main,
             "--cp", str(classes),
-            "--",
-            *argv,
         ]
-        proc = subprocess.run(cmd, check=False)
+        if stdin_path is not None:
+            cmd.extend(["--stdin", str(stdin_path.resolve())])
+        cmd.extend(["--", *argv])
+        proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE)
+        if proc.stdout:
+            sys.stdout.buffer.write(proc.stdout)
+            sys.stdout.buffer.flush()
         if open_browser and out.is_file():
             try:
                 from algoverse.cli import cmd_open

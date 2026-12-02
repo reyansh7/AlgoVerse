@@ -77,7 +77,7 @@ def test_browser_is_requested_through_webbrowser_before_the_function_returns(mon
     monkeypatch.setattr(webbrowser, "open", fake_open)
     state = {}
 
-    @trace
+    @trace(live=True)
     def work(xs):
         t0 = time.monotonic()
         while not opened.is_set() and time.monotonic() - t0 < 20:

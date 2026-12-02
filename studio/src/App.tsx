@@ -201,7 +201,10 @@ export function App() {
     if (typeof boot !== "string" || !boot.length) return;
     loadText(boot);
     const timer = window.setTimeout(() => {
-      if (snapRef.current || modeRef.current === "main") return;
+      // The stub worker used by standalone HTML errors after loadText has
+      // already posted the recording, and that error switches the page to the
+      // main thread without the recording. Replay whenever nothing arrived.
+      if (snapRef.current) return;
       modeRef.current = "main";
       try { nativeWorker.current?.terminate(); } catch { /* ignore */ }
       nativeWorker.current = null;

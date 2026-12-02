@@ -47,6 +47,9 @@ export function wantsStructureScene(rec: Recognition): boolean {
     const covered = acting.filter((o) => legacy.some((p) => touches(o, p.oids))).length;
     return acting.length > 0 && covered / acting.length >= 0.5;
   }
+  // A tree or list that is only read (or only received as input) still has a shape to draw.
+  // An active array or graph keeps the coverage rule above, so this does not steal a sort.
+  if (!acting.length && legacy.some((p) => p.kind === "tree" || p.kind === "linked_list" || p.kind === "heap")) return true;
   // map / set / string as the programme's own structures (no heap/list/tree/...)
   if (!added.length) return false;
   if (!acting.length) return added.some((p) => p.kind === "string");
@@ -66,8 +69,8 @@ export function choosePanels(rec: Recognition): Panel[] {
   const ranked = rec.structures
     .filter((s) => DRAWN.has(s.kind))
     .map((s) => ({ kind: s.kind as PanelKind, oids: s.oids, ops: rec.ops.filter((o) => o.op !== "read" && touches(o, s.oids)).length }))
-    .filter((p) => p.ops > 0)
-    .sort((a, b) => (Number(PREFERRED.has(b.kind)) - Number(PREFERRED.has(a.kind))) || b.ops - a.ops);
+    .filter((p) => p.ops > 0 || ((p.kind === "tree" || p.kind === "linked_list") && p.oids.length >= 2))
+    .sort((a, b) => (Number(PREFERRED.has(b.kind)) - Number(PREFERRED.has(a.kind))) || b.ops - a.ops || b.oids.length - a.oids.length);
   for (const p of ranked) {
     // an array that is also a heap/stack/queue is drawn once, as the richer kind
     const oids = p.oids.filter((o) => !used.has(o));
@@ -153,6 +156,14 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       if (t0 && typeof t0.path?.[0] === "number" && typeof t0.path?.[1] === "number") {
         const row = s.objects.get(refOid(s.objects.get(t0.oid)?.items[t0.path[0]]) ?? -1);
         return { label: "Read", sentence: `Read cell [${t0.path[0]}][${t0.path[1]}] = ${short(s, row?.items[t0.path[1]])}` };
+      }
+      const field = t0?.path?.[0];
+      if (t0 && field && typeof field === "object" && (field as Value).t === "str") {
+        const name = (field as { t: "str"; v: string }).v;
+        const owner = s.objects.get(t0.oid);
+        const en = owner?.kind === "object" ? owner.entries.find((e) => e[0].t === "str" && e[0].v === name) : undefined;
+        const who = owner?.kind === "object" ? nodeLabel(s, owner) : "object";
+        return { label: "Read", sentence: `Read ${who}.${name}${en ? " = " + short(s, en[1]) : ""}` };
       }
       return { label: "Read", sentence: idx !== undefined ? `Read slot ${idx} = ${short(s, v)}` : "Read a value" };
     }

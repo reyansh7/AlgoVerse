@@ -196,6 +196,7 @@ def trace_go(
     argv: list[str],
     out: Path,
     runtime: str,
+    stdin_path: Path | None = None,
 ) -> int:
     src_text = source.read_text(encoding="utf-8", errors="replace")
     try:
@@ -251,6 +252,8 @@ def trace_go(
         "-r", f"stdout:{stdout_f}",
         "-r", f"stderr:{stderr_f}",
     ]
+    if stdin_path is not None:
+        cmd.extend(["-r", f"stdin:{stdin_path.resolve()}"])
     if argv:
         cmd.append("--")
         cmd.extend(argv)
@@ -584,7 +587,7 @@ def trace_go(
     return int(exit_code)
 
 
-def run_go(script: Path, argv: list[str], *, save: str | None, open_browser: bool) -> int:
+def run_go(script: Path, argv: list[str], *, save: str | None, open_browser: bool, stdin_path: Path | None = None) -> int:
     go = find_go()
     if not go:
         _stderr("ERROR toolchain missing: go is not on PATH")
@@ -614,7 +617,7 @@ def run_go(script: Path, argv: list[str], *, save: str | None, open_browser: boo
             return 1
         rc = trace_go(
             dlv=dlv, binary=exe, source=script, argv=argv, out=out,
-            runtime=_runtime_banner(go, dlv),
+            runtime=_runtime_banner(go, dlv), stdin_path=stdin_path,
         )
         if open_browser and out.is_file():
             try:

@@ -211,7 +211,9 @@ function attribute(ctx: Ctx, a: EV | null, name: string): EV | null {
   // Python name mangling: `__x` inside a class body is stored as `_<Class>__x`
   const stored = name.startsWith("__") && !name.endsWith("__") ? [name, `_${o.type.name.replace(/^_+/, "")}${name}`] : [name];
   const en = o.entries.find((e) => e[0].t === "str" && stored.includes(e[0].v));
-  return en ? toEV(en[1]) : null;
+  if (!en) return null;
+  ctx.reads.push({ oid: o.oid, path: [en[0]] });
+  return toEV(en[1]);
 }
 function relate(a: EV, b: EV, op: Rel): boolean | null {
   if (op === "==" || op === "!=") {
@@ -270,6 +272,25 @@ function evalFull(src: string, ctx: Ctx): EV | null {
   const p = new Parser(src, ctx);
   const v = p.expr();
   return p.done() ? v : null;
+}
+/** A comparison written inside an expression (`return a if x.v == y.v + z.v else b`),
+ * evaluated only from values the tracer already captured. */
+function expressionCompare(text: string, ctx: Ctx): { targets: OpTarget[]; text: string } | null {
+  const body = text.replace(/#.*$/, "").trim();
+  const tern = /^return\b[\s\S]*?\bif\s+(.+?)\s+else\b/.exec(body);
+  const expr = (tern ? tern[1] : (/^return\s+(.+)$/.exec(body)?.[1] ?? "")).trim();
+  if (!expr || /\b(lambda|if)\b/.test(expr)) return null;
+  const rel = splitRel(expr);
+  if (!rel) return null;
+  if (![rel[0], rel[2]].some((s) => s.includes(".") || s.includes("["))) return null;
+  const targets: OpTarget[] = [];
+  const a = evalFull(rel[0], { state: ctx.state, fr: ctx.fr, reads: targets });
+  const b = evalFull(rel[2], { state: ctx.state, fr: ctx.fr, reads: targets });
+  if (!a || !b || relate(a, b, rel[1]) === null || !targets.length) return null;
+  const shown = (v: EV) => v.kind === "num" || v.kind === "bool" ? String(v.v) : "";
+  const av = shown(a), bv = shown(b);
+  const textOut = av && bv ? `${rel[0].trim()} ${rel[1]} ${rel[2].trim()} (${av} ${rel[1]} ${bv})` : expr;
+  return { targets, text: textOut };
 }
 /** A non-final conjunct: a comparison, `X is (not) None`, or a bare truthy operand. */
 function evalCond(src: string, ctx: Ctx): boolean | null {
@@ -454,6 +475,21 @@ export function recognize(stream: IrStream): Recognition {
           if (r.targets.length || r.strRead) reads.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: r.targets, conditional: r.conditional });
           if (r.strRead) strRead.push(e.seq);
           for (const t of r.touched) touchedOids.add(t);
+          // A one-line comparison (`return a.x == b.y + c.z`) has no `if` statement, so the
+          // branch rule never sees it. Evaluate it against the values already captured.
+          // This does not run the expression again.
+          if (e.fr !== undefined && !COND_RE.test(text)) {
+            const cmp = expressionCompare(text, { state, fr: e.fr, reads: [] });
+            if (cmp) {
+              compares.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: cmp.targets, text: cmp.text });
+              const seen = new Set(r.targets.map((t) => `${t.oid}:${t.path?.[0] === undefined ? "" : typeof t.path[0] === "number" ? t.path[0] : valueKey(t.path[0])}`));
+              const extra = cmp.targets.filter((t) => {
+                const k = `${t.oid}:${t.path?.[0] === undefined ? "" : typeof t.path[0] === "number" ? t.path[0] : valueKey(t.path[0])}`;
+                return !seen.has(k);
+              });
+              for (const t of extra) reads.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: [t], conditional: false });
+            }
+          }
         }
         break;
       }
@@ -980,7 +1016,7 @@ function classify(
     ops.push({ op: "read", p: "inferred", basis: "reconstructed", confidence: r.conditional ? 0.6 : 0.8, evidence: [r.seq], targets: r.targets, seq: r.seq, fr: r.fr, fid: r.fid, line: r.line,
       why: r.conditional ? "a subscript on this executed line (short-circuit or conditional: may not have been evaluated)" : "a subscript loaded on this executed line" });
   }
-  ops.sort((a, b) => a.seq - b.seq);
+  ops.sort((a, b) => a.seq - b.seq || Number(a.op !== "read") - Number(b.op !== "read"));
 
   // ---- remaining structures
   const opOids = new Map<number, Set<string>>();

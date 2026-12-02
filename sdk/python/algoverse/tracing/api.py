@@ -27,6 +27,7 @@ if False:  # pragma: no cover
 _lock = threading.Lock()          # one sys.monitoring session per process
 _tls = threading.local()
 _live_threads: list[threading.Thread] = []
+_open_at_exit: list = []          # recordings whose Studio opens after the process prints its result
 from .expect import UNSET as _UNSET  # noqa: E402
 
 _DEFAULTS = {"expect": _UNSET, "check": None, "open": "auto", "live": None, "detail": "auto", "scope": "function", "name": None,
@@ -154,9 +155,10 @@ class Recording:
 class _LiveLink:
     """Background thread: ensure the hub, open the browser, stream events in batches."""
 
-    def __init__(self, rec: Recording, open_browser: bool, t_start: float) -> None:
+    def __init__(self, rec: Recording, open_browser: bool, t_start: float, *, open_now: bool) -> None:
         self.rec = rec
         self.open_browser = open_browser
+        self.open_now = open_now
         self.t_start = t_start
         self.done = threading.Event()
         self.error: BaseException | None = None
@@ -207,7 +209,9 @@ class _LiveLink:
                 sent = n0
                 rec.timings["first_post_s"] = time.perf_counter() - self.t_start
                 last_post = time.monotonic()
-            if self.open_browser:
+            # Live mode opens while the function is still running. The default waits
+            # until the process is about to exit, so the caller can print the result first.
+            if self.open_now and self.open_browser:
                 self._open(rec.url)
             while True:
                 n = len(ev)
@@ -246,6 +250,17 @@ def _flush_live_at_exit() -> None:
     deadline = time.monotonic() + 10.0
     for t in list(_live_threads):
         t.join(max(0.0, deadline - time.monotonic()))
+    for rec in list(_open_at_exit):
+        url = getattr(rec, "url", None)
+        if not url:
+            continue
+        _stderr("Opening Studio...")
+        try:
+            import webbrowser
+            if not webbrowser.open(url, new=2):
+                _stderr(f"could not launch a browser; open {url}")
+        except Exception:  # noqa: BLE001
+            _stderr(f"could not launch a browser; open {url}")
 
 
 class _Session:
@@ -303,9 +318,12 @@ class _Session:
         self._header(name, list(Backend.capabilities))
         log.add("checkpoint", "reconstructed", objects=[], lanes=[])
         open_browser = _resolve_open(o["open"])
-        live = o["live"] if o["live"] is not None else open_browser
+        # live=True opens Studio during the call. The default still streams the
+        # recording, then opens Studio after the script has printed its result.
+        open_now = o["live"] is True
+        live = open_now or (o["live"] is None and open_browser)
         if live:
-            self.rec._live = _LiveLink(self.rec, open_browser, self.t_start)
+            self.rec._live = _LiveLink(self.rec, open_browser, self.t_start, open_now=open_now)
             self.rec._live.start()
         try:
             ok = self.backend.start(attach_frame=attach_frame)
@@ -344,7 +362,10 @@ class _Session:
             if rec._live.thread.is_alive():
                 _stderr("live Studio did not finish sending events before the program exited")
             elif rec.url and os.environ.get("ALGOVERSE_QUIET") != "1" and _resolve_open(self.options.get("open", False)):
-                _stderr(f"Studio {rec.url}")
+                if self.options.get("live") is True:
+                    _stderr(f"Studio {rec.url}")
+                elif rec not in _open_at_exit:
+                    _open_at_exit.append(rec)
         if self.options.get("save"):
             try:
                 rec.save(self.options["save"])

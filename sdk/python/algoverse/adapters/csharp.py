@@ -104,6 +104,59 @@ def parse_compile_errors(script: Path, blob: str) -> list[str]:
     return out
 
 
+def _xml(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def compile_csharp_with_stdin(
+    dotnet: str, script: Path, out_dir: Path, stdin_path: Path
+) -> tuple[Path | None, list[str]]:
+    """Compile the user's file plus a module initializer that feeds Console.In.
+
+    A file-based `dotnet build file.cs` app does not load DOTNET_STARTUP_HOOKS, and
+    netcoredbg has no stdin redirect that returns. The initializer is a separate
+    generated file; the user's source is not rewritten.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    proj_dir = Path(tempfile.mkdtemp(prefix="algoverse-csproj-"))
+    literal = str(stdin_path.resolve()).replace('"', '""')
+    (proj_dir / "AlgoverseStdin.cs").write_text(
+        "using System.IO;\n"
+        "using System.Runtime.CompilerServices;\n"
+        "static class AlgoverseStdin\n"
+        "{\n"
+        "    [ModuleInitializer]\n"
+        "    public static void Initialize()\n"
+        "    {\n"
+        f'        Console.SetIn(new StreamReader(File.OpenRead(@"{literal}")));\n'
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (proj_dir / "app.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>'
+        "<OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>"
+        "<ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable>"
+        "<EnableDefaultCompileItems>false</EnableDefaultCompileItems>"
+        f"<AssemblyName>{_xml(script.stem)}</AssemblyName>"
+        "</PropertyGroup><ItemGroup>"
+        f'<Compile Include="{_xml(str(script.resolve()))}" />'
+        '<Compile Include="AlgoverseStdin.cs" />'
+        "</ItemGroup></Project>",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [dotnet, "build", str(proj_dir / "app.csproj"), "-c", "Debug", "-o", str(out_dir)],
+        check=False, capture_output=True, text=True, env=dotnet_env(),
+    )
+    shutil.rmtree(proj_dir, ignore_errors=True)
+    exe = out_dir / (script.stem + (".exe" if os.name == "nt" else ""))
+    if proc.returncode == 0 and exe.is_file():
+        return exe, []
+    blob = ((proc.stderr or "") + (proc.stdout or "")).strip() or "compile failed"
+    return None, parse_compile_errors(script, blob)
+
+
 def compile_csharp(dotnet: str, script: Path, out_dir: Path) -> tuple[Path | None, list[str]]:
     out_dir.mkdir(parents=True, exist_ok=True)
     cwd = Path(tempfile.mkdtemp(prefix="algoverse-csbuild-"))
@@ -124,6 +177,7 @@ def run_csharp(
     *,
     save: str | None,
     open_browser: bool,
+    stdin_path: Path | None = None,
 ) -> int:
     dotnet = find_dotnet()
     if not dotnet:
@@ -145,13 +199,17 @@ def run_csharp(
         out = tmp
     work = Path(tempfile.mkdtemp(prefix="algoverse-cs-"))
     try:
-        exe, errors = compile_csharp(dotnet, script, work)
+        if stdin_path is not None:
+            exe, errors = compile_csharp_with_stdin(dotnet, script, work, stdin_path)
+        else:
+            exe, errors = compile_csharp(dotnet, script, work)
         if exe is None:
             for line in errors:
                 _stderr(line)
             return 1
         from .netcoredbg import trace_csharp
 
+        env = dotnet_env()
         rc = trace_csharp(
             netcoredbg=ncb,
             binary=exe,
@@ -159,7 +217,7 @@ def run_csharp(
             argv=argv,
             out=out,
             runtime=_runtime_banner(dotnet),
-            env=dotnet_env(),  # DOTNET_ROOT: the apphost must find the runtime the SDK came with
+            env=env,  # DOTNET_ROOT: the apphost must find the runtime the SDK came with
         )
         if open_browser and out.is_file():
             try:

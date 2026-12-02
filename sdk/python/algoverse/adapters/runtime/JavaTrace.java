@@ -70,6 +70,7 @@ public class JavaTrace {
     private final String mainClass;
     private final String classPath;
     private final List<String> userArgs;
+    private final Path stdinPath;
     private final List<String> events = new ArrayList<>();
     private final long t0 = System.nanoTime();
     private int seq = 0;
@@ -84,7 +85,7 @@ public class JavaTrace {
     private int steps = 0;
     private String sourceNameLower;
 
-    public JavaTrace(Path outPath, Path sourcePath, String mainClass, String classPath, List<String> userArgs)
+    public JavaTrace(Path outPath, Path sourcePath, String mainClass, String classPath, List<String> userArgs, Path stdinPath)
             throws Exception {
         this.outPath = outPath;
         this.sourcePath = sourcePath.toAbsolutePath().normalize();
@@ -94,6 +95,7 @@ public class JavaTrace {
         this.mainClass = mainClass;
         this.classPath = classPath;
         this.userArgs = userArgs;
+        this.stdinPath = stdinPath;
     }
 
     public static void main(String[] args) throws Exception {
@@ -101,12 +103,14 @@ public class JavaTrace {
         Path source = null;
         String mainClass = null;
         String cp = ".";
+        Path stdin = null;
         List<String> rest = new ArrayList<>();
         for (int i = 0; i < args.length; i++) {
             if ("--out".equals(args[i]) && i + 1 < args.length) out = Path.of(args[++i]);
             else if ("--source".equals(args[i]) && i + 1 < args.length) source = Path.of(args[++i]);
             else if ("--main".equals(args[i]) && i + 1 < args.length) mainClass = args[++i];
             else if ("--cp".equals(args[i]) && i + 1 < args.length) cp = args[++i];
+            else if ("--stdin".equals(args[i]) && i + 1 < args.length) stdin = Path.of(args[++i]);
             else if ("--".equals(args[i])) {
                 for (int j = i + 1; j < args.length; j++) rest.add(args[j]);
                 break;
@@ -118,7 +122,7 @@ public class JavaTrace {
             System.err.println("usage: JavaTrace --out rec.avtrace --source File.java --main Main --cp dir [-- args]");
             System.exit(2);
         }
-        JavaTrace tracer = new JavaTrace(out, source, mainClass, cp, rest);
+        JavaTrace tracer = new JavaTrace(out, source, mainClass, cp, rest, stdin);
         int rc = tracer.run();
         System.exit(rc);
     }
@@ -137,6 +141,17 @@ public class JavaTrace {
         cargs.get("suspend").setValue("true");
         VirtualMachine vm = conn.launch(cargs);
         Process proc = vm.process();
+        if (stdinPath != null) {
+            Thread inT = new Thread(() -> {
+                try (InputStream in = Files.newInputStream(stdinPath)) {
+                    OutputStream dest = proc.getOutputStream();
+                    in.transferTo(dest);
+                    dest.close();
+                } catch (Exception ignored) {}
+            }, "algoverse-java-stdin");
+            inT.setDaemon(true);
+            inT.start();
+        }
         Thread outT = pump(proc.getInputStream(), System.out);
         Thread errT = pump(proc.getErrorStream(), System.err);
         int exit = 0;

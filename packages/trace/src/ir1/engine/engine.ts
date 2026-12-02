@@ -163,7 +163,12 @@ export class Engine {
       opAt.set(s, l);
     }
     // reads that coincide with a richer op on the same event say nothing new
-    for (const [s, l] of opAt) if (l.length > 1) opAt.set(s, l.filter((o, q) => o.op !== "read" || !l.some((x, r) => r !== q && x.op !== "read")));
+    for (const [s, l] of opAt) if (l.length > 1) opAt.set(s, l.filter((o, q) => {
+      if (o.op !== "read") return true;
+      // An attribute read names a field the line used. Keep it beside a comparison.
+      if (o.targets.some((t) => t.path?.[0] !== undefined && typeof t.path[0] !== "number")) return true;
+      return !l.some((x, r) => r !== q && x.op !== "read");
+    }));
 
     const state = emptyState();
     const before = emptyState();
@@ -221,10 +226,19 @@ export class Engine {
       // obj.* events carry no location: use the line the active frame is on
       const top = state.frames[state.frames.length - 1];
       const loc = e.loc ?? (top?.line !== undefined ? { f: top.fid ?? 0, l: top.line } : undefined);
-      if (e.seq === firstSeq || (q === 0 && firstSeq > events.length)) {
+      // A tree or linked structure that arrives as an argument is complete at the call,
+      // not at the first object allocation. Starting there shows the input, not an empty frame.
+      const deferInput = nodePanelOids.size > 0 && !hasFrames;
+      if (!deferInput && (e.seq === firstSeq || (q === 0 && firstSeq > events.length))) {
         const out: IdOp[] = [];
         reconcile(out);
         push({ seq: e.seq, primitive: "none", label: "Start", sentence: "Start", evidence: [], fid: loc?.f, line: loc?.l, hl: [], ids: out });
+      }
+      if (deferInput && !sawLine && e.k === "frame.enter" && !this.steps.some((s) => s.label === "Input")) {
+        const args = (e.args ?? []).filter((a) => a.name !== "self").slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
+        const out: IdOp[] = [];
+        reconcile(out);
+        push({ seq: e.seq, primitive: "none", label: "Input", sentence: args ? `Call ${e.fn.name}(${args})` : `Call ${e.fn.name}()`, evidence: [e.seq], fid: e.fn.fid ?? loc?.f, line: e.fn.line ?? loc?.l, hl: [], ids: out });
       }
       // ---- creation of drawn objects (the panel object itself, or a node joining a node structure)
       if (e.k === "line") sawLine = true;
@@ -276,7 +290,7 @@ export class Engine {
       if (hasFrames && (e.k === "frame.enter" || e.k === "frame.exit") && e.seq > firstSeq) {
         const depth = state.frames.length;
         if (e.k === "frame.enter") {
-          const args = (e.args ?? []).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
+          const args = (e.args ?? []).filter((a) => a.name !== "self").slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
           const collapse = depth === CAP_FRAMES + 1;
           // Highlight the call site (the caller's current line), not the callee's `def`.
           // A top-level entry has no caller, so the function's own line still stands.
@@ -292,6 +306,10 @@ export class Engine {
           push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
             evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: [], ids: [] });
         }
+      } else if (nodePanelOids.size > 0 && e.k === "frame.exit" && e.seq > firstSeq && e.how !== "yield") {
+        const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "The function";
+        const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns ${e.v ? short(state, e.v, 16) : "None"}`;
+        push({ seq: e.seq, primitive: "frame-exit", label: "Return", sentence: out, evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: [], ids: [] });
       }
       // ---- semantic ops landing on this event
       for (const o of opAt.get(e.seq) ?? []) {

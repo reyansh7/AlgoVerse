@@ -45,12 +45,35 @@ def _compile_source(path: Path, source: str) -> tuple[object | None, list[str] |
         return None, compile_report(str(path), f"{type(exc).__name__}: {exc}")
 
 
+class _BufTee:
+    """Go replays the program by writing to stdout.buffer, which skips a text wrapper."""
+
+    def __init__(self, real, parts: list[str]):
+        self.real = real
+        self.parts = parts
+
+    def write(self, data):
+        if isinstance(data, bytes):
+            self.parts.append(data.decode("utf-8", "replace"))
+        else:
+            self.parts.append(str(data))
+        return self.real.write(data)
+
+    def flush(self) -> None:
+        self.real.flush()
+
+    def __getattr__(self, name: str):
+        return getattr(self.real, name)
+
+
 class _Tee:
     """Copy writes to the real stdout while keeping them for an expected-output check."""
 
     def __init__(self, real):
         self.real = real
         self.parts: list[str] = []
+        buf = getattr(real, "buffer", None)
+        self.buffer = _BufTee(buf, self.parts) if buf is not None else None
 
     def write(self, text: str) -> int:
         self.parts.append(text)
@@ -403,7 +426,7 @@ def cmd_test(script: str, cases: str, *, timeout: float, open_browser: bool) -> 
         label = f"case {i} ({case['name']})"
         if result["status"] == "unsupported":
             _stderr(f"ERROR test cases are untraced for {result['lang']} in this release")
-            _stderr("  supported here: Python, JavaScript, C, C++. Use `algoverse run --input --expected` to trace one case.")
+            _stderr("  supported here: Python, JavaScript, TypeScript, C, C++, Java, Rust, Go and C#.")
             return 2
         if result["status"] == "compile":
             _stderr(f"{label}  compilation error")
@@ -444,6 +467,96 @@ def cmd_test(script: str, cases: str, *, timeout: float, open_browser: bool) -> 
     return 1 if failed else 0
 
 
+def cmd_call(script: str, cases: str, *, timeout: float, open_browser: bool) -> int:
+    """Run Solution-method cases. ``--open`` traces the first failure."""
+    path = Path(script)
+    if not path.is_file():
+        _stderr(f"ERROR file not found: {script}")
+        return 2
+    if path.suffix.lower() != ".py":
+        _stderr("ERROR call currently runs a Python Solution class or function")
+        _stderr("  confirmed: the file was not executed. Other languages use `algoverse run --input`.")
+        return 2
+    import json
+    import subprocess
+    from .leetcode import load_call_cases
+
+    try:
+        _cls, _method, loaded = load_call_cases(Path(cases))
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        _stderr(f"ERROR could not read cases: {exc}")
+        return 2
+    failed = 0
+    first = None
+    runner = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "from algoverse.leetcode import run_one\n"
+        "print(json.dumps(run_one(Path(sys.argv[1]), json.loads(sys.argv[2]))))\n"
+    )
+    for i, case in enumerate(loaded, start=1):
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", runner, str(path), json.dumps(case)],
+                capture_output=True, text=True, timeout=timeout, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            failed += 1
+            _stderr(f"case {i} ({case['name']})  timeout after {timeout:g}s")
+            continue
+        if proc.returncode != 0:
+            failed += 1
+            line = (proc.stderr or proc.stdout or "the case raised").strip().splitlines()
+            _stderr(f"case {i} ({case['name']})  runtime error")
+            if line:
+                _stderr(f"  {line[-1][:240]}")
+            if first is None:
+                first = case
+            continue
+        try:
+            result = json.loads(proc.stdout.strip().splitlines()[-1])
+        except (json.JSONDecodeError, IndexError):
+            failed += 1
+            _stderr(f"case {i} ({case['name']})  runtime error")
+            continue
+        if result.get("ok"):
+            _stderr(f"case {i} ({case['name']})  accepted")
+        else:
+            failed += 1
+            _stderr(f"case {i} ({case['name']})  wrong answer")
+            _stderr(f"  expected  {normalize_preview(json.dumps(result.get('expected')))}")
+            _stderr(f"  actual    {normalize_preview(json.dumps(result.get('actual')))}")
+            if first is None:
+                first = case
+    passed = len(loaded) - failed
+    _stderr(f"{passed}/{len(loaded)} passed")
+    if first is not None and open_browser:
+        _stderr("tracing the first wrong answer")
+        _trace_call(path, first)
+    return 1 if failed else 0
+
+
+def _trace_call(script: Path, case: dict) -> None:
+    """Copy the solution and call the failing case so Studio shows that execution."""
+    import json
+    import tempfile
+    body = script.read_text(encoding="utf-8")
+    trailer = (
+        "\n\nimport json as _av_json\n"
+        "from algoverse.leetcode import build as _av_build, dump as _av_dump\n"
+        f"_av_case = _av_json.loads({json.dumps(json.dumps(case))})\n"
+        "_av_ns = globals()\n"
+        "_av_cls = _av_ns.get(_av_case['class'])\n"
+        "_av_fn = getattr(_av_cls(), _av_case['method']) if _av_cls else _av_ns[_av_case['method']]\n"
+        "print(_av_json.dumps(_av_dump(_av_fn(*[_av_build(a, _av_ns) for a in _av_case['args']]))))\n"
+    )
+    fd, name = tempfile.mkstemp(prefix="algoverse-call-", suffix=".py")
+    import os
+    os.write(fd, (body + trailer).encode("utf-8"))
+    os.close(fd)
+    cmd_run(name, [], open_browser=True, save=None)
+
+
 def normalize_preview(text: str) -> str:
     from .judge import normalize
     shown = normalize(text).replace("\n", "\\n")
@@ -476,10 +589,16 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--expected", metavar="FILE", help="compare the program's stdout with this file")
 
     test = sub.add_parser("test", help="run stdin/stdout cases without tracing")
-    test.add_argument("script", help="Python, JavaScript, C or C++ source file")
+    test.add_argument("script", help="source file (Python, JavaScript, TypeScript, C, C++, Java, Rust, Go, or C#)")
     test.add_argument("--cases", required=True, metavar="JSON", help="JSON file with a cases list of input/output strings")
     test.add_argument("--timeout", type=float, default=5.0, help="seconds per case (default 5)")
     test.add_argument("--open", action="store_true", help="trace the first wrong answer and open Studio")
+
+    call = sub.add_parser("call", help="call a Python Solution method with JSON cases")
+    call.add_argument("script", help="Python file defining Solution or a function")
+    call.add_argument("--cases", required=True, metavar="JSON", help="JSON with class, method, and cases of args/output")
+    call.add_argument("--timeout", type=float, default=5.0, help="seconds per case (default 5)")
+    call.add_argument("--open", action="store_true", help="trace the first wrong answer and open Studio")
 
     op = sub.add_parser("open", help="open a saved .avtrace (or legacy v0.x JSON) in the Studio")
     op.add_argument("trace", help="path to an .avtrace, .avtrace.gz, or v0.x .json recording")
@@ -578,6 +697,8 @@ def main(argv: list[str] | None = None) -> int:
         return code
     if args.cmd == "test":
         return cmd_test(args.script, args.cases, timeout=float(args.timeout), open_browser=bool(args.open))
+    if args.cmd == "call":
+        return cmd_call(args.script, args.cases, timeout=float(args.timeout), open_browser=bool(args.open))
     if args.cmd == "open":
         return cmd_open(args.trace, out=args.out, open_browser=not args.no_browser, theme=args.theme)
     if args.cmd == "serve":
