@@ -1,5 +1,6 @@
 # Algoverse five-line developer workflow, from a fresh folder.
 # Requires the Desktop checkout venv (or `pip install -e sdk/python`).
+# @trace opens Studio. `algoverse export --html` writes a file you can double-click.
 $ErrorActionPreference = "Stop"
 $repo = Split-Path $PSScriptRoot -Parent
 $py = Join-Path $repo ".venv\Scripts\python.exe"

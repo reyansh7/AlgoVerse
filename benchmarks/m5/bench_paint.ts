@@ -35,7 +35,8 @@ async function main() {
   const code = await bundle();
   const { chromium } = require(join(studio, "node_modules/playwright/index.js")) as typeof import("playwright");
   const channel = process.env.PW_CHANNEL; // e2e uses chrome when the bundled headless shell is absent
-  const browser = await chromium.launch({ headless: true, ...(channel ? { channel } : {}) });
+  const exe = process.env.ALGOVERSE_CHROME;
+  const browser = await chromium.launch({ headless: true, ...(exe ? { executablePath: exe } : channel ? { channel } : {}) });
   try {
     const page = await browser.newPage({ viewport: { width: 1000, height: 560 }, deviceScaleFactor: 1 });
     await page.setContent(`<!doctype html><html><body style="margin:0;background:#080b10"><canvas id="c" style="width:1000px;height:560px"></canvas><script>${code}<\/script></body></html>`);

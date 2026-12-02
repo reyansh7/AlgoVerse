@@ -60,9 +60,14 @@ The text panel used to go blank on the last step, because the frame (and its str
 
 Screenshots: `docs/architecture/handover-evidence/`.
 
-Semantic scores are the held-out-3 numbers already recorded (ops 0.887 / 0.797, structures 0.947 / 0.923). They were not retuned. The 0.95 / 0.90 operation targets are not met.
+Semantic scores are the held-out-3 numbers already recorded (ops 0.887 / 0.797, structures 0.947 / 0.923). They were not remeasured in this pass and were not retuned. The 0.95 / 0.90 operation targets are not met.
 
-SDK import, seven fresh processes: median 17.3 ms (budget 30 ms). Structure-mode tracing overhead remains about 43× on the published bubble benchmark; a no-op line callback is already about 4.5×, so 20× is not reachable in this pure-Python tracer. Paint at 50,000 marks was measured at about 85 FPS after the M9 culling change (`benchmarks/m9/`).
+Remeasured on this machine (CPython 3.13.11, 2026-12-02), not the older laptop figures:
+
+- `import algoverse` in seven fresh processes of the installed wheel: 51, 42, 54, 47, 47, 46, 55 ms, median 47 ms. That is above the 30 ms budget.
+- Structure-mode bubble sort, n=200, median of 5 runs after 2 warmups: untraced 1.648 ms, traced 64.448 ms, 39.1×. The recording stores 5 events (`trace.last.events()`). The benchmark's own `events` field stays 0 because it reads a missing attribute. The time is in the `sys.monitoring` callbacks, not in a large log. This run does not reach 20×, and it does not show a small Python change that would. A native tracer was not added.
+- Paint, unofficial, Headless Chromium on this machine: 50,000 marks all moving did not hold 60 fps (p95 about 17.5 ms, about 57 fps). The same scene with about 2% of the marks moving did (p95 about 15.3 ms). The older "about 85 FPS" figure is a different machine and is not this run.
+- Opening an exported HTML file in an already-running browser: stage visible in 328 ms the first time and 109 ms the second. At 1×, autoplay moved a 37-step bubble sort to step 3 in 2.5 s. Previous step moved back one step.
 
 ## Security
 
@@ -82,4 +87,21 @@ Generators, coroutines, and worker-thread frames are not traced. They run, and t
 
 ## Release
 
-Not tagged and not pushed. A local wheel is at `dist/algoverse-0.2.0-py3-none-any.whl` (360 KB). It contains `algoverse/_studio/index.html`, the tracing package, and the `algoverse` console script. `dist/` is build output and is not committed.
+Not tagged and not pushed.
+
+```powershell
+pip install --force-reinstall C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse\dist\algoverse-0.2.0-py3-none-any.whl
+```
+
+That wheel is 406,747 bytes, sha256 `46dfeb2fa16e4bef8a4ed3eea24f68227bf6070b9478103a4d8d28ed180cd7f0`. Studio bundle: `algoverse/_studio/assets/index-DYUStWvr.js`. It contains the playback hold and the file playback fallback. `dist/` is build output and is not committed.
+
+Installed into a clean venv at `%TEMP%\algoverse-accept2\venv` and checked there, not from the checkout:
+
+- Nine toolchains verified by `algoverse doctor`.
+- Python bubble, recursion, graph, knapsack, and string scan returned the expected values and opened Studio.
+- JavaScript, TypeScript, C, C++, Java, Rust, Go, and C# bubble sorts exited 0. C++ stdout was `1 3 5 7 9` with no GDB thread-exit text.
+- IndexError, a C++ missing semicolon, and a failing assertion exited 1 and kept the original failure.
+- `algoverse inspect` on the bubble session: IR v1, 143 events, complete, no problems.
+- `algoverse export --html` wrote a self-contained page. Opening that file as `file://` drew the stage with no page errors. HTTP playback is not the check that passed.
+
+`Algoverse-dev` is still detached at `cdf4191`, which is an ancestor of this branch, and `git status` there was clean. It has no unique commits. Deletion still needs your approval. Keep the recovery worktree and `Algoverse-m2-staging\toolchains`.

@@ -16,5 +16,5 @@
     "paths": { "@ir1/*": ["../packages/trace/src/ir1/*"] }
   },
   "include": ["src", "vite.config.ts", "playwright.config.ts", "e2e", "../packages/trace/src/ir1/*.ts", "../packages/trace/src/ir1/engine/*.ts"],
-  "exclude": ["../packages/trace/src/ir1/*.test.ts"]
+  "exclude": ["../packages/trace/src/ir1/*.test.ts", "src/**/*.test.ts"]
 }

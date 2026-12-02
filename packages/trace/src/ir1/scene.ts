@@ -33,6 +33,8 @@ export interface GraphScene {
   tree: [string, string][];
   focus: string | null;
   focusEdge: [string, string] | null;
+  /** Result order. Painted as a path only when consecutive keys are real edges. */
+  order: string[];
   tone: Step["tone"];
 }
 export interface GenericScene {
@@ -117,7 +119,12 @@ export class Timeline {
     const step = this.steps[idx];
     if (!step) return { kind: "generic", step: 0, tone: "start" };
     if (step.scene === "array") return this.arrayAt(idx);
-    if (step.scene === "graph") return graphScene(step as GraphStep, idx);
+    if (step.scene === "graph") {
+      const edges = this.analysis.graph?.edges ?? [];
+      const done = this.steps[n - 1];
+      const proven = done?.scene === "graph" && trailIsPath((done as GraphStep).trail, edges);
+      return graphScene(step as GraphStep, idx, edges, proven);
+    }
     if (step.scene === "structures") return { kind: "structures", step: idx, es: (step as StructureStep).es, tone: step.tone };
     return { kind: "generic", step: idx, tone: step.tone };
   }
@@ -144,15 +151,24 @@ export class Timeline {
   }
 }
 
-function graphScene(step: GraphStep, idx: number): GraphScene {
+function trailIsPath(trail: string[], edges: [string, string, string?][]): boolean {
+  if (trail.length < 2) return false;
+  const touch = new Set(edges.flatMap(([a, b]) => [`${a}>${b}`, `${b}>${a}`]));
+  return trail.every((k, i) => i === 0 || touch.has(`${trail[i - 1]}>${k}`));
+}
+
+function graphScene(step: GraphStep, idx: number, edges: [string, string, string?][], proven: boolean): GraphScene {
   const roles: Record<string, NodeRole> = {};
   for (const k of step.visited) roles[k] = "visited";
   for (const k of step.frontier) roles[k] = "frontier";
-  for (const k of step.trail) roles[k] = "path";
+  const trail = step.trail;
+  // A visit-order prefix can be a path by accident. Paint it only when the
+  // returned sequence itself is a path of observed edges.
+  if (proven && trailIsPath(trail, edges)) for (const k of trail) roles[k] = "path";
   if (step.current) roles[step.current] = "current";
   return {
     kind: "graph", step: idx, roles, queue: step.frontier.slice(), tree: step.tree.slice(),
-    focus: step.focus ?? null, focusEdge: step.focusEdge ?? null, tone: step.tone,
+    focus: step.focus ?? null, focusEdge: step.focusEdge ?? null, order: trail.slice(), tone: step.tone,
   };
 }
 

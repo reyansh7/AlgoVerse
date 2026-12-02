@@ -10,6 +10,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export const SPEEDS = [0.5, 1, 1.5, 2, 4] as const;
 const STEP_MS = 1100;
 const ANIM = 0.62;
+/** Stay just short of the next integer during the hold, or the next frame treats it as a new step. */
+const HOLD = 1 - 1e-4;
+
+/**
+ * One playback frame. `p` moves through the step for the first 62% of `dur`,
+ * then holds. It becomes the next integer only when the full duration elapses.
+ * Landing on that integer early makes the following frame skip another step.
+ */
+export function advancePlay(p: number, phase: number, dt: number, dur: number, max: number): { p: number; phase: number } {
+  const base = Math.floor(p + 1e-9);
+  if (base >= max) return { p: max, phase: 0 };
+  const next = phase + dt;
+  if (next >= dur) return { p: Math.min(max, base + 1), phase: 0 };
+  const f = Math.min(1, next / (dur * ANIM));
+  return { p: base + (f >= 1 ? HOLD : f), phase: next };
+}
 
 export interface Playback {
   p: number;
@@ -78,14 +94,9 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
           }
           if (pRef.current !== max) commit(max);
         } else {
-          phase.current += dt;
-          const f = Math.min(1, phase.current / (dur * ANIM));
-          if (phase.current >= dur) {
-            phase.current = 0;
-            commit(base + 1);
-          } else {
-            commit(base + f);
-          }
+          const stepped = advancePlay(pRef.current, phase.current, dt, dur, max);
+          phase.current = stepped.phase;
+          if (stepped.p !== pRef.current) commit(stepped.p);
         }
       }
       raf = requestAnimationFrame(tick);

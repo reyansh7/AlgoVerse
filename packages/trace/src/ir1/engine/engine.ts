@@ -87,6 +87,10 @@ export class Engine {
   private rowOf = new Map<number, [number, number]>();
   /** int variables that index a drawn sequence: used inside a subscript in the executed source AND in range (evidence, never names) */
   cursors: string[] = [];
+  /** matrix cell key -> seq of its first observed write, so computed cells stay distinct from the initial fill */
+  private cellWritten = new Map<string, number>();
+  /** visit order of graph keys collected into a result list at the state being drawn */
+  private visitOrder = new Map<string, number>();
   private targets = new Map<string, Set<string>>();
   /** observed calls (implicit scopes such as <genexpr> / <module> are folded away) */
   private calls = new Map<number, CallNode>();
@@ -328,9 +332,15 @@ export class Engine {
         const role = OP_ROLE[o.op] ?? "focus";
         for (const t of o.targets) {
           const parent = this.rowParent(t.oid);
-          if (parent && typeof t.path?.[0] === "number") hl.push([`o:${parent[0]}:${parent[1]},${t.path[0]}`, role]);
+          if (parent && typeof t.path?.[0] === "number") {
+            const cell = `o:${parent[0]}:${parent[1]},${t.path[0]}`;
+            hl.push([cell, role]);
+            if ((o.op === "write" || o.op === "cell_update" || o.op === "relax") && !this.cellWritten.has(cell)) this.cellWritten.set(cell, e.seq);
+          }
           const a = keyPart(t.path?.[0]), b = keyPart(t.path?.[1]);
-          hl.push([a === undefined ? `n:${t.oid}` : b === undefined ? `o:${t.oid}:${a}` : `o:${t.oid}:${a},${b}`, role]);
+          const cellKey = a === undefined ? `n:${t.oid}` : b === undefined ? `o:${t.oid}:${a}` : `o:${t.oid}:${a},${b}`;
+          hl.push([cellKey, role]);
+          if ((o.op === "write" || o.op === "cell_update" || o.op === "relax") && b !== undefined && this.panelOf(t.oid)?.kind === "matrix" && !this.cellWritten.has(cellKey)) this.cellWritten.set(cellKey, e.seq);
           if (graphPanel && t.path?.[0] !== undefined && typeof t.path[0] !== "number") hl.push([`gk:${valueKey(t.path[0])}`, role]);
           if (graphPanel && listOids.has(t.oid) && (o.op === "push" || o.op === "enqueue" || o.op === "insert")) {
             const items = state.objects.get(t.oid)?.items ?? [];
@@ -459,7 +469,10 @@ export class Engine {
         if (tg && bound.size && ![...bound].some((n) => tg.has(n))) continue;
         if (p.kind === "string") {
           const c = marks.find((m) => m.id === `s:${k}`);
-          if (c) { ax = c.x + c.w / 2; ay = c.y + c.h + 30; }
+          if (c) {
+            ax = c.x + c.w / 2; ay = c.y + c.h + 30;
+            if (c.role === "idle" || c.role === "muted") c.role = "focus";
+          }
         } else if (p.kind === "array") {
           const o = state.objects.get(p.oids[0]);
           if (!o || k >= o.items.length || k >= CAP_CELLS * (p.bars ? 40 : 1)) continue;
@@ -641,6 +654,7 @@ export class Engine {
     const state = this.replay.seek(step.seq);
     const ids = this.idsAt(k);
     const hl = new Map(step.hl);
+    for (const [cell, seq] of this.cellWritten) if (seq <= step.seq && !hl.has(cell)) hl.set(cell, "visited");
     const marks: Mark[] = [];
     const panels: PanelBox[] = [];
     const boxes = this.layoutBoxes(state, k);
@@ -657,7 +671,11 @@ export class Engine {
         case "matrix": marks.push(...layoutMatrix(ctx, oid, box)); break;
         case "linked_list": marks.push(...layoutList(ctx, p.oids, box, p.slots ?? [])); break;
         case "tree": marks.push(...layoutTree(ctx, p.oids, box, p.slots ?? [])); break;
-        case "graph": marks.push(...layoutGraph(ctx, oid, this.graph!, this.graphRoles(state, step), box)); break;
+        case "graph": {
+          const roles = this.graphRoles(state, step);
+          marks.push(...layoutGraph(ctx, oid, this.graph!, roles, box, this.visitOrder));
+          break;
+        }
         case "callstack": marks.push(...layoutCallStack(ctx, box)); break;
         case "calltree": if (this.tree) marks.push(...layoutCallTree(ctx, this.tree.nodes, this.tree.leaves, this.tree.depth, step.seq, box)); break;
         case "string": {
@@ -713,6 +731,22 @@ export class Engine {
       for (const v of state.objects.get(p.oids[0])?.items ?? []) { const k = this.graphKey(state, v); if (k && keys.has(k) && !roles.has(k)) roles.set(k, "frontier"); }
     }
     for (const [k, r] of step.hl) if (k.startsWith("gk:")) roles.set(k.slice(3), r === "visit" ? "current" : r);
+    const hot = [...step.hl].filter(([k]) => k.startsWith("gk:")).map(([k]) => k.slice(3));
+    const current = [...roles.entries()].find(([k, r]) => !k.startsWith("e:") && (r === "current" || r === "visit"));
+    if (current) for (const h of hot) if (h !== current[0]) roles.set(`e:${current[0]}>${h}`, "current");
+    // A list of node keys is a result. Number that order. Paint it as a path only when
+    // consecutive entries are real edges; a visit order is not a path.
+    const frontierOids = new Set(this.panels.filter((p) => p.kind === "stack" || p.kind === "queue" || p.kind === "heap").map((p) => p.oids[0]));
+    let best: string[] = [];
+    for (const [oid, o] of state.objects) {
+      if (o.kind !== "list" || oid === g.oid || frontierOids.has(oid)) continue;
+      const seq = o.items.map((v) => this.graphKey(state, v)).filter((k): k is string => !!k && keys.has(k));
+      if (seq.length >= 2 && seq.length === o.items.length && seq.length > best.length) best = seq;
+    }
+    const touch = new Set(g.edges.flatMap(([a, b]) => [`${a}>${b}`, `${b}>${a}`]));
+    const isPath = best.length > 1 && best.every((k, i) => i === 0 || touch.has(`${best[i - 1]}>${k}`));
+    if (isPath) for (let i = 1; i < best.length; i++) if (!roles.has(`e:${best[i - 1]}>${best[i]}`)) roles.set(`e:${best[i - 1]}>${best[i]}`, "link");
+    this.visitOrder = new Map(best.map((k, i) => [k, i + 1]));
     return roles;
   }
 }

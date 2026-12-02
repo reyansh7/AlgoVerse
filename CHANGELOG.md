@@ -6,6 +6,13 @@ Versions before 0.2.0 were not published to PyPI.
 
 ## Unreleased
 
+### Fixed
+
+- Exported HTML plays when opened as a file. The page does not stay on "Waiting for a trace" if the browser refuses a module worker.
+- Graph nodes keep visited, frontier, current, and unseen apart. A visit order is numbered, and it is drawn as a path only when the returned sequence is a path of observed edges.
+- Call-tree nodes show their arguments and return values. A written table cell stays visible after the write. A string cursor highlights the character it names.
+- GDB console text, including a thread-exit note glued onto program output, is not written to the program's stdout. C, C++, and Rust share that filter.
+
 ### Added
 
 - M8 groundwork: ADR-0017 (language adapter contract), a language-independent

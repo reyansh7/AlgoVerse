@@ -120,7 +120,7 @@ All under `docs/architecture/m8-evidence/` (committed PNG + `.avtrace`; standalo
 - `rust-studio.png` / `rust-visual.avtrace`
 - `csharp-studio.png` / `csharp-visual.avtrace`
 
-Earlier milestone stills remain under `docs/architecture/m2-evidence/` … `m6-evidence/`. Official stills are captured with `scripts/m8-screenshot.mjs` over loopback HTTP (`PW_CHANNEL=chrome`), never from a `file://` worker.
+Earlier milestone stills remain under `docs/architecture/m2-evidence/` … `m6-evidence/`. Official language stills were captured with `scripts/m8-screenshot.mjs` over loopback HTTP. Exported HTML is a separate path: it plays from `file://` on the main thread when a module worker cannot start. That was checked in Chromium, not inferred from HTTP playback.
 
 ## 9. Terminal diagnostic examples
 

@@ -9,6 +9,7 @@ import { classifyTrace } from "@ir1/classify";
 import { follow, latestSession, readFileText, readParams, type LinkStatus } from "./source";
 import { exportStandaloneHtml, downloadText } from "./exportHtml";
 import { usePlayback, SPEEDS } from "./playback";
+import { createSession } from "./session";
 import { ArrayStage } from "./ArrayStage";
 import { GraphStage } from "./GraphStage";
 import { EngineStage, type Renderer } from "./EngineStage";
@@ -69,7 +70,11 @@ const TONE_LABEL: Record<Step["tone"], string> = {
 };
 
 export function App() {
-  const workerRef = useRef<Worker | null>(null);
+  const workerRef = useRef<{ postMessage(m: ToWorker): void; terminate(): void } | null>(null);
+  const modeRef = useRef<"worker" | "main">("worker");
+  const mainRef = useRef<ReturnType<typeof createSession> | null>(null);
+  const nativeWorker = useRef<Worker | null>(null);
+  const snapRef = useRef<Snapshot | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [status, setStatus] = useState<LinkStatus>("idle");
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -80,6 +85,7 @@ export function App() {
   const [focusMode, setFocusMode] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [workerReady, setWorkerReady] = useState(false);
+  snapRef.current = snap;
   const fileRef = useRef<HTMLInputElement>(null);
   const rawRef = useRef("");
   const reduced = useReducedMotion();
@@ -96,12 +102,9 @@ export function App() {
     }
   }, [theme]);
 
-  // worker
+  // worker, or the same session on the page when a worker cannot start
   useEffect(() => {
-    const w = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-    workerRef.current = w;
-    w.onmessage = (ev: MessageEvent<FromWorker>) => {
-      const m = ev.data;
+    const deliver = (m: FromWorker) => {
       if (m.type === "snapshot") {
         setLoadError(null);
         setSnap(m.snap);
@@ -116,10 +119,40 @@ export function App() {
         }
       }
     };
+    const main = createSession(deliver);
+    mainRef.current = main;
+    let worker: Worker | null = null;
+    const useMain = () => {
+      modeRef.current = "main";
+      try { worker?.terminate(); } catch { /* already gone */ }
+      worker = null;
+      nativeWorker.current = null;
+    };
+    // A module worker's blob origin is null under file://, so it never answers.
+    if (location.protocol === "file:") useMain();
+    else {
+      try {
+        worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+        nativeWorker.current = worker;
+        modeRef.current = "worker";
+        worker.onmessage = (ev: MessageEvent<FromWorker>) => deliver(ev.data);
+        worker.onerror = () => useMain();
+      } catch {
+        useMain();
+      }
+    }
+    workerRef.current = {
+      postMessage(m: ToWorker) {
+        if (modeRef.current === "worker" && worker) worker.postMessage(m);
+        else main.handle(m);
+      },
+      terminate() { worker?.terminate(); },
+    };
     setWorkerReady(true);
     return () => {
       setWorkerReady(false);
-      w.terminate();
+      worker?.terminate();
+      nativeWorker.current = null;
     };
   }, []);
   const send = useCallback((m: ToWorker) => workerRef.current?.postMessage(m), []);
@@ -160,11 +193,22 @@ export function App() {
   const [drawn, setDrawn] = useState<{ r: "svg" | "canvas"; marks: number } | null>(null);
   const onRenderer = useCallback((r: "svg" | "canvas", marks: number) => setDrawn((d) => (d && d.r === r && d.marks === marks ? d : { r, marks })), []);
 
-  // standalone HTML export / __AV_TRACE__ boot, after the worker is listening
+  // standalone HTML export / __AV_TRACE__ boot, after the worker is listening.
+  // If the worker never produces a snapshot, replay on the main thread.
   useEffect(() => {
     if (!workerReady) return;
     const boot = window.__AV_TRACE__;
-    if (typeof boot === "string" && boot.length) loadText(boot);
+    if (typeof boot !== "string" || !boot.length) return;
+    loadText(boot);
+    const timer = window.setTimeout(() => {
+      if (snapRef.current || modeRef.current === "main") return;
+      modeRef.current = "main";
+      try { nativeWorker.current?.terminate(); } catch { /* ignore */ }
+      nativeWorker.current = null;
+      mainRef.current?.handle({ type: "reset" });
+      mainRef.current?.handle({ type: "lines", lines: boot.split(/\r?\n/) });
+    }, 800);
+    return () => window.clearTimeout(timer);
   }, [workerReady, loadText]);
 
   // hub connection — wait for the worker so the first SSE batch is not dropped

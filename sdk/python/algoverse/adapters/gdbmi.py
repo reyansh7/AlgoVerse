@@ -23,6 +23,44 @@ from typing import Any
 MAX_STEPS = 20000
 MAX_ITEMS = 32
 _MI_LINE = re.compile(r"^\d*[\^*+=~@&]|^[(]gdb[)]")
+_GLUED_STREAM = re.compile(r'([~@&])"(?:\\.|[^"\\])*"')
+_THREAD_EXIT = re.compile(r"\s*\[Thread .+ exited with code \d+\]\s*")
+
+
+def _unescape_mi(text: str) -> str:
+    return text.replace(r"\n", "\n").replace(r"\t", "\t").replace(r"\"", '"').replace(r"\\", "\\")
+
+
+def _debugger_note(text: str) -> bool:
+    """GDB/MI chatter that is not the program's own stdout."""
+    s = text.strip()
+    if not s or s.startswith("(gdb)"):
+        return True
+    rest = _THREAD_EXIT.sub("", s).strip()
+    return rest == "" and _THREAD_EXIT.search(s) is not None
+
+
+def program_text(line: str) -> str:
+    """Inferior text from one read line, with debugger streams removed.
+
+    A program that prints no trailing newline can share a line with a GDB
+    console record (``~"..."``). That record is the debugger, not the program.
+    A target stream (``@"..."``) is the program and is kept. A line that is
+    already only debugger chatter yields an empty string.
+    """
+    if _GLUED_STREAM.search(line):
+        parts: list[str] = []
+        pos = 0
+        for m in _GLUED_STREAM.finditer(line):
+            parts.append(line[pos:m.start()])
+            if m.group(1) == "@":
+                parts.append(_unescape_mi(m.group(0)[2:-1]))
+            pos = m.end()
+        parts.append(line[pos:])
+        return _THREAD_EXIT.sub("", "".join(parts))
+    if _debugger_note(line) or _MI_LINE.match(line.strip()):
+        return ""
+    return line + "\n"
 _HEX = re.compile(r"^0x[0-9a-fA-F]+$")
 _INT = re.compile(r"^-?\d+$")
 
@@ -495,15 +533,18 @@ class GdbSession:
                     self.inferior_out.append(text)
             if rec.get("kind") == "=" and rec.get("cls") == "message":
                 text = str((rec.get("results") or {}).get("text") or "")
-                if text:
+                if text and not _debugger_note(text):
                     # netcoredbg emits C# Console output as =message
                     sys.stdout.write(text)
                     sys.stdout.flush()
                     self.inferior_out.append(text)
         for s in leftover:
-            sys.stdout.write(s + "\n")
+            text = program_text(s)
+            if not text:
+                continue
+            sys.stdout.write(text)
             sys.stdout.flush()
-            self.inferior_out.append(s + "\n")
+            self.inferior_out.append(text)
 
     def close(self) -> None:
         if self.proc is None:

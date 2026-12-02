@@ -89,6 +89,7 @@ export function GraphStage({ meta, frame, opacity = 1 }: Props) {
           const isCur = to.focus === n.key;
           const wasCur = from.focus === n.key;
           const ring = isCur && wasCur ? 1 : isCur ? t : wasCur ? 1 - t : 0;
+          const order = (t >= 0.5 ? to.order : from.order).indexOf(n.key);
           return (
             <g key={n.key} transform={`translate(${p.x} ${p.y})`} data-node={n.label} data-role={rb}>
               {ring > 0 && <circle r={geo.r + 7 + 3 * ring} className="node-ring" opacity={ring} />}
@@ -97,6 +98,11 @@ export function GraphStage({ meta, frame, opacity = 1 }: Props) {
               <text className={`node-label role-${t >= 0.5 ? rb : ra}`} fontSize={Math.max(11, geo.r * 0.72)} textAnchor="middle" dy="0.35em">
                 {label.get(n.key)}
               </text>
+              {order >= 0 && (
+                <text className="node-order" y={geo.r + 16} textAnchor="middle" fontSize={11}>
+                  {order + 1}
+                </text>
+              )}
             </g>
           );
         })}

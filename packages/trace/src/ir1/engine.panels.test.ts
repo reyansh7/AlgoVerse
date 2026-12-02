@@ -11,6 +11,7 @@ import { IrStream } from "./stream";
 import { recognize } from "./recognize";
 import { analyse } from "./semantics";
 import { Engine } from "./engine/engine";
+import { Timeline } from "./scene";
 import type { AvtraceLine } from "./types";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -125,4 +126,57 @@ test("Engine.plan early-exits on a huge write-heavy trace and does not add Done"
   // Walking 12k applies plus every write-op is much slower than an 80-step prefix.
   assert.ok(ms < 2_000, `early-exit plan took ${ms.toFixed(1)} ms`);
   console.log(`  early-exit: ${stream.events.length} events, ${rec.ops.length} ops, steps=${eng.steps.length}, omitted=${eng.omitted}, plan=${ms.toFixed(1)} ms`);
+});
+
+test("call-tree nodes carry their arguments and return values outside the circle", () => {
+  const { eng } = engine("m5-calls.avtrace");
+  const mid = eng.sceneAt(Math.min(8, eng.steps.length - 1));
+  const labels = mid.marks.filter((m) => m.id.startsWith("ctl:")).map((m) => m.label);
+  assert.ok(labels.some((l) => l?.startsWith("ways(")), `call labels=${labels}`);
+  const last = eng.sceneAt(eng.steps.length - 1);
+  const returns = last.marks.filter((m) => m.id.startsWith("ctr:")).map((m) => m.label);
+  assert.ok(returns.some((l) => l?.startsWith("→")), `returns=${returns}`);
+});
+
+test("graph final frame keeps visited nodes and a visit order, and a path stroke only for a real path", () => {
+  const names = ["bfs-listqueue.avtrace", "bfs-grid.avtrace", "bfs-renamed.avtrace", "m5-dfs.avtrace"];
+  const hit = names.map((name) => ({ name, a: analyse(load(name)) })).find((x) => x.a.scene === "graph");
+  assert.ok(hit, `no graph scene in ${names}`);
+  const a = hit.a;
+  const last = new Timeline(a).sceneAt(a.steps.length - 1);
+  assert.equal(last.kind, "graph");
+  if (last.kind !== "graph") return;
+  const roles = new Set(Object.values(last.roles));
+  assert.ok(roles.has("visited"), `${hit.name} roles=${[...roles]}`);
+  assert.ok(!roles.has("path"), `${hit.name} visit order was painted as a path: ${[...roles]}`);
+  assert.ok(last.order.length >= 3, `${hit.name} order=${last.order}`);
+  const mid = new Timeline(a).sceneAt(Math.max(1, Math.floor(a.steps.length / 3)));
+  if (mid.kind === "graph") {
+    const live = new Set(Object.values(mid.roles));
+    assert.ok(live.has("visited") || live.has("frontier") || live.has("current"), `mid roles=${[...live]}`);
+    assert.ok(!live.has("path"), `${hit.name} mid visit order was painted as a path`);
+  }
+});
+
+test("a written matrix cell stays marked after the write, and the write step is the active cell", () => {
+  const { eng } = engine("m5-table.avtrace");
+  assert.ok(eng.panels.some((p) => p.kind === "matrix"));
+  const write = eng.steps.findIndex((s) => s.primitive === "cell-update" || s.hl.some(([k, r]) => k.startsWith("o:") && k.includes(",") && r === "write"));
+  assert.ok(write > 0, "no matrix cell write");
+  const active = eng.sceneAt(write).marks.filter((m) => m.id.startsWith("m:") && m.role === "write");
+  assert.ok(active.length >= 1, "active cell not highlighted");
+  const later = eng.sceneAt(eng.steps.length - 1).marks.filter((m) => m.id.startsWith("m:") && (m.role === "visited" || m.role === "write"));
+  assert.ok(later.length >= 2, `computed cells=${later.length}`);
+});
+
+test("a string index cursor highlights the character it names", () => {
+  const { eng } = engine("m5-string_scan.avtrace");
+  let hit = false;
+  for (let i = 0; i < eng.steps.length; i++) {
+    const marks = eng.sceneAt(i).marks;
+    const cursor = marks.find((m) => m.label === "▲ i");
+    const focused = marks.find((m) => m.id.startsWith("s:") && m.role === "focus");
+    if (cursor && focused) { hit = true; break; }
+  }
+  assert.ok(hit, "no step showed the string cursor on a focused character");
 });

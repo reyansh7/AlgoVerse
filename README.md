@@ -22,8 +22,11 @@ pip install algoverse-0.2.0-py3-none-any.whl   # once a wheel is built locally
 algoverse doctor
 algoverse run path/to/program.py --save rec.avtrace
 algoverse inspect rec.avtrace
-algoverse open rec.avtrace          # Studio; or: export --html -o rec.html
+algoverse open rec.avtrace
+algoverse export --html -o rec.html rec.avtrace
 ```
+
+`rec.html` is one file. Double-click it. It plays with no network, server, Node, or Python. A module worker is used when the browser allows one; a `file://` page runs the same session on the main thread.
 
 From this repository, after `cd studio && npm run build` so
 `sdk/python/algoverse/_studio` exists:

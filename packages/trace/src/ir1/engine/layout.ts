@@ -417,7 +417,7 @@ export function layoutGraphLayers(keys: string[], edges: [string, string, string
   return pos;
 }
 
-export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<string, Role>, box: Box): Mark[] {
+export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<string, Role>, box: Box, order?: Map<string, number>): Mark[] {
   const out: Mark[] = [];
   const n = g.keys.length;
   const rowsN = new Set([...g.pos.values()].map((p) => p.y)).size;
@@ -442,6 +442,8 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   for (const k of g.keys.slice(0, 200)) {
     const c = xy(k);
     out.push({ id: `g:${oid}:${k}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: g.labels.get(k), role: roles.get(k) ?? "idle", fs: Math.max(10, Math.min(16, r * 0.7)) });
+    const nOrd = order?.get(k);
+    if (nOrd) out.push({ id: `go:${oid}:${k}`, kind: "text", panel: ctx.panel, x: c.x, y: c.y + r + 14, w: 0, h: 0, label: String(nOrd), role: "index", fs: 11, anchor: "middle" });
   }
   void n;
   return out;
@@ -568,9 +570,14 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
     const p = pos(n);
     const done = n.exit !== undefined && n.exit <= seq;
     const role: Role = n.fr === topVisible ? "current" : done ? "visited" : live.has(n.fr) ? "frontier" : "idle"; // NodeRole vocabulary: written, never matched
-    out.push({ id: `ct:${n.fr}`, kind: wide ? "rect" : "circle", panel: ctx.panel, x: wide ? p.x : p.x + w / 2 - Math.min(w, h) / 2, y: p.y, w: wide ? w : Math.min(w, h), h: wide ? h : Math.min(w, h), label: wide ? n.label : undefined, role, fs: Math.max(9, Math.min(13, w * 0.19)) });
-    if (done && n.ret !== undefined && slot >= 34) {
-      out.push({ id: `ctr:${n.fr}`, kind: "text", panel: ctx.panel, x: p.x + w / 2, y: p.y + h + 11, w: 0, h: 0, label: n.unwound ? "raised" : `→ ${n.ret}`, role: "muted", fs: 11, anchor: "middle" });
+    const nodeW = wide ? w : Math.min(w, h);
+    const nodeH = wide ? h : Math.min(w, h);
+    const nx = wide ? p.x : p.x + w / 2 - nodeW / 2;
+    out.push({ id: `ct:${n.fr}`, kind: wide ? "rect" : "circle", panel: ctx.panel, x: nx, y: p.y, w: nodeW, h: nodeH, role, fs: 12 });
+    // A text mark is not clipped to the node, so the arguments stay readable on a small circle.
+    out.push({ id: `ctl:${n.fr}`, kind: "text", panel: ctx.panel, x: nx + nodeW + 6, y: p.y + nodeH / 2, w: 0, h: 0, label: n.label, role: n.fr === top ? "current" : "muted", fs: 12, anchor: "start" });
+    if (done && n.ret !== undefined) {
+      out.push({ id: `ctr:${n.fr}`, kind: "text", panel: ctx.panel, x: nx + nodeW + 6, y: p.y + nodeH / 2 + 14, w: 0, h: 0, label: n.unwound ? "raised" : `→ ${n.ret}`, role: "muted", fs: 11, anchor: "start" });
     }
   }
   return out;
