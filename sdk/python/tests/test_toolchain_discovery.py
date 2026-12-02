@@ -37,6 +37,8 @@ def clean(monkeypatch, tmp_path):
     tools._CFG_CACHE = None
     tools._NEWEST.clear()
     tools._WORKING.clear()
+    tools._TOOLCHAIN.clear()
+    tools._GDB_OK.clear()
     yield
 
 
@@ -151,10 +153,48 @@ def test_newest_prefers_highest_version(tmp_path, monkeypatch):
     new = _fake(tmp_path / "tc" / "bin" / "gcc", "#!/bin/sh\necho 'gcc (GCC) 14.2.0'\n")
     monkeypatch.setenv("PATH", str(old.parent))
     monkeypatch.setenv("ALGOVERSE_TOOLCHAIN_DIR", str(tmp_path / "tc"))
+    # Production discovery still searches /usr/bin and the other standard roots.
+    # This test only has the two fakes; a real system gcc must not win on version.
+    monkeypatch.setattr(tools, "standard_roots", lambda name: [])
     assert tools.newest(("gcc",), env_var="ALGOVERSE_CC") == str(new)
     monkeypatch.setenv("ALGOVERSE_CC", str(old))
     tools._NEWEST.clear()
     assert tools.newest(("gcc",), env_var="ALGOVERSE_CC") == str(old)
+
+
+def test_compatible_compiler_skips_a_newer_binary_gdb_cannot_run(monkeypatch):
+    """Clang 20 can sort above gcc and still be the wrong toolchain."""
+    monkeypatch.setattr(tools, "_rank_compilers", lambda names, env_var: ["clang-new", "gcc-old"])
+    probes = {"clang-new": "clang-bin", "gcc-old": "gcc-bin"}
+
+    def kept(compiler, lang):
+        assert lang == "cpp"
+        return probes[compiler], "dir"
+
+    monkeypatch.setattr(tools, "_kept_probe", kept)
+    monkeypatch.setattr(tools.shutil, "rmtree", lambda *a, **k: None)
+    monkeypatch.setattr(tools, "which_all", lambda name, **k: [("gdb", "PATH")] if name == "gdb" else [])
+
+    def runs(gdb, binary, cache_key=None):
+        return binary == "gcc-bin"
+
+    monkeypatch.setattr(tools, "gdb_can_start", runs)
+    assert tools.compatible_compiler(("g++", "clang++"), lang="cpp", env_var="ALGOVERSE_CXX") == "gcc-old"
+
+
+def test_compatible_compiler_skips_a_binary_that_does_not_link(monkeypatch):
+    monkeypatch.setattr(tools, "_rank_compilers", lambda names, env_var: ["clang-new", "gcc-old"])
+
+    def kept(compiler, lang):
+        if compiler == "clang-new":
+            return None
+        return "gcc-bin", "dir"
+
+    monkeypatch.setattr(tools, "_kept_probe", kept)
+    monkeypatch.setattr(tools.shutil, "rmtree", lambda *a, **k: None)
+    monkeypatch.setattr(tools, "which_all", lambda name, **k: [("gdb", "PATH")] if name == "gdb" else [])
+    monkeypatch.setattr(tools, "gdb_can_start", lambda gdb, binary, cache_key=None: True)
+    assert tools.compatible_compiler(("g++", "clang++"), lang="cpp", env_var="ALGOVERSE_CXX") == "gcc-old"
 
 
 def test_doctor_reports_how_each_tool_was_found(tmp_path, monkeypatch):

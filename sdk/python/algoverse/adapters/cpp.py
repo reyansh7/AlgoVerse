@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .c import run_c
-from .tools import newest
+from .tools import compatible_compiler
 
 # Laptop MinGW is GCC 6.3: C++14 is the supported baseline. The same
 # compiler accepts -std=c++17 experimentally (incomplete) and rejects
@@ -13,7 +13,7 @@ CPP_STD = "c++14"  # baseline; run_c() raises it with compiler_std() when the co
 
 
 def find_cxx() -> str | None:
-    return newest(("g++", "c++", "clang++"), env_var="ALGOVERSE_CXX")
+    return compatible_compiler(("g++", "c++", "clang++"), lang="cpp", env_var="ALGOVERSE_CXX")
 
 
 def run_cpp(

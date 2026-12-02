@@ -22,8 +22,9 @@ export function GenericStage({ view, cursors = [], series = [] }: { view: StateV
   const objs = new Map(view.objects);
   const mut = view.evidence.find((e) => e.k === "obj.mut") as Mut | undefined;
   const setVar = view.evidence.find((e) => e.k === "var.set") as (IrEvent & { k: "var.set"; name: string }) | undefined;
+  const receivers = new Set(top?.receivers ?? []);
   const locals = (top ? Object.entries(top.locals) : []).filter(([name, v]) => {
-    if (name !== "self" || v.t !== "ref") return true;
+    if (!receivers.has(name) || v.t !== "ref") return true;
     const o = objs.get(v.oid);
     if (!o || o.kind !== "object") return true;
     return o.entries.some(([, x]) => x.t !== "none" && x.t !== "ref");

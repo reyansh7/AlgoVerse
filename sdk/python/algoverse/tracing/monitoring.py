@@ -238,7 +238,7 @@ class _Code:
 
 
 class _Frame:
-    __slots__ = ("fr", "info", "line", "dirty", "keys", "vals", "bind", "pend",
+    __slots__ = ("fr", "info", "line", "dirty", "keys", "vals", "bind", "pend", "receiver",
                  # settrace backend only (3.11): exception / branch bookkeeping
                  "exc_pending", "handled", "jump_off", "propagating", "last_exc_id", "last_exc_ref")
 
@@ -251,12 +251,70 @@ class _Frame:
         self.vals: dict[str, dict[str, Any]] = {}
         self.bind: dict | None = None  # int locals snapshotted at LINE-enter for hinted flush
         self.pend = None  # (container, i0, i1) resolved at LINE-enter for a swap-shape line (fast flush)
+        self.receiver: str | None = None
         self.exc_pending = None
         self.handled = False
         self.jump_off = None
         self.propagating = None
         self.last_exc_id = None
         self.last_exc_ref = None
+
+
+_RECEIVER_CACHE: dict[int, str | None] = {}
+
+
+def _instance_receiver_name(frame) -> str | None:
+    """First parameter of a plain instance method, identified from the class body.
+
+    The parameter may be called anything. ``staticmethod``, ``classmethod`` and
+    ``__new__`` are not instance receivers. Cached per code object.
+    """
+    code = frame.f_code
+    key = id(code)
+    hit = _RECEIVER_CACHE.get(key, _MISSING)
+    if hit is not _MISSING:
+        return hit
+    name = _detect_instance_receiver(frame)
+    if len(_RECEIVER_CACHE) >= 2048:
+        _RECEIVER_CACHE.clear()
+    _RECEIVER_CACHE[key] = name
+    return name
+
+
+def _detect_instance_receiver(frame) -> str | None:
+    code = frame.f_code
+    if code.co_argcount < 1 or code.co_name == "__new__":
+        return None
+    qual = getattr(code, "co_qualname", "") or ""
+    # A method's qualname is ``Owner.method`` or ``fn.<locals>.Owner.method``.
+    # A free function has no dot. ``<lambda>`` and comprehensions are not methods.
+    if "." not in qual or code.co_name.startswith("<"):
+        return None
+    slot = code.co_varnames[0]
+    try:
+        inst = frame.f_locals.get(slot, _MISSING)
+    except Exception:  # noqa: BLE001 - locals proxy must never break a trace
+        return None
+    if inst is _MISSING:
+        return None
+    try:
+        mro = type(inst).__mro__
+    except Exception:  # noqa: BLE001
+        return None
+    for cls in mro:
+        try:
+            raw = cls.__dict__.get(code.co_name)
+        except Exception:  # noqa: BLE001
+            return None
+        if raw is None:
+            continue
+        if isinstance(raw, (staticmethod, classmethod)):
+            return None
+        func = getattr(raw, "__func__", raw)
+        if getattr(func, "__code__", None) is code:
+            return slot
+        return None
+    return None
 
 
 _LOAD_PREFIXES = ("LOAD_FAST", "LOAD_DEREF", "LOAD_GLOBAL", "LOAD_NAME", "LOAD_CLASSDEREF")
@@ -1128,6 +1186,8 @@ class MonitoringBackend:
         args = []
         fl = frame.f_locals
         names = info.argnames if not attached else tuple(k for k in fl.keys() if isinstance(k, str))
+        receiver = None if attached else _instance_receiver_name(frame)
+        st.receiver = receiver
         for nm in names:
             v = fl.get(nm, _MISSING)
             if v is _MISSING:
@@ -1135,7 +1195,10 @@ class MonitoringBackend:
             ev = self.enc(v)
             st.vals[nm] = ev
             st.keys[nm] = self._key(v)
-            args.append({"name": nm, "v": ev})
+            item = {"name": nm, "v": ev}
+            if receiver is not None and nm == receiver:
+                item["receiver"] = True
+            args.append(item)
         e = {"seq": 0, "k": "frame.enter", "t": _now() - self.t0, "p": "observed", "lane": 0, "fr": fr,
              "fn": _fn_ref(info),
              "args": args}
@@ -1899,8 +1962,15 @@ class MonitoringBackend:
                 continue
             objs.append({"oid": entry[0], "gen": 1, "type": _obj_typeref(type(obj)),
                          "snap": self._obj_snap(entry[2], entry[3], 0)})
-        frames = [{"fr": st.fr, "fn": _fn_ref(st.info),
-                   "locals": [{"name": k, "v": v} for k, v in st.vals.items()]} for st in self.frames.values()]
+        frames = []
+        for st in self.frames.values():
+            locals = []
+            for k, v in st.vals.items():
+                item = {"name": k, "v": v}
+                if st.receiver is not None and k == st.receiver:
+                    item["receiver"] = True
+                locals.append(item)
+            frames.append({"fr": st.fr, "fn": _fn_ref(st.info), "locals": locals})
         self._emit("checkpoint", "reconstructed", objects=objs, lanes=[{"lane": 0, "frames": frames}])
         self.next_checkpoint_at = len(self.ev) + self.checkpoint_every
         self.next_checkpoint = min(self.next_checkpoint_at, len(self.ev) + self.LIMIT_STRIDE)

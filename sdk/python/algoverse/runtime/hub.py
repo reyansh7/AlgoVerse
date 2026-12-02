@@ -30,6 +30,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import sys
 import threading
 import time
@@ -461,7 +462,27 @@ def serve(port: int = 0, idle: float = 600.0, home: Path | None = None, ready_ou
     return srv
 
 
+def _survive_parent_exit() -> None:
+    """The hub must outlive the traced program (ADR-0004).
+
+    On POSIX, a closed pipe or a hangup when the parent exits kills a process
+    that has not ignored SIGPIPE/SIGHUP, and the exit handler then deletes
+    hub.json. Windows keeps the hub via process-creation flags in the client.
+    """
+    if sys.platform == "win32":
+        return
+    for name in ("SIGHUP", "SIGPIPE"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, signal.SIG_IGN)
+        except (OSError, ValueError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _survive_parent_exit()
     ap = argparse.ArgumentParser(prog="python -m algoverse.runtime.hub")
     ap.add_argument("--port", type=int, default=int(os.environ.get("ALGOVERSE_PORT") or 0))
     ap.add_argument("--idle", type=float, default=float(os.environ.get("ALGOVERSE_HUB_IDLE") or 600))

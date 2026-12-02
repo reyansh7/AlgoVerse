@@ -177,7 +177,7 @@ def run_untraced(script: Path, stdin: str, *, timeout: float) -> dict:
             if isinstance(proc, dict):
                 return proc
         elif lang == "java":
-            from .adapters.java import compile_java, find_java, find_javac
+            from .adapters.java import find_java, find_javac
             javac, java = find_javac(), find_java()
             if not javac or not java:
                 return {"status": "error", "lang": lang, "exit": None, "stdout": "", "stderr": "javac or java was not found", "truncated": False}
@@ -201,7 +201,7 @@ def run_untraced(script: Path, stdin: str, *, timeout: float) -> dict:
             if isinstance(proc, dict):
                 return proc
         else:
-            from .adapters.typescript import emit_js, find_tsc
+            from .adapters.typescript import find_tsc
             tsc = find_tsc()
             if not tsc:
                 return {"status": "error", "lang": lang, "exit": None, "stdout": "", "stderr": "tsc was not found", "truncated": False}

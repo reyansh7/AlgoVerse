@@ -15,8 +15,9 @@ Search order for every tool (first hit wins; ``which_all`` lists them all):
    GOROOT/GOPATH, CARGO_HOME / ``~/.cargo/bin``, DOTNET_ROOT, npm global,
    Homebrew, MSYS2, scoop, sdkman, nvm, ...).
 
-Nothing here runs a tool; ``doctor`` is the component that runs version
-commands. ``where_found`` tells the user which rule matched.
+``where_found`` tells the user which rule matched. ``newest`` reads ``--version``.
+``compatible_compiler`` also links a tiny program and asks gdb to start it, so a
+newer binary from an incompatible toolchain is not chosen over one that works.
 """
 from __future__ import annotations
 
@@ -409,5 +410,143 @@ def describe(name: str, *, env_var: str | None = None) -> str:
     return f"{h[0][0]} ({h[0][1]})" if h else "not found"
 
 
+def _rank_compilers(names: tuple[str, ...], env_var: str | None) -> list[str]:
+    """Compiler paths, highest parsed version first. An explicit pin is a one-element list."""
+    import subprocess
+    pin = _pinned(names[0], env_var)
+    if pin:
+        return [pin]
+    cands: list[tuple[tuple[int, ...], int, str]] = []
+    seen: set[str] = set()
+    order = 0
+    for nm in names:
+        for path, _how in which_all(nm):
+            k = os.path.normcase(os.path.realpath(path))
+            if k in seen:
+                continue
+            seen.add(k)
+            try:
+                r = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if r.returncode != 0:
+                continue
+            text = (r.stdout or r.stderr or "").splitlines()
+            cands.append((exe_version_tuple(text[0] if text else ""), order, path))
+            order += 1
+    cands.sort(key=lambda c: (tuple(-x for x in c[0]) or (0,), c[1]))
+    return [c[2] for c in cands]
+
+
+def _kept_probe(compiler: str, lang: str) -> tuple[str, str] | None:
+    """Link a stdlib program and return ``(exe, directory)``. The caller deletes the directory.
+
+    A version string is not enough: a newer Clang can be unusable with the
+    headers installed beside it.
+    """
+    import subprocess
+    import tempfile
+    if lang == "cpp":
+        src = "#include <vector>\nint main(){std::vector<int> v; v.push_back(1); return v.size()==1?0:1;}\n"
+        ext, std = ".cpp", "c++14"
+    else:
+        src = "#include <stdio.h>\nint main(void){return 0;}\n"
+        ext, std = ".c", "c11"
+    d = tempfile.mkdtemp(prefix="av-link-")
+    try:
+        path = Path(d) / f"probe{ext}"
+        path.write_text(src, encoding="utf-8")
+        exe = Path(d) / ("probe.exe" if _NT else "probe")
+        r = subprocess.run(
+            [compiler, f"-std={std}", "-O0", "-g", "-o", str(exe), str(path)],
+            capture_output=True, timeout=30, check=False,
+        )
+        if r.returncode == 0 and exe.is_file():
+            return str(exe), d
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    shutil.rmtree(d, ignore_errors=True)
+    return None
+
+
+_GDB_OK: dict[tuple[str, str], bool] = {}
+
+
+def gdb_can_start(gdb: str, binary: str, *, cache_key: str | None = None) -> bool:
+    """True when ``gdb`` can load ``binary`` and run it to a stop or a normal exit.
+
+    ``The program is not being run`` means this debugger cannot own that executable
+    (wrong ABI, bitness, or a shell wrapper that exits before the inferior exists).
+    """
+    import subprocess
+    import tempfile
+    key = None
+    if cache_key:
+        key = (os.path.normcase(gdb), cache_key)
+        if key in _GDB_OK:
+            return _GDB_OK[key]
+    script = "set pagination off\nset confirm off\nset startup-with-shell off\nbreak main\nrun\nquit\n"
+    ok = False
+    try:
+        with tempfile.TemporaryDirectory(prefix="av-gdb-") as d:
+            commands = Path(d) / "probe.gdb"
+            commands.write_text(script, encoding="utf-8")
+            r = subprocess.run(
+                [gdb, "--nx", "--batch", "-x", str(commands), str(binary)],
+                capture_output=True, text=True, timeout=20, check=False,
+            )
+        text = f"{r.stdout or ''}\n{r.stderr or ''}"
+        bad = ("The program is not being run" in text or "not in executable format" in text
+               or "Unrecognized file format" in text or "not compatible" in text.lower())
+        good = "Breakpoint" in text or "exited normally" in text or "exited with code" in text
+        ok = good and not bad
+    except (OSError, subprocess.TimeoutExpired):
+        ok = False
+    if key is not None:
+        _GDB_OK[key] = ok
+    return ok
+
+
+_TOOLCHAIN: dict[tuple, str | None] = {}
+
+
+def compatible_compiler(names: tuple[str, ...], *, lang: str, env_var: str | None = None) -> str | None:
+    """Newest compiler that can link the standard library and that the installed gdb can run.
+
+    A higher version number from a different toolchain is not a reason to pick it.
+    When no debugger is installed, the newest compiler that links is returned so
+    compile-only use still works. When a debugger is installed but cannot run any
+    candidate, the newest compiler that links is still returned: tracing then fails
+    honestly instead of pretending a run completed.
+    """
+    pin = _pinned(names[0], env_var)
+    if pin:
+        return pin
+    key = (lang, names, env_var or "")
+    if key in _TOOLCHAIN:
+        return _TOOLCHAIN[key]
+    ranked = _rank_compilers(names, env_var)
+    gdbs = [p for p, _how in which_all("gdb", env_var="ALGOVERSE_GDB")]
+    chosen: str | None = None
+    linked: list[str] = []
+    for compiler in ranked:
+        kept = _kept_probe(compiler, lang)
+        if kept is None:
+            continue
+        exe, directory = kept
+        linked.append(compiler)
+        try:
+            if not gdbs or any(gdb_can_start(g, exe) for g in gdbs[:4]):
+                chosen = compiler
+                break
+        finally:
+            shutil.rmtree(directory, ignore_errors=True)
+    if chosen is None and linked:
+        chosen = linked[0]
+    _TOOLCHAIN[key] = chosen
+    return chosen
+
+
 __all__ = ["which", "which_all", "where_found", "toolchain_dir", "toolchain_dirs", "config_path", "load_config",
-           "add_toolchain_dir", "first_working", "newest", "pe_is_64bit", "compiler_std", "standard_roots", "describe", "sys"]
+           "add_toolchain_dir", "first_working", "newest", "pe_is_64bit", "compiler_std", "standard_roots", "describe",
+           "compatible_compiler", "gdb_can_start", "sys"]

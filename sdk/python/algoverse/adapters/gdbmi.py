@@ -587,6 +587,23 @@ def last_error(recs: list[dict[str, Any]]) -> str | None:
     return None
 
 
+def session_result(outcome: str, exit_code: int, events: list[dict[str, Any]]) -> tuple[str, bool]:
+    """A debugger error is not a successful recording.
+
+    The C adapter's ``gap{reason: unsupported}`` documents a language limit and
+    stays complete. A truncated recording or a ``gdb_error`` / ``tracer_error``
+    diagnostic does not.
+    """
+    truncated = any(e.get("k") == "gap" and e.get("reason") == "truncated" for e in events)
+    debugger_failed = any(
+        e.get("k") == "diag" and e.get("level") == "error" and e.get("code") in {"gdb_error", "tracer_error"}
+        for e in events
+    )
+    if debugger_failed and outcome == "return" and not exit_code:
+        outcome = "tracer_error"
+    return outcome, not truncated and not debugger_failed
+
+
 def _stop_reason(stop: dict[str, Any] | None) -> str:
     if not stop:
         return ""
@@ -759,6 +776,10 @@ def trace_native(
         sess.start()
         sess.cmd("-gdb-set confirm off")
         sess.cmd("-gdb-set pagination off")
+        # A shell wrapper (the Windows default) can exit before the inferior
+        # exists; the next step then fails with "The program is not being run."
+        sess.cmd("-gdb-set startup-with-shell off")
+        sess.cmd("-gdb-set new-console off")
         # Older GDB ignores unknown set commands with an error; that is fine.
         sess.cmd("-gdb-set print elements 200")
         sess.cmd("-gdb-set print repeats 0")
@@ -805,9 +826,24 @@ def trace_native(
         else:
             recs = sess.cmd("-exec-run", running=True, timeout=15)
         code = _exit_from(recs)
+        exited_immediately = False
+        gdb_failed = False
+        gdb_detail = ""
         if code is not None and _stop_reason(last_stop(recs)).startswith("exited"):
             exit_code = code
+            exited_immediately = True
             recs = []
+        elif not last_stop(recs):
+            err = last_error(recs)
+            gdb_failed = True
+            gdb_detail = err or "inferior produced no stop after run"
+            log.add("diag", "observed", {
+                "level": "error",
+                "code": "gdb_error",
+                "message": gdb_detail,
+                "component": "adapter",
+                "data": {"category": "runtime", "certainty": "confirmed"},
+            })
         frames_open: dict[str, int] = {}  # key -> fr
         next_fr = 1
         last_user_stack: list[str] = []
@@ -1020,7 +1056,7 @@ def trace_native(
 
         steps = 0
         current = recs
-        while steps < MAX_STEPS:
+        while steps < MAX_STEPS and not gdb_failed and not exited_immediately:
             stop = last_stop(current)
             reason = _stop_reason(stop)
             results = (stop.get("results") or {}) if stop else {}
@@ -1045,6 +1081,7 @@ def trace_native(
                     "component": "adapter",
                     "data": {"category": "runtime", "certainty": "confirmed"},
                 })
+                gdb_failed = True
                 break
 
             # Return value of a just-finished function
@@ -1226,9 +1263,7 @@ def trace_native(
     elif exit_code != 0:
         outcome = "exit"
     # The C exception gap is a documented language limitation, not a truncated recording.
-    complete = True
-    if any(e.get("k") == "gap" and e.get("reason") == "truncated" for e in log.events):
-        complete = False
+    outcome, complete = session_result(outcome, exit_code, log.events)
     log.add("session.end", "observed", {
         "outcome": outcome,
         "complete": complete,

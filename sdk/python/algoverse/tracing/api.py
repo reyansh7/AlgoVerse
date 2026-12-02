@@ -159,6 +159,7 @@ class _LiveLink:
         self.rec = rec
         self.open_browser = open_browser
         self.open_now = open_now
+        self.opened = False
         self.t_start = t_start
         self.done = threading.Event()
         self.error: BaseException | None = None
@@ -209,9 +210,9 @@ class _LiveLink:
                 sent = n0
                 rec.timings["first_post_s"] = time.perf_counter() - self.t_start
                 last_post = time.monotonic()
-            # Live mode opens while the function is still running. The default waits
-            # until the process is about to exit, so the caller can print the result first.
-            if self.open_now and self.open_browser:
+            # Open once the session exists, while the function is still running.
+            # The launch is on this thread, so the traced program is not blocked on it.
+            if self.open_browser:
                 self._open(rec.url)
             while True:
                 n = len(ev)
@@ -234,6 +235,7 @@ class _LiveLink:
             _stderr(f"live Studio unavailable ({type(exc).__name__}); the program is unaffected")
 
     def _open(self, url: str) -> None:
+        self.opened = True
         self.rec.timings["browser_launch_request_s"] = time.perf_counter() - self.t_start
         try:
             import webbrowser
@@ -254,7 +256,8 @@ def _flush_live_at_exit() -> None:
         url = getattr(rec, "url", None)
         if not url:
             continue
-        _stderr("Opening Studio...")
+        if os.environ.get("ALGOVERSE_QUIET") != "1":
+            _stderr("Opening Studio...")
         try:
             import webbrowser
             if not webbrowser.open(url, new=2):
@@ -361,9 +364,12 @@ class _Session:
             rec._live.thread.join(15.0)
             if rec._live.thread.is_alive():
                 _stderr("live Studio did not finish sending events before the program exited")
-            elif rec.url and os.environ.get("ALGOVERSE_QUIET") != "1" and _resolve_open(self.options.get("open", False)):
+            elif rec.url and not getattr(rec._live, "opened", False) and _resolve_open(self.options.get("open", False)):
+                # QUIET suppresses the status line. It does not cancel a browser
+                # open the caller asked for (ALGOVERSE_OPEN / open=True).
                 if self.options.get("live") is True:
-                    _stderr(f"Studio {rec.url}")
+                    if os.environ.get("ALGOVERSE_QUIET") != "1":
+                        _stderr(f"Studio {rec.url}")
                 elif rec not in _open_at_exit:
                     _open_at_exit.append(rec)
         if self.options.get("save"):

@@ -39,6 +39,7 @@ def write_private_file(path: Path, data: bytes) -> None:
     fd = os.open(tmp, flags, 0o600)
     try:
         os.write(fd, data)
+        os.fsync(fd)
     finally:
         os.close(fd)
     os.replace(tmp, path)

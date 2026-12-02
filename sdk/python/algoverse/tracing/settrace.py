@@ -38,6 +38,34 @@ import threading
 
 from .monitoring import MonitoringBackend, _Frame, _get_ident, _now, is_user_file
 
+_FALL: dict[tuple[int, int], int | None] = {}
+
+
+def _fallthrough(code, off: int) -> int | None:
+    """Next real instruction after ``off`` (CACHE entries are not instructions)."""
+    key = (id(code), off)
+    hit = _FALL.get(key, False)
+    if hit is not False:
+        return hit
+    prev = None
+    found = None
+    for ins in dis.get_instructions(code):
+        if prev == off:
+            found = ins.offset
+            break
+        prev = ins.offset
+    _FALL[key] = found
+    return found
+
+
+def _line_start(info, lineno: int) -> int | None:
+    best = None
+    for off, ln in info.off_line.items():
+        if ln == lineno and (best is None or off < best):
+            best = off
+    return best
+
+
 _RETURN_VALUE = dis.opmap.get("RETURN_VALUE")
 _RETURN_CONST = dis.opmap.get("RETURN_CONST")  # 3.12+, unused on 3.11
 _YIELD_VALUE = dis.opmap.get("YIELD_VALUE")
@@ -199,16 +227,35 @@ class SettraceBackend(MonitoringBackend):
         jump_lines = self._jump_lines
         handler_entries = self._handler_entries
 
-        def resolve_branch(st, frame):
+        def resolve_branch(st, frame, *, loose=False, confident_only=False):
             off = st.jump_off
-            st.jump_off = None
             info = st.info
             target = info.jumps.get(off)
             if target is None:
+                st.jump_off = None
                 return
+            fall = _fallthrough(frame.f_code, off)
+            last = frame.f_lasti
+            # 3.12 line events can still report the jump just taken, not the
+            # instruction that was landed on. The line we arrived at is the landing.
+            if last == off:
+                landed = _line_start(info, frame.f_lineno)
+                if landed is not None:
+                    last = landed
+            if last == target:
+                taken = True
+            elif fall is not None and last == fall:
+                taken = False
+            elif loose:
+                taken = last != fall
+            elif confident_only:
+                return
+            else:
+                taken = False
+            st.jump_off = None
             # compact form, expanded by ir.writer.expand (identical IR dict)
             ev_list.append((1, len(ev_list), _now() - t0, st.fr, info.fid, info.off_line.get(off, st.line or 1),
-                            "taken" if frame.f_lasti == target else "not_taken", info.jump_if.get(off)))
+                            "taken" if taken else "not_taken", info.jump_if.get(off)))
 
         def local(frame, event, arg):
             if not backend.active:
@@ -274,6 +321,14 @@ class SettraceBackend(MonitoringBackend):
                     if not is_user_file(code.co_filename):
                         return None
                     info = backend._code_info(code)
+                caller = frame.f_back
+                if caller is not None:
+                    cst = frames.get(id(caller))
+                    # A call can be the next event after a jump (3.12 does not
+                    # always deliver the landing opcode). Record the branch
+                    # before the callee's events, matching sys.monitoring.
+                    if cst is not None and cst.jump_off is not None:
+                        resolve_branch(cst, caller, confident_only=True)
                 st = frames.get(id(frame))
                 if st is not None and st.info.code is code:
                     backend._emit("frame.resume", "observed", lane=0, fr=st.fr, how="next")
@@ -289,10 +344,16 @@ class SettraceBackend(MonitoringBackend):
 
         self._local = local
         self._global = global_
+        self._resolve_jump = resolve_branch
 
     def _on_return(self, st: _Frame, frame, retval) -> None:
         code = frame.f_code
-        if st.jump_off is not None:
+        # A taken jump straight to a return has no following line/opcode event
+        # on 3.12 (the base case of recursion). Monitoring already emitted it.
+        resolve = getattr(self, "_resolve_jump", None)
+        if st.jump_off is not None and resolve is not None:
+            resolve(st, frame, loose=True)
+        elif st.jump_off is not None:
             st.jump_off = None
         try:
             raw = code.co_code

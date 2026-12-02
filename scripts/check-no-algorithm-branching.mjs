@@ -101,8 +101,9 @@ const NAME_BRANCH_PATTERNS = [
     why: "uses a conventional field/variable name as a key or match (name hint)",
     onlyIn: SEMANTIC_FILES,
     // engine output vocabulary (structure kinds, scene roles, IR enums, on-screen captions) is not a
-    // program name: role assignments and caption fields (label:/ends:) are written, never matched
-    skipIfLineHas: /\b(NodeRole|roles\[|roles\.set\(|dir:|how:|label:|ends:)/,
+    // program name: role assignments and caption fields (label:/ends:) are written, never matched.
+    // hl.set writes a cell highlight role (the same vocabulary as roles.set), not a variable lookup.
+    skipIfLineHas: /\b(NodeRole|roles\[|roles\.set\(|hl\.set\(|dir:|how:|label:|ends:)/,
   },
 ];
 

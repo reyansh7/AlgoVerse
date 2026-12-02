@@ -1,6 +1,4 @@
-# architecture/v1 CI. The previous workflow assumed a root Next.js app and
-# packages that are no longer in this tree. These jobs have not run on
-# GitHub yet (the branch is local-only, not pushed).
+# architecture/v1 CI.
 name: CI
 
 on:
@@ -21,13 +19,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Install ruff
         run: python -m pip install ruff
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -38,8 +36,32 @@ jobs:
       - name: Lint (ruff + architecture gate + tsc)
         run: node scripts/lint.mjs
 
+  studio-assets:
+    name: Prebuilt Studio
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - name: Build Studio once
+        working-directory: studio
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: studio-prebuilt
+          path: sdk/python/algoverse/_studio
+          if-no-files-found: error
+          retention-days: 1
+
   python:
     name: Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    needs: studio-assets
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -48,8 +70,30 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: studio-prebuilt
+          path: sdk/python/algoverse/_studio
+      # windows-latest ships a Clang that can be newer than gcc and still
+      # unable to compile against that image's C++ standard library, and GNU
+      # gdb cannot start the resulting binary. MSYS2 is one coherent pair.
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          update: false
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-gdb
+          path-type: inherit
+      - name: Rust GNU target so gdb can run Windows binaries
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (Get-Command rustup -ErrorAction SilentlyContinue) {
+            & rustup target add x86_64-pc-windows-gnu
+            if ($LASTEXITCODE -ne 0) { Write-Host "gnu target unavailable; Rust traces keep the default target" }
+          }
+          exit 0
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install SDK and test extras
@@ -63,8 +107,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install SDK (fixture generator imports algoverse)
+        run: python -m pip install -e ./sdk/python
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -85,13 +134,13 @@ jobs:
     timeout-minutes: 40
     needs: [lint, studio]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Install SDK
         run: python -m pip install -e ./sdk/python
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -116,11 +165,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -138,8 +187,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - name: Import-latency gate (CI band)

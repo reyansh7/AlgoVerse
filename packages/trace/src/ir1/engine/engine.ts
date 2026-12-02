@@ -235,7 +235,7 @@ export class Engine {
         push({ seq: e.seq, primitive: "none", label: "Start", sentence: "Start", evidence: [], fid: loc?.f, line: loc?.l, hl: [], ids: out });
       }
       if (deferInput && !sawLine && e.k === "frame.enter" && !this.steps.some((s) => s.label === "Input")) {
-        const args = (e.args ?? []).filter((a) => a.name !== "self").slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
+        const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
         const out: IdOp[] = [];
         reconcile(out);
         push({ seq: e.seq, primitive: "none", label: "Input", sentence: args ? `Call ${e.fn.name}(${args})` : `Call ${e.fn.name}()`, evidence: [e.seq], fid: e.fn.fid ?? loc?.f, line: e.fn.line ?? loc?.l, hl: [], ids: out });
@@ -290,7 +290,7 @@ export class Engine {
       if (hasFrames && (e.k === "frame.enter" || e.k === "frame.exit") && e.seq > firstSeq) {
         const depth = state.frames.length;
         if (e.k === "frame.enter") {
-          const args = (e.args ?? []).filter((a) => a.name !== "self").slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
+          const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
           const collapse = depth === CAP_FRAMES + 1;
           // Highlight the call site (the caller's current line), not the callee's `def`.
           // A top-level entry has no caller, so the function's own line still stands.

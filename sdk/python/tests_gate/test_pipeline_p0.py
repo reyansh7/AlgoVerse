@@ -9,13 +9,11 @@ import signal
 import subprocess
 import sys
 import textwrap
-import time
 from pathlib import Path
 
 import pytest
 
 from algoverse.runtime import hub as hubmod
-from algoverse.runtime import hub_client
 
 pytestmark = pytest.mark.live
 SDK = Path(__file__).resolve().parents[1]

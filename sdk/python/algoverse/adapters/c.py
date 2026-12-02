@@ -11,7 +11,7 @@ from pathlib import Path
 
 from algoverse.diagnostics import format_location
 
-from .tools import compiler_std, newest, pe_is_64bit, which_all
+from .tools import compatible_compiler, compiler_std, pe_is_64bit, which_all
 
 # Laptop MinGW is GCC 6.3: C11 is supported, C17 is not.
 C_STD = "c11"
@@ -21,7 +21,7 @@ _GCC_ERROR = re.compile(
 
 
 def find_cc() -> str | None:
-    return newest(("gcc", "cc", "clang"), env_var="ALGOVERSE_CC")
+    return compatible_compiler(("gcc", "cc", "clang"), lang="c", env_var="ALGOVERSE_CC")
 
 
 def find_gdb(prefer_64bit: bool | None = None) -> str | None:

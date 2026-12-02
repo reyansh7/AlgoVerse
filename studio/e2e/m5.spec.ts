@@ -106,7 +106,7 @@ const WORKLOADS: W[] = [
     name: "table", script: "examples/m4/table_fill.py", title: /Common length/, panels: "matrix",
     middle: /^Fill cell/,
     check: async (page) => {
-      await expect(page.locator('.engine-stage [data-kind="rect"][data-id*=":"]')).toHaveCount(7 * 7);
+      await expect(page.locator('.engine-stage [data-kind="rect"][data-id^="m:"]')).toHaveCount(7 * 7);
     },
   },
   {

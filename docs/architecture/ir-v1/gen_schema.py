@@ -35,7 +35,9 @@ D["FnRef"] = {"type": "object", "required": ["name"], "properties": {
     "name": {"type": "string"}, "qualname": {"type": "string"},
     "fid": {"type": "integer", "minimum": 1}, "line": {"type": "integer", "minimum": 1},
     "implicit": {"type": "boolean", "description": "compiler-made scope (comprehension, generator expression, module body); optional, additive in IR v1"}}}
-D["NamedValue"] = {"type": "object", "required": ["name", "v"], "properties": {"name": {"type": "string"}, "v": ref("Value")}}
+D["NamedValue"] = {"type": "object", "required": ["name", "v"], "properties": {
+    "name": {"type": "string"}, "v": ref("Value"),
+    "receiver": {"type": "boolean", "description": "instance receiver (bound method). Optional, additive in IR v1. Consumers use this flag, not the parameter name."}}}
 D["ExcRef"] = {"type": "object", "required": ["type"], "properties": {
     "type": {"type": "string"}, "module": {"type": "string"}, "oid": {"type": "integer", "minimum": 1},
     "args": {"type": "array", "items": ref("Value")}}}

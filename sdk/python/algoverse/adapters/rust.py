@@ -137,7 +137,18 @@ def parse_compile_errors(script: Path, blob: str) -> list[str]:
     return out
 
 
-def compile_rust(rustc: str, script: Path, out_dir: Path) -> tuple[Path | None, list[str]]:
+def _host_triple(rustc: str) -> str:
+    try:
+        proc = subprocess.run([rustc, "-vV"], check=False, capture_output=True, text=True, timeout=5, env=_merge_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    for line in (proc.stdout or "").splitlines():
+        if line.startswith("host:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def compile_rust(rustc: str, script: Path, out_dir: Path, *, target: str | None = None) -> tuple[Path | None, list[str]]:
     exe = out_dir / (script.stem + (".exe" if os.name == "nt" else ""))
     cmd = [
         rustc,
@@ -154,6 +165,8 @@ def compile_rust(rustc: str, script: Path, out_dir: Path) -> tuple[Path | None, 
         str(exe),
         script.name,
     ]
+    if target:
+        cmd[1:1] = ["--target", target]
     proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(script.resolve().parent), env=_merge_env())
     if proc.returncode == 0 and exe.is_file():
         return exe, []
@@ -189,7 +202,16 @@ def run_rust(
         out = tmp
     work = Path(tempfile.mkdtemp(prefix="algoverse-rs-"))
     try:
-        exe, errors = compile_rust(rustc, script, work)
+        # rustc's default Windows target is MSVC. GNU gdb cannot start that PE.
+        # Prefer the matching gnu target when its standard library is installed,
+        # and do not execute the program while choosing.
+        exe, errors = None, []
+        host = _host_triple(rustc)
+        if sys.platform == "win32" and host.endswith("-msvc"):
+            gnu = "aarch64-pc-windows-gnu" if host.startswith("aarch64") else "x86_64-pc-windows-gnu"
+            exe, errors = compile_rust(rustc, script, work, target=gnu)
+        if exe is None:
+            exe, errors = compile_rust(rustc, script, work)
         if exe is None:
             for line in errors:
                 _stderr(line)

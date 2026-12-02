@@ -26,6 +26,8 @@ export interface FrameState {
   parent?: number;
   line?: number;
   locals: Record<string, Value>;
+  /** bindings the producer marked as the instance receiver */
+  receivers?: string[];
   suspended?: boolean;
 }
 
@@ -198,8 +200,12 @@ export function apply(s: State, e: IrEvent): void {
     }
     case "frame.enter": {
       const locals: Record<string, Value> = {};
-      for (const a of e.args ?? []) locals[a.name] = a.v;
-      s.frames.push({ fr: e.fr, name: e.fn.name, qualname: e.fn.qualname, implicit: e.fn.implicit, fid: e.fn.fid, parent: e.parent, locals });
+      const receivers: string[] = [];
+      for (const a of e.args ?? []) {
+        locals[a.name] = a.v;
+        if (a.receiver) receivers.push(a.name);
+      }
+      s.frames.push({ fr: e.fr, name: e.fn.name, qualname: e.fn.qualname, implicit: e.fn.implicit, fid: e.fn.fid, parent: e.parent, locals, receivers: receivers.length ? receivers : undefined });
       break;
     }
     case "frame.exit": {
@@ -239,8 +245,12 @@ export function apply(s: State, e: IrEvent): void {
           for (const f of lane.frames) {
             const prev = known.get(f.fr);
             const locals: Record<string, Value> = {};
-            for (const nv of f.locals) locals[nv.name] = nv.v;
-            frames.push({ ...(prev ?? {}), fr: f.fr, name: f.fn.name, qualname: f.fn.qualname, fid: f.fn.fid, locals });
+            const marked: string[] = [];
+            for (const nv of f.locals) {
+              locals[nv.name] = nv.v;
+              if (nv.receiver) marked.push(nv.name);
+            }
+            frames.push({ ...(prev ?? {}), fr: f.fr, name: f.fn.name, qualname: f.fn.qualname, fid: f.fn.fid, locals, receivers: marked.length ? marked : prev?.receivers });
           }
         s.frames = frames;
       }

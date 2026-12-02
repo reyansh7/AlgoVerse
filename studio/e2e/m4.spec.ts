@@ -41,7 +41,7 @@ const WORKLOADS: W[] = [
     } },
   { name: "table", script: "examples/m4/table_fill.py", title: /Common length/, panels: "matrix", middle: /^Fill/,
     check: async (page) => {
-      await expect(page.locator('.engine-stage [data-kind="rect"]')).toHaveCount(7 * 7);
+      await expect(page.locator('.engine-stage [data-kind="rect"][data-id^="m:"]')).toHaveCount(7 * 7);
     } },
   { name: "tree", script: "examples/m4/tree_insert.py", title: /Build/, panels: "tree", middle: /^Link node/,
     check: async (page) => {

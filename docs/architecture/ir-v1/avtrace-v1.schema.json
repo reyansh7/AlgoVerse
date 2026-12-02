@@ -469,6 +469,10 @@
         },
         "v": {
           "$ref": "#/$defs/Value"
+        },
+        "receiver": {
+          "type": "boolean",
+          "description": "instance receiver (bound method). Optional, additive in IR v1. Consumers use this flag, not the parameter name."
         }
       }
     },
