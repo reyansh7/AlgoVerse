@@ -37,6 +37,7 @@ function reset() {
   lastPost = 0;
   current = null;
   legacy = null;
+  analysedPrefix = -1;
 }
 
 
@@ -59,10 +60,23 @@ function diagsOf(events: IrEvent[]): DiagView[] {
   return out;
 }
 
+/**
+ * While the program is still running, re-analysis looks at a bounded prefix: the scene model caps
+ * its steps (20k) anyway, and re-planning 300k events every half second blocks scene requests and
+ * stalls playback. The single full analysis happens once the stream is complete.
+ */
+const LIVE_PREFIX = 60_000;
+let analysedPrefix = -1;
+
 function snapshot() {
   timer = null;
+  const n = stream.events.length;
+  const live = !stream.complete;
+  if (live && n > LIVE_PREFIX && analysedPrefix === LIVE_PREFIX && current) return; // nothing new to show until completion
   lastPost = performance.now();
-  const analysis = analyse(stream);
+  const view = live && n > LIVE_PREFIX ? (Object.create(stream, { events: { value: stream.events.slice(0, LIVE_PREFIX) } }) as typeof stream) : stream;
+  analysedPrefix = view === stream ? -1 : LIVE_PREFIX;
+  const analysis = analyse(view);
   current = analysis;
   ver++;
   post({
@@ -72,7 +86,7 @@ function snapshot() {
       analysis,
       header: stream.header,
       sources: [...stream.sources.values()],
-      received: stream.events.length + (stream.header ? 1 : 0),
+      received: view.events.length + (stream.header ? 1 : 0),
       complete: stream.complete,
       corrupt: stream.corrupt,
       problems: stream.problems.slice(0, 20),

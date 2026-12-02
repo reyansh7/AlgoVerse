@@ -370,3 +370,12 @@ test("objects: a real class-based trace replays attributes and containers held i
   assert.ok(a.steps.some((x) => x.sentence === "Set self.hits = 1"), a.steps.map((x) => x.sentence).slice(0, 40).join(" | "));
   assert.ok(a.steps.some((x) => /^Append 'a' to self\.order$|^Append "a" to self\.order$/.test(x.sentence)));
 });
+
+// ----------------------------------------------------------------- structure-detail traces (M9)
+test("array scene: a structure-detail trace (no line events) still yields one step per exchange", () => {
+  const a = analyse(load("bubble40-structure.avtrace"));
+  assert.equal(a.scene, "array");
+  const swaps = a.steps.filter((s) => s.tone === "swap");
+  assert.equal(swaps.length, 40 * 39 / 2, "a reversed list of 40 needs 780 exchanges");
+  assert.ok(swaps.every((s) => (s as ArrayStep).delta?.type === "swap"));
+});

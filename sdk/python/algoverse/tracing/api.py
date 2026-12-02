@@ -160,10 +160,30 @@ class _LiveLink:
         self.thread = threading.Thread(target=self._run, name="algoverse-live", daemon=True)
 
     def start(self) -> None:
+        # The traced thread runs bytecode back to back; with the default 5 ms switch interval the live
+        # thread waits one full interval for the GIL after every blocking call (hub start-up, each POST),
+        # which stretched "first animation" to seconds on busy programs. Handing the GIL over sooner
+        # costs the traced thread nothing while the live thread is idle (it sleeps in wait()).
+        try:
+            self._old_switch = sys.getswitchinterval()
+            sys.setswitchinterval(min(self._old_switch, 0.0005))
+        except Exception:  # noqa: BLE001
+            self._old_switch = None
         self.thread.start()
         _live_threads.append(self.thread)
 
     def _run(self) -> None:
+        try:
+            self._stream()
+        finally:
+            old = getattr(self, "_old_switch", None)
+            if old is not None:
+                try:
+                    sys.setswitchinterval(old)
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _stream(self) -> None:
         from ..ir.writer import dumps_line
         from ..runtime import hub_client
 

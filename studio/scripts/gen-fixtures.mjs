@@ -31,6 +31,8 @@ from algoverse import trace
 b = load("bubble_sort")
 b.bubble_sort([64, 34, 25, 12, 22, 11, 90, 47, 5, 73]); trace.last.save(out / "bubble10.avtrace")
 b.bubble_sort(list(range(40, 0, -1))); trace.last.save(out / "bubble40-reversed.avtrace")
+# structure detail has no line events: every exchange comes from the same loop line (M9 regression: all collapsed into one group)
+trace(open=False, detail="structure")(b.bubble_sort.__wrapped__)(list(range(40, 0, -1))); trace.last.save(out / "bubble40-structure.avtrace")
 # recording limit: degrade (line detail dropped) at 3/4, then stop; program unaffected
 lim = trace(open=False, max_events=2500)(b.bubble_sort.__wrapped__)(list(range(60, 0, -1)))
 assert lim == list(range(1, 61)), lim

@@ -385,6 +385,7 @@ function inferCompare(lineText: string, arrNames: Set<string>, arr: number[], lo
 }
 
 // ------------------------------------------------------------------ array scene
+const MAX_ARRAY_STEPS = 20000;
 function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArrayStep[]; meta: ArrayMeta } {
   const events = stream.events;
   const state = emptyState();
@@ -416,6 +417,11 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
 
   for (let k = 0; k < events.length; k++) {
     const e = events[k];
+    if (steps.length >= MAX_ARRAY_STEPS) {
+      // same contract as the engine's step cap: say so, keep the events and inspector complete
+      push({ tone: "gap", confidence: 1, evidence: [], seq: e.seq, sentence: `${events.length - k} further events are not drawn (step cap of ${MAX_ARRAY_STEPS}); the inspector still has them`, active: [] });
+      break;
+    }
     // capture pre-state info for compares (state before this event)
     if (e.k === "line") lastLineSeq.set(e.fr, e.seq);
     if (e.k === "branch") {
@@ -483,9 +489,31 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
           continue;
         }
       }
-      for (const g of group) {
+      // Structure-detail traces have no `line` events, so one group can hold thousands of mutations from
+      // the same loop line: each exchange is still its own step.
+      for (let q = 0; q < group.length; q++) {
+        const g = group[q];
         const gb = { ...base, evidence: [g.seq], seq: g.seq };
         const idx = typeof g.path?.[0] === "number" ? (g.path[0] as number) : -1;
+        const swapAt = (i: number, j: number, ev: number[]) => {
+          const li = labels[i], lj = labels[j];
+          [arr[i], arr[j]] = [arr[j], arr[i]];
+          [labels[i], labels[j]] = [labels[j], labels[i]];
+          orderMut = true;
+          push({ ...gb, evidence: ev, seq: ev[ev.length - 1], tone: "swap", confidence: 0.95, sentence: `Swap ${li} and ${lj}`, delta: { type: "swap", i, j }, active: [i, j], arc: [i, j] });
+          touched.push([i, j]);
+        };
+        if (g.op === "swap" && typeof g.path?.[0] === "number" && typeof g.path?.[1] === "number") {
+          swapAt(g.path[0] as number, g.path[1] as number, [g.seq]);
+          continue;
+        }
+        const nx = group[q + 1];
+        if (g.op === "set" && nx && nx.op === "set" && idx >= 0 && typeof nx.path?.[0] === "number" && nx.path[0] !== idx
+            && valueKey(g.v) === valueKey(nx.old) && valueKey(nx.v) === valueKey(g.old)) {
+          swapAt(idx, nx.path[0] as number, [g.seq, nx.seq]);
+          q++;
+          continue;
+        }
         if (g.op === "set" && idx >= 0) {
           const val = numeric(g.v) ?? 0;
           const was = labels[idx];
