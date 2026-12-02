@@ -3755,6 +3755,505 @@
     ]
    },
    "split": "heldout2"
+  },
+  {
+   "id": "largest_rectangle",
+   "module": "thealgorithms.data_structures.stacks.largest_rectangle_histogram",
+   "driver": "return largest_rectangle_area(data)",
+   "data": [
+    2,
+    1,
+    5,
+    6,
+    2,
+    3
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "stack"
+    ],
+    "ops": [
+     "compare",
+     "pop",
+     "push",
+     "read"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "max_non_adjacent_sum",
+   "module": "thealgorithms.dynamic_programming.max_non_adjacent_sum",
+   "driver": "return maximum_non_adjacent_sum(data)",
+   "data": [
+    3,
+    2,
+    7,
+    10,
+    5,
+    8
+   ],
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "read"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "min_steps_to_one",
+   "module": "thealgorithms.dynamic_programming.minimum_steps_to_one",
+   "driver": "return min_steps_to_one(data)",
+   "data": 12,
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "palindrome_partitioning",
+   "module": "thealgorithms.dynamic_programming.palindrome_partitioning",
+   "driver": "return find_minimum_partitions(data)",
+   "data": "aabbaca",
+   "labels": {
+    "structures": [
+     "array",
+     "matrix",
+     "string"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "peak_divide",
+   "module": "thealgorithms.divide_and_conquer.peak",
+   "driver": "return peak(data)",
+   "data": [
+    1,
+    3,
+    20,
+    4,
+    1,
+    0
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "read"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "kth_order_statistic",
+   "module": "thealgorithms.divide_and_conquer.kth_order_statistic",
+   "driver": "lst, k = data\n    return kth_number(lst, k)",
+   "data": [
+    [
+     7,
+     2,
+     9,
+     4,
+     1,
+     8
+    ],
+    3
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "monotonic_window",
+   "module": "thealgorithms.data_structures.queues.monotonic_queue",
+   "driver": "arr, w = data\n    return max_sliding_window(arr, w)",
+   "data": [
+    [
+     1,
+     3,
+     -1,
+     -3,
+     5,
+     3,
+     6,
+     7
+    ],
+    3
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "queue"
+    ],
+    "ops": [
+     "compare",
+     "dequeue",
+     "enqueue",
+     "insert",
+     "pop",
+     "push",
+     "read"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "integer_partition",
+   "module": "thealgorithms.dynamic_programming.integer_partition",
+   "driver": "return partition(data)",
+   "data": 6,
+   "labels": {
+    "structures": [
+     "matrix"
+    ],
+    "ops": [
+     "cell_update",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "tribonacci",
+   "module": "thealgorithms.dynamic_programming.tribonacci",
+   "driver": "return tribonacci(data)",
+   "data": 10,
+   "labels": {
+    "structures": [
+     "array"
+    ],
+    "ops": [
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "matrix_chain_order",
+   "module": "thealgorithms.dynamic_programming.matrix_chain_order",
+   "driver": "return matrix_chain_order(data)[0]",
+   "data": [
+    30,
+    35,
+    15,
+    5,
+    10,
+    20,
+    25
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "matrix"
+    ],
+    "ops": [
+     "cell_update",
+     "compare",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "sum_of_subsets",
+   "module": "thealgorithms.backtracking.sum_of_subsets",
+   "driver": "nums, target = data\n    return generate_sum_of_subsets_solutions(nums, target)",
+   "data": [
+    [
+     3,
+     34,
+     4,
+     12,
+     5,
+     2
+    ],
+    9
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "power_sum",
+   "module": "thealgorithms.backtracking.power_sum",
+   "driver": "needed, power = data\n    return solve(needed, power)",
+   "data": [
+    13,
+    2
+   ],
+   "labels": {
+    "structures": [
+     "call_tree"
+    ],
+    "ops": []
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "all_subsequences",
+   "module": "thealgorithms.backtracking.all_subsequences",
+   "driver": "generate_all_subsequences(data)\n    return data",
+   "data": [
+    1,
+    2,
+    3
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree",
+     "stack"
+    ],
+    "ops": [
+     "pop",
+     "push",
+     "read"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "symmetric_tree",
+   "module": "thealgorithms.data_structures.binary_tree.symmetric_tree",
+   "driver": "return is_symmetric_tree(make_symmetric_tree())",
+   "data": null,
+   "labels": {
+    "structures": [
+     "call_tree",
+     "tree"
+    ],
+    "ops": [
+     "compare",
+     "link"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "is_palindrome_list",
+   "module": "thealgorithms.data_structures.linked_list.is_palindrome",
+   "driver": "return is_palindrome(build_list(data))",
+   "data": [
+    1,
+    2,
+    3,
+    2,
+    1
+   ],
+   "labels": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": [
+     "compare",
+     "link",
+     "unlink"
+    ]
+   },
+   "split": "heldout3",
+   "setup": "def build_list(values):\n    head = None\n    for v in reversed(values):\n        head = ListNode(v, head)\n    return head"
+  },
+  {
+   "id": "partition_linked_list",
+   "module": "thealgorithms.data_structures.linked_list.partition_linked_list",
+   "driver": "ll = LinkedList()\n    for x in data[0]:\n        ll.add(x)\n    ll.partition_liked_list(data[1])\n    return str(ll)",
+   "data": [
+    [
+     1,
+     4,
+     3,
+     2,
+     5,
+     2
+    ],
+    3
+   ],
+   "labels": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": [
+     "compare",
+     "link",
+     "unlink"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "remove_nth_from_end",
+   "module": "thealgorithms.data_structures.linked_list.remove_nth_node_from_end_of_list",
+   "driver": "ll = LinkedList()\n    for x in data[0]:\n        ll.append(x)\n    ll.remove_nth_from_end(data[1])\n    return ll.view()",
+   "data": [
+    [
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    2
+   ],
+   "labels": {
+    "structures": [
+     "linked_list"
+    ],
+    "ops": [
+     "link"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "prefix_evaluation",
+   "module": "thealgorithms.data_structures.stacks.prefix_evaluation",
+   "driver": "return evaluate(data)",
+   "data": "- + 7 * 4 5 + 2 0",
+   "labels": {
+    "structures": [
+     "map",
+     "stack"
+    ],
+    "ops": [
+     "pop",
+     "push",
+     "read"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "postfix_to_infix",
+   "module": "thealgorithms.data_structures.stacks.postfix_to_infix_conversion",
+   "driver": "return postfix_to_infix(data)",
+   "data": "512+4*+3-",
+   "labels": {
+    "structures": [
+     "stack",
+     "string"
+    ],
+    "ops": [
+     "pop",
+     "push"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "boruvka_mst",
+   "module": "thealgorithms.graphs.boruvka",
+   "driver": "g = Graph(data[0])\n    for u, v, w in data[1]:\n        g.add_edge(u, v, w)\n    g.boruvka()\n    return g.m_component",
+   "data": [
+    5,
+    [
+     [
+      0,
+      1,
+      4
+     ],
+     [
+      0,
+      2,
+      3
+     ],
+     [
+      1,
+      2,
+      1
+     ],
+     [
+      1,
+      3,
+      2
+     ],
+     [
+      2,
+      3,
+      4
+     ],
+     [
+      3,
+      4,
+      2
+     ]
+    ]
+   ],
+   "labels": {
+    "structures": [
+     "array",
+     "call_tree",
+     "graph",
+     "map"
+    ],
+    "ops": [
+     "compare",
+     "insert",
+     "read",
+     "write"
+    ]
+   },
+   "split": "heldout3"
+  },
+  {
+   "id": "dijkstra_matrix",
+   "module": "thealgorithms.graphs.dijkstra_2",
+   "driver": "dijkstra(data_graph(), 5, 0)\n    return 0",
+   "data": null,
+   "labels": {
+    "structures": [
+     "array",
+     "graph",
+     "matrix"
+    ],
+    "ops": [
+     "compare",
+     "read",
+     "relax",
+     "visit",
+     "write"
+    ]
+   },
+   "split": "heldout3",
+   "setup": "INF = float('inf')\n\ndef data_graph():\n    return [[0, 4, INF, INF, 8], [4, 0, 8, INF, 11], [INF, 8, 0, 7, INF], [INF, INF, 7, 0, 9], [8, 11, INF, 9, 0]]"
   }
  ],
  "driver_revision": 2
