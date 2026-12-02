@@ -27,7 +27,9 @@ if False:  # pragma: no cover
 _lock = threading.Lock()          # one sys.monitoring session per process
 _tls = threading.local()
 _live_threads: list[threading.Thread] = []
-_DEFAULTS = {"open": "auto", "live": None, "detail": "auto", "scope": "function", "name": None,
+from .expect import UNSET as _UNSET  # noqa: E402
+
+_DEFAULTS = {"expect": _UNSET, "check": None, "open": "auto", "live": None, "detail": "auto", "scope": "function", "name": None,
              "save": None, "max_events": 2_000_000, "max_bytes": 200_000_000, "timeout": None,
              "values": {"depth": 3, "items": 1000, "str_len": 200}}
 
@@ -114,6 +116,8 @@ class Recording:
         self.url: str | None = None
         self.timings: dict[str, float] = {}
         self._side_diags: list[dict] = []
+        self.expectation: str | None = None  # "met" | "failed" | "not_compared" when trace(expect=/check=) was given
+        self._user_checks = 0
         self._backend = None
         self._live: _LiveLink | None = None
 
@@ -319,7 +323,8 @@ class _Session:
             from ..diagnostics import runtime_diag_fields
             log.add("diag", "observed", **runtime_diag_fields(exc))
         for d in rec._side_diags:
-            log.add("diag", "observed", level=d["level"], code=d["code"], message=d["message"])
+            extra = {k: d[k] for k in ("hint", "component", "data") if k in d}
+            log.add("diag", "observed", level=d["level"], code=d["code"], message=d["message"], **extra)
         rec._side_diags.clear()
         gaps = log.of_kind("gap")
         dropped = sum(int(e.get("dropped_events") or 0) for e in gaps)
@@ -344,6 +349,72 @@ def _unsupported_recording(name: str, options: dict, why: str) -> Recording:
     s.rec._log.add("diag", "observed", level="warning", code="unsupported_shape", message=why)
     s.rec._log.add("gap", "observed", reason="unsupported", scope="events", detail=why)
     return s.finish("return")
+
+
+def _evaluate_expectations(rec: "Recording", options: dict, result: object) -> None:
+    """trace(expect=..., check=...): compare the returned value; record confirmed findings as diag events."""
+    from . import expect as _ex
+
+    try:
+        for kind in ("expect", "check"):
+            want = options.get(kind, _UNSET if kind == "expect" else None)
+            if want is _UNSET or want is None:
+                continue
+            d, status = _ex.expectation_diag(result, want) if kind == "expect" else _ex.predicate_diag(result, want)
+            if rec.expectation != "failed":
+                rec.expectation = status
+            if d is not None:
+                rec._side_diags.append(d)
+    except Exception as exc:  # noqa: BLE001 - never affect the program
+        rec._side_diags.append({"k": "diag", "level": "warning", "code": "expectation_error",
+                                "message": f"could not evaluate the expectation ({type(exc).__name__})"})
+
+
+def _report_user_diags(rec: "Recording") -> None:
+    """Print the confirmed expectation/invariant findings of a finished run (stderr, once)."""
+    if os.environ.get("ALGOVERSE_QUIET") == "1":
+        return
+    mine = [d for d in rec._log.dicts() if d.get("k") == "diag" and d.get("code") in
+            ("expectation_failed", "expectation_not_compared", "check_failed", "check_raised", "invariant_violated")]
+    if not mine:
+        return
+    from .expect import report_lines
+
+    try:
+        tty = sys.stderr.isatty()
+    except Exception:  # noqa: BLE001
+        tty = False
+    for line in report_lines(rec.name, mine[:8], tty):
+        _stderr(line)
+    if len(mine) > 8:
+        _stderr(f"… and {len(mine) - 8} more finding(s) in the recording")
+
+
+def check(cond: object, message: str = "", /, **context: object) -> object:
+    """Invariant: record a *confirmed* violation (source line, your context, the caller's variables) when ``cond`` is falsy.
+
+    Returns ``cond`` unchanged, never raises, and does nothing outside a traced run (or on another thread).
+    """
+    try:
+        ok = bool(cond)
+    except Exception:  # noqa: BLE001
+        return cond
+    if ok:
+        return cond
+    sess = getattr(_tls, "session", None)
+    if sess is None:
+        return cond
+    rec = sess.rec
+    rec._user_checks += 1
+    if rec._user_checks > 50:
+        return cond  # the first 50 violations are kept; the rest are counted, not stored
+    try:
+        from .expect import invariant_diag
+
+        rec._side_diags.append(invariant_diag(rec, message, context, sys._getframe(1)))  # noqa: SLF001
+    except Exception:  # noqa: BLE001
+        pass
+    return cond
 
 
 def _report_failure(rec: "Recording", exc: BaseException) -> None:
@@ -413,6 +484,7 @@ class _Tracer:
                     _stderr(f"could not start tracing ({type(exc).__name__}); running untraced")
                 deadline = (_Deadline(options["timeout"], sess.backend) if options["timeout"] is not None
                             else None)
+                _tls.session = sess
                 try:
                     result = fn(*args, **kwargs)
                 except BaseException as exc:
@@ -429,9 +501,12 @@ class _Tracer:
                     raise  # the original exception object, type, args and traceback
                 if deadline is not None:
                     deadline.cancel()
+                _evaluate_expectations(sess.rec, options, result)
                 sess.finish("return")
+                _report_user_diags(sess.rec)
                 return result
             finally:
+                _tls.session = None
                 _tls.active = False
                 _lock.release()
 
@@ -447,6 +522,7 @@ class _Tracer:
             return self._session.rec
         self._owned = True
         _tls.active = True
+        _tls.session = self._session
         self._frame = sys._getframe(1)  # noqa: SLF001
         try:
             self._session.start(attach_frame=self._frame)
@@ -462,11 +538,14 @@ class _Tracer:
                     rec = self._session.finish(outcome, attach_frame=self._frame, exc=ev if outcome == "exception" else None)
                     if outcome == "exception" and ev is not None:
                         _report_failure(rec, ev)
+                    elif outcome == "return":
+                        _report_user_diags(rec)
                 except Exception:  # noqa: BLE001 - never mask the user's exception
                     if et is None:
                         raise
             finally:
                 self._frame = None
+                _tls.session = None
                 _tls.active = False
                 self._owned = False
                 _lock.release()
