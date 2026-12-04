@@ -149,29 +149,37 @@ def _host_triple(rustc: str) -> str:
 
 
 def compile_rust(rustc: str, script: Path, out_dir: Path, *, target: str | None = None) -> tuple[Path | None, list[str]]:
+    from .compile_cache import cached_compile, lone_source
+
     exe = out_dir / (script.stem + (".exe" if os.name == "nt" else ""))
-    cmd = [
-        rustc,
-        "-g",
-        "-C",
-        "opt-level=0",
-        "-C",
-        "debuginfo=2",
-        "--edition",
-        EDITION,
-        "--crate-name",
-        CRATE,
-        "-o",
-        str(exe),
-        script.name,
-    ]
-    if target:
-        cmd[1:1] = ["--target", target]
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(script.resolve().parent), env=_merge_env())
-    if proc.returncode == 0 and exe.is_file():
+    errors: list[str] = []
+
+    def build(dest: Path) -> bool:
+        cmd = [
+            rustc, "-g", "-C", "opt-level=0", "-C", "debuginfo=2",
+            "--edition", EDITION, "--crate-name", CRATE, "-o", str(dest), script.name,
+        ]
+        if target:
+            cmd[1:1] = ["--target", target]
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(script.resolve().parent), env=_merge_env())
+        if proc.returncode == 0 and dest.is_file():
+            return True
+        blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
+        errors.extend(parse_compile_errors(script, blob))
+        return False
+
+    try:
+        source = script.read_bytes()
+    except OSError:
+        source = b""
+    fresh = bool(target) or not lone_source(script, ".rs") or b"include!(" in source
+    if fresh:
+        ok = build(exe)
+    else:
+        ok, _hit = cached_compile(rustc, script, exe, std=EDITION, flags=("-g", "opt-level=0", "debuginfo=2"), build=build)
+    if ok and exe.is_file():
         return exe, []
-    blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
-    return None, parse_compile_errors(script, blob)
+    return None, errors or ["ERROR compile error: compile failed"]
 
 
 def run_rust(

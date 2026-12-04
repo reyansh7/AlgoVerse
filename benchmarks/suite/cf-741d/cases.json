@@ -1,0 +1,6 @@
+{
+  "cases": [
+    {"input": "4\n1 s\n2 a\n3 s\n", "output": "3 1 1 0\n"},
+    {"input": "5\n1 a\n2 h\n1 a\n4 h\n", "output": "4 1 0 1 0\n"}
+  ]
+}

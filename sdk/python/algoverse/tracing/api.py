@@ -210,9 +210,10 @@ class _LiveLink:
                 sent = n0
                 rec.timings["first_post_s"] = time.perf_counter() - self.t_start
                 last_post = time.monotonic()
-            # Open once the session exists, while the function is still running.
-            # The launch is on this thread, so the traced program is not blocked on it.
-            if self.open_browser:
+            # live=True opens while the function is still running. The default waits
+            # until the process is about to exit, so the program can read stdin and
+            # print its result before Studio takes the foreground.
+            if self.open_now and self.open_browser:
                 self._open(rec.url)
             while True:
                 n = len(ev)
@@ -412,8 +413,10 @@ def _report_user_diags(rec: "Recording") -> None:
     """Print the confirmed expectation/invariant findings of a finished run (stderr, once)."""
     if os.environ.get("ALGOVERSE_QUIET") == "1":
         return
-    mine = [d for d in rec._log.dicts() if d.get("k") == "diag" and d.get("code") in
-            ("expectation_failed", "expectation_not_compared", "check_failed", "check_raised", "invariant_violated")]
+    codes = {"expectation_failed", "expectation_not_compared", "check_failed", "check_raised", "invariant_violated"}
+    # of_kind skips the compact line/branch/mutation tuples. Expanding every event
+    # here made a successful return scan the whole recording.
+    mine = [d for d in rec._log.of_kind("diag") if d.get("code") in codes]
     if not mine:
         return
     from .expect import report_lines

@@ -153,7 +153,7 @@ def run_untraced(script: Path, stdin: str, *, timeout: float) -> dict:
             work = Path(tempfile.mkdtemp(prefix="algoverse-judge-"))
             try:
                 std = "c++14" if lang == "cpp" else "c11"
-                exe, errors = compile_c(compiler, script, work, std=std)
+                exe, errors, _hit = compile_c(compiler, script, work, std=std)
                 if exe is None:
                     return {"status": "compile", "lang": lang, "exit": 1, "stdout": "", "stderr": "\n".join(errors), "truncated": False}
                 proc = subprocess.run(

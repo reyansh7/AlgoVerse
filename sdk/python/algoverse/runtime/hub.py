@@ -412,7 +412,16 @@ class HubHandler(BaseHTTPRequestHandler):
                 if ended and idx >= total:
                     self.wfile.write(b"event: end\ndata: {}\n\n")
                     self.wfile.flush()
+                    # The trace is finished, but Studio may still be open.
+                    # Stay connected so an idle timeout does not drop the session.
+                    while not srv.stopping.is_set():
+                        srv.touch()
+                        with sess.cond:
+                            sess.cond.wait(timeout=10)
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
                     return
+                srv.touch()
                 self.wfile.write(b": keepalive\n\n")
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):

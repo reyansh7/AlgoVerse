@@ -158,17 +158,45 @@ def compile_csharp_with_stdin(
 
 
 def compile_csharp(dotnet: str, script: Path, out_dir: Path) -> tuple[Path | None, list[str]]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    cwd = Path(tempfile.mkdtemp(prefix="algoverse-csbuild-"))
-    cmd = [dotnet, "build", str(script.resolve()), "-c", "Debug", "-o", str(out_dir)]
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(cwd), env=dotnet_env())
-    shutil.rmtree(cwd, ignore_errors=True)
-    exe = out_dir / (script.stem + (".exe" if os.name == "nt" else ""))
-    if proc.returncode == 0 and exe.is_file():
-        return exe, []
-    blob = (proc.stderr or "") + (proc.stdout or "")
-    blob = blob.strip() or "compile failed"
-    return None, parse_compile_errors(script, blob)
+    """Compile one file-based C# program, reusing the output directory when it is unchanged.
+
+    The stdin build is not cached: it embeds an absolute input path that is
+    different on every run. A directory with another ``.cs`` file is not
+    cached either, because that sibling is not part of this source key.
+    The key includes this file's path so debug symbols stay tied to it.
+    """
+    from .compile_cache import cached_classes, lone_source
+
+    errors: list[str] = []
+    suffix = ".exe" if os.name == "nt" else ""
+
+    def build(dest: Path) -> bool:
+        dest.mkdir(parents=True, exist_ok=True)
+        cwd = Path(tempfile.mkdtemp(prefix="algoverse-csbuild-"))
+        cmd = [dotnet, "build", str(script.resolve()), "-c", "Debug", "-o", str(dest)]
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(cwd), env=dotnet_env())
+        shutil.rmtree(cwd, ignore_errors=True)
+        if proc.returncode == 0 and (dest / (script.stem + suffix)).is_file():
+            return True
+        blob = ((proc.stderr or "") + (proc.stdout or "")).strip() or "compile failed"
+        errors.extend(parse_compile_errors(script, blob))
+        return False
+
+    if lone_source(script, ".cs"):
+        ok, _hit = cached_classes(
+            dotnet,
+            script,
+            out_dir,
+            std="csharp",
+            flags=("Debug", "file-based", str(script.resolve())),
+            build=build,
+        )
+    else:
+        ok = build(out_dir)
+    exe = out_dir / (script.stem + suffix)
+    if not ok or not exe.is_file():
+        return None, errors or ["ERROR compile error: compile failed"]
+    return exe, []
 
 
 def run_csharp(

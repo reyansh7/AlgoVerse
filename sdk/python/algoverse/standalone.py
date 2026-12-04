@@ -15,6 +15,7 @@ from pathlib import Path
 
 WORKER_URL_REF = re.compile(r'new URL\("worker-[^"]+\.js",import\.meta\.url\)')
 WORKER_TOKEN = "%%AV_WORKER_URL%%"
+_INDEX_ASSET = re.compile(r'(?:src|href)="\./assets/(index-[^"]+\.(?:js|css))"')
 
 
 class TraceError(ValueError):
@@ -88,6 +89,13 @@ def _asset(studio: Path, pattern_prefix: str, suffix: str) -> Path:
     assets = studio / "assets"
     if not assets.is_dir():
         raise TraceError("packaged Studio is missing its assets directory")
+    html = studio / "index.html"
+    if html.is_file():
+        for name in _INDEX_ASSET.findall(html.read_text(encoding="utf-8")):
+            if name.startswith(pattern_prefix) and name.endswith(suffix):
+                path = assets / name
+                if path.is_file():
+                    return path
     found = sorted(assets.glob(f"{pattern_prefix}*{suffix}"))
     if len(found) != 1:
         raise TraceError(f"expected one {pattern_prefix}*{suffix} in the Studio build, found {len(found)}")

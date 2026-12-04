@@ -25,8 +25,8 @@ import { apply, display, emptyState, numeric, valueKey, type State } from "./rep
 import type { IrEvent, Value } from "./types";
 import { findFault, type Fault } from "./fault";
 import { Replay } from "./replay";
-import { recognize, type Recognition } from "./recognize";
-import { opRef, streamHasString, wantsStructureScene, type OpRef } from "./structures";
+import { recognize, STR_CELL, type Recognition, type SemanticOpV1 } from "./recognize";
+import { opRef, streamHasString, wantsStructureScene, choosePanels, type OpRef } from "./structures";
 import { Engine, type EngineStep } from "./engine/engine";
 import { cursorsAt, cursorTargets, discoverCursors } from "./cursors";
 
@@ -165,7 +165,7 @@ export interface Analysis {
   /** M4 recognition summary (inspector); every entry is inferred */
   recognition?: { structures: { kind: string; oids: number[]; confidence: number; basis: string; why: string }[]; ops: number };
   /** structure scene only: panels the engine draws (scenes are served by engineOf(analysis)) */
-  engine?: { panels: { id: string; kind: string; title: string }[]; width: number; height: number; steps: number };
+  engine?: { panels: { id: string; kind: string; title: string; caption?: string }[]; width: number; height: number; steps: number };
   /** structure scene only: recognised ops not turned into steps because of the step cap */
   omitted?: number;
   /** Present when this Analysis was reduced from a legacy v0.x document, not IR v1 events. */
@@ -981,12 +981,25 @@ export function assignProvenance(stream: IrStream, steps: Step[]): void {
     }
     if (s.scene === "graph" && ROLE_TONES.has(s.tone)) weaker("inferred");
     // A structure-scene step names a recognised op: an interpretation of its evidence.
-    if (s.scene === "structures" && s.ops?.length) weaker("inferred");
+    // An error step is the exception itself, which was observed.
+    if (s.scene === "structures" && s.ops?.length && s.tone !== "error") weaker("inferred");
     // Operand values / sortedness are read from replayed (reconstructed) state.
     if (s.scene === "array" && (s.tone === "compare" || s.tone === "done")) weaker("reconstructed");
     // A step with no evidence (only the synthetic start of a scene) claims nothing.
     s.p = p;
   }
+}
+
+/** Two indexes of one value: a character pair, or two slots of the same list. */
+function paired(o: SemanticOpV1): boolean {
+  if (o.targets.filter((t) => t.oid === STR_CELL && typeof t.path?.[0] === "number").length >= 2) return true;
+  const n = new Map<number, number>();
+  for (const t of o.targets) {
+    if (t.oid < 0 || typeof t.path?.[0] !== "number") continue;
+    n.set(t.oid, (n.get(t.oid) ?? 0) + 1);
+  }
+  for (const c of n.values()) if (c >= 2) return true;
+  return false;
 }
 
 function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
@@ -1002,14 +1015,17 @@ function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
     problems: stream.problems.slice(),
   };
   const gid = findGraph(sc);
+  // A graph walked with a recognised stack or heap is drawn by the engine (graph + frontier panels);
+  // queue-driven walks keep the M2 graph scene. An array of adjacency rows is not a dict,
+  // so findGraph misses it; the recogniser's graph is the same structure.
+  const drives = (k: string) => !!rec?.structures.some((s) => s.kind === k && rec.ops.some((o) => o.op !== "read" && o.targets.some((t) => s.oids.includes(t.oid))));
+  const listed = rec?.structures.find((s) => s.kind === "graph")?.oids[0];
+  const withFrontier = gid ?? listed;
+  if (withFrontier !== undefined && rec && (drives("stack") || drives("heap")) && !drives("queue")) {
+    const built = engineScene(stream, rec, { graphOid: withFrontier });
+    if (built) return { ...base, ...built };
+  }
   if (gid !== null) {
-    // A graph walked with a recognised stack or heap is drawn by the engine (graph + frontier panels);
-    // queue-driven walks keep the M2 graph scene.
-    const drives = (k: string) => !!rec?.structures.some((s) => s.kind === k && rec.ops.some((o) => o.op !== "read" && o.targets.some((t) => s.oids.includes(t.oid))));
-    if (rec && (drives("stack") || drives("heap")) && !drives("queue")) {
-      const built = engineScene(stream, rec, { graphOid: gid });
-      if (built) return { ...base, ...built };
-    }
     const { steps, meta } = analyseGraph(stream, sc, gid);
     return { ...base, scene: "graph", steps, graph: meta };
   }
@@ -1025,8 +1041,20 @@ function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
       const built = engineScene(stream, rec, {});
       if (built) return { ...base, ...built };
     }
+    // A second recognised structure (a list of objects, a dict, a set) is drawn
+    // with the numeric array. One array alone keeps the array scene.
+    if (rec && choosePanels(rec).length > 1) {
+      const built = engineScene(stream, rec, {});
+      if (built) return { ...base, ...built };
+    }
     const { steps, meta } = analyseArray(stream, sc, aid);
     return { ...base, scene: "array", steps, array: meta };
+  }
+  // A string or pair of indexed slots compared against each other. The generic
+  // scene only has the cursor, so the comparison itself never appears.
+  if (rec && rec.ops.some((o) => o.op === "compare" && paired(o))) {
+    const built = engineScene(stream, rec, {});
+    if (built) return { ...base, ...built };
   }
   // recursion with nothing else to draw: the call stack is the structure
   if (rec?.structures.some((s) => s.kind === "call_tree")) {
@@ -1063,5 +1091,5 @@ function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: numb
   }
   ENGINES.set(steps, engine);
   return { scene: "structures", steps, omitted: engine.omitted || undefined,
-    engine: { panels: engine.panels.map((p) => ({ id: p.id, kind: p.kind, title: p.title })), width: engine.width, height: engine.height, steps: engine.steps.length } };
+    engine: { panels: engine.panels.map((p) => ({ id: p.id, kind: p.kind, title: p.title, caption: p.caption })), width: engine.width, height: engine.height, steps: engine.steps.length } };
 }

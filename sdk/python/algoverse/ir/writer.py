@@ -89,18 +89,27 @@ def approx_len(event: Any) -> int:
 class EventLog:
     """Append-only IR event list for one session."""
 
-    __slots__ = ("events", "t0", "closed")
+    __slots__ = ("events", "t0", "closed", "_rare")
 
     def __init__(self) -> None:
         self.events: list[dict[str, Any]] = []
         self.t0 = time.perf_counter_ns()
         self.closed = False
+        # gap and diag are the only kinds finish() asks for. Indexing them
+        # avoids scanning every compact line and branch at the end of a run.
+        self._rare: dict[str, list[dict[str, Any]]] = {"gap": [], "diag": []}
+
+    def _remember(self, ev: dict[str, Any]) -> None:
+        bucket = self._rare.get(ev.get("k"))
+        if bucket is not None:
+            bucket.append(ev)
 
     # The backend inlines this in hot paths; keep the semantics identical.
     def add(self, k: str, p: str, **fields: Any) -> dict[str, Any]:
         ev = {"seq": len(self.events), "k": k, "t": time.perf_counter_ns() - self.t0, "p": p}
         ev.update(fields)
         self.events.append(ev)
+        self._remember(ev)
         return ev
 
     def __len__(self) -> int:
@@ -111,6 +120,9 @@ class EventLog:
 
     def of_kind(self, k: str) -> list[dict[str, Any]]:
         """Events of one (rare) kind without expanding compact hot events."""
+        bucket = self._rare.get(k)
+        if bucket is not None:
+            return list(bucket)
         return [e for e in self.events if type(e) is dict and e["k"] == k]
 
     def dicts(self, start: int = 0) -> Iterator[dict[str, Any]]:

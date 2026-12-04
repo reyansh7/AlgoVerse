@@ -16,15 +16,15 @@ import type { IrStream } from "../stream";
 import { cursorTargets, discoverCursors } from "../cursors";
 import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
 import type { IrEvent, Value } from "../types";
-import type { Recognition, SemanticOpV1, OpTarget } from "../recognize";
+import { STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
 import { choosePanels, describe, streamHasString } from "../structures";
 import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
 import {
   adjacency, CAP_CELLS, CAP_FRAMES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
-  layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, nodeSlots, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
+  layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
-export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[] }
+export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number }
 
 type IdOp =
   | { oid: number; k: "swap"; i: number; j: number }
@@ -57,6 +57,8 @@ export interface EngineOptions {
   checkpointEvery?: number;
   /** add a final "Done" step (the program returned normally) */
   done?: boolean;
+  /** How many structures to track. Unset means every recognised structure. */
+  maxStructures?: number;
 }
 
 const OP_PRIMITIVE: Record<string, Primitive> = {
@@ -71,10 +73,37 @@ const TITLE: Record<PanelKind, string> = { array: "List", stack: "Stack", queue:
 const keyPart = (p: number | Value | undefined): string | undefined =>
   p === undefined ? undefined : typeof p === "number" ? String(p) : p.t === "int" ? String((p as { v: unknown }).v) : p.t === "str" ? `s:${(p as { v: string }).v}` : undefined;
 const idx = (t?: OpTarget): number | undefined => (typeof t?.path?.[0] === "number" ? (t.path[0] as number) : undefined);
+const compareRole = (why: string): Role => (why.endsWith("· match") ? "match" : why.endsWith("· differ") ? "differ" : "compare");
+const SHARE_OPS = new Set(["swap", "write", "push", "pop", "enqueue", "dequeue", "insert", "delete", "cell_update", "relax", "link", "unlink"]);
+
+/** A cell that holds a reference to an object this op changes, on a different panel. */
+function lightHolders(panels: { oids: number[] }[], state: State, targets: { oid: number }[], hl: [string, Role][], role: Role) {
+  const mutated = new Set(targets.map((t) => t.oid));
+  if (!mutated.size) return;
+  for (const p of panels) {
+    const oid = p.oids[0];
+    if (oid === undefined || mutated.has(oid)) continue;
+    const o = state.objects.get(oid);
+    if (!o) continue;
+    if (o.kind === "list" || o.kind === "tuple") {
+      const n = Math.min(o.items.length, CAP_CELLS);
+      for (let k = 0; k < n; k++) {
+        const v = o.items[k];
+        if (v.t === "ref" && mutated.has(v.oid)) hl.push([`o:${oid}:${k}`, role]);
+      }
+    } else if (o.kind === "dict") {
+      for (const [k, v] of o.entries) if (v.t === "ref" && mutated.has(v.oid)) hl.push([`o:${oid}:${valueKey(k)}`, role]);
+    } else if (o.kind === "set") {
+      for (const v of o.items) if (v.t === "ref" && mutated.has(v.oid)) hl.push([`o:${oid}:${valueKey(v)}`, role]);
+    }
+  }
+}
 
 export class Engine {
   readonly steps: EngineStep[] = [];
   readonly panels: PanelSpec[] = [];
+  /** Panel ids the user pinned. They take a large cell ahead of automatic focus. */
+  pinned: string[] = [];
   readonly omitted: number = 0;
   readonly width: number;
   readonly height: number;
@@ -84,6 +113,7 @@ export class Engine {
   private boxes = new Map<string, Box>();
   private graph?: GraphLayout & { oid: number; containers: Set<number> };
   private maxAbs = new Map<number, number>();
+  private matrixCells = new Map<number, number>();
   private rowOf = new Map<number, [number, number]>();
   /** int variables that index a drawn sequence: used inside a subscript in the executed source AND in range (evidence, never names) */
   cursors: string[] = [];
@@ -112,16 +142,18 @@ export class Engine {
   // ---------------------------------------------------------------- panels
   private choose(opts: EngineOptions) {
     const rec = this.rec;
-    const ps = choosePanels(rec);
+    const budget = opts.maxStructures && opts.maxStructures > 0 ? opts.maxStructures : Number.POSITIVE_INFINITY;
+    const ps = choosePanels(rec, budget);
+    // Every recognised structure is tracked. The stage draws four large and
+    // lists the rest. maxStructures is the only ceiling, and it is optional.
     if (opts.graphOid !== undefined && opts.graphOid !== null) this.panels.push({ id: "graph", kind: "graph", oids: [opts.graphOid], title: TITLE.graph });
     for (const p of ps) {
-      if (opts.graphOid !== undefined && opts.graphOid !== null && p.kind === "array") continue; // arrays beside a graph are its bookkeeping
-      if (this.panels.length >= 3) break;
+      if (this.panels.length >= budget) break;
       this.panels.push({ id: `${p.kind}:${p.oids[0] ?? "main"}`, kind: p.kind, oids: p.oids, title: TITLE[p.kind] });
     }
     // String structures often have no object id in Recognition; still draw a text panel
     // when the stream itself carries a string value (do not retune the recogniser).
-    if (!this.panels.some((p) => p.kind === "string") && this.panels.length < 3 && this.tracedString()) {
+    if (!this.panels.some((p) => p.kind === "string") && this.panels.length < budget && this.tracedString()) {
       this.panels.push({ id: "string:main", kind: "string", oids: [], title: TITLE.string });
     }
     if (opts.callStack ?? rec.structures.some((s) => s.kind === "call_tree")) this.panels.push({ id: "callstack", kind: "callstack", oids: [], title: TITLE.callstack });
@@ -203,6 +235,18 @@ export class Engine {
       this.steps.push({ ...s, i: this.steps.length });
       for (const op of s.ids) applyId(ids, op);
       return true;
+    };
+    const returnedIndex = (v: Value | undefined): [string, Role][] => {
+      if (!hasString || !v || v.t !== "int" || !("v" in v) || !Number.isInteger(v.v) || v.v < 0) return [];
+      const text = this.stringAt[this.stringAt.length - 1] ?? "";
+      return v.v < text.length ? [[`s:${v.v}`, "current"]] : [];
+    };
+    const holdsText = (fr: number | undefined): boolean => {
+      if (!hasString || fr === undefined) return false;
+      const text = this.stringAt[this.stringAt.length - 1] ?? "";
+      if (!text) return false;
+      const f = before.frames.find((x) => x.fr === fr);
+      return !!f && Object.values(f.locals).some((v) => v.t === "str" && v.v === text);
     };
     const reconcile = (out: IdOp[]) => {
       for (const oid of listOids) {
@@ -290,6 +334,8 @@ export class Engine {
       if (hasFrames && (e.k === "frame.enter" || e.k === "frame.exit") && e.seq > firstSeq) {
         const depth = state.frames.length;
         if (e.k === "frame.enter") {
+          const cs = this.panels.find((p) => p.kind === "callstack");
+          if (cs) cs.heat = (cs.heat ?? 0) + 1;
           const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
           const collapse = depth === CAP_FRAMES + 1;
           // Highlight the call site (the caller's current line), not the callee's `def`.
@@ -304,12 +350,12 @@ export class Engine {
           const expand = depth === CAP_FRAMES;
           const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns ${e.v ? short(state, e.v, 12) : "None"}`;
           push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
-            evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: [], ids: [] });
+            evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
         }
-      } else if (nodePanelOids.size > 0 && e.k === "frame.exit" && e.seq > firstSeq && e.how !== "yield") {
+      } else if (e.k === "frame.exit" && e.seq > firstSeq && e.how !== "yield" && (nodePanelOids.size > 0 || returnedIndex(e.v).length > 0 || holdsText(e.fr))) {
         const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "The function";
         const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns ${e.v ? short(state, e.v, 16) : "None"}`;
-        push({ seq: e.seq, primitive: "frame-exit", label: "Return", sentence: out, evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: [], ids: [] });
+        push({ seq: e.seq, primitive: "frame-exit", label: "Return", sentence: out, evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
       }
       // ---- semantic ops landing on this event
       for (const o of opAt.get(e.seq) ?? []) {
@@ -347,7 +393,15 @@ export class Engine {
           sent = `${sentence}; node ${n ? short(state, { t: "ref", oid: gone.oid } as Value) : "?"} leaves the structure`;
         }
         const hl: [string, Role][] = [];
-        const role = OP_ROLE[o.op] ?? "focus";
+        const touched = new Set<PanelSpec>();
+        for (const t of o.targets) {
+          const parent = this.rowParent(t.oid);
+          const spec = this.panelOf(t.oid) ?? (parent ? this.panelOf(parent[0]) : undefined);
+          if (spec) touched.add(spec);
+        }
+        for (const spec of touched) spec.heat = (spec.heat ?? 0) + 1;
+        const role: Role = o.op === "compare" ? compareRole(o.why) : (OP_ROLE[o.op] ?? "focus");
+        const graphKeys = graphPanel ? new Set(adjacency(state, graphPanel.oids[0]).keys) : null;
         for (const t of o.targets) {
           const parent = this.rowParent(t.oid);
           if (parent && typeof t.path?.[0] === "number") {
@@ -360,6 +414,11 @@ export class Engine {
           hl.push([cellKey, role]);
           if ((o.op === "write" || o.op === "cell_update" || o.op === "relax") && b !== undefined && this.panelOf(t.oid)?.kind === "matrix" && !this.cellWritten.has(cellKey)) this.cellWritten.set(cellKey, e.seq);
           if (graphPanel && t.path?.[0] !== undefined && typeof t.path[0] !== "number") hl.push([`gk:${valueKey(t.path[0])}`, role]);
+          // A numeric slot that is also a graph node (dist[u] = …) lights that node too.
+          if (graphKeys && typeof t.path?.[0] === "number") {
+            const gk = valueKey({ t: "int", v: t.path[0] });
+            if (graphKeys.has(gk)) hl.push([`gk:${gk}`, role]);
+          }
           if (graphPanel && listOids.has(t.oid) && (o.op === "push" || o.op === "enqueue" || o.op === "insert")) {
             const items = state.objects.get(t.oid)?.items ?? [];
             const v = i0(t) !== undefined ? items[i0(t)!] : items[items.length - 1];
@@ -370,10 +429,24 @@ export class Engine {
         if ((o.op === "link" || o.op === "unlink") && t0 && t1) hl.push([`e:${t0.oid}>${t1.oid}`, "link"]);
         if (hasString) {
           for (const t of o.targets) {
+            if (t.oid !== STR_CELL) continue;
             const si = idx(t);
             if (si !== undefined) hl.push([`s:${si}`, role]);
           }
         }
+        if (o.op === "compare") {
+          const chars = o.targets.filter((t) => t.oid === STR_CELL && typeof t.path?.[0] === "number").map((t) => t.path![0] as number);
+          if (chars.length >= 2) hl.push([`cmp:${chars[0]}>${chars[1]}`, role]);
+          const byOid = new Map<number, number[]>();
+          for (const t of o.targets) {
+            if (t.oid < 0 || typeof t.path?.[0] !== "number") continue;
+            const ix = byOid.get(t.oid) ?? [];
+            ix.push(t.path[0] as number);
+            byOid.set(t.oid, ix);
+          }
+          for (const [oid, ix] of byOid) if (ix.length >= 2) hl.push([`arc:${oid}:${ix[0]}>${ix[1]}`, role]);
+        }
+        if (SHARE_OPS.has(o.op)) lightHolders(this.panels, state, o.targets, hl, role);
         if (push({ seq: e.seq, primitive, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl, ids: out })) usedOps++;
       }
       // ---- run-wide facts for stable layout: heap root slot, slots, bar scale
@@ -426,6 +499,12 @@ export class Engine {
       const directed = adj.edges.some(([a, b]) => !pairs.has(`${b}>${a}`));
       this.graph = { ...adj, oid, directed, pos: layoutGraphLayers(adj.keys, adj.edges), containers: visitContainers };
     }
+    for (const p of this.panels) {
+      if (p.kind === "graph") p.extent = Math.max(1, this.graph?.keys.length ?? 1);
+      else if (p.kind === "matrix") p.extent = Math.max(1, this.matrixCells.get(p.oids[0]) ?? 1);
+      else if (p.kind === "tree" || p.kind === "linked_list") p.extent = Math.max(1, p.oids.length);
+      else p.extent = Math.max(1, maxLen.get(p.oids[0]) ?? (p.oids.length || 1));
+    }
     return omitted;
   }
 
@@ -463,7 +542,7 @@ export class Engine {
     for (const r of kids.get(undefined) ?? []) place(r, 0);
     if (leaf > 140) return;
     this.tree = { nodes, leaves: Math.max(1, leaf), depth };
-    this.panels.unshift({ id: "calltree", kind: "calltree", oids: [], title: TITLE.calltree });
+    this.panels.unshift({ id: "calltree", kind: "calltree", oids: [], title: TITLE.calltree, extent: nodes.length, heat: nodes.length });
   }
 
   /** Slide a labelled marker under the cell each cursor currently names (same id every step: it glides). */
@@ -520,6 +599,11 @@ export class Engine {
       const oid = (e as { oid: number }).oid;
       const o = state.objects.get(oid);
       if (o && panelOids.has(oid)) maxLen.set(oid, Math.max(maxLen.get(oid) ?? 0, o.items.length));
+      if (o && this.panelOf(oid)?.kind === "matrix") {
+        let cells = 0;
+        for (const v of o.items) cells += state.objects.get(refOid(v) ?? -1)?.items.length ?? 1;
+        this.matrixCells.set(oid, Math.max(this.matrixCells.get(oid) ?? 0, cells));
+      }
       // matrix rows: remember which (matrix, row) a row list is, so a write to the row lights the right cell
       if (o && panelOids.has(oid) && this.panelOf(oid)?.kind === "matrix") o.items.forEach((v, r) => { const ro = refOid(v); if (ro !== undefined) this.rowOf.set(ro, [oid, r]); });
     }
@@ -572,7 +656,7 @@ export class Engine {
     for (let i = state.frames.length - 1; i >= 0; i--) {
       let best: [string, string] | undefined;
       for (const [k, v] of Object.entries(state.frames[i].locals)) {
-        if (v.t === "str" && v.v.length >= 2 && (!best || v.v.length > best[1].length)) best = [k, v.v];
+        if (v.t === "str" && v.v.length >= 1 && (!best || v.v.length > best[1].length)) best = [k, v.v];
       }
       if (best) return best;
     }
@@ -601,11 +685,26 @@ export class Engine {
   }
 
   /**
-   * Boxes at a given replayed state. Empty *secondary* panels collapse to a caption
-   * bar (or a thin side strip). The primary main panel is never collapsed. Because
-   * the result is a pure function of the state (hence of step i), seek stays stable.
+   * More than four structures. Space follows shape and how often each
+   * structure was touched, not a fixed combination. Two-dimensional
+   * structures share the tall region in proportion to that score. One
+   * linear structure takes a full-width band. Stacks and the call stack
+   * take a side rail. A pin is drawn even when its score is low, and the
+   * first pin of a class is placed first in that class. The rest stay in
+   * the pin row. Scores are run-wide, so the boxes do not move between steps.
    */
+  private layoutMany(): Map<string, Box> {
+    return packStage(this.panels.map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      extent: p.kind === "graph" ? Math.max(1, this.graph?.keys.length ?? p.extent ?? 1) : Math.max(1, p.extent ?? 1),
+      heat: p.heat ?? 0,
+    })), this.pinned, this.width, this.height);
+  }
+
   private layoutBoxes(state: State, step?: number): Map<string, Box> {
+    const pool = this.panels.filter((p) => p.kind !== "callstack" && p.kind !== "calltree");
+    if (pool.length > 4) return this.layoutMany();
     const W = this.width, H = this.height, pad = 18, top = 30, COLLAPSED = 28;
     const side = this.panels.filter((p) => p.kind === "callstack" || p.kind === "stack");
     const main = this.panels.filter((p) => !side.includes(p));
@@ -620,6 +719,32 @@ export class Engine {
       boxes.set(p.id, { x, y: top, w: right - x, h: H - top - pad });
       right = x - (collapsed ? 10 : 24);
     }
+    const width = Math.max(40, right - pad);
+    // Three or more structures share the stage as a grid, so a graph and the
+    // collections it updates stay visible together. Two or fewer stay stacked.
+    if (main.length >= 3) {
+      const show = [...main].sort((a, b) => this.gridRank(a.kind) - this.gridRank(b.kind));
+      const live = show.filter((p) => !empty(p));
+      const dead = show.filter((p) => empty(p));
+      const gap = 16;
+      const deadH = dead.length ? dead.length * COLLAPSED + (dead.length - 1) * 8 + gap : 0;
+      const gridH = Math.max(COLLAPSED, H - top - pad - deadH);
+      const cols = 2;
+      const rows = Math.max(1, Math.ceil(live.length / cols));
+      const cw = (width - gap * (cols - 1)) / cols;
+      const ch = (gridH - gap * (rows - 1)) / rows;
+      live.forEach((p, i) => {
+        const c = i % cols;
+        const r = Math.floor(i / cols);
+        boxes.set(p.id, { x: pad + c * (cw + gap), y: top + r * (ch + gap), w: cw, h: ch });
+      });
+      let y = top + gridH + (dead.length ? gap : 0);
+      for (const p of dead) {
+        boxes.set(p.id, { x: pad, y, w: width, h: COLLAPSED });
+        y += COLLAPSED + 8;
+      }
+      return boxes;
+    }
     const live: boolean[] = main.map((p) => !empty(p));
     const total = main.reduce((s, p, i) => s + (live[i] ? this.weight(p.kind) : 0), 0) || 1;
     const gaps = Math.max(0, main.length - 1) * (top + 6);
@@ -629,10 +754,18 @@ export class Engine {
     for (let i = 0; i < main.length; i++) {
       const p = main[i];
       const h = live[i] ? (avail * this.weight(p.kind)) / total : COLLAPSED;
-      boxes.set(p.id, { x: pad, y, w: Math.max(40, right - pad), h });
+      boxes.set(p.id, { x: pad, y, w: width, h });
       y += h + top + 6;
     }
     return boxes;
+  }
+
+  /** Reading order for a shared stage: the structure, then what drives it, then tables. */
+  private gridRank(k: PanelKind): number {
+    if (k === "graph" || k === "tree" || k === "linked_list" || k === "calltree") return 0;
+    if (k === "heap" || k === "stack" || k === "queue") return 1;
+    if (k === "array" || k === "matrix" || k === "string") return 2;
+    return 3;
   }
 
   private place() {
@@ -666,6 +799,10 @@ export class Engine {
     return ids;
   }
 
+  setPinned(ids: string[]): void {
+    this.pinned = ids.filter((id) => this.panels.some((p) => p.id === id));
+  }
+
   sceneAt(i: number): Scene {
     const k = Math.max(0, Math.min(this.steps.length - 1, i));
     const step = this.steps[k];
@@ -677,7 +814,16 @@ export class Engine {
     const panels: PanelBox[] = [];
     const boxes = this.layoutBoxes(state, k);
     for (const p of this.panels) {
-      const box = boxes.get(p.id) ?? this.boxes.get(p.id)!;
+      const box = boxes.get(p.id);
+      if (!box) continue;
+      if (box.h <= 40 && box.w > 80) {
+        const o = p.oids[0] !== undefined ? state.objects.get(p.oids[0]) : undefined;
+        const n = o ? (p.kind === "map" ? o.entries.length : o.items.length) : 0;
+        const title = p.caption ? `${p.title} · ${p.caption}` : p.title;
+        marks.push({ id: `chip:${p.id}`, kind: "rect", panel: p.id, x: box.x, y: box.y, w: box.w, h: box.h, label: `${title} · ${n}`, role: "muted", fs: 13, anchor: "start" });
+        panels.push({ id: p.id, kind: p.kind, title, ...box });
+        continue;
+      }
       const ctx: Ctx = { state, ids, hl, panel: p.id };
       let note: string | undefined;
       const oid = p.oids[0];

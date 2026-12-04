@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 import uuid
 from pathlib import Path
 from typing import Any
@@ -155,6 +156,74 @@ def _csharp_list(sess: GdbSession, name: str, raw: str) -> list[Any] | None:
     return _index_ints(sess, name, count)
 
 
+def _entry_fields(sess: GdbSession, expr: str) -> dict[str, str] | None:
+    created = _var_create(sess, expr)
+    if not created:
+        return None
+    var_name = str(created.get("name") or "")
+    try:
+        recs = sess.cmd(f"-var-list-children --all-values {var_name}")
+        fields: dict[str, str] = {}
+        for rec in recs:
+            if rec.get("kind") != "^" or rec.get("cls") != "done":
+                continue
+            raw = (rec.get("results") or {}).get("children") or []
+            if not isinstance(raw, list):
+                return None
+            for item in raw:
+                child = item.get("child") if isinstance(item, dict) and "child" in item else item
+                if isinstance(child, dict) and child.get("exp"):
+                    fields[str(child["exp"])] = str(child.get("value") or "")
+            return fields
+        return None
+    finally:
+        _var_delete(sess, var_name)
+
+
+def _csharp_dict(sess: GdbSession, name: str, raw: str) -> list[tuple[Any, Any]] | None:
+    """Live Dictionary entries from `_entries[0.._count)`, skipping the free list.
+
+    A walk that does not account for every live slot is refused.
+    """
+    if "Dictionary<" not in raw:
+        return None
+    count = _parse_int(_var_value(sess, f"{name}._count"))
+    if count is None or count < 0:
+        return None
+    if count == 0:
+        return []
+    if count > MAX_ITEMS:
+        return None
+    free_count = _parse_int(_var_value(sess, f"{name}._freeCount"))
+    if free_count is None or free_count < 0 or free_count > count:
+        return None
+    cursor = _parse_int(_var_value(sess, f"{name}._freeList"))
+    free: set[int] = set()
+    for _ in range(free_count):
+        if cursor is None or cursor < 0 or cursor >= count or cursor in free:
+            return None
+        free.add(cursor)
+        fields = _entry_fields(sess, f"{name}._entries[{cursor}]")
+        if not fields:
+            return None
+        cursor = _parse_int(fields.get("next"))
+    entries: list[tuple[Any, Any]] = []
+    for index in range(count):
+        if index in free:
+            continue
+        fields = _entry_fields(sess, f"{name}._entries[{index}]")
+        if not fields or "key" not in fields or "value" not in fields:
+            return None
+        key = parse_gdb_value(fields["key"])
+        val = parse_gdb_value(fields["value"])
+        if isinstance(key, list) or isinstance(val, list):
+            return None
+        entries.append((key, val))
+    if len(entries) != count - free_count:
+        return None
+    return entries
+
+
 def trace_csharp(
     *,
     netcoredbg: str,
@@ -266,11 +335,60 @@ def trace_csharp(
 
         def snapshot_lists(fr_id: int, variables: list[dict[str, Any]], loc: dict[str, int]) -> None:
             nonlocal next_oid
+
+            def publish_dict(bound: str, entries: list[tuple[Any, Any]]) -> None:
+                nonlocal next_oid
+                encoded = [[enc_value(key), enc_value(val)] for key, val in entries]
+                snap = {"kind": "dict", "entries": encoded, "len": len(entries)}
+                key = f"{fr_id}:{bound}"
+                current = {json.dumps(enc_value(k), sort_keys=True): (k, v) for k, v in entries}
+                if key not in objects:
+                    oid = next_oid
+                    next_oid += 1
+                    objects[key] = {"oid": oid, "map": current}
+                    log.add("obj.new", "reconstructed", {
+                        "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "gen": 1,
+                        "type": {"name": "Dictionary", "kind": "dict"}, "snap": snap,
+                    })
+                    log.add("var.set", "observed", {
+                        "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                        "name": bound, "v": {"t": "ref", "oid": oid},
+                    })
+                    return
+                oid = objects[key]["oid"]
+                old = objects[key]["map"]
+                if old == current:
+                    return
+                for ident, (k, v) in current.items():
+                    prev = old.get(ident)
+                    if prev is None:
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                            "op": "set", "path": [enc_value(k)], "v": enc_value(v),
+                        })
+                    elif prev[1] != v:
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                            "op": "set", "path": [enc_value(k)], "v": enc_value(v), "old": enc_value(prev[1]),
+                        })
+                for ident, (k, v) in old.items():
+                    if ident not in current:
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                            "op": "delete", "path": [enc_value(k)], "old": enc_value(v),
+                        })
+                objects[key]["map"] = current
+
             for item in variables:
                 name = str(item.get("name") or "")
                 raw = str(item.get("value") or "")
                 if not name or name.startswith("_"):
                     continue
+                if "Dictionary<" in raw:
+                    entries = _csharp_dict(sess, name, raw)
+                    if entries is not None:
+                        publish_dict(name, entries)
+                        continue
                 items = _csharp_list(sess, name, raw)
                 if items is None:
                     continue

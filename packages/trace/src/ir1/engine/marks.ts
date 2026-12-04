@@ -13,7 +13,7 @@ export const PRIMITIVES = [
 ] as const;
 export type Primitive = (typeof PRIMITIVES)[number] | "none";
 
-export type Role = "idle" | "focus" | "swap" | "write" | "compare" | "link" | "visit" | "visited" | "frontier" | "current" | "frame" | "frame-top" | "muted" | "title" | "index" | "ghost";
+export type Role = "idle" | "focus" | "swap" | "write" | "compare" | "match" | "differ" | "link" | "visit" | "visited" | "frontier" | "current" | "frame" | "frame-top" | "muted" | "title" | "index" | "ghost";
 
 export interface Mark {
   id: string;
@@ -50,6 +50,14 @@ export interface FrameMark extends Mark { opacity: number }
 export interface Frame { step: number; t: number; primitive: Primitive; width: number; height: number; panels: PanelBox[]; marks: FrameMark[] }
 
 const lerp = (a: number, b: number, t: number) => (t <= 0 ? a : t >= 1 ? b : a + (b - a) * t);
+
+/** Grow a mark about its center. Used only while 0 < t < 1. */
+function pulse(m: FrameMark, wave: number, amp: number) {
+  const s = 1 + amp * wave;
+  const cx = m.x + m.w / 2, cy = m.y + m.h / 2;
+  m.w *= s; m.h *= s;
+  m.x = cx - m.w / 2; m.y = cy - m.h / 2;
+}
 
 export function ease(t: number): number {
   const c = Math.max(0, Math.min(1, t));
@@ -119,6 +127,19 @@ export function interpolate(a: Scene, b: Scene, tRaw: number): Frame {
         // exchange on an arc: the element visibly travels, it does not teleport
         // rightward over the top, leftward underneath: the two never collide mid-swap
         m.y -= Math.sign(dx) * Math.sin(Math.PI * t) * Math.min(64, 18 + Math.abs(dx) * 0.35);
+      }
+      // Motion between the two recorded scenes only. t = 0 and t = 1 stay exact.
+      if (t > 0 && t < 1 && mb.kind !== "text") {
+        const wave = Math.sin(Math.PI * t);
+        const changed = ma.role !== mb.role || ma.label !== mb.label;
+        if ((p === "compare" || p === "read") && mb.kind !== "edge" && (mb.role === "compare" || mb.role === "match" || mb.role === "differ")) pulse(m, wave, 0.16);
+        else if ((p === "write" || p === "cell-update" || p === "insert" || p === "push" || p === "enqueue") && mb.role === "write" && changed) pulse(m, wave, 0.1);
+        else if (p === "visit" && mb.role === "current" && mb.kind === "circle") m.y -= wave * 8;
+        else if (p === "pointer" && mb.role === "current") m.y -= wave * 10;
+        if (mb.kind === "edge" && mb.x2 !== undefined && mb.y2 !== undefined && ma.role !== mb.role && (mb.role === "current" || mb.role === "link" || mb.role === "visit") && (p === "visit" || p === "link" || p === "write" || p === "unlink")) {
+          m.x2 = mb.x + (mb.x2 - mb.x) * t;
+          m.y2 = mb.y + (mb.y2 - mb.y) * t;
+        }
       }
       out.push(m);
     } else if (t > 0) {

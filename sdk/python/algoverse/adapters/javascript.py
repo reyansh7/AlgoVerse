@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from algoverse.diagnostics import format_location
@@ -62,6 +63,21 @@ def _parse_node_syntax(script: str, blob: str) -> list[str]:
     return out
 
 
+def _pump(src, dest) -> None:
+    """Copy a child stream onto the current stdout or stderr, including a tee."""
+    buf = getattr(dest, "buffer", None)
+    while True:
+        chunk = src.read(4096)
+        if not chunk:
+            break
+        if buf is not None:
+            buf.write(chunk)
+            buf.flush()
+        else:
+            dest.write(chunk.decode("utf-8", "replace"))
+            dest.flush()
+
+
 def run_javascript(
     script: Path,
     argv: list[str],
@@ -106,7 +122,16 @@ def run_javascript(
     try:
         stdin_fh = open(stdin_path, "rb") if stdin_path is not None else None
         try:
-            proc = subprocess.run(cmd, check=False, stdin=stdin_fh)
+            proc = subprocess.Popen(cmd, stdin=stdin_fh, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            threads = [
+                threading.Thread(target=_pump, args=(proc.stdout, sys.stdout), daemon=True),
+                threading.Thread(target=_pump, args=(proc.stderr, sys.stderr), daemon=True),
+            ]
+            for thread in threads:
+                thread.start()
+            code = proc.wait()
+            for thread in threads:
+                thread.join()
         finally:
             if stdin_fh is not None:
                 stdin_fh.close()
@@ -116,7 +141,7 @@ def run_javascript(
                 cmd_open(str(out), out=None, open_browser=True, theme="dark")
             except Exception as exc:  # noqa: BLE001
                 _stderr(f"WARNING could not open Studio: {exc}")
-        return int(proc.returncode or 0)
+        return int(code or 0)
     finally:
         if tmp is not None:
             try:

@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { advancePlay } from "./playback";
+import { advancePlay, frameStats } from "./playback";
+
+test("frame stats report the median and the slow tail", () => {
+  const samples = [...Array(18).fill(16), 40, 40];
+  const stats = frameStats(samples);
+  assert.ok(stats);
+  assert.equal(stats!.n, 20);
+  assert.equal(stats!.median, 16);
+  assert.equal(stats!.fps, 63);
+  assert.equal(stats!.p95, 40);
+});
 
 test("the hold between steps does not skip ahead one step per frame", () => {
   let p = 0;

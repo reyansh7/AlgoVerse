@@ -90,15 +90,29 @@ def parse_compile_errors(script: Path, blob: str) -> list[str]:
 
 
 def compile_go(go: str, script: Path, out_dir: Path) -> tuple[Path | None, list[str]]:
+    from .compile_cache import cached_compile, lone_source
+
     exe = out_dir / (script.stem + (".exe" if os.name == "nt" else ""))
-    # Build by basename from the source directory so a relative path passed
-    # to ``algoverse run`` is not mistaken for a package in std.
-    cmd = [go, "build", "-gcflags=all=-N -l", "-o", str(exe), script.name]
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(script.resolve().parent))
-    if proc.returncode == 0 and exe.is_file():
+    errors: list[str] = []
+
+    def build(dest: Path) -> bool:
+        # Build by basename from the source directory so a relative path passed
+        # to ``algoverse run`` is not mistaken for a package in std.
+        cmd = [go, "build", "-gcflags=all=-N -l", "-o", str(dest), script.name]
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(script.resolve().parent))
+        if proc.returncode == 0 and dest.is_file():
+            return True
+        blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
+        errors.extend(parse_compile_errors(script, blob))
+        return False
+
+    if not lone_source(script, ".go"):
+        ok = build(exe)
+    else:
+        ok, _hit = cached_compile(go, script, exe, std="go", flags=("-gcflags=all=-N -l",), build=build)
+    if ok and exe.is_file():
         return exe, []
-    blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
-    return None, parse_compile_errors(script, blob)
+    return None, errors or ["ERROR compile error: compile failed"]
 
 
 class DelveRPC:
@@ -186,6 +200,70 @@ def _slice_items(var: dict[str, Any]) -> list[Any] | None:
         # length may exceed children if truncated
         return items
     return None
+
+
+_INT_TYPES = {
+    "int", "int8", "int16", "int32", "int64",
+    "uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+    "byte", "rune",
+}
+
+
+def _map_cell(child: dict[str, Any]) -> Any:
+    raw = child.get("value")
+    typ = str(child.get("type") or "")
+    if typ in _INT_TYPES:
+        parsed = _parse_int(None if raw is None else str(raw))
+        if parsed is not None:
+            return parsed
+    if typ == "bool" and raw in ("true", "false"):
+        return raw == "true"
+    return raw
+
+
+def _map_entries(var: dict[str, Any]) -> tuple[list[tuple[Any, Any]], int] | None:
+    """Delve returns a map as alternating key, value children. Order is the
+    iterator order from that stop, not a defined map order."""
+    typ = str(var.get("type") or "")
+    if not typ.startswith("map["):
+        return None
+    children = [c for c in (var.get("children") or []) if isinstance(c, dict)]
+    entries: list[tuple[Any, Any]] = []
+    for index in range(0, len(children) - 1, 2):
+        entries.append((_map_cell(children[index]), _map_cell(children[index + 1])))
+    try:
+        declared = int(var.get("len") or len(entries))
+    except (TypeError, ValueError):
+        declared = len(entries)
+    return entries, declared
+
+
+def _entry_map(entries: list[tuple[Any, Any]]) -> dict[str, Any]:
+    return {json.dumps(enc_value(key), sort_keys=True): value for key, value in entries}
+
+
+def _emit_map_diff(log: EventLog, fr_id: int, loc: dict[str, int], oid: int,
+                   old_entries: list[tuple[Any, Any]], new_entries: list[tuple[Any, Any]]) -> None:
+    old = {json.dumps(enc_value(key), sort_keys=True): (key, value) for key, value in old_entries}
+    new = {json.dumps(enc_value(key), sort_keys=True): (key, value) for key, value in new_entries}
+    for ident, (key, value) in new.items():
+        prev = old.get(ident)
+        if prev is None:
+            log.add("obj.mut", "reconstructed", {
+                "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                "op": "set", "path": [enc_value(key)], "v": enc_value(value),
+            })
+        elif prev[1] != value:
+            log.add("obj.mut", "reconstructed", {
+                "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                "op": "set", "path": [enc_value(key)], "v": enc_value(value), "old": enc_value(prev[1]),
+            })
+    for ident, (key, value) in old.items():
+        if ident not in new:
+            log.add("obj.mut", "reconstructed", {
+                "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                "op": "delete", "path": [enc_value(key)], "old": enc_value(value),
+            })
 
 
 def trace_go(
@@ -368,6 +446,42 @@ def trace_go(
             if not name or name.startswith("~"):
                 continue
             items = _slice_items(var)
+            mapped = _map_entries(var)
+            if mapped is not None:
+                entries, declared = mapped
+                trunc = declared > len(entries)
+                key = f"{fr_id}:{name}"
+                encoded = [[enc_value(k), enc_value(v)] for k, v in entries[:MAX_ITEMS]]
+                snap = {"kind": "dict", "entries": encoded, "len": declared}
+                if trunc:
+                    snap["trunc"] = True
+                if key not in objects:
+                    oid = next_oid
+                    next_oid += 1
+                    objects[key] = {"oid": oid, "entries": entries, "trunc": trunc}
+                    log.add("obj.new", "reconstructed", {
+                        "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "gen": 1,
+                        "type": {"name": str(var.get("type") or "map"), "kind": "dict"},
+                        "snap": snap,
+                    })
+                    log.add("var.set", "reconstructed", {
+                        "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                        "name": name, "v": {"t": "ref", "oid": oid},
+                    })
+                    continue
+                old_entries = objects[key]["entries"]
+                old_trunc = objects[key]["trunc"]
+                oid = objects[key]["oid"]
+                if old_trunc or trunc or _entry_map(old_entries) != _entry_map(entries):
+                    if old_trunc or trunc:
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "op": "replace", "snap": snap,
+                        })
+                    else:
+                        _emit_map_diff(log, fr_id, loc, oid, old_entries, entries)
+                    objects[key]["entries"] = entries
+                    objects[key]["trunc"] = trunc
+                continue
             if items is None:
                 raw = var.get("value")
                 parsed = _parse_int(raw) if raw is not None else None

@@ -1,0 +1,175 @@
+/**
+ * Indexed comparisons (string characters and list slots) become one step that
+ * names both operands, the verdict, and the returned index. The cases here are
+ * not the palindrome example: a mirrored scan, a run of mismatches, an empty
+ * text, and a list of adjacent equals.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Engine } from "./engine/engine";
+import { recognize, STR_CELL } from "./recognize";
+import { analyse } from "./semantics";
+import { IrStream } from "./stream";
+import type { AvtraceLine } from "./types";
+
+const SRC = [
+  "def scan(text):",
+  "    n = len(text)",
+  "    i = 0",
+  "    while i < n:",
+  "        if text[i] == text[n - i - 1]:",
+  "            return i",
+  "        i = i + 1",
+  "    return -1",
+].join("\n");
+
+function ev(seq: number, rest: Record<string, unknown>): AvtraceLine {
+  return { seq, t: seq, p: "observed", ...rest } as AvtraceLine;
+}
+
+function stream(lines: AvtraceLine[]): IrStream {
+  const s = new IrStream();
+  const header: AvtraceLine = {
+    seq: 0, k: "session", schema: "algoverse.ir", version: "1.0", session: "cmp", created: "2026-01-01T00:00:00Z",
+    producer: { lang: "python", runtime: "test", adapter: "test", adapter_version: "0", backend: "test" },
+    clock: { unit: "ns", kind: "monotonic" },
+  };
+  assert.ok(s.push(header));
+  for (const line of lines) assert.ok(s.push(line), s.problems.join("; "));
+  return s;
+}
+
+function scan(text: string, branches: { i: number; n: number; taken: boolean }[], ret: number) {
+  let seq = 1;
+  const lines: AvtraceLine[] = [
+    ev(seq++, { k: "source", fid: 1, path: "scan.py", sha256: "0", lang: "python", text: SRC }),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "scan", fid: 1, line: 1 }, args: [{ name: "text", v: { t: "str", v: text } }] }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "text", v: { t: "str", v: text } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "n", v: { t: "int", v: text.length } }),
+  ];
+  for (const b of branches) {
+    lines.push(ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "i", v: { t: "int", v: b.i } }));
+    lines.push(ev(seq++, { k: "line", fr: 1, loc: { f: 1, l: 5 } }));
+    lines.push(ev(seq++, { k: "branch", fr: 1, loc: { f: 1, l: 5 }, dir: b.taken ? "taken" : "not_taken", x: { py: { jump_if: true } } }));
+  }
+  lines.push(ev(seq++, { k: "frame.exit", fr: 1, how: "return", v: { t: "int", v: ret }, loc: { f: 1, l: ret < 0 ? 8 : 6 } }));
+  lines.push(ev(seq++, { k: "session.end", outcome: "return", complete: true, events: seq - 1, dropped: 0 }));
+  return stream(lines);
+}
+
+function compares(eng: Engine) {
+  return eng.steps.filter((s) => s.primitive === "compare");
+}
+
+test("a string-only comparison is the studio scene, not a generic cursor", () => {
+  const s = scan("abba", [{ i: 0, n: 4, taken: true }], 0);
+  const a = analyse(s);
+  assert.equal(a.scene, "structures");
+  assert.ok(a.steps.some((st) => st.primitive === "compare" && /true/.test(st.sentence)));
+});
+
+test("a mirrored character compare lights both indexes, the verdict, and the return", () => {
+  const eng = new Engine(scan("abba", [{ i: 0, n: 4, taken: true }], 0), recognize(scan("abba", [{ i: 0, n: 4, taken: true }], 0)));
+  const step = compares(eng).at(-1);
+  assert.ok(step, "no compare step");
+  assert.match(step.sentence, /text\[i\] == text\[n - i - 1\]/);
+  assert.match(step.sentence, /'a' == 'a'/);
+  assert.match(step.sentence, /true/);
+  const keys = new Set(step.hl.map(([k]) => k));
+  assert.ok(keys.has("s:0") && keys.has("s:3"), [...keys].join(","));
+  assert.ok([...keys].some((k) => k.startsWith("cmp:0>3")));
+  const scene = eng.sceneAt(step.i);
+  const cells = scene.marks.filter((m) => m.id === "s:0" || m.id === "s:3");
+  assert.equal(cells.length, 2);
+  assert.ok(cells.every((m) => m.role === "match"));
+  assert.ok(scene.marks.some((m) => m.kind === "edge" && m.role === "match" && m.id.includes("cmp:")));
+  assert.ok(scene.marks.some((m) => m.label === "✓"));
+  const ret = eng.steps.find((s) => s.label === "Return");
+  assert.ok(ret && ret.sentence.includes("0"));
+  const back = eng.sceneAt(ret.i).marks.find((m) => m.id === "s:0");
+  assert.equal(back?.role, "current");
+  assert.ok(eng.steps.every((s) => !s.op || s.op.targets.every((t) => t.oid !== STR_CELL || typeof t.path?.[0] === "number")));
+});
+
+test("mismatches stay differ-coloured and a later match is a separate step", () => {
+  const eng = new Engine(
+    scan("abca", [{ i: 0, n: 4, taken: true }, { i: 1, n: 4, taken: false }, { i: 2, n: 4, taken: false }], 0),
+    recognize(scan("abca", [{ i: 0, n: 4, taken: true }, { i: 1, n: 4, taken: false }, { i: 2, n: 4, taken: false }], 0)),
+  );
+  // First pair is equal ('a'=='a'); the function would have returned. This trace still
+  // records a later unequal pair so both verdicts have to be distinguishable.
+  const steps = compares(eng);
+  assert.ok(steps.length >= 2, `compares=${steps.length}`);
+  const differ = steps.find((s) => s.sentence.includes("false"));
+  const match = steps.find((s) => s.sentence.includes("'a' == 'a'"));
+  assert.ok(differ && match);
+  const bad = eng.sceneAt(differ.i);
+  assert.ok(bad.marks.some((m) => m.role === "differ" && m.id.startsWith("s:")));
+  assert.ok(bad.marks.some((m) => m.label === "✗"));
+});
+
+test("an empty string draws no comparison and does not invent an index", () => {
+  const eng = new Engine(scan("", [], -1), recognize(scan("", [], -1)));
+  assert.equal(compares(eng).length, 0);
+  assert.ok(eng.steps.every((s) => s.hl.every(([k]) => !k.startsWith("s:"))));
+});
+
+test("a single character is compared with itself and returned", () => {
+  const eng = new Engine(scan("a", [{ i: 0, n: 1, taken: true }], 0), recognize(scan("a", [{ i: 0, n: 1, taken: true }], 0)));
+  const step = compares(eng).at(-1);
+  assert.ok(step);
+  assert.match(step.sentence, /'a' == 'a'/);
+  const scene = eng.sceneAt(step.i);
+  assert.equal(scene.marks.find((m) => m.id === "s:0")?.role, "match");
+  assert.ok(scene.marks.some((m) => m.label === "✓"));
+});
+
+test("a C-like strict equality still compares both characters", () => {
+  const src = "int scan(const std::string& s) {\n  int n = (int)s.size();\n  for (int i = 0; i < n; i++) {\n    if (s[i] === s[n - i - 1]) return i;\n  }\n  return -1;\n}\n";
+  let seq = 1;
+  const lines: AvtraceLine[] = [
+    ev(seq++, { k: "source", fid: 1, path: "scan.cpp", sha256: "0", lang: "cpp", text: src }),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "scan", fid: 1, line: 1 }, args: [{ name: "s", v: { t: "str", v: "kayak" } }] }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "s", v: { t: "str", v: "kayak" } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "n", v: { t: "int", v: 5 } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "i", v: { t: "int", v: 0 } }),
+    ev(seq++, { k: "line", fr: 1, loc: { f: 1, l: 4 } }),
+    ev(seq++, { k: "branch", fr: 1, loc: { f: 1, l: 4 }, dir: "taken", x: { py: { jump_if: true } } }),
+    ev(seq++, { k: "frame.exit", fr: 1, how: "return", v: { t: "int", v: 0 }, loc: { f: 1, l: 4 } }),
+    ev(seq++, { k: "session.end", outcome: "return", complete: true, events: seq - 1, dropped: 0 }),
+  ];
+  const s = stream(lines);
+  const eng = new Engine(s, recognize(s));
+  const step = compares(eng).at(-1);
+  assert.ok(step, "C-like compare was dropped");
+  assert.match(step.sentence, /s\[i\] === s\[n - i - 1\]/);
+  assert.match(step.sentence, /'k' == 'k'/);
+  assert.ok(step.hl.some(([k]) => k === "s:0") && step.hl.some(([k]) => k === "s:4"));
+});
+
+test("adjacent list slots are compared as a pair, not as two lone reads", () => {
+  const src = ["def adjacent(xs):", "    i = 0", "    if xs[i] == xs[i + 1]:", "        return i", "    return -1"].join("\n");
+  let seq = 1;
+  const lines: AvtraceLine[] = [
+    ev(seq++, { k: "source", fid: 1, path: "adj.py", sha256: "0", lang: "python", text: src }),
+    ev(seq++, { k: "obj.new", oid: 1, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: 3, items: [{ t: "int", v: 4 }, { t: "int", v: 4 }, { t: "int", v: 9 }] } }),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "adjacent", fid: 1, line: 1 }, args: [{ name: "xs", v: { t: "ref", oid: 1 } }] }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "xs", v: { t: "ref", oid: 1 } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "i", v: { t: "int", v: 0 } }),
+    ev(seq++, { k: "line", fr: 1, loc: { f: 1, l: 3 } }),
+    ev(seq++, { k: "branch", fr: 1, loc: { f: 1, l: 3 }, dir: "taken", x: { py: { jump_if: true } } }),
+    ev(seq++, { k: "frame.exit", fr: 1, how: "return", v: { t: "int", v: 0 }, loc: { f: 1, l: 4 } }),
+    ev(seq++, { k: "session.end", outcome: "return", complete: true, events: seq - 1, dropped: 0 }),
+  ];
+  const s = stream(lines);
+  const eng = new Engine(s, recognize(s));
+  const step = compares(eng).at(-1);
+  assert.ok(step, "no list compare");
+  assert.match(step.sentence, /xs\[i\] == xs\[i \+ 1\]/);
+  assert.match(step.sentence, /true/);
+  const reads = eng.steps.filter((s) => s.primitive === "read" && s.line === 3);
+  assert.equal(reads.length, 0, "the comparison was split into bare reads");
+  const scene = eng.sceneAt(step.i);
+  assert.ok(scene.marks.some((m) => m.kind === "edge" && m.role === "match"));
+  assert.ok(scene.marks.filter((m) => m.role === "match" && m.kind === "rect").length >= 2);
+});

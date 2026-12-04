@@ -9,31 +9,37 @@ import { paintFrame, type PaintPalette } from "./paintFrame";
 
 export const SVG_MAX_MARKS = 2000;
 
-export function SvgMarks({ frame, label }: { frame: Frame; label: string }) {
+export function SvgMarks({ frame, label, viewBox, panelId, marker = "m" }: { frame: Frame; label: string; viewBox?: string; panelId?: string; marker?: string }) {
+  const panels = panelId ? frame.panels.filter((p) => p.id === panelId) : frame.panels;
+  const marks = panelId ? frame.marks.filter((m) => m.panel === panelId) : frame.marks;
+  const box = viewBox ?? (panelId && panels[0]
+    ? `${panels[0].x - 12} ${panels[0].y - 36} ${panels[0].w + 24} ${panels[0].h + 48}`
+    : `0 0 ${frame.width} ${frame.height}`);
   return (
-    <svg className="stage-svg engine-stage" viewBox={`0 0 ${frame.width} ${frame.height}`} role="img" aria-label={label} data-renderer="svg" data-marks={frame.marks.length}>
+    <svg className="stage-svg engine-stage" viewBox={box} role="img" aria-label={label} data-renderer="svg" data-marks={marks.length} data-panel={panelId ?? ""}>
       <defs>
-        <marker id="m-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 z" className="m-head" /></marker>
-        <marker id="m-arrow-hl" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 z" className="m-head hl" /></marker>
+        <marker id={`${marker}-arrow`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 z" className="m-head" /></marker>
+        <marker id={`${marker}-arrow-hl`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 z" className="m-head hl" /></marker>
       </defs>
-      {frame.panels.map((p) => (
+      {panels.map((p) => (
         <g key={`t:${p.id}`} className="m-panel" data-panel={p.id} data-kind={p.kind}>
+          <rect className="m-card" x={p.x} y={p.y} width={Math.max(0, p.w)} height={Math.max(0, p.h)} rx={14} />
           <text x={p.x} y={p.y - 12} className="m-title">{p.title}</text>
           {p.note && <text x={p.x + p.w} y={p.y - 12} textAnchor="end" className="m-note">{p.note}</text>}
         </g>
       ))}
-      {frame.marks.filter((m) => m.kind === "edge").map((m) => <SvgMark key={m.id} m={m} />)}
-      {frame.marks.filter((m) => m.kind !== "edge").map((m) => <SvgMark key={m.id} m={m} />)}
+      {marks.filter((m) => m.kind === "edge").map((m) => <SvgMark key={m.id} m={m} marker={marker} />)}
+      {marks.filter((m) => m.kind !== "edge").map((m) => <SvgMark key={m.id} m={m} marker={marker} />)}
     </svg>
   );
 }
 
-function SvgMark({ m }: { m: FrameMark }) {
+function SvgMark({ m, marker }: { m: FrameMark; marker: string }) {
   const cls = `m m-${m.kind} r-${m.role}`;
   const op = m.opacity < 1 ? m.opacity : undefined;
   if (m.kind === "edge") {
     const hl = m.role === "link" || m.role === "current" || m.role === "visit";
-    return <line className={cls} x1={m.x} y1={m.y} x2={m.x2} y2={m.y2} opacity={op} markerEnd={m.arrow ? `url(#m-arrow${hl ? "-hl" : ""})` : undefined} data-id={m.id} data-panel={m.panel} data-kind={m.kind} />;
+    return <line className={cls} x1={m.x} y1={m.y} x2={m.x2} y2={m.y2} opacity={op} markerEnd={m.arrow ? `url(#${marker}-arrow${hl ? "-hl" : ""})` : undefined} data-id={m.id} data-panel={m.panel} data-kind={m.kind} />;
   }
   if (m.kind === "text") {
     return <text className={cls} x={m.x} y={m.y} dy="0.35em" textAnchor={m.anchor ?? "middle"} fontSize={m.fs} opacity={op} data-id={m.id} data-panel={m.panel} data-kind={m.kind}>{m.label}</text>;
@@ -73,6 +79,7 @@ function palette(el: Element): PaintPalette {
     text: v("--text"), muted: v("--muted"), faint: v("--faint"), idle: v("--idle"), active: v("--active"), hl: v("--hl"), nodeIdle: v("--node-idle"),
     visited: v("--node-visited"), visitedStroke: v("--node-visited-stroke") || v("--settled"), frontier: v("--node-frontier"), onFrontier: v("--on-frontier") || "#fff",
     path: v("--node-path"), edge: v("--edge"), line: v("--line-2"), panel2: v("--panel-2"), onActive: v("--on-active") || "#0a0e13",
+    err: v("--err") || "#ff6b6b",
     mono: v("--mono") || "monospace", font: v("--font") || "sans-serif",
   };
 }

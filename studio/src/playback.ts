@@ -18,6 +18,16 @@ const HOLD = 1 - 1e-4;
  * then holds. It becomes the next integer only when the full duration elapses.
  * Landing on that integer early makes the following frame skip another step.
  */
+/** Median and 95th percentile frame time, in milliseconds, over one playback window. */
+export function frameStats(samples: readonly number[]): { median: number; p95: number; fps: number; n: number } | null {
+  if (samples.length < 8) return null;
+  const s = samples.filter((n) => n > 0 && n < 1000).slice().sort((a, b) => a - b);
+  if (s.length < 8) return null;
+  const median = s[Math.floor(s.length / 2)];
+  const p95 = s[Math.min(s.length - 1, Math.ceil(s.length * 0.95) - 1)];
+  return { median: Math.round(median * 10) / 10, p95: Math.round(p95 * 10) / 10, fps: Math.round(1000 / median), n: s.length };
+}
+
 export function advancePlay(p: number, phase: number, dt: number, dur: number, max: number): { p: number; phase: number } {
   const base = Math.floor(p + 1e-9);
   if (base >= max) return { p: max, phase: 0 };
@@ -30,6 +40,10 @@ export function advancePlay(p: number, phase: number, dt: number, dur: number, m
 export interface Playback {
   p: number;
   playing: boolean;
+  /** Painted frames per second while the timeline is moving. Null until a sample exists. */
+  fps: number | null;
+  /** Median and p95 frame times, in ms, over the latest playback window. */
+  frame: { median: number; p95: number; n: number } | null;
   speed: number;
   setSpeed(s: number): void;
   play(): void;
@@ -46,6 +60,10 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
   const [p, setP] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
+  const [fps, setFps] = useState<number | null>(null);
+  const [frame, setFrame] = useState<{ median: number; p95: number; n: number } | null>(null);
+  const samples = useRef<number[]>([]);
+  const fpsAt = useRef(0);
   const pRef = useRef(0);
   const playRef = useRef(false);
   const phase = useRef(0); // ms into current step while playing
@@ -73,8 +91,20 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
     let raf = 0;
     let last = performance.now();
     const tick = (now: number) => {
-      const dt = Math.min(64, now - last);
+      const raw = now - last;
+      const dt = Math.min(64, raw);
       last = now;
+      if ((playRef.current || target.current !== null) && raw > 0 && raw < 1000) {
+        const buf = samples.current;
+        buf.push(raw);
+        if (buf.length > 180) buf.shift();
+        if (fpsAt.current === 0) fpsAt.current = now;
+        if (now - fpsAt.current >= 1000) {
+          const stats = frameStats(buf);
+          fpsAt.current = now;
+          if (stats) { setFps(stats.fps); setFrame({ median: stats.median, p95: stats.p95, n: stats.n }); }
+        }
+      }
       const max = Math.max(0, nRef.current - 1);
       const dur = STEP_MS / speedRef.current;
       if (target.current !== null) {
@@ -146,5 +176,5 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
     commit(Math.max(0, nRef.current - 1));
   }, [pause]);
 
-  return { p, playing, speed, setSpeed, play, pause, toggle, next, prev, seek, home, end };
+  return { p, playing, fps, frame, speed, setSpeed, play, pause, toggle, next, prev, seek, home, end };
 }

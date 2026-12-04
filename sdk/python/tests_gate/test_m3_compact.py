@@ -72,3 +72,33 @@ def test_hot_events_do_not_feed_the_cyclic_gc():
     from _ir import validate_lines
 
     assert validate_lines(list(trace.last.events())) == []
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="tracing needs CPython 3.11+")
+def test_checkpoint_locals_keep_ir_int_values():
+    """Small ints are stored raw on the frame and wrapped only at checkpoint."""
+    from algoverse import trace
+
+    def bubble(a):
+        n = len(a)
+        for i in range(n):
+            for j in range(n - i - 1):
+                if a[j] > a[j + 1]:
+                    a[j], a[j + 1] = a[j + 1], a[j]
+        return a
+
+    trace(open=False)(bubble)(list(range(40, 0, -1)))
+    ints = refs = 0
+    for e in trace.last._log.events:
+        if type(e) is not dict or e.get("k") != "checkpoint":
+            continue
+        for lane in e["lanes"]:
+            for fr in lane["frames"]:
+                for loc in fr["locals"]:
+                    if loc["name"] in ("i", "j", "n"):
+                        assert loc["v"]["t"] == "int" and type(loc["v"]["v"]) is int
+                        ints += 1
+                    elif loc["name"] == "a":
+                        assert loc["v"]["t"] == "ref"
+                        refs += 1
+    assert ints > 0 and refs > 0

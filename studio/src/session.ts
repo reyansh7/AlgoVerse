@@ -9,6 +9,7 @@ import { analyse, engineOf, type Analysis } from "@ir1/semantics";
 import { loadLegacyV0, type LegacyLoad } from "@ir1/legacyV0";
 import type { IrEvent } from "@ir1/types";
 import type { DiagView, FromWorker, ToWorker } from "./protocol";
+import { framesForInspector } from "./inspectorFrames";
 
 const LIVE_PREFIX = 60_000;
 
@@ -155,17 +156,15 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
         }
         const s = getReplay().seek(m.seq);
         const evidence = (m.evidence ?? []).map((q) => stream.at(q)).filter((e) => e !== undefined);
-        let frames = s.frames;
-        let returned = false;
-        if (!frames.some((f) => !f.implicit) && m.seq > 1) {
-          const prev = getReplay().seek(m.seq - 1).frames;
-          if (prev.some((f) => !f.implicit)) { frames = prev; returned = true; }
-        }
-        post({ type: "state", id: m.id, state: { seq: s.seq, evidence: evidence as never, frames, objects: [...s.objects.entries()], returned } });
+        const choice = m.seq > 1 ? framesForInspector(s.frames, getReplay().seek(m.seq - 1).frames) : { frames: s.frames, returned: false };
+        post({ type: "state", id: m.id, state: { seq: s.seq, evidence: evidence as never, frames: choice.frames, objects: [...s.objects.entries()], returned: choice.returned } });
       } else if (m.type === "scenes") {
         const eng = current && m.ver === ver ? engineOf(current) : undefined;
         const scenes: [number, ReturnType<NonNullable<typeof eng>["sceneAt"]>][] = [];
-        if (eng) for (const q of m.steps) if (q >= 0 && q < eng.steps.length) scenes.push([q, eng.sceneAt(q)]);
+        if (eng) {
+          eng.setPinned(m.pinned ?? []);
+          for (const q of m.steps) if (q >= 0 && q < eng.steps.length) scenes.push([q, eng.sceneAt(q)]);
+        }
         post({ type: "scenes", id: m.id, ver: m.ver, scenes });
       } else if (m.type === "events") {
         if (legacy) {

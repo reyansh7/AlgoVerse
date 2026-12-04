@@ -22,14 +22,33 @@ export const CAP_CELLS = 64, CAP_BARS = 2000, CAP_GRID = 24, CAP_NODES = 64, CAP
 
 // ------------------------------------------------------------------ value text
 export const refOid = (v: Value | undefined): number | undefined => (v && v.t === "ref" ? v.oid : undefined);
-export function short(state: State, v: Value | undefined, max = 10): string {
+export function short(state: State, v: Value | undefined, max = 10, seen?: Set<number>): string {
   if (!v) return "?";
   if (v.t === "ref") {
     const o = state.objects.get(v.oid);
     if (!o) return "…";
-    if (o.kind === "tuple" && o.items.length <= 3) return `(${o.items.map((x) => short(state, x, 6)).join(", ")})`;
+    const visiting = seen ?? new Set<number>();
+    if (visiting.has(v.oid)) return o.kind === "dict" ? "{…}" : "[…]";
+    visiting.add(v.oid);
+    let text: string | undefined;
+    if (o.kind === "tuple" && o.items.length <= 3) text = `(${o.items.map((x) => short(state, x, 6, visiting)).join(", ")})`;
+    else if (o.kind === "list" && o.items.length <= 4) text = `[${o.items.map((x) => short(state, x, 6, visiting)).join(", ")}]`;
+    else if (o.kind === "dict" && o.entries.length === 1) {
+      const [k, val] = o.entries[0];
+      text = `{${short(state, k, 6, visiting)}: ${short(state, val, 8, visiting)}}`;
+    }
+    visiting.delete(v.oid);
+    if (o.kind === "tuple" && text !== undefined) return text;
+    if (text !== undefined && text.length <= Math.max(max, 12)) return text;
     if (o.kind === "object") return nodeLabel(state, o);
     return o.kind === "dict" ? "{…}" : o.kind === "set" ? "{…}" : "[…]";
+  }
+  if (v.t === "int" || v.t === "float") {
+    const n = numeric(v);
+    if (n !== null && Math.abs(n) >= 1e6) {
+      const exp = n.toExponential(2).replace("e+", "e");
+      if (exp.length <= Math.max(max, 8)) return exp;
+    }
   }
   const s = display(v);
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
@@ -50,6 +69,37 @@ export function itemIds(ctx: Ctx, oid: number, n: number): string[] {
 
 const roleOf = (ctx: Ctx, key: string, fallback: Role = "idle"): Role => ctx.hl.get(key) ?? fallback;
 
+/** A bracket between two cells: both operands, the connection, and the verdict. */
+function comparisonBracket(panel: string, a: Mark, b: Mark, role: Role, id: string, ceiling: number): Mark[] {
+  const x1 = a.x + a.w / 2, x2 = b.x + b.w / 2;
+  const lift = Math.min(28, Math.max(14, Math.abs(x2 - x1) * 0.22));
+  const y2 = Math.max(ceiling, Math.min(a.y, b.y) - 8 - lift);
+  const out: Mark[] = [];
+  if (Math.abs(x1 - x2) < 1) {
+    out.push({ id: `${id}:u`, kind: "edge", panel, x: x1 - 12, y: y2, x2: x1 + 12, y2, w: 0, h: 0, role });
+    out.push({ id: `${id}:s`, kind: "edge", panel, x: x1, y: a.y, x2: x1, y2, w: 0, h: 0, role });
+  } else {
+    out.push({ id: `${id}:l`, kind: "edge", panel, x: x1, y: a.y, x2: x1, y2, w: 0, h: 0, role });
+    out.push({ id: `${id}:r`, kind: "edge", panel, x: x2, y: b.y, x2: x2, y2, w: 0, h: 0, role });
+    out.push({ id: `${id}:t`, kind: "edge", panel, x: Math.min(x1, x2), y: y2, x2: Math.max(x1, x2), y2, w: 0, h: 0, role });
+  }
+  const glyph = role === "match" ? "✓" : role === "differ" ? "✗" : "?";
+  out.push({ id: `${id}:v`, kind: "text", panel, x: (x1 + x2) / 2, y: y2 - 11, w: 0, h: 0, label: glyph, role: role === "differ" ? "differ" : "current", fs: 14, anchor: "middle" });
+  return out;
+}
+function linkCompared(ctx: Ctx, cells: Mark[], prefix: string, ceiling: number): Mark[] {
+  const out: Mark[] = [];
+  for (const [k, role] of ctx.hl) {
+    if (!k.startsWith(prefix)) continue;
+    const m = /^(\d+)>(\d+)$/.exec(k.slice(prefix.length));
+    if (!m) continue;
+    const a = cells[Number(m[1])], b = cells[Number(m[2])];
+    if (!a || !b) continue;
+    out.push(...comparisonBracket(ctx.panel, a, b, role, `link:${k}`, ceiling));
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ lists
 export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string, string] } = {}): Mark[] {
   const ends = opt.ends;
@@ -62,9 +112,10 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
     out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" });
     return out;
   }
-  const gap = n > 30 ? 3 : 8;
-  const w = Math.max(14, Math.min(72, (box.w - 110 - gap * (n - 1)) / n));
-  const h = Math.max(22, Math.min(58, box.h - 30, w * 1.05));
+  const gap = n > 24 ? 4 : 10;
+  const fit = (box.w - 28 - gap * Math.max(0, n - 1)) / Math.max(1, n);
+  const w = Math.min(86, Math.max(14, fit));
+  const h = Math.min(72, Math.max(32, Math.min(box.h - 36, w * 0.9)));
   const total = n * w + (n - 1) * gap;
   const x0 = box.x + (box.w - total) / 2;
   const y = box.y + (box.h - h) / 2 - 8;
@@ -78,6 +129,7 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
     out.push({ id: `end0:${oid}`, kind: "text", panel: ctx.panel, x: x0 - 12, y: y + h / 2, w: 0, h: 0, label: ends[0], role: "muted", fs: 12, anchor: "end" });
     out.push({ id: `end1:${oid}`, kind: "text", panel: ctx.panel, x: x0 + total + (items.length > n ? 40 : 12), y: y + h / 2, w: 0, h: 0, label: ends[1], role: "muted", fs: 12, anchor: "start" });
   }
+  out.push(...linkCompared(ctx, out.filter((m) => m.kind === "rect"), `arc:${oid}:`, box.y + 8));
   return out;
 }
 
@@ -91,11 +143,12 @@ export function layoutBars(ctx: Ctx, oid: number, box: Box, maxAbs: number): Mar
   const bw = Math.max(1, slot * 0.72);
   const base = box.y + box.h - 18;
   const usable = box.h - 40;
-  return items.map((v, k) => {
+  const bars = items.map((v, k) => {
     const val = numeric(v) ?? 0;
     const bh = Math.max(3, (Math.abs(val) / (maxAbs || 1)) * usable);
     return { id: ids[k], kind: "bar", panel: ctx.panel, x: box.x + k * slot + (slot - bw) / 2, y: base - bh, w: bw, h: bh, label: slot >= 22 ? short(ctx.state, v, 5) : undefined, role: roleOf(ctx, `o:${oid}:${k}`), fs: Math.max(9, Math.min(16, slot * 0.34)) } as Mark;
   });
+  return [...bars, ...linkCompared(ctx, bars, `arc:${oid}:`, box.y + 8)];
 }
 
 export function layoutStack(ctx: Ctx, oid: number, box: Box): Mark[] {
@@ -356,11 +409,52 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
 export interface GraphLayout { keys: string[]; labels: Map<string, string>; pos: Map<string, { x: number; y: number }>; edges: [string, string, string?][]; directed: boolean }
 
 /** Adjacency (dict of lists/sets of keys, or of (key, weight) tuples) at a state. */
+function pairEnds(state: State, v: Value): number[] | null {
+  if (v.t === "int") { const n = numeric(v); return n === null || !Number.isInteger(n) ? null : [n]; }
+  if (v.t === "str") {
+    const m = /^(-?\d+)\s*,\s*(-?\d+)$/.exec(v.v.trim());
+    return m ? [Number(m[1]), Number(m[2])] : null;
+  }
+  const tup = state.objects.get(refOid(v) ?? -1);
+  if (!tup || (tup.kind !== "tuple" && tup.kind !== "list") || tup.items.length < 2) return null;
+  const nums = tup.items.slice(0, 2).map((x) => numeric(x));
+  return nums.every((n) => n !== null && Number.isInteger(n)) ? (nums as number[]) : null;
+}
+
 export function adjacency(state: State, oid: number): { keys: string[]; labels: Map<string, string>; edges: [string, string, string?][] } {
   const o = state.objects.get(oid);
   const keys: string[] = [];
   const labels = new Map<string, string>();
   const edges: [string, string, string?][] = [];
+  // Array of rows: the index is the source. A row holds neighbour ids or pairs.
+  if (o?.kind === "list" && o.items.some((v) => v.t === "ref")) {
+    const n = o.items.length;
+    for (let i = 0; i < n; i++) { const kk = `i:${i}`; keys.push(kk); labels.set(kk, String(i)); }
+    const known = new Set(keys);
+    for (let i = 0; i < n; i++) {
+      const row = state.objects.get(refOid(o.items[i]) ?? -1);
+      if (!row) continue;
+      for (const item of row.items) {
+        const ends = pairEnds(state, item);
+        if (!ends) continue;
+        let id = ends[0];
+        let weight: string | undefined;
+        if (ends.length === 2) {
+          const aIn = ends[0] >= 0 && ends[0] < n;
+          const bIn = ends[1] >= 0 && ends[1] < n;
+          if (aIn) { id = ends[0]; weight = String(ends[1]); }
+          else if (bIn) { id = ends[1]; weight = String(ends[0]); }
+          else continue;
+        }
+        const to = `i:${id}`;
+        if (!known.has(to)) { known.add(to); keys.push(to); labels.set(to, String(id)); }
+        edges.push([`i:${i}`, to, weight]);
+      }
+    }
+    if (edges.length) return { keys, labels, edges };
+    keys.length = 0;
+    labels.clear();
+  }
   for (const [k] of o?.entries ?? []) { const kk = valueKey(k); keys.push(kk); labels.set(kk, short(state, k, 6)); }
   const known = new Set(keys);
   for (const [k, v] of o?.entries ?? []) {
@@ -423,7 +517,7 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   const n = g.keys.length;
   const rowsN = new Set([...g.pos.values()].map((p) => p.y)).size;
   const widest = Math.max(1, ...[...new Set([...g.pos.values()].map((p) => p.y))].map((y) => [...g.pos.values()].filter((p) => p.y === y).length));
-  const r = Math.max(11, Math.min(24, box.w / (widest * 2.6), box.h / (rowsN * 2.8)));
+  const r = Math.max(16, Math.min(36, box.w / (widest * 2.35), box.h / (rowsN * 2.5)));
   const xy = (k: string) => { const p = g.pos.get(k)!; return { x: box.x + r + p.x * (box.w - 2 * r), y: box.y + r + 4 + p.y * (box.h - 2 * r - 8) }; };
   const pair = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
   const drawn = new Set<string>();
@@ -438,7 +532,7 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     const ux = (q.x - p.x) / d, uy = (q.y - p.y) / d;
     const role = roles.get(`e:${a}>${b}`) ?? roles.get(`e:${b}>${a}`) ?? "muted";
     out.push({ id: `ge:${oid}:${key}`, kind: "edge", panel: ctx.panel, x: p.x + ux * r, y: p.y + uy * r, x2: q.x - ux * (r + (und ? 0 : 3)), y2: q.y - uy * (r + (und ? 0 : 3)), w: 0, h: 0, role, arrow: g.directed && !und });
-    if (w !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 - uy * 10, y: (p.y + q.y) / 2 + ux * 10, w: 0, h: 0, label: w, role: "index", fs: 11, anchor: "middle" });
+    if (w !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 - uy * 12, y: (p.y + q.y) / 2 + ux * 12, w: 0, h: 0, label: w, role: "index", fs: 13, anchor: "middle" });
   }
   for (const k of g.keys.slice(0, 200)) {
     const c = xy(k);
@@ -476,19 +570,25 @@ export function layoutString(ctx: Ctx, text: string, box: Box, focus?: number): 
     return out;
   }
   const n = Math.min(text.length, CAP_CELLS);
-  const gap = 4;
-  const w = Math.max(14, Math.min(28, (box.w - 16 - (n - 1) * gap) / Math.max(1, n)));
-  const h = Math.max(22, Math.min(36, box.h - 28));
+  const gap = n > 40 ? 2 : 6;
+  const top = 40, bottom = 22;
+  const w = Math.max(14, Math.min(52, (box.w - 20 - (n - 1) * gap) / Math.max(1, n)));
+  const h = Math.max(24, Math.min(56, box.h - top - bottom));
   const total = n * w + (n - 1) * gap;
   const x0 = box.x + Math.max(8, (box.w - total) / 2);
-  const y = box.y + Math.max(8, (box.h - h - 16) / 2);
+  const y = box.y + top + Math.max(0, (box.h - top - bottom - h) / 2);
+  const cells: Mark[] = [];
   for (let k = 0; k < n; k++) {
-    const role = (focus === k ? "focus" : (ctx.hl.get(`s:${k}`) ?? "idle"));
+    const marked = ctx.hl.get(`s:${k}`);
+    const role = marked ?? (focus === k ? "focus" : "idle");
     const ch = text[k] === " " ? "␣" : text[k];
-    out.push({ id: `s:${k}`, kind: "rect", panel: ctx.panel, x: x0 + k * (w + gap), y, w, h, label: ch, role, fs: Math.max(10, Math.min(16, w * 0.6)) });
+    const cell: Mark = { id: `s:${k}`, kind: "rect", panel: ctx.panel, x: x0 + k * (w + gap), y, w, h, label: ch, role, fs: Math.max(11, Math.min(20, w * 0.55)) };
+    cells.push(cell);
+    out.push(cell);
     if (w >= 16) out.push({ id: `si:${k}`, kind: "text", panel: ctx.panel, x: x0 + k * (w + gap) + w / 2, y: y + h + 14, w: 0, h: 0, label: String(k), role: "index", fs: 11, anchor: "middle" });
   }
   if (text.length > n) out.push({ id: `smore`, kind: "text", panel: ctx.panel, x: x0 + total + 10, y: y + h / 2, w: 0, h: 0, label: `+${text.length - n}`, role: "muted", fs: 12, anchor: "start" });
+  out.push(...linkCompared(ctx, cells, "cmp:", box.y + 12));
   return out;
 }
 
@@ -582,5 +682,100 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
     }
   }
   return out;
+}
+
+/** What a structure needs from the stage. Independent of any one algorithm. */
+export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: number }
+
+const CANVAS_KIND = new Set<PanelKind>(["graph", "tree", "linked_list", "matrix", "heap", "calltree"]);
+const BAND_KIND = new Set<PanelKind>(["array", "string", "queue", "map", "set"]);
+
+/** Larger, busier, two-dimensional structures score higher. The log keeps one hot array from drowning a graph or a tree. */
+export function structureScore(slot: StageSlot): number {
+  const extent = Math.max(1, slot.extent);
+  const attention = 1 + Math.log2(1 + Math.max(0, slot.heat));
+  const spatial = CANVAS_KIND.has(slot.kind) ? 2.1 : BAND_KIND.has(slot.kind) ? 1 : 0.55;
+  return extent * spatial * attention;
+}
+
+/**
+ * Place many structures without assuming which kinds are present.
+ * Up to three two-dimensional structures share the tall region, widths
+ * proportional to structureScore. One linear structure takes the full-width
+ * band. Stacks and the call stack take a rail. With no two-dimensional
+ * structure, the highest-scoring linear one fills the tall region and up to
+ * two more share the row under it. Pins are included first, in pin order.
+ * Anything not placed is left out of the map (the pin row draws it).
+ */
+export function packStage(slots: StageSlot[], pins: readonly string[], width: number, height: number): Map<string, Box> {
+  const pad = 16, top = 28, gap = 14;
+  const innerW = width - 2 * pad;
+  const innerH = height - top - pad;
+  const byId = new Map(slots.map((s) => [s.id, s]));
+  const pinSlots = pins.map((id) => byId.get(id)).filter((s): s is StageSlot => !!s);
+  const railKind = (k: PanelKind) => k === "stack" || k === "callstack";
+  const take = (pool: StageSlot[], n: number): StageSlot[] => {
+    const out: StageSlot[] = [];
+    const seen = new Set<string>();
+    for (const s of pinSlots) {
+      if (out.length >= n || !pool.includes(s) || seen.has(s.id)) continue;
+      out.push(s); seen.add(s.id);
+    }
+    const rest = pool.filter((s) => !seen.has(s.id)).sort((a, b) => structureScore(b) - structureScore(a) || (a.id < b.id ? -1 : 1));
+    for (const s of rest) { if (out.length >= n) break; out.push(s); }
+    return out;
+  };
+  const canvas = take(slots.filter((s) => CANVAS_KIND.has(s.kind)), 3);
+  const bands = take(slots.filter((s) => BAND_KIND.has(s.kind)), canvas.length ? 1 : 3);
+  const rails = take(slots.filter((s) => railKind(s.kind)), 2);
+  const boxes = new Map<string, Box>();
+  const railW = rails.length ? Math.min(220, Math.round(innerW * 0.22)) : 0;
+  const mainW = Math.max(80, innerW - (railW ? railW + gap : 0));
+  const placeRail = (h: number, y: number) => {
+    if (!rails.length || railW <= 0) return;
+    const rh = (h - gap * (rails.length - 1)) / rails.length;
+    rails.forEach((s, i) => boxes.set(s.id, { x: pad + mainW + gap, y: y + i * (rh + gap), w: railW, h: Math.max(48, rh) }));
+  };
+  if (!canvas.length) {
+    const ranked = [...bands].sort((a, b) => structureScore(b) - structureScore(a) || (a.id < b.id ? -1 : 1));
+    const hero = ranked[0];
+    const rest = ranked.slice(1, 3);
+    const restH = rest.length ? Math.min(150, Math.round(innerH * 0.32)) : 0;
+    const heroH = innerH - (restH ? restH + gap : 0);
+    if (hero) boxes.set(hero.id, { x: pad, y: top, w: mainW, h: Math.max(80, heroH) });
+    if (rest.length) {
+      const cw = (mainW - gap * (rest.length - 1)) / rest.length;
+      rest.forEach((s, i) => boxes.set(s.id, { x: pad + i * (cw + gap), y: top + heroH + gap, w: Math.max(40, cw), h: restH }));
+    }
+    placeRail(innerH, top);
+    return boxes;
+  }
+  const band = bands[0];
+  const bandH = band ? Math.min(156, Math.round(innerH * 0.28)) : 0;
+  const canvasH = Math.max(80, innerH - (bandH ? bandH + gap : 0));
+  const scored = canvas.map((s) => Math.max(1, structureScore(s)));
+  const sum = scored.reduce((a, x) => a + x, 0);
+  const gaps = Math.max(0, canvas.length - 1) * gap;
+  const usable = Math.max(40, mainW - gaps);
+  const minW = Math.min(220, usable / canvas.length);
+  let widths = scored.map((sc) => (sc / sum) * usable);
+  let guard = 0;
+  while (widths.some((w) => w < minW - 0.5) && guard++ < 4) {
+    let deficit = 0;
+    widths = widths.map((w) => { if (w < minW) { deficit += minW - w; return minW; } return w; });
+    const donors = widths.map((w, i) => ({ i, extra: Math.max(0, w - minW) }));
+    const extra = donors.reduce((a, d) => a + d.extra, 0);
+    if (extra <= 0) break;
+    for (const d of donors) if (d.extra > 0) widths[d.i] -= deficit * (d.extra / extra);
+  }
+  let x = pad;
+  canvas.forEach((s, i) => {
+    const w = Math.max(40, widths[i]);
+    boxes.set(s.id, { x, y: top, w, h: canvasH });
+    x += w + gap;
+  });
+  if (band) boxes.set(band.id, { x: pad, y: top + canvasH + gap, w: mainW, h: bandH });
+  placeRail(canvasH, top);
+  return boxes;
 }
 

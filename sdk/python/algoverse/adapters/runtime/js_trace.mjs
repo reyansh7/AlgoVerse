@@ -509,6 +509,113 @@ async function main() {
     return oid;
   }
 
+  function encJson(value) {
+    if (value === null) return { t: "none" };
+    if (typeof value === "boolean") return { t: "bool", v: value };
+    if (typeof value === "string") {
+      if (value.length > STR_LEN) return { t: "str", v: value.slice(0, STR_LEN), len: value.length, trunc: true };
+      return { t: "str", v: value, len: value.length };
+    }
+    if (typeof value === "number") {
+      if (Number.isInteger(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER) return { t: "int", v: value };
+      if (Number.isFinite(value)) return { t: "float", v: value };
+      return { t: "opaque", type: "number" };
+    }
+    return { t: "opaque", type: typeof value };
+  }
+
+  // Built-in Map and Set only. A subclass can override iteration, so it stays opaque.
+  // The snapshot is the entries iteration produced, not the hash-table internals.
+  async function collectionValues(objectId, className) {
+    const source = className === "Map"
+      ? "function(){const entries=[];let i=0;for(const pair of this){if(i>=32)break;entries.push([pair[0],pair[1]]);i++;}return{size:this.size,entries};}"
+      : "function(){const items=[];let i=0;for(const value of this){if(i>=32)break;items.push(value);i++;}return{size:this.size,items};}";
+    try {
+      const remote = await cdp.send("Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration: source,
+        returnByValue: true,
+        silent: true,
+      });
+      if (remote.exceptionDetails) return null;
+      const value = remote.result?.value;
+      if (!value || typeof value.size !== "number") return null;
+      if (className === "Map") {
+        const entries = Array.isArray(value.entries) ? value.entries.map((pair) => [encJson(pair[0]), encJson(pair[1])]) : [];
+        return { kind: "dict", size: value.size, entries, trunc: value.size > entries.length };
+      }
+      const items = Array.isArray(value.items) ? value.items.map(encJson) : [];
+      return { kind: "list", size: value.size, items, trunc: value.size > items.length };
+    } catch {
+      return null;
+    }
+  }
+
+  function collectionSnap(snap) {
+    if (snap.kind === "dict") {
+      return { kind: "dict", entries: snap.entries, len: snap.size, trunc: snap.trunc || undefined };
+    }
+    return { kind: "list", items: snap.items, len: snap.size, trunc: snap.trunc || undefined, unordered: true };
+  }
+
+  function emitCollectionDiff(oid, loc, fr, prev, snap) {
+    if (snap.trunc || prev.trunc || prev.kind !== snap.kind) {
+      log.add("obj.mut", "reconstructed", { lane: 0, fr, loc, oid, op: "replace", snap: collectionSnap(snap) });
+      return;
+    }
+    if (snap.kind === "dict") {
+      const before = new Map(prev.entries.map(([key, val]) => [JSON.stringify(key), { key, val }]));
+      const after = new Map(snap.entries.map(([key, val]) => [JSON.stringify(key), { key, val }]));
+      for (const [id, rec] of after) {
+        const old = before.get(id);
+        if (!old) {
+          log.add("obj.mut", "reconstructed", { lane: 0, fr, loc, oid, op: "set", path: [rec.key], v: rec.val });
+        } else if (JSON.stringify(old.val) !== JSON.stringify(rec.val)) {
+          log.add("obj.mut", "reconstructed", {
+            lane: 0, fr, loc, oid, op: "set", path: [rec.key], v: rec.val, old: old.val,
+          });
+        }
+      }
+      for (const [id, rec] of before) {
+        if (!after.has(id)) {
+          log.add("obj.mut", "reconstructed", { lane: 0, fr, loc, oid, op: "delete", path: [rec.key], old: rec.val });
+        }
+      }
+      return;
+    }
+    const before = new Map(prev.items.map((item) => [JSON.stringify(item), item]));
+    const after = new Map(snap.items.map((item) => [JSON.stringify(item), item]));
+    for (const [id, item] of after) {
+      if (!before.has(id)) log.add("obj.mut", "reconstructed", { lane: 0, fr, loc, oid, op: "insert", v: item });
+    }
+    for (const [id, item] of before) {
+      if (!after.has(id)) log.add("obj.mut", "reconstructed", { lane: 0, fr, loc, oid, op: "delete", old: item });
+    }
+  }
+
+  async function trackCollection(objectId, className, loc, fr, stableKey) {
+    const snap = await collectionValues(objectId, className);
+    if (!snap) return null;
+    if (stableKey && stableOids.has(stableKey)) oids.set(objectId, stableOids.get(stableKey));
+    if (!oids.has(objectId)) {
+      const oid = nextOid++;
+      oids.set(objectId, oid);
+      if (stableKey) stableOids.set(stableKey, oid);
+      log.add("obj.new", "reconstructed", {
+        lane: 0, fr, loc, oid, gen: 1,
+        type: { name: className, kind: snap.kind },
+        snap: collectionSnap(snap),
+      });
+      arraySnap.set(oid, snap);
+      return oid;
+    }
+    const oid = oids.get(objectId);
+    const prev = arraySnap.get(oid);
+    if (prev && JSON.stringify(prev) !== JSON.stringify(snap)) emitCollectionDiff(oid, loc, fr, prev, snap);
+    arraySnap.set(oid, snap);
+    return oid;
+  }
+
   async function emitScopes(frame, fr) {
     const loc = locOf(frame);
     if (!fr) return;
@@ -519,7 +626,12 @@ async function main() {
       for (const p of ps) {
         if (!p.value || p.configurable === false && p.name.startsWith("arguments")) continue;
         if (WRAPPER_BINDINGS.has(p.name)) continue;
-        if (p.value.subtype === "array" && p.value.objectId) {
+        if ((p.value.className === "Map" || p.value.className === "Set") && p.value.objectId) {
+          const oid = await trackCollection(p.value.objectId, p.value.className, loc, fr, `${fr}:${p.name}`);
+          log.add("var.set", "reconstructed", {
+            lane: 0, fr, loc, scope: scopeName, name: p.name, v: oid ? { t: "ref", oid } : encRemote(p.value, oids),
+          });
+        } else if (p.value.subtype === "array" && p.value.objectId) {
           const oid = await trackArray(p.value.objectId, loc, fr, `${fr}:${p.name}`);
           log.add("var.set", "reconstructed", {
             lane: 0, fr, loc, scope: scopeName, name: p.name, v: oid ? { t: "ref", oid } : encRemote(p.value, oids),

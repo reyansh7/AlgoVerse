@@ -182,10 +182,13 @@ export function App() {
     rawRef.current = rawRef.current ? `${rawRef.current}\n${lines.join("\n")}` : lines.join("\n");
     send({ type: "lines", lines });
   }, [send]);
+  const [pinned, setPinned] = useState<string[]>([]);
+  const [codeW, setCodeW] = useState(360);
+  const [panelQuery, setPanelQuery] = useState("");
   const fetchScenes = useCallback(async (ver: number, steps: number[]) => {
-    const r = await ask<Extract<FromWorker, { type: "scenes" }>>({ type: "scenes", id: ++reqId.current, ver, steps });
+    const r = await ask<Extract<FromWorker, { type: "scenes" }>>({ type: "scenes", id: ++reqId.current, ver, steps, pinned });
     return { ver: r.ver, scenes: r.scenes };
-  }, [ask]);
+  }, [ask, pinned]);
   const [renderer, setRenderer] = useState<Renderer>(() => {
     const q = new URLSearchParams(location.search).get("renderer");
     return q === "svg" || q === "canvas" ? q : "auto";
@@ -473,7 +476,7 @@ export function App() {
       {!a || !timeline || !n ? (
         <>{loadError && <p className="load-error" data-testid="load-error" role="alert">{loadError}</p>}<Empty status={status} hasToken={!!params.token} dragging={dragging} onOpen={() => fileRef.current?.click()} /></>
       ) : (
-        <main className="body">
+        <main className="body" style={{ ["--code-w" as string]: `${codeW}px` }}>
           <section className="panel code-panel" aria-label="Algorithm">
             <div className="panel-label">Algorithm</div>
             <Code text={src?.text} entryLine={a.entry?.line} line={step?.line} fileFid={src?.fid} error={step?.tone === "error"} />
@@ -482,12 +485,38 @@ export function App() {
               <span className={`op-value tone-${step?.tone}`}>{step ? (((step.scene === "generic" || step.scene === "structures") && step.label) || TONE_LABEL[step.tone]) : ""}</span>
             </div>
           </section>
+          <div
+            className="splitter"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize source panel"
+            aria-valuemin={240}
+            aria-valuemax={640}
+            aria-valuenow={codeW}
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") setCodeW((w) => Math.max(240, w - 24));
+              if (e.key === "ArrowRight") setCodeW((w) => Math.min(640, w + 24));
+            }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              const startX = e.clientX;
+              const start = codeW;
+              const move = (ev: PointerEvent) => setCodeW(Math.min(640, Math.max(240, start + ev.clientX - startX)));
+              const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+              window.addEventListener("pointermove", move);
+              window.addEventListener("pointerup", up);
+            }}
+          />
 
           <section className="panel stage-panel" id="visualization" aria-label="Live visualization">
             <div className="stage-head">
               <span className="panel-label">{live ? "Live visualization" : "Visualization"}</span>
               <div className="stage-tools">
                 <Legend kind={a.scene} sorting={!!a.array?.settledFrom || !!a.array?.sortedAtEnd} panels={a.engine?.panels.map((p) => p.kind) ?? []} />
+                {pb.fps !== null && (
+                  <span className="chip" data-testid="fps" data-median={pb.frame?.median ?? ""} data-p95={pb.frame?.p95 ?? ""} data-frames={pb.frame?.n ?? ""} title={pb.frame ? `median ${pb.frame.median} ms, p95 ${pb.frame.p95} ms over ${pb.frame.n} frames` : "Frames painted per second while the timeline is moving"}>{pb.fps} fps</span>
+                )}
                 {a.scene === "structures" && drawn && (
                   <button className="chip" data-testid="renderer" data-renderer={drawn.r} data-marks={drawn.marks}
                     title={`${drawn.marks.toLocaleString()} marks · ${renderer === "auto" ? "chosen automatically (SVG up to 2,000 marks, Canvas above)" : "forced"} · click to switch`}
@@ -497,12 +526,12 @@ export function App() {
                 )}
               </div>
             </div>
-            <div className={`stage ${fault ? "has-fault" : ""}`} data-testid="stage" data-step={si} data-p={pb.p} data-line={step?.line ?? ""} data-evidence={step?.evidence.join(",") ?? ""} data-tone={step?.tone} data-prov={step?.p}>
+            <div className={`stage ${fault ? "has-fault" : ""}`} data-testid="stage" data-step={si} data-p={pb.p} data-fps={pb.fps ?? ""} data-line={step?.line ?? ""} data-evidence={step?.evidence.join(",") ?? ""} data-tone={step?.tone} data-prov={step?.p}>
               <div className="stage-main">
               {a.scene === "generic" ? (
                 <GenericStage view={stateView && stateView.seq === step?.seq ? stateView : null} cursors={snap?.analysis.cursors} series={snap?.analysis.series} />
               ) : a.scene === "structures" && frame?.kind === "structures" ? (
-                <EngineStage frame={frame as StructureFrame} ver={snap!.ver} fetch={fetchScenes} reduced={reduced} renderer={renderer} onRenderer={onRenderer} />
+                <EngineStage frame={frame as StructureFrame} ver={snap!.ver} fetch={fetchScenes} pinKey={pinned.join("\n")} reduced={reduced} renderer={renderer} onRenderer={onRenderer} />
               ) : reduced && lo && hi ? (
                 <div className="xfade">
                   <Stage f={lo} a={a} maxAbs={maxAbs} opacity={1 - fade} />
@@ -514,6 +543,20 @@ export function App() {
               </div>
               {fault && <FaultStrip fault={fault} />}
             </div>
+            {(a.engine?.panels.length ?? 0) > 4 && (
+              <div className="pin-row" role="group" aria-label="Other structures">
+                <input className="pin-find" value={panelQuery} placeholder="Find a structure" aria-label="Find a structure" onChange={(ev) => setPanelQuery(ev.target.value)} />
+                {a.engine!.panels.filter((p) => `${p.title} ${p.caption ?? ""}`.toLowerCase().includes(panelQuery.trim().toLowerCase())).map((p) => {
+                  const on = pinned.includes(p.id);
+                  return (
+                    <button key={p.id} type="button" className={`pin${on ? " on" : ""}`} aria-pressed={on}
+                      onClick={() => setPinned((cur) => cur.includes(p.id) ? cur.filter((id) => id !== p.id) : [...cur, p.id].slice(-4))}>
+                      {p.caption ? `${p.title} · ${p.caption}` : p.title}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             <div className="narration">
               <p className={`sentence ${step?.tone === "error" ? "err" : step?.tone === "gap" ? "warn" : ""}`} data-testid="sentence" aria-live="polite">
                 {step?.tone === "error" && <span className="err-dot" aria-hidden />}
@@ -747,12 +790,19 @@ function Code({ text, entryLine, line, fileFid, error }: { text?: string; entryL
   const [a, b] = line && (line < range[0] || line > range[1]) ? [1, lines.length] : range;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const el = ref.current?.querySelector(".code-line.on") as HTMLElement | null;
-    if (el && ref.current) {
-      const box = ref.current;
-      if (el.offsetTop < box.scrollTop + 40 || el.offsetTop > box.scrollTop + box.clientHeight - 90)
-        box.scrollTo({ top: el.offsetTop - box.clientHeight / 2, behavior: "smooth" });
-    }
+    const box = ref.current;
+    if (!box) return;
+    const center = () => {
+      const el = box.querySelector(".code-line.on") as HTMLElement | null;
+      if (!el || box.clientHeight < 40) return;
+      const delta = el.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2 + el.clientHeight / 2;
+      const top = Math.max(0, box.scrollTop + delta);
+      if (Math.abs(delta) < 2) return;
+      box.scrollTo({ top, behavior: "smooth" });
+    };
+    center();
+    const id = requestAnimationFrame(center);
+    return () => cancelAnimationFrame(id);
   }, [line]);
   if (!text) return <div className="code empty-code">Source not available.</div>;
   return (
@@ -760,8 +810,7 @@ function Code({ text, entryLine, line, fileFid, error }: { text?: string; entryL
       {lines.slice(a - 1, b).map((l, q) => {
         const no = a + q;
         return (
-          <div key={no} className={`code-line ${no === line ? (error ? "on err" : "on") : ""}`} data-line={no}
-            style={{ ["--ind" as string]: `${(l.match(/^\s*/)?.[0].length ?? 0) + 4}ch` }}>
+          <div key={no} className={`code-line ${no === line ? (error ? "on err" : "on") : ""}`} data-line={no}>
             <span className="ln">{no}</span>
             <span className="src">{highlight(l)}</span>
           </div>
@@ -923,16 +972,19 @@ function Vars({ view }: { view: StateView | null }) {
   if (!top) return <p className="muted">No active frame at this step.</p>;
   const objs = new Map(view.objects);
   return (
-    <table className="vars">
-      <tbody>
-        {Object.entries(top.locals).map(([k, v]) => (
-          <tr key={k}>
-            <th>{k}</th>
-            <td>{fmt(v, objs)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      {view.returned && <p className="muted">Final values</p>}
+      <table className="vars">
+        <tbody>
+          {Object.entries(top.locals).map(([k, v]) => (
+            <tr key={k}>
+              <th>{k}</th>
+              <td>{fmt(v, objs)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }
 
@@ -943,7 +995,7 @@ function Stack({ view }: { view: StateView | null }) {
       {[...view.frames].reverse().map((f) => (
         <li key={f.fr}>
           <code>{f.qualname ?? f.name}</code>
-          <span className="muted"> line {f.line ?? "?"}</span>
+          <span className="muted"> line {f.line ?? "?"}{view.returned && f.fr === view.frames[view.frames.length - 1]?.fr ? " · returned" : ""}</span>
         </li>
       ))}
     </ol>

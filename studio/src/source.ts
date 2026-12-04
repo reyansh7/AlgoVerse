@@ -106,6 +106,15 @@ export async function follow(
         if (ended) {
           onStatus("complete");
           reader.cancel().catch(() => undefined);
+          // The program has finished. Keep the hub alive while this page is open.
+          const beat = window.setInterval(() => {
+            if (signal.aborted) {
+              window.clearInterval(beat);
+              return;
+            }
+            fetch("/v1/health", { headers: { "X-Algoverse-Token": token }, cache: "no-store" }).catch(() => undefined);
+          }, 20_000);
+          signal.addEventListener("abort", () => window.clearInterval(beat), { once: true });
           return;
         }
       }

@@ -23,7 +23,7 @@ export const opRef = (o: SemanticOpV1): OpRef => ({ op: o.op, p: o.p, basis: o.b
 export function streamHasString(events: IrEvent[]): boolean {
   for (const e of events) {
     if (e.k !== "frame.enter") continue;
-    for (const a of e.args ?? []) if (a.v && a.v.t === "str" && a.v.v.length >= 2) return true;
+    for (const a of e.args ?? []) if (a.v && a.v.t === "str" && a.v.v.length >= 1) return true;
   }
   return false;
 }
@@ -62,31 +62,39 @@ const touches = (o: SemanticOpV1, oids: number[]) => o.targets.some((t) => oids.
 
 interface Panel { kind: PanelKind; oids: number[]; ops: number }
 
-/** Choose up to three panels: special structures first, then arrays the ops act on. */
-export function choosePanels(rec: Recognition): Panel[] {
+/**
+ * Structures the ops act on, special kinds first. A read counts: a lookup map
+ * that is never written is still a structure. `budget` is a resource limit
+ * from the caller. The default keeps every recognised structure.
+ */
+export function choosePanels(rec: Recognition, budget = Number.POSITIVE_INFINITY): Panel[] {
   const used = new Set<number>();
   const out: Panel[] = [];
   const ranked = rec.structures
     .filter((s) => DRAWN.has(s.kind))
-    .map((s) => ({ kind: s.kind as PanelKind, oids: s.oids, ops: rec.ops.filter((o) => o.op !== "read" && touches(o, s.oids)).length }))
-    .filter((p) => p.ops > 0 || ((p.kind === "tree" || p.kind === "linked_list") && p.oids.length >= 2))
-    .sort((a, b) => (Number(PREFERRED.has(b.kind)) - Number(PREFERRED.has(a.kind))) || b.ops - a.ops || b.oids.length - a.oids.length);
+    .map((s) => {
+      const writes = rec.ops.filter((o) => o.op !== "read" && o.op !== "compare" && touches(o, s.oids)).length;
+      const reads = rec.ops.filter((o) => (o.op === "read" || o.op === "compare") && touches(o, s.oids)).length;
+      return { kind: s.kind as PanelKind, oids: s.oids, ops: writes, reads };
+    })
+    .filter((p) => p.ops > 0 || p.reads > 0 || ((p.kind === "tree" || p.kind === "linked_list") && p.oids.length >= 2))
+    .sort((a, b) => (Number(PREFERRED.has(b.kind)) - Number(PREFERRED.has(a.kind))) || b.ops - a.ops || b.reads - a.reads || b.oids.length - a.oids.length);
   for (const p of ranked) {
     // an array that is also a heap/stack/queue is drawn once, as the richer kind
     const oids = p.oids.filter((o) => !used.has(o));
     if (!oids.length) continue;
     if (p.kind === "array" || p.kind === "stack" || p.kind === "queue" || p.kind === "heap" || p.kind === "matrix" || p.kind === "set" || p.kind === "map") {
       for (const oid of oids) {
-        if (out.length >= 3) break;
+        if (out.length >= budget) break;
         out.push({ kind: p.kind, oids: [oid], ops: p.ops });
         used.add(oid);
       }
-    } else if (out.length < 3) {
+    } else if (out.length < budget) {
       out.push({ kind: p.kind, oids, ops: p.ops });
       oids.forEach((o) => used.add(o));
     }
   }
-  if (out.length < 3 && rec.structures.some((s) => s.kind === "string")) {
+  if (out.length < budget && rec.structures.some((s) => s.kind === "string")) {
     const reads = rec.ops.filter((o) => o.op === "read" || o.op === "compare" || o.op === "write").length;
     out.push({ kind: "string", oids: [], ops: Math.max(1, reads) });
   }
@@ -97,14 +105,25 @@ export function choosePanels(rec: Recognition): Panel[] {
 function refOid(v: Value | undefined): number | undefined {
   return v && v.t === "ref" ? v.oid : undefined;
 }
-function short(state: State, v: Value | undefined): string {
+function short(state: State, v: Value | undefined, seen?: Set<number>): string {
   if (!v) return "?";
   if (v.t === "ref") {
     const o = state.objects.get(v.oid);
     if (!o) return "…";
-    if (o.kind === "tuple" && o.items.length <= 3) return `(${o.items.map((x) => short(state, x)).join(", ")})`;
+    const visiting = seen ?? new Set<number>();
+    if (visiting.has(v.oid)) return o.kind === "dict" || o.kind === "set" ? "{…}" : "[…]";
+    visiting.add(v.oid);
+    let text: string | undefined;
+    if (o.kind === "tuple" && o.items.length <= 3) text = `(${o.items.map((x) => short(state, x, visiting)).join(", ")})`;
+    else if (o.kind === "list" && o.items.length <= 4) text = `[${o.items.map((x) => short(state, x, visiting)).join(", ")}]`;
+    else if (o.kind === "dict" && o.entries.length === 1) {
+      const [k, val] = o.entries[0];
+      text = `{${short(state, k, visiting)}: ${short(state, val, visiting)}}`;
+    }
+    visiting.delete(v.oid);
+    if (text !== undefined && text.length <= 24) return text;
     if (o.kind === "object") return nodeLabel(state, o);
-    return o.kind === "dict" ? "{…}" : "[…]";
+    return o.kind === "dict" || o.kind === "set" ? "{…}" : "[…]";
   }
   const s = display(v);
   return s.length > 10 ? s.slice(0, 9) + "…" : s;
@@ -136,20 +155,33 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       return { label, sentence: "Swap two values" };
     }
     case "compare": {
-      const m = /agrees with (.*) evaluated/.exec(o.why);
-      return { label, sentence: m ? `Compare ${m[1]}` : "Compare two values" };
+      const m = /agrees with (.*?) evaluated on replayed state(?: · (.+?) · (match|differ))?$/.exec(o.why);
+      if (!m) return { label, sentence: "Compare two values" };
+      const expr = m[1].trim();
+      if (m[2] && m[3]) return { label, sentence: `Compare ${expr}: ${m[2].trim()} — ${m[3] === "match" ? "true" : "false"}` };
+      return { label, sentence: `Compare ${expr}` };
     }
     case "push": case "enqueue": case "insert": {
       const n = obj?.items.length ?? 0;
       const v = idx !== undefined ? at(s, t0!.oid, idx) : obj?.kind === "list" ? obj.items[n - 1] : undefined;
+      const shown = v ? short(s, v) : "a value";
+      if (o.structure === "heap") {
+        const which = o.why.includes("min-heap") ? "min-heap" : "heap";
+        return { label: "Insert", sentence: `Insert ${shown} into the ${which}` };
+      }
       const where = o.op === "push" ? "onto the top" : o.op === "enqueue" ? "at the back" : idx !== undefined ? `at position ${idx}` : "";
-      return { label, sentence: `${label} ${v ? short(s, v) : "a value"}${where ? " " + where : ""}` };
+      return { label, sentence: `${label} ${shown}${where ? " " + where : ""}` };
     }
     case "pop": case "dequeue": case "delete": {
       const prev = t0 ? before.objects.get(t0.oid) : undefined;
       const v = idx !== undefined ? prev?.items[idx] : o.op === "pop" ? prev?.items[prev.items.length - 1] : o.op === "dequeue" ? prev?.items[0] : undefined;
+      const shown = v ? short(before, v) : "a value";
+      if (o.structure === "heap") {
+        const which = o.why.includes("min-heap") ? "min-heap" : "heap";
+        return { label: "Remove", sentence: `Remove ${shown} from the ${which}` };
+      }
       const where = o.op === "pop" ? " from the top" : o.op === "dequeue" ? " from the front" : "";
-      return { label, sentence: `${label} ${v ? short(before, v) : "a value"}${where}` };
+      return { label, sentence: `${label} ${shown}${where}` };
     }
     case "read": {
       const v = t0 && idx !== undefined ? at(s, t0.oid, idx) : undefined;

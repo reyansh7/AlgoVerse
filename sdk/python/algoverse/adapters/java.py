@@ -93,13 +93,25 @@ def detect_main_class(script: Path) -> str | None:
 
 
 def compile_java(javac: str, script: Path, out_dir: Path) -> tuple[str | None, list[str]]:
-    cmd = [javac, "-g", "-d", str(out_dir), script.name]
-    proc = subprocess.run(
-        cmd, check=False, capture_output=True, text=True, cwd=str(script.resolve().parent)
-    )
-    if proc.returncode != 0:
-        blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
-        return None, parse_compile_errors(script, blob)
+    from .compile_cache import cached_classes, lone_source
+
+    errors: list[str] = []
+
+    def build(dest: Path) -> bool:
+        cmd = [javac, "-g", "-d", str(dest), script.name]
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(script.resolve().parent))
+        if proc.returncode != 0:
+            blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
+            errors.extend(parse_compile_errors(script, blob))
+            return False
+        return True
+
+    if not lone_source(script, ".java"):
+        ok = build(out_dir)
+    else:
+        ok, _hit = cached_classes(javac, script, out_dir, std="java", flags=("-g",), build=build)
+    if not ok:
+        return None, errors or ["ERROR compile error: compile failed"]
     main = detect_main_class(script)
     if not main:
         return None, [
@@ -165,10 +177,15 @@ def run_java(script: Path, argv: list[str], *, save: str | None, open_browser: b
             "--main", main,
             "--cp", str(classes),
         ]
+        interactive = stdin_path is None and sys.stdin is not None and sys.stdin.isatty()
         if stdin_path is not None:
             cmd.extend(["--stdin", str(stdin_path.resolve())])
+        elif interactive:
+            cmd.append("--interactive")
         cmd.extend(["--", *argv])
-        proc = subprocess.run(cmd, check=False, stdout=subprocess.PIPE)
+        # A terminal stays attached so prompts and answers are live. A file or
+        # pipe is captured and printed after the debuggee exits.
+        proc = subprocess.run(cmd, check=False, stdout=None if interactive else subprocess.PIPE)
         if proc.stdout:
             sys.stdout.buffer.write(proc.stdout)
             sys.stdout.buffer.flush()

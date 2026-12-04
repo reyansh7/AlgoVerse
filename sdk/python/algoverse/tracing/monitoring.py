@@ -43,6 +43,8 @@ import sys
 import sysconfig
 import threading
 import time
+import bisect as _bisect
+import heapq as _heapq
 from collections import deque as _deque
 from typing import Any
 
@@ -76,6 +78,46 @@ for _m in (_deque.index, _deque.count, _deque.copy, list.index, list.count, list
            set.copy, tuple.index, tuple.count, str.join, str.format, str.split, str.strip, str.lower,
            str.upper, str.startswith, str.endswith, str.replace):
     _PURE_CALLABLES.add(id(_m))
+
+# Library operations whose internal steps are not visible to a Python tracer.
+# The call is recorded; the container diff still supplies the before/after state.
+# Nothing here wraps or replaces the user's function.
+_LIB_CALLS: dict[int, str] = {}
+for _mod, _names in (
+    (_heapq, ("heappush", "heappop", "heapreplace", "heappushpop", "heapify")),
+    (_bisect, ("insort", "insort_left", "insort_right")),
+):
+    for _n in _names:
+        _fn = getattr(_mod, _n, None)
+        if _fn is not None:
+            _LIB_CALLS[id(_fn)] = f"{_mod.__name__}.{_n}"
+for _n in ("append", "appendleft", "pop", "popleft", "extend", "extendleft"):
+    _fn = getattr(_deque, _n, None)
+    if _fn is not None:
+        _LIB_CALLS[id(_fn)] = f"collections.deque.{_n}"
+for _n in ("sort", "reverse"):
+    _fn = getattr(list, _n, None)
+    if _fn is not None:
+        _LIB_CALLS[id(_fn)] = f"list.{_n}"
+# A lookup that does not mutate the container. dict.get is a C method, so the
+# subscript tracer never sees it. Recording the call is what makes a read-only map visible.
+_dict_get = getattr(dict, "get", None)
+if _dict_get is not None:
+    _LIB_CALLS[id(_dict_get)] = "dict.get"
+
+
+def _library_call(callable_: Any) -> tuple[str, Any] | None:
+    """(recorded name, container) for an allowlisted library call, else None."""
+    name = _LIB_CALLS.get(id(callable_))
+    if name is not None:
+        return name, None
+    func = getattr(callable_, "__func__", None)
+    self_obj = getattr(callable_, "__self__", None)
+    if func is not None and self_obj is not None:
+        name = _LIB_CALLS.get(id(func))
+        if name is not None:
+            return name, self_obj
+    return None
 
 
 def _excluded_prefixes() -> tuple[str, ...]:
@@ -248,7 +290,10 @@ class _Frame:
         self.line: int | None = None
         self.dirty = False
         self.keys: dict[str, Any] = {}
-        self.vals: dict[str, dict[str, Any]] = {}
+        # Encoded IR values, except small ints, which are stored raw and wrapped
+        # when a checkpoint is emitted. A new dict per loop-counter write was
+        # discarded on the next write and showed up in tracing time.
+        self.vals: dict[str, Any] = {}
         self.bind: dict | None = None  # int locals snapshotted at LINE-enter for hinted flush
         self.pend = None  # (container, i0, i1) resolved at LINE-enter for a swap-shape line (fast flush)
         self.receiver: str | None = None
@@ -684,6 +729,7 @@ class MonitoringBackend:
         ev = {"seq": len(self.ev), "k": k, "t": _now() - self.t0, "p": p}
         ev.update(f)
         self.ev.append(ev)
+        self.log._remember(ev)
 
     # ------------------------------------------------------------------ values
     def enc(self, v: Any, depth: int = 0) -> dict:
@@ -1279,8 +1325,7 @@ class MonitoringBackend:
                     if old is not _MISSING and old[0] is int and old[1] == v:
                         continue
                     keys[nm] = (int, v)
-                    ev = {"t": "int", "v": v}
-                    st.vals[nm] = ev
+                    st.vals[nm] = v
                     if not skip_range_for:
                         evl = self.ev
                         evl.append((2, len(evl), _now() - self.t0, st.fr, loc["f"], loc["l"], scope, nm, v))
@@ -1643,10 +1688,23 @@ class MonitoringBackend:
             return None
 
         def call(code, off, callable_, arg0):
-            if id(callable_) in _PURE_CALLABLES:
-                return DISABLE
             if _get_ident() != owner:
                 return None
+            lib = _library_call(callable_)
+            if lib is not None:
+                try:
+                    st = frames.get(id(_getframe(1)))
+                    if st is not None:
+                        name, self_obj = lib
+                        target = self_obj if self_obj is not None else arg0
+                        if target is not None:
+                            backend._emit("call.native", "observed", lane=0, fr=st.fr, fn=name, args=[backend.enc(target)])
+                        st.dirty = True
+                except Exception as exc:  # noqa: BLE001
+                    backend._fail(exc)
+                return DISABLE
+            if id(callable_) in _PURE_CALLABLES:
+                return DISABLE
             try:
                 st = frames.get(id(_getframe(1)))
                 if st is not None:
@@ -1966,6 +2024,8 @@ class MonitoringBackend:
         for st in self.frames.values():
             locals = []
             for k, v in st.vals.items():
+                if type(v) is int:
+                    v = {"t": "int", "v": v}
                 item = {"name": k, "v": v}
                 if st.receiver is not None and k == st.receiver:
                     item["receiver"] = True
