@@ -63,7 +63,7 @@ jobs:
     name: Python ${{ matrix.python-version }} / ${{ matrix.os }}
     needs: studio-assets
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -80,10 +80,27 @@ jobs:
       # gdb cannot start the resulting binary. MSYS2 is one coherent pair.
       - uses: msys2/setup-msys2@v2
         if: runner.os == 'Windows'
+        id: msys2
         with:
           update: false
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-gdb
           path-type: inherit
+      - name: Use the MSYS2 compiler and debugger
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "ALGOVERSE_TOOLCHAIN_DIR=${{ steps.msys2.outputs.msys2-location }}"
+      - name: Install g++ and gdb
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      # macOS has no usable gdb, so C++ tests skip there.
+      - name: Require the C++ and Java toolchains
+        if: runner.os != 'macOS'
+        shell: bash
+        run: echo "ALGOVERSE_REQUIRE_TOOLCHAINS=1" >> "$GITHUB_ENV"
       - name: Rust GNU target so gdb can run Windows binaries
         if: runner.os == 'Windows'
         shell: pwsh
@@ -101,6 +118,30 @@ jobs:
       - name: Pytest (tests + tests_gate)
         working-directory: sdk/python
         run: python -m pytest tests tests_gate -q --tb=short
+
+  ground-truth:
+    name: Unseen programs against ground truth
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Install g++ and gdb
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+      - name: Install SDK
+        run: python -m pip install -e "./sdk/python[dev]"
+      - name: Toolchain report
+        run: algoverse doctor
+      - name: Recorded values match each program's own account
+        run: python benchmarks/oracle/oracle.py
+      - name: 150 programs keep their output and finish complete
+        run: python benchmarks/unseen/run.py --jobs 2
 
   studio:
     name: Studio and trace package
