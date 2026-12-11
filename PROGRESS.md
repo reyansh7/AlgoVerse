@@ -49,3 +49,6 @@ Later in the same session:
 - Java startup about 5s per run.
 - CPython 3.11 records no call.native for module functions such as heapq.
 - TS/C# deferred issues: `fs` types, C# stderr on stdout.
+
+## Session 3 log (2026-12-12): drive to GO/NO-GO. Local commits only; the user does all pushing.
+- Step 0 done: work committed locally in 9 commits (59a3702..9d12a36). `test_algo.py` (scratch, user's) left uncommitted on purpose.
