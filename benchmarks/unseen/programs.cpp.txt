@@ -1,0 +1,931 @@
+#include <algorithm>
+#include <climits>
+#include <deque>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <numeric>
+#include <queue>
+#include <set>
+#include <stack>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+using namespace std;
+int C = 0;
+static void report_r(const vector<int>& r) {
+    cerr << "#calls=" << C << "\n#r=";
+    for (size_t i = 0; i < r.size(); ++i) cerr << (i ? "," : "") << r[i];
+    cerr << endl;
+}
+static void report_ret(long long v) { cerr << "#calls=" << C << "\n#ret=" << v << endl; }
+=== bubble
+void f(vector<int>& r) {
+    ++C;
+    for (size_t i = 0; i < r.size(); ++i)
+        for (size_t j = 0; j + 1 < r.size() - i; ++j)
+            if (r[j] > r[j + 1])
+                swap(r[j], r[j + 1]);
+}
+int main() {
+    vector<int> r = {5, 2, 9, 1, 5};
+    f(r);
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== insertion_raw_array
+void f(int* a, int n) {
+    ++C;
+    for (int i = 1; i < n; i++) {
+        int key = a[i];
+        int j = i - 1;
+        while (j >= 0 && a[j] > key) {
+            a[j + 1] = a[j];
+            j--;
+        }
+        a[j + 1] = key;
+    }
+}
+int main() {
+    int data[] = {12, 11, 13, 5, 6};
+    f(data, 5);
+    vector<int> r(data, data + 5);
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== quick_sort
+void f(vector<int>& r, int lo, int hi) {
+    ++C;
+    if (lo >= hi)
+        return;
+    int p = r[hi], i = lo;
+    for (int j = lo; j < hi; j++) {
+        if (r[j] < p) {
+            swap(r[i], r[j]);
+            i++;
+        }
+    }
+    swap(r[i], r[hi]);
+    f(r, lo, i - 1);
+    f(r, i + 1, hi);
+}
+int main() {
+    vector<int> r = {10, 7, 8, 9, 1, 5};
+    f(r, 0, r.size() - 1);
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== merge_sort
+void f(vector<int>& r, int lo, int hi) {
+    ++C;
+    if (hi - lo < 2)
+        return;
+    int mid = (lo + hi) / 2;
+    f(r, lo, mid);
+    f(r, mid, hi);
+    vector<int> tmp;
+    int i = lo, j = mid;
+    while (i < mid && j < hi)
+        tmp.push_back(r[i] <= r[j] ? r[i++] : r[j++]);
+    while (i < mid)
+        tmp.push_back(r[i++]);
+    while (j < hi)
+        tmp.push_back(r[j++]);
+    for (size_t k = 0; k < tmp.size(); k++)
+        r[lo + k] = tmp[k];
+}
+int main() {
+    vector<int> r = {8, 3, 7, 1, 9, 2};
+    f(r, 0, r.size());
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== binary_search_stdin
+int f(const vector<int>& a, int t, int lo, int hi) {
+    ++C;
+    if (lo > hi)
+        return -1;
+    int mid = (lo + hi) / 2;
+    if (a[mid] == t)
+        return mid;
+    if (a[mid] < t)
+        return f(a, t, mid + 1, hi);
+    return f(a, t, lo, mid - 1);
+}
+int main() {
+    int n, t;
+    cin >> n >> t;
+    vector<int> a(n);
+    for (auto& x : a) cin >> x;
+    int got = f(a, t, 0, n - 1);
+    cout << got << endl;
+    report_ret(got);
+}
+--- input
+7 13
+2 3 5 7 11 13 17
+=== two_sum_solution
+class Solution {
+public:
+    int f(vector<int>& nums, int target) {
+        ++C;
+        unordered_map<int, int> seen;
+        for (int i = 0; i < (int)nums.size(); i++) {
+            auto it = seen.find(target - nums[i]);
+            if (it != seen.end())
+                return it->second * 10 + i;
+            seen[nums[i]] = i;
+        }
+        return -1;
+    }
+};
+int main() {
+    vector<int> nums = {2, 7, 11, 15};
+    int got = Solution().f(nums, 18);
+    cout << got << endl;
+    report_ret(got);
+}
+=== coin_change
+vector<int> f(const vector<int>& coins, int total) {
+    ++C;
+    vector<int> r(total + 1, 999);
+    r[0] = 0;
+    for (int c : coins)
+        for (int v = c; v <= total; v++)
+            r[v] = min(r[v], r[v - c] + 1);
+    return r;
+}
+int main() {
+    vector<int> r = f({1, 3, 4}, 6);
+    cout << r.back() << endl;
+    report_r(r);
+}
+=== lcs_table
+int f(const string& a, const string& b) {
+    ++C;
+    vector<vector<int>> dp(a.size() + 1, vector<int>(b.size() + 1, 0));
+    for (size_t i = 1; i <= a.size(); i++) {
+        for (size_t j = 1; j <= b.size(); j++) {
+            if (a[i - 1] == b[j - 1])
+                dp[i][j] = dp[i - 1][j - 1] + 1;
+            else
+                dp[i][j] = max(dp[i - 1][j], dp[i][j - 1]);
+        }
+    }
+    return dp[a.size()][b.size()];
+}
+int main() {
+    int got = f("stone", "longest");
+    cout << got << endl;
+    report_ret(got);
+}
+=== fib_memo
+long long f(int n, unordered_map<int, long long>& memo) {
+    ++C;
+    if (n < 2)
+        return n;
+    if (!memo.count(n))
+        memo[n] = f(n - 1, memo) + f(n - 2, memo);
+    return memo[n];
+}
+int main() {
+    unordered_map<int, long long> memo;
+    long long got = f(10, memo);
+    cout << got << endl;
+    report_ret(got);
+}
+=== bfs_graph
+vector<int> f(const vector<vector<int>>& g, int s) {
+    ++C;
+    vector<int> r;
+    queue<int> q;
+    unordered_set<int> seen = {s};
+    q.push(s);
+    while (!q.empty()) {
+        int u = q.front();
+        q.pop();
+        r.push_back(u);
+        for (int v : g[u]) {
+            if (!seen.count(v)) {
+                seen.insert(v);
+                q.push(v);
+            }
+        }
+    }
+    return r;
+}
+int main() {
+    vector<vector<int>> g = {{1, 2}, {3}, {3}, {4}, {}};
+    vector<int> r = f(g, 0);
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== dfs_lambda
+int main() {
+    vector<vector<int>> g = {{1, 2}, {3}, {3}, {4}, {}};
+    vector<int> r;
+    vector<bool> seen(5, false);
+    function<void(int)> f = [&](int u) {
+        ++C;
+        seen[u] = true;
+        r.push_back(u);
+        for (int v : g[u])
+            if (!seen[v])
+                f(v);
+    };
+    f(0);
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== dijkstra
+vector<int> f(const vector<vector<pair<int, int>>>& g, int s) {
+    ++C;
+    vector<int> r(g.size(), INT_MAX);
+    priority_queue<pair<int, int>, vector<pair<int, int>>, greater<pair<int, int>>> pq;
+    r[s] = 0;
+    pq.push({0, s});
+    while (!pq.empty()) {
+        auto [d, u] = pq.top();
+        pq.pop();
+        if (d > r[u])
+            continue;
+        for (auto [v, w] : g[u]) {
+            if (d + w < r[v]) {
+                r[v] = d + w;
+                pq.push({r[v], v});
+            }
+        }
+    }
+    return r;
+}
+int main() {
+    vector<vector<pair<int, int>>> g = {{{1, 4}, {2, 1}}, {{3, 1}}, {{1, 2}, {3, 5}}, {}};
+    vector<int> r = f(g, 0);
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== union_find
+struct DSU {
+    vector<int> p;
+    DSU(int n) : p(n) { iota(p.begin(), p.end(), 0); }
+    int f(int x) {
+        ++C;
+        if (p[x] != x)
+            p[x] = f(p[x]);
+        return p[x];
+    }
+    void unite(int a, int b) {
+        int x = f(a), y = f(b);
+        if (x != y)
+            p[y] = x;
+    }
+};
+int main() {
+    DSU d(7);
+    d.unite(0, 1);
+    d.unite(2, 3);
+    d.unite(1, 3);
+    d.unite(4, 5);
+    d.unite(5, 6);
+    d.unite(3, 6);
+    int last = d.f(6);
+    cout << last << endl;
+    report_ret(last);
+}
+=== next_greater
+vector<int> f(const vector<int>& a) {
+    ++C;
+    vector<int> r(a.size(), -1);
+    stack<int> st;
+    for (int i = 0; i < (int)a.size(); i++) {
+        while (!st.empty() && a[st.top()] < a[i]) {
+            r[st.top()] = a[i];
+            st.pop();
+        }
+        st.push(i);
+    }
+    return r;
+}
+int main() {
+    vector<int> r = f({4, 5, 2, 25, 7, 8});
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== window_deque
+vector<int> f(const vector<int>& a, int k) {
+    ++C;
+    deque<int> q;
+    vector<int> r;
+    for (int i = 0; i < (int)a.size(); i++) {
+        while (!q.empty() && a[q.back()] <= a[i])
+            q.pop_back();
+        q.push_back(i);
+        if (q.front() <= i - k)
+            q.pop_front();
+        if (i >= k - 1)
+            r.push_back(a[q.front()]);
+    }
+    return r;
+}
+int main() {
+    vector<int> r = f({1, 3, -1, -3, 5, 3, 6, 7}, 3);
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== linked_reverse
+struct Node {
+    int val;
+    Node* next;
+};
+Node* f(Node* head) {
+    ++C;
+    Node* prev = nullptr;
+    while (head) {
+        Node* nx = head->next;
+        head->next = prev;
+        prev = head;
+        head = nx;
+    }
+    return prev;
+}
+int main() {
+    Node* head = nullptr;
+    for (int x = 1; x <= 4; x++)
+        head = new Node{x, head};
+    Node* p = f(head);
+    vector<int> r;
+    for (; p; p = p->next)
+        r.push_back(p->val);
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== bst_inorder
+struct T {
+    int val;
+    T* left = nullptr;
+    T* right = nullptr;
+    T(int v) : val(v) {}
+};
+T* add(T* root, int v) {
+    if (!root)
+        return new T(v);
+    if (v < root->val)
+        root->left = add(root->left, v);
+    else
+        root->right = add(root->right, v);
+    return root;
+}
+void f(T* node, vector<int>& r) {
+    ++C;
+    if (!node)
+        return;
+    f(node->left, r);
+    r.push_back(node->val);
+    f(node->right, r);
+}
+int main() {
+    T* root = nullptr;
+    for (int v : {50, 30, 70, 20, 40})
+        root = add(root, v);
+    vector<int> r;
+    f(root, r);
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== unique_ptr_list
+struct N {
+    int val;
+    unique_ptr<N> next;
+};
+int f(const N* p) {
+    ++C;
+    if (!p)
+        return 0;
+    return p->val + f(p->next.get());
+}
+int main() {
+    unique_ptr<N> head;
+    for (int i = 1; i <= 3; i++) {
+        auto n = make_unique<N>();
+        n->val = i;
+        n->next = move(head);
+        head = move(n);
+    }
+    int got = f(head.get());
+    cout << got << endl;
+    report_ret(got);
+}
+=== n_queens
+int f(int row, int n, vector<int>& cols) {
+    ++C;
+    if (row == n)
+        return 1;
+    int total = 0;
+    for (int c = 0; c < n; c++) {
+        bool ok = true;
+        for (int i = 0; i < row; i++)
+            if (cols[i] == c || abs(cols[i] - c) == row - i)
+                ok = false;
+        if (ok) {
+            cols.push_back(c);
+            total += f(row + 1, n, cols);
+            cols.pop_back();
+        }
+    }
+    return total;
+}
+int main() {
+    vector<int> cols;
+    int got = f(0, 4, cols);
+    cout << got << endl;
+    report_ret(got);
+}
+=== permutations
+void f(string& s, int i, vector<string>& out) {
+    ++C;
+    if (i == (int)s.size()) {
+        out.push_back(s);
+        return;
+    }
+    for (int j = i; j < (int)s.size(); j++) {
+        swap(s[i], s[j]);
+        f(s, i + 1, out);
+        swap(s[i], s[j]);
+    }
+}
+int main() {
+    string s = "abc";
+    vector<string> out;
+    f(s, 0, out);
+    for (auto& w : out) cout << w << ' ';
+    cout << endl;
+    cerr << "#calls=" << C << endl;
+}
+=== templates_overload
+template <typename T>
+T f(const vector<T>& v, int i) {
+    ++C;
+    if (i == (int)v.size())
+        return T{};
+    return v[i] + f(v, i + 1);
+}
+int main() {
+    int got = f<int>({1, 2, 3, 4}, 0);
+    cout << got << endl;
+    report_ret(got);
+}
+=== operator_set
+struct P {
+    int x, y;
+    bool operator<(const P& o) const { return x != o.x ? x < o.x : y < o.y; }
+};
+int f(const vector<P>& ps) {
+    ++C;
+    set<P> s(ps.begin(), ps.end());
+    return s.size();
+}
+int main() {
+    int got = f({{1, 2}, {0, 5}, {1, 2}, {3, 1}});
+    cout << got << endl;
+    report_ret(got);
+}
+=== sort_comparator
+vector<int> f(vector<int> r) {
+    ++C;
+    sort(r.begin(), r.end(), [](int a, int b) { return a > b; });
+    return r;
+}
+int main() {
+    vector<int> r = f({3, 1, 4, 1, 5});
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== multiple_cases
+int f(int a, int b) {
+    ++C;
+    if (b == 0)
+        return a;
+    return f(b, a % b);
+}
+int main() {
+    int t, got = 0;
+    cin >> t;
+    while (t--) {
+        int a, b;
+        cin >> a >> b;
+        got = f(a, b);
+        cout << got << '\n';
+    }
+    report_ret(got);
+}
+--- input
+3
+48 18
+17 5
+100 75
+=== empty_input
+int f(const vector<int>& a) {
+    ++C;
+    int s = 0;
+    for (int x : a)
+        s += x;
+    return s;
+}
+int main() {
+    vector<int> a;
+    int x;
+    while (cin >> x)
+        a.push_back(x);
+    int got = f(a);
+    cout << got << endl;
+    report_ret(got);
+}
+=== exceptions
+int f(int x) {
+    ++C;
+    if (x == 0)
+        throw runtime_error("zero");
+    return 100 / x;
+}
+int main() {
+    vector<int> r;
+    for (int x : {5, 0, 4}) {
+        try {
+            r.push_back(f(x));
+        } catch (const runtime_error&) {
+            r.push_back(-1);
+        }
+    }
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== exit_status
+int f(int n) {
+    ++C;
+    return n * 2;
+}
+int main() {
+    int got = f(21);
+    printf("%d\n", got);
+    report_ret(got);
+    return 3;
+}
+=== segment_tree
+struct Seg {
+    vector<int> t;
+    Seg(const vector<int>& a) : t(4 * a.size()) { build(a, 1, 0, a.size() - 1); }
+    void build(const vector<int>& a, int v, int l, int r) {
+        if (l == r) {
+            t[v] = a[l];
+            return;
+        }
+        int m = (l + r) / 2;
+        build(a, 2 * v, l, m);
+        build(a, 2 * v + 1, m + 1, r);
+        t[v] = t[2 * v] + t[2 * v + 1];
+    }
+    int f(int v, int l, int r, int a, int b) {
+        ++C;
+        if (b < l || r < a)
+            return 0;
+        if (a <= l && r <= b)
+            return t[v];
+        int m = (l + r) / 2;
+        return f(2 * v, l, m, a, b) + f(2 * v + 1, m + 1, r, a, b);
+    }
+};
+int main() {
+    Seg s({5, 8, 6, 3});
+    int got = s.f(1, 0, 3, 1, 2);
+    cout << got << endl;
+    report_ret(got);
+}
+=== trie
+struct Trie {
+    map<char, Trie*> next;
+    bool end = false;
+};
+bool f(Trie* node, const string& w, int i) {
+    ++C;
+    if (i == (int)w.size())
+        return node->end;
+    if (!node->next.count(w[i]))
+        return false;
+    return f(node->next[w[i]], w, i + 1);
+}
+int main() {
+    Trie root;
+    for (string w : {"car", "cat"}) {
+        Trie* p = &root;
+        for (char c : w) {
+            if (!p->next[c])
+                p->next[c] = new Trie();
+            p = p->next[c];
+        }
+        p->end = true;
+    }
+    vector<int> r;
+    for (string w : {"cat", "ca", "car"})
+        r.push_back(f(&root, w, 0));
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    cerr << "#r=";
+    for (size_t i = 0; i < r.size(); ++i) cerr << (i ? "," : "") << r[i];
+    cerr << "\n#calls=" << C << endl;
+}
+=== large_array
+void f(vector<int>& r) {
+    ++C;
+    for (int i = 0; i < (int)r.size(); i += 50)
+        r[i] = -1;
+}
+int main() {
+    vector<int> r(200, 7);
+    f(r);
+    cout << r[250] << endl;
+    report_r(r);
+}
+=== deep_recursion
+int f(int n) {
+    ++C;
+    if (n == 0)
+        return 0;
+    return 1 + f(n - 1);
+}
+int main() {
+    int got = f(150);
+    cout << got << endl;
+    report_ret(got);
+}
+=== heap_sort
+void f(vector<int>& r, int n, int i) {
+    ++C;
+    int big = i;
+    for (int c = 2 * i + 1; c <= 2 * i + 2; c++)
+        if (c < n && r[c] > r[big])
+            big = c;
+    if (big != i) {
+        swap(r[i], r[big]);
+        f(r, n, big);
+    }
+}
+int main() {
+    vector<int> r = {12, 11, 13, 5, 6, 7};
+    for (int i = r.size() / 2 - 1; i >= 0; i--)
+        f(r, r.size(), i);
+    for (int end = r.size() - 1; end > 0; end--) {
+        swap(r[0], r[end]);
+        f(r, end, 0);
+    }
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== kmp
+vector<int> f(const string& p) {
+    ++C;
+    vector<int> r(p.size(), 0);
+    for (size_t i = 1, k = 0; i < p.size(); i++) {
+        while (k > 0 && p[i] != p[k])
+            k = r[k - 1];
+        if (p[i] == p[k])
+            k++;
+        r[i] = k;
+    }
+    return r;
+}
+int main() {
+    vector<int> r = f("ababaca");
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== floyd
+void f(vector<vector<int>>& d) {
+    ++C;
+    int n = d.size();
+    for (int k = 0; k < n; k++)
+        for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+                if (d[i][k] + d[k][j] < d[i][j])
+                    d[i][j] = d[i][k] + d[k][j];
+}
+int main() {
+    vector<vector<int>> d = {{0, 3, 999}, {999, 0, 2}, {5, 999, 0}};
+    f(d);
+    vector<int> r = d[1];
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== knapsack_array
+int f(int n, int cap) {
+    ++C;
+    int w[] = {1, 3, 4, 5};
+    int v[] = {1, 4, 5, 7};
+    int best[8] = {0};
+    for (int i = 0; i < n; i++)
+        for (int c = cap; c >= w[i]; c--)
+            best[c] = max(best[c], best[c - w[i]] + v[i]);
+    return best[cap];
+}
+int main() {
+    int got = f(4, 7);
+    cout << got << endl;
+    report_ret(got);
+}
+=== mutual_recursion
+bool is_odd(int n);
+bool f(int n) {
+    ++C;
+    return n == 0 ? true : is_odd(n - 1);
+}
+bool is_odd(int n) {
+    return n == 0 ? false : f(n - 1);
+}
+int main() {
+    bool got = f(6);
+    cout << got << endl;
+    cerr << "#calls=" << C << "\n#ret=" << (got ? "true" : "false") << endl;
+}
+=== class_stack
+class MinStack {
+    vector<int> data, mins;
+public:
+    void push(int x) {
+        data.push_back(x);
+        mins.push_back(mins.empty() ? x : min(x, mins.back()));
+    }
+    void pop() {
+        data.pop_back();
+        mins.pop_back();
+    }
+    int f() {
+        ++C;
+        return mins.back();
+    }
+};
+int main() {
+    MinStack s;
+    s.push(5);
+    s.push(2);
+    s.push(8);
+    int a = s.f();
+    s.pop();
+    s.pop();
+    int got = s.f();
+    cout << a << ' ' << got << endl;
+    report_ret(got);
+}
+=== matrix_rotate
+void f(vector<vector<int>>& m) {
+    ++C;
+    int n = m.size();
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++)
+            swap(m[i][j], m[j][i]);
+    for (auto& row : m)
+        reverse(row.begin(), row.end());
+}
+int main() {
+    vector<vector<int>> m = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}};
+    f(m);
+    vector<int> r = m[0];
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== fixed_global_array
+int memo[32];
+int f(int n) {
+    ++C;
+    if (n < 2)
+        return 1;
+    if (memo[n])
+        return memo[n];
+    memo[n] = f(n - 1) + f(n - 2);
+    return memo[n];
+}
+int main() {
+    int got = f(8);
+    cout << got << endl;
+    report_ret(got);
+}
+=== stderr_interleaved
+int f(int x) {
+    ++C;
+    cerr << "in " << x << endl;
+    cout << "out " << x << endl;
+    return x;
+}
+int main() {
+    for (int i = 0; i < 3; i++)
+        f(i);
+    printf("no newline");
+    report_ret(2);
+}
+=== lis
+vector<int> f(const vector<int>& a) {
+    ++C;
+    vector<int> r;
+    for (int x : a) {
+        auto it = lower_bound(r.begin(), r.end(), x);
+        if (it == r.end())
+            r.push_back(x);
+        else
+            *it = x;
+    }
+    return r;
+}
+int main() {
+    vector<int> r = f({10, 9, 2, 5, 3, 7, 101, 18});
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== edit_distance
+vector<int> f(const string& a, const string& b) {
+    ++C;
+    vector<int> r(b.size() + 1);
+    iota(r.begin(), r.end(), 0);
+    for (size_t i = 1; i <= a.size(); i++) {
+        int prev = r[0];
+        r[0] = i;
+        for (size_t j = 1; j <= b.size(); j++) {
+            int old = r[j];
+            r[j] = min({r[j] + 1, r[j - 1] + 1, prev + (a[i - 1] != b[j - 1])});
+            prev = old;
+        }
+    }
+    return r;
+}
+int main() {
+    vector<int> r = f("horse", "ros");
+    cout << r.back() << endl;
+    report_r(r);
+}
+=== topo_sort
+vector<int> f(int n, const vector<pair<int, int>>& edges) {
+    ++C;
+    vector<vector<int>> g(n);
+    vector<int> deg(n, 0), r;
+    for (auto& e : edges) {
+        g[e.first].push_back(e.second);
+        deg[e.second]++;
+    }
+    queue<int> q;
+    for (int i = 0; i < n; i++)
+        if (!deg[i])
+            q.push(i);
+    while (!q.empty()) {
+        int u = q.front();
+        q.pop();
+        r.push_back(u);
+        for (int v : g[u])
+            if (--deg[v] == 0)
+                q.push(v);
+    }
+    return r;
+}
+int main() {
+    vector<int> r = f(6, {{5, 2}, {5, 0}, {4, 0}, {4, 1}, {2, 3}, {3, 1}});
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}
+=== sieve
+vector<int> f(int n) {
+    ++C;
+    vector<bool> composite(n + 1, false);
+    vector<int> r;
+    for (int p = 2; p <= n; p++) {
+        if (composite[p])
+            continue;
+        r.push_back(p);
+        for (int m = p * p; m <= n; m += p)
+            composite[m] = true;
+    }
+    return r;
+}
+int main() {
+    vector<int> r = f(40);
+    for (int x : r) cout << x << ' ';
+    cout << endl;
+    report_r(r);
+}

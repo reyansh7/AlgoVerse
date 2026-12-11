@@ -1,0 +1,982 @@
+import java.util.*;
+import java.util.function.*;
+class Rep {
+    static int C = 0;
+    static void arr(int[] a) {
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < a.length; i++) s.append(i > 0 ? "," : "").append(a[i]);
+        System.err.println("#calls=" + C);
+        System.err.println("#r=" + s);
+    }
+    static void ret(long v) {
+        System.err.println("#calls=" + C);
+        System.err.println("#ret=" + v);
+    }
+}
+=== bubble
+public class Main {
+    static void f(int[] r) {
+        Rep.C++;
+        for (int i = 0; i < r.length; i++)
+            for (int j = 0; j + 1 < r.length - i; j++)
+                if (r[j] > r[j + 1]) {
+                    int t = r[j];
+                    r[j] = r[j + 1];
+                    r[j + 1] = t;
+                }
+    }
+    public static void main(String[] args) {
+        int[] r = {5, 2, 9, 1, 5};
+        f(r);
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== quick_sort
+public class Main {
+    static void f(int[] r, int lo, int hi) {
+        Rep.C++;
+        if (lo >= hi)
+            return;
+        int p = r[hi], i = lo;
+        for (int j = lo; j < hi; j++) {
+            if (r[j] < p) {
+                int t = r[i];
+                r[i] = r[j];
+                r[j] = t;
+                i++;
+            }
+        }
+        int t = r[i];
+        r[i] = r[hi];
+        r[hi] = t;
+        f(r, lo, i - 1);
+        f(r, i + 1, hi);
+    }
+    public static void main(String[] args) {
+        int[] r = {10, 7, 8, 9, 1, 5};
+        f(r, 0, r.length - 1);
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== merge_sort
+public class Main {
+    static void f(int[] r, int lo, int hi) {
+        Rep.C++;
+        if (hi - lo < 2)
+            return;
+        int mid = (lo + hi) / 2;
+        f(r, lo, mid);
+        f(r, mid, hi);
+        int[] tmp = Arrays.copyOfRange(r, lo, mid);
+        int i = 0, j = mid, k = lo;
+        while (i < tmp.length && j < hi)
+            r[k++] = tmp[i] <= r[j] ? tmp[i++] : r[j++];
+        while (i < tmp.length)
+            r[k++] = tmp[i++];
+    }
+    public static void main(String[] args) {
+        int[] r = {8, 3, 7, 1, 9, 2};
+        f(r, 0, r.length);
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== binary_search_stdin
+public class Main {
+    static int f(int[] a, int t, int lo, int hi) {
+        Rep.C++;
+        if (lo > hi)
+            return -1;
+        int mid = (lo + hi) / 2;
+        if (a[mid] == t)
+            return mid;
+        if (a[mid] < t)
+            return f(a, t, mid + 1, hi);
+        return f(a, t, lo, mid - 1);
+    }
+    public static void main(String[] args) {
+        Scanner in = new Scanner(System.in);
+        int n = in.nextInt(), t = in.nextInt();
+        int[] a = new int[n];
+        for (int i = 0; i < n; i++) a[i] = in.nextInt();
+        int got = f(a, t, 0, n - 1);
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+--- input
+7 13
+2 3 5 7 11 13 17
+=== two_sum_solution
+public class Main {
+    static class Solution {
+        int f(int[] nums, int target) {
+            Rep.C++;
+            Map<Integer, Integer> seen = new HashMap<>();
+            for (int i = 0; i < nums.length; i++) {
+                Integer j = seen.get(target - nums[i]);
+                if (j != null)
+                    return j * 10 + i;
+                seen.put(nums[i], i);
+            }
+            return -1;
+        }
+    }
+    public static void main(String[] args) {
+        int got = new Solution().f(new int[]{2, 7, 11, 15}, 18);
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+=== coin_change
+public class Main {
+    static int[] f(int[] coins, int total) {
+        Rep.C++;
+        int[] r = new int[total + 1];
+        Arrays.fill(r, 999);
+        r[0] = 0;
+        for (int c : coins)
+            for (int v = c; v <= total; v++)
+                r[v] = Math.min(r[v], r[v - c] + 1);
+        return r;
+    }
+    public static void main(String[] args) {
+        int[] r = f(new int[]{1, 3, 4}, 6);
+        System.out.println(r[6]);
+        Rep.arr(r);
+    }
+}
+=== lcs_table
+public class Main {
+    static int f(String a, String b) {
+        Rep.C++;
+        int[][] dp = new int[a.length() + 1][b.length() + 1];
+        for (int i = 1; i <= a.length(); i++) {
+            for (int j = 1; j <= b.length(); j++) {
+                if (a.charAt(i - 1) == b.charAt(j - 1))
+                    dp[i][j] = dp[i - 1][j - 1] + 1;
+                else
+                    dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+            }
+        }
+        return dp[a.length()][b.length()];
+    }
+    public static void main(String[] args) {
+        int got = f("stone", "longest");
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+=== fib_memo
+public class Main {
+    static long f(int n, Map<Integer, Long> memo) {
+        Rep.C++;
+        if (n < 2)
+            return n;
+        if (!memo.containsKey(n))
+            memo.put(n, f(n - 1, memo) + f(n - 2, memo));
+        return memo.get(n);
+    }
+    public static void main(String[] args) {
+        long got = f(10, new HashMap<>());
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+=== bfs_graph
+public class Main {
+    static int[] f(List<List<Integer>> g, int s) {
+        Rep.C++;
+        int[] r = new int[g.size()];
+        int n = 0;
+        Deque<Integer> q = new ArrayDeque<>();
+        Set<Integer> seen = new HashSet<>();
+        q.add(s);
+        seen.add(s);
+        while (!q.isEmpty()) {
+            int u = q.poll();
+            r[n++] = u;
+            for (int v : g.get(u))
+                if (seen.add(v))
+                    q.add(v);
+        }
+        return r;
+    }
+    public static void main(String[] args) {
+        List<List<Integer>> g = new ArrayList<>();
+        g.add(Arrays.asList(1, 2));
+        g.add(Arrays.asList(3));
+        g.add(Arrays.asList(3));
+        g.add(Arrays.asList(4));
+        g.add(new ArrayList<>());
+        int[] r = f(g, 0);
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== dfs_lambda
+public class Main {
+    static void f(int[][] g, int u, boolean[] seen, List<Integer> out) {
+        Rep.C++;
+        seen[u] = true;
+        out.add(u);
+        for (int v : g[u])
+            if (!seen[v])
+                f(g, v, seen, out);
+    }
+    public static void main(String[] args) {
+        int[][] g = {{1, 2}, {3}, {3}, {4}, {}};
+        List<Integer> out = new ArrayList<>();
+        f(g, 0, new boolean[5], out);
+        int[] r = out.stream().mapToInt(x -> x).toArray();
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== dijkstra
+public class Main {
+    static int[] f(List<int[]>[] g, int s) {
+        Rep.C++;
+        int[] r = new int[g.length];
+        Arrays.fill(r, Integer.MAX_VALUE);
+        PriorityQueue<int[]> pq = new PriorityQueue<>((a, b) -> a[0] - b[0]);
+        r[s] = 0;
+        pq.add(new int[]{0, s});
+        while (!pq.isEmpty()) {
+            int[] top = pq.poll();
+            int d = top[0], u = top[1];
+            if (d > r[u])
+                continue;
+            for (int[] e : g[u]) {
+                if (d + e[1] < r[e[0]]) {
+                    r[e[0]] = d + e[1];
+                    pq.add(new int[]{r[e[0]], e[0]});
+                }
+            }
+        }
+        return r;
+    }
+    @SuppressWarnings("unchecked")
+    public static void main(String[] args) {
+        List<int[]>[] g = new List[4];
+        for (int i = 0; i < 4; i++) g[i] = new ArrayList<>();
+        g[0].add(new int[]{1, 4});
+        g[0].add(new int[]{2, 1});
+        g[1].add(new int[]{3, 1});
+        g[2].add(new int[]{1, 2});
+        g[2].add(new int[]{3, 5});
+        int[] r = f(g, 0);
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== union_find
+public class Main {
+    static int f(int[] p, int x) {
+        Rep.C++;
+        if (p[x] != x)
+            p[x] = f(p, p[x]);
+        return p[x];
+    }
+    public static void main(String[] args) {
+        int[] p = {0, 1, 2, 3, 4, 5, 6};
+        int[][] edges = {{0, 1}, {2, 3}, {1, 3}, {4, 5}, {5, 6}, {3, 6}};
+        for (int[] e : edges) {
+            int x = f(p, e[0]), y = f(p, e[1]);
+            if (x != y)
+                p[y] = x;
+        }
+        int last = f(p, 6);
+        System.out.println(last);
+        Rep.ret(last);
+    }
+}
+=== next_greater
+public class Main {
+    static int[] f(int[] a) {
+        Rep.C++;
+        int[] r = new int[a.length];
+        Arrays.fill(r, -1);
+        Stack<Integer> st = new Stack<>();
+        for (int i = 0; i < a.length; i++) {
+            while (!st.isEmpty() && a[st.peek()] < a[i])
+                r[st.pop()] = a[i];
+            st.push(i);
+        }
+        return r;
+    }
+    public static void main(String[] args) {
+        int[] r = f(new int[]{4, 5, 2, 25, 7, 8});
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== window_deque
+public class Main {
+    static int[] f(int[] a, int k) {
+        Rep.C++;
+        Deque<Integer> q = new ArrayDeque<>();
+        int[] r = new int[a.length - k + 1];
+        for (int i = 0; i < a.length; i++) {
+            while (!q.isEmpty() && a[q.peekLast()] <= a[i])
+                q.pollLast();
+            q.addLast(i);
+            if (q.peekFirst() <= i - k)
+                q.pollFirst();
+            if (i >= k - 1)
+                r[i - k + 1] = a[q.peekFirst()];
+        }
+        return r;
+    }
+    public static void main(String[] args) {
+        int[] r = f(new int[]{1, 3, -1, -3, 5, 3, 6, 7}, 3);
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== linked_reverse
+public class Main {
+    static class Node {
+        int val;
+        Node next;
+        Node(int val, Node next) {
+            this.val = val;
+            this.next = next;
+        }
+    }
+    static Node f(Node head) {
+        Rep.C++;
+        Node prev = null;
+        while (head != null) {
+            Node nx = head.next;
+            head.next = prev;
+            prev = head;
+            head = nx;
+        }
+        return prev;
+    }
+    public static void main(String[] args) {
+        Node head = null;
+        for (int x = 1; x <= 4; x++) head = new Node(x, head);
+        Node p = f(head);
+        int[] r = new int[4];
+        for (int i = 0; p != null; p = p.next) r[i++] = p.val;
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== bst_inorder
+public class Main {
+    static class T {
+        int val;
+        T left, right;
+        T(int v) { val = v; }
+    }
+    static T add(T root, int v) {
+        if (root == null)
+            return new T(v);
+        if (v < root.val)
+            root.left = add(root.left, v);
+        else
+            root.right = add(root.right, v);
+        return root;
+    }
+    static void f(T node, List<Integer> out) {
+        Rep.C++;
+        if (node == null)
+            return;
+        f(node.left, out);
+        out.add(node.val);
+        f(node.right, out);
+    }
+    public static void main(String[] args) {
+        T root = null;
+        for (int v : new int[]{50, 30, 70, 20, 40}) root = add(root, v);
+        List<Integer> out = new ArrayList<>();
+        f(root, out);
+        int[] r = out.stream().mapToInt(x -> x).toArray();
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== n_queens
+public class Main {
+    static int f(int row, int n, int[] cols) {
+        Rep.C++;
+        if (row == n)
+            return 1;
+        int total = 0;
+        for (int c = 0; c < n; c++) {
+            boolean ok = true;
+            for (int i = 0; i < row; i++)
+                if (cols[i] == c || Math.abs(cols[i] - c) == row - i)
+                    ok = false;
+            if (ok) {
+                cols[row] = c;
+                total += f(row + 1, n, cols);
+            }
+        }
+        return total;
+    }
+    public static void main(String[] args) {
+        int got = f(0, 4, new int[4]);
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+=== permutations
+public class Main {
+    static void f(StringBuilder cur, String rest, List<String> out) {
+        Rep.C++;
+        if (rest.isEmpty()) {
+            out.add(cur.toString());
+            return;
+        }
+        for (int i = 0; i < rest.length(); i++) {
+            cur.append(rest.charAt(i));
+            f(cur, rest.substring(0, i) + rest.substring(i + 1), out);
+            cur.deleteCharAt(cur.length() - 1);
+        }
+    }
+    public static void main(String[] args) {
+        List<String> out = new ArrayList<>();
+        f(new StringBuilder(), "abc", out);
+        System.out.println(out);
+        System.err.println("#calls=" + Rep.C);
+    }
+}
+=== generic_method
+public class Main {
+    static <X extends Number> int f(List<X> v, int i) {
+        Rep.C++;
+        if (i == v.size())
+            return 0;
+        return v.get(i).intValue() + f(v, i + 1);
+    }
+    public static void main(String[] args) {
+        int got = f(Arrays.asList(1, 2, 3, 4), 0);
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+=== interface_lambda
+public class Main {
+    static int[] f(int[] a, IntBinaryOperator op) {
+        Rep.C++;
+        int[] r = a.clone();
+        for (int i = 1; i < r.length; i++)
+            r[i] = op.applyAsInt(r[i - 1], r[i]);
+        return r;
+    }
+    public static void main(String[] args) {
+        int[] r = f(new int[]{3, 1, 4, 1, 5}, (x, y) -> x + y);
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== multiple_cases
+public class Main {
+    static int f(int a, int b) {
+        Rep.C++;
+        if (b == 0)
+            return a;
+        return f(b, a % b);
+    }
+    public static void main(String[] args) {
+        Scanner in = new Scanner(System.in);
+        int t = in.nextInt(), got = 0;
+        while (t-- > 0) {
+            got = f(in.nextInt(), in.nextInt());
+            System.out.println(got);
+        }
+        Rep.ret(got);
+    }
+}
+--- input
+3
+48 18
+17 5
+100 75
+=== empty_input
+public class Main {
+    static int f(List<Integer> a) {
+        Rep.C++;
+        int s = 0;
+        for (int x : a)
+            s += x;
+        return s;
+    }
+    public static void main(String[] args) {
+        Scanner in = new Scanner(System.in);
+        List<Integer> a = new ArrayList<>();
+        while (in.hasNextInt()) a.add(in.nextInt());
+        int got = f(a);
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+=== exceptions
+public class Main {
+    static int f(int x) {
+        Rep.C++;
+        if (x == 0)
+            throw new ArithmeticException("zero");
+        return 100 / x;
+    }
+    public static void main(String[] args) {
+        int[] r = new int[3];
+        int[] xs = {5, 0, 4};
+        for (int i = 0; i < 3; i++) {
+            try {
+                r[i] = f(xs[i]);
+            } catch (ArithmeticException e) {
+                r[i] = -1;
+            }
+        }
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== exit_status
+public class Main {
+    static int f(int n) {
+        Rep.C++;
+        return n * 2;
+    }
+    public static void main(String[] args) {
+        int got = f(21);
+        System.out.println(got);
+        Rep.ret(got);
+        System.exit(3);
+    }
+}
+=== segment_tree
+public class Main {
+    static class Seg {
+        int[] t;
+        Seg(int[] a) {
+            t = new int[4 * a.length];
+            build(a, 1, 0, a.length - 1);
+        }
+        void build(int[] a, int v, int l, int r) {
+            if (l == r) {
+                t[v] = a[l];
+                return;
+            }
+            int m = (l + r) / 2;
+            build(a, 2 * v, l, m);
+            build(a, 2 * v + 1, m + 1, r);
+            t[v] = t[2 * v] + t[2 * v + 1];
+        }
+        int f(int v, int l, int r, int a, int b) {
+            Rep.C++;
+            if (b < l || r < a)
+                return 0;
+            if (a <= l && r <= b)
+                return t[v];
+            int m = (l + r) / 2;
+            return f(2 * v, l, m, a, b) + f(2 * v + 1, m + 1, r, a, b);
+        }
+    }
+    public static void main(String[] args) {
+        int got = new Seg(new int[]{5, 8, 6, 3}).f(1, 0, 3, 1, 2);
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+=== trie
+public class Main {
+    static class Trie {
+        Map<Character, Trie> next = new HashMap<>();
+        boolean end = false;
+    }
+    static boolean f(Trie node, String w, int i) {
+        Rep.C++;
+        if (i == w.length())
+            return node.end;
+        Trie nx = node.next.get(w.charAt(i));
+        if (nx == null)
+            return false;
+        return f(nx, w, i + 1);
+    }
+    public static void main(String[] args) {
+        Trie root = new Trie();
+        for (String w : new String[]{"car", "cat"}) {
+            Trie p = root;
+            for (char c : w.toCharArray()) p = p.next.computeIfAbsent(c, k -> new Trie());
+            p.end = true;
+        }
+        int[] r = new int[3];
+        String[] q = {"cat", "ca", "car"};
+        for (int i = 0; i < 3; i++) r[i] = f(root, q[i], 0) ? 1 : 0;
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== large_array
+public class Main {
+    static void f(int[] r) {
+        Rep.C++;
+        for (int i = 0; i < r.length; i += 50)
+            r[i] = -1;
+    }
+    public static void main(String[] args) {
+        int[] r = new int[200];
+        Arrays.fill(r, 7);
+        f(r);
+        System.out.println(r[150]);
+        Rep.arr(r);
+    }
+}
+=== deep_recursion
+public class Main {
+    static int f(int n) {
+        Rep.C++;
+        if (n == 0)
+            return 0;
+        return 1 + f(n - 1);
+    }
+    public static void main(String[] args) {
+        int got = f(150);
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+=== heap_sort
+public class Main {
+    static void f(int[] r, int n, int i) {
+        Rep.C++;
+        int big = i;
+        for (int c = 2 * i + 1; c <= 2 * i + 2; c++)
+            if (c < n && r[c] > r[big])
+                big = c;
+        if (big != i) {
+            int t = r[i];
+            r[i] = r[big];
+            r[big] = t;
+            f(r, n, big);
+        }
+    }
+    public static void main(String[] args) {
+        int[] r = {12, 11, 13, 5, 6, 7};
+        for (int i = r.length / 2 - 1; i >= 0; i--)
+            f(r, r.length, i);
+        for (int end = r.length - 1; end > 0; end--) {
+            int t = r[0];
+            r[0] = r[end];
+            r[end] = t;
+            f(r, end, 0);
+        }
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== kmp
+public class Main {
+    static int[] f(String p) {
+        Rep.C++;
+        int[] r = new int[p.length()];
+        for (int i = 1, k = 0; i < p.length(); i++) {
+            while (k > 0 && p.charAt(i) != p.charAt(k))
+                k = r[k - 1];
+            if (p.charAt(i) == p.charAt(k))
+                k++;
+            r[i] = k;
+        }
+        return r;
+    }
+    public static void main(String[] args) {
+        int[] r = f("ababaca");
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== floyd
+public class Main {
+    static void f(int[][] d) {
+        Rep.C++;
+        int n = d.length;
+        for (int k = 0; k < n; k++)
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j < n; j++)
+                    if (d[i][k] + d[k][j] < d[i][j])
+                        d[i][j] = d[i][k] + d[k][j];
+    }
+    public static void main(String[] args) {
+        int[][] d = {{0, 3, 999}, {999, 0, 2}, {5, 999, 0}};
+        f(d);
+        int[] r = d[1];
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== mutual_recursion
+public class Main {
+    static int f(int n) {
+        Rep.C++;
+        return n == 0 ? 1 : odd(n - 1);
+    }
+    static int odd(int n) {
+        return n == 0 ? 0 : f(n - 1);
+    }
+    public static void main(String[] args) {
+        int got = f(6);
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+=== class_stack
+public class Main {
+    static class MinStack {
+        Deque<Integer> data = new ArrayDeque<>();
+        Deque<Integer> mins = new ArrayDeque<>();
+        void push(int x) {
+            data.push(x);
+            mins.push(mins.isEmpty() ? x : Math.min(x, mins.peek()));
+        }
+        void pop() {
+            data.pop();
+            mins.pop();
+        }
+        int f() {
+            Rep.C++;
+            return mins.peek();
+        }
+    }
+    public static void main(String[] args) {
+        MinStack s = new MinStack();
+        s.push(5);
+        s.push(2);
+        s.push(8);
+        int a = s.f();
+        s.pop();
+        s.pop();
+        int got = s.f();
+        System.out.println(a + " " + got);
+        Rep.ret(got);
+    }
+}
+=== matrix_rotate
+public class Main {
+    static void f(int[][] m) {
+        Rep.C++;
+        int n = m.length;
+        for (int i = 0; i < n; i++)
+            for (int j = i + 1; j < n; j++) {
+                int t = m[i][j];
+                m[i][j] = m[j][i];
+                m[j][i] = t;
+            }
+        for (int[] row : m)
+            for (int i = 0, j = n - 1; i < j; i++, j--) {
+                int t = row[i];
+                row[i] = row[j];
+                row[j] = t;
+            }
+    }
+    public static void main(String[] args) {
+        int[][] m = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}};
+        f(m);
+        int[] r = m[0];
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== static_memo
+public class Main {
+    static int[] memo = new int[32];
+    static int f(int n) {
+        Rep.C++;
+        if (n < 2)
+            return 1;
+        if (memo[n] != 0)
+            return memo[n];
+        memo[n] = f(n - 1) + f(n - 2);
+        return memo[n];
+    }
+    public static void main(String[] args) {
+        int got = f(8);
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+=== stderr_interleaved
+public class Main {
+    static int f(int x) {
+        Rep.C++;
+        System.err.println("in " + x);
+        System.out.println("out " + x);
+        return x;
+    }
+    public static void main(String[] args) {
+        for (int i = 0; i < 3; i++)
+            f(i);
+        System.out.print("no newline");
+        Rep.ret(2);
+    }
+}
+=== uncaught
+public class Main {
+    static int f(int[] a, int i) {
+        Rep.C++;
+        return a[i];
+    }
+    public static void main(String[] args) {
+        int[] a = {1, 2};
+        System.out.println(f(a, 0));
+        System.out.println(f(a, 5));
+    }
+}
+=== counting_sort
+public class Main {
+    static int[] f(int[] a, int k) {
+        Rep.C++;
+        int[] count = new int[k];
+        for (int x : a) count[x]++;
+        int[] r = new int[a.length];
+        for (int v = 0, i = 0; v < k; v++)
+            for (int n = 0; n < count[v]; n++)
+                r[i++] = v;
+        return r;
+    }
+    public static void main(String[] args) {
+        int[] r = f(new int[]{4, 2, 2, 8, 3, 3, 1}, 9);
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== flood_fill
+public class Main {
+    static void f(int[][] g, int y, int x, int from, int to) {
+        Rep.C++;
+        if (y < 0 || x < 0 || y >= g.length || x >= g[0].length || g[y][x] != from)
+            return;
+        g[y][x] = to;
+        f(g, y + 1, x, from, to);
+        f(g, y - 1, x, from, to);
+        f(g, y, x + 1, from, to);
+        f(g, y, x - 1, from, to);
+    }
+    public static void main(String[] args) {
+        int[][] g = {{1, 1, 0}, {1, 0, 0}, {1, 1, 1}};
+        f(g, 0, 0, 1, 5);
+        int[] r = g[2];
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== records
+public class Main {
+    record P(int x, int y) {}
+    static int f(List<P> ps) {
+        Rep.C++;
+        Set<P> s = new HashSet<>(ps);
+        return s.size();
+    }
+    public static void main(String[] args) {
+        int got = f(Arrays.asList(new P(1, 2), new P(0, 5), new P(1, 2)));
+        System.out.println(got);
+        Rep.ret(got);
+    }
+}
+=== lis
+public class Main {
+    static int[] f(int[] a) {
+        Rep.C++;
+        List<Integer> r = new ArrayList<>();
+        for (int x : a) {
+            int i = Collections.binarySearch(r, x);
+            if (i < 0)
+                i = -i - 1;
+            if (i == r.size())
+                r.add(x);
+            else
+                r.set(i, x);
+        }
+        return r.stream().mapToInt(v -> v).toArray();
+    }
+    public static void main(String[] args) {
+        int[] r = f(new int[]{10, 9, 2, 5, 3, 7, 101, 18});
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== edit_distance
+public class Main {
+    static int[] f(String a, String b) {
+        Rep.C++;
+        int[] r = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) r[j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            int prev = r[0];
+            r[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int old = r[j];
+                int cost = a.charAt(i - 1) != b.charAt(j - 1) ? 1 : 0;
+                r[j] = Math.min(Math.min(r[j] + 1, r[j - 1] + 1), prev + cost);
+                prev = old;
+            }
+        }
+        return r;
+    }
+    public static void main(String[] args) {
+        int[] r = f("horse", "ros");
+        System.out.println(r[3]);
+        Rep.arr(r);
+    }
+}
+=== topo_sort
+public class Main {
+    static int[] f(int n, int[][] edges) {
+        Rep.C++;
+        List<List<Integer>> g = new ArrayList<>();
+        for (int i = 0; i < n; i++) g.add(new ArrayList<>());
+        int[] deg = new int[n];
+        for (int[] e : edges) {
+            g.get(e[0]).add(e[1]);
+            deg[e[1]]++;
+        }
+        Queue<Integer> q = new LinkedList<>();
+        for (int i = 0; i < n; i++)
+            if (deg[i] == 0)
+                q.add(i);
+        int[] r = new int[n];
+        int k = 0;
+        while (!q.isEmpty()) {
+            int u = q.remove();
+            r[k++] = u;
+            for (int v : g.get(u))
+                if (--deg[v] == 0)
+                    q.add(v);
+        }
+        return r;
+    }
+    public static void main(String[] args) {
+        int[] r = f(6, new int[][]{{5, 2}, {5, 0}, {4, 0}, {4, 1}, {2, 3}, {3, 1}});
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
+=== sieve
+public class Main {
+    static int[] f(int n) {
+        Rep.C++;
+        BitSet composite = new BitSet();
+        List<Integer> r = new ArrayList<>();
+        for (int p = 2; p <= n; p++) {
+            if (composite.get(p))
+                continue;
+            r.add(p);
+            for (int m = p * p; m <= n; m += p)
+                composite.set(m);
+        }
+        return r.stream().mapToInt(v -> v).toArray();
+    }
+    public static void main(String[] args) {
+        int[] r = f(40);
+        System.out.println(Arrays.toString(r));
+        Rep.arr(r);
+    }
+}
