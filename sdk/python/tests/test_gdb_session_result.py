@@ -25,7 +25,7 @@ def test_c_language_gap_is_not_a_failed_recording():
 
 
 def test_truncated_recording_is_incomplete_without_rewriting_a_real_exit():
-    events = [{"k": "gap", "reason": "truncated"}]
+    events = [{"k": "gap", "reason": "max_events"}]
     outcome, complete = session_result("exit", 3, events)
     assert outcome == "exit"
     assert complete is False

@@ -1,4 +1,5 @@
 """Compilation cache: same source is reused, a change or a local include is not."""
+import os
 from pathlib import Path
 
 from algoverse.adapters.compile_cache import artifact_key, cached_compile
@@ -116,7 +117,7 @@ def test_csharp_file_build_reuses_the_output_directory(tmp_path: Path, monkeypat
         calls["n"] += 1
         dest = Path(cmd[cmd.index("-o") + 1])
         dest.mkdir(parents=True, exist_ok=True)
-        (dest / "Program.exe").write_bytes(b"exe")
+        (dest / ("Program.exe" if os.name == "nt" else "Program")).write_bytes(b"exe")  # the apphost
         (dest / "Program.dll").write_bytes(b"dll")
 
         class Result:
@@ -150,7 +151,7 @@ def test_csharp_sibling_and_failure_are_not_reused(tmp_path: Path, monkeypatch):
         calls["n"] += 1
         dest = Path(cmd[cmd.index("-o") + 1])
         dest.mkdir(parents=True, exist_ok=True)
-        (dest / "Program.exe").write_bytes(b"exe")
+        (dest / ("Program.exe" if os.name == "nt" else "Program")).write_bytes(b"exe")  # the apphost
 
         class Result:
             returncode = 0

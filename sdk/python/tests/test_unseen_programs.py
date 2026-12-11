@@ -1,0 +1,81 @@
+"""Regressions found by ``benchmarks/unseen``: stdio parity, schema, and values against ground truth."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+BENCH = Path(__file__).resolve().parents[3] / "benchmarks" / "unseen"
+pytest.importorskip("jsonschema")
+if not BENCH.is_dir():
+    pytest.skip("benchmark sources are not part of this checkout", allow_module_level=True)
+_spec = importlib.util.spec_from_file_location("unseen_run", BENCH / "run.py")
+bench = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bench)
+
+
+def _toolchain(lang: str) -> None:
+    from algoverse.adapters.c import find_gdb
+    from algoverse.adapters.cpp import find_cxx
+    from algoverse.adapters.java import find_javac
+
+    if lang == "cpp" and not (find_cxx() and find_gdb()):
+        pytest.skip("g++ or gdb not found")
+    if lang == "java" and not find_javac():
+        pytest.skip("javac not found")
+
+
+def _check(lang: str, name: str, source: str, stdin: str = "") -> dict:
+    _toolchain(lang)
+    env = {**os.environ, "ALGOVERSE_OPEN": "0", "PYTHONPATH": str(bench.SDK)}
+    return bench.check(lang, name, source, stdin, env)
+
+
+@pytest.mark.parametrize("lang,name", [
+    ("py", "uncaught"),  # the traceback was swallowed
+    ("py", "slice_ops"),
+    ("cpp", "union_find"),  # a vector member leaked a placeholder id
+    ("cpp", "templates_overload"),  # f<T> calls were not stepped into
+    ("cpp", "mutual_recursion"),  # bool return values were dropped
+    ("cpp", "binary_search_stdin"),  # `return f(...)` lost its value
+    ("cpp", "stderr_interleaved"),  # a debugger record leaked into stdout
+    ("cpp", "exceptions"),
+    ("java", "bubble"),  # a passed array was a second object
+    ("java", "exceptions"),
+    ("java", "linked_reverse"),
+])
+def test_unseen_program(lang: str, name: str) -> None:
+    source, stdin = next((s, i) for n, s, i in bench.programs(lang) if n == name)
+    assert _check(lang, name, source, stdin)["fail"] == []
+
+
+@pytest.mark.parametrize("lang,source", [
+    ("cpp", "#include <vector>\nvoid f(std::vector<int>& r) {\n    r[299] = 1;\n}\nint main() {\n    std::vector<int> r(300, 0);\n    f(r);\n}\n"),
+    ("java", "public class Main {\n    static void f(int[] r) {\n        r[299] = 1;\n    }\n    public static void main(String[] args) {\n        f(new int[300]);\n    }\n}\n"),
+    ("cpp", "#include <deque>\n#include <map>\n#include <string>\n#include <vector>\nvoid f() {}\nint main() {\n    int a[300] = {0};\n    a[299] = 1;\n    f();\n}\n"),
+    ("cpp", "#include <deque>\n#include <map>\n#include <string>\n#include <vector>\nvoid f() {}\nint main() {\n    std::deque<int> a(300, 1);\n    a[299] = 2;\n    f();\n}\n"),
+    ("cpp", "#include <deque>\n#include <map>\n#include <string>\n#include <vector>\nvoid f() {}\nint main() {\n    std::string a(300, 'x');\n    a[299] = 'y';\n    f();\n}\n"),
+    ("cpp", "#include <deque>\n#include <map>\n#include <string>\n#include <vector>\nvoid f() {}\nint main() {\n    std::map<int, int> a;\n    for (int i = 0; i < 300; i++) a[i] = i;\n    f();\n}\n"),
+    ("java", "import java.util.*;\npublic class Main {\n    static void f() {}\n    public static void main(String[] args) {\n        Map<Integer, Integer> a = new HashMap<>();\n        for (int i = 0; i < 300; i++) a.put(i, i);\n        f();\n    }\n}\n"),
+])
+def test_container_over_the_cap_is_reported_incomplete(lang: str, source: str, tmp_path: Path) -> None:
+    result = _check(lang, "cap", source)
+    assert result["fail"] == ["incomplete"], json.dumps(result)
+
+
+def test_cpp_segfault_keeps_the_native_exit_status() -> None:
+    source = "int f(int* p) {\n    return *p;\n}\nint main() {\n    return f(nullptr);\n}\n"
+    assert _check("cpp", "segfault", source)["fail"] == []
+
+
+def test_java_without_main_says_what_to_do(tmp_path: Path) -> None:
+    _toolchain("java")
+    from algoverse.adapters.java import compile_java, find_javac
+
+    script = tmp_path / "Solution.java"
+    script.write_text("class Solution {\n    public int add(int a, int b) { return a + b; }\n}\n", encoding="utf-8")
+    main, errors = compile_java(find_javac(), script, tmp_path / "out")
+    assert main is None and "no main method" in errors[0]

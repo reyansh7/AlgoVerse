@@ -34,12 +34,18 @@ def clean(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
+    _forget()
+    yield
+    # What was discovered with an empty PATH must not reach later tests.
+    _forget()
+
+
+def _forget():
     tools._CFG_CACHE = None
     tools._NEWEST.clear()
     tools._WORKING.clear()
     tools._TOOLCHAIN.clear()
     tools._GDB_OK.clear()
-    yield
 
 
 def test_env_override_beats_everything(tmp_path, monkeypatch):
