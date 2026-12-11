@@ -410,7 +410,9 @@ export function App() {
 
   const a = snap?.analysis;
   const src = a && step?.fid ? snap?.sources.find((s) => s.fid === step.fid) : snap?.sources.find((s) => s.fid === a?.entry?.fid) ?? snap?.sources[0];
-  const title = a?.entry?.name ? prettyName(a.entry.name) : "Waiting for a trace";
+  // A script's entry is the module scope; its file name says more than "<module>".
+  const file = snap?.sources.find((s) => s.fid === a?.entry?.fid)?.path?.split(/[\\/]/).pop();
+  const title = !a?.entry?.name ? "Waiting for a trace" : a.entry.moduleScope && file ? file : prettyName(a.entry.name);
   const live = status === "live" && !complete;
 
   return (
@@ -557,11 +559,24 @@ export function App() {
                 })}
               </div>
             )}
+            {step?.frames && step.frames.length > 0 && (
+              <div className="call-stack" role="navigation" aria-label="Call stack" data-testid="call-stack">
+                {step.frames.map((f) => (
+                  <button key={f.fr} type="button" className={`call-frame${f.fr === step.fr ? " on" : ""}`} onClick={() => { pb.pause(); pb.seek(f.at); }}>
+                    <span>{f.name}</span>
+                    {f.line ? <span className="muted">:{f.line}</span> : null}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="narration">
-              <p className={`sentence ${step?.tone === "error" ? "err" : step?.tone === "gap" ? "warn" : ""}`} data-testid="sentence" aria-live="polite">
-                {step?.tone === "error" && <span className="err-dot" aria-hidden />}
-                {step?.sentence}
-              </p>
+              <div className="narration-main">
+                <p className={`sentence ${step?.tone === "error" ? "err" : step?.tone === "gap" ? "warn" : ""}`} data-testid="sentence" aria-live="polite">
+                  {step?.tone === "error" && <span className="err-dot" aria-hidden />}
+                  {step?.sentence}
+                </p>
+                {step && <Story step={step} />}
+              </div>
               <span className="counter" data-testid="counter">
                 Step {si + 1} <span className="of">/ {n}{live ? "+" : ""}</span>
               </span>
@@ -642,6 +657,35 @@ function Stage({ f, a, maxAbs, opacity }: { f: ReturnType<typeof frameAt>; a: Sn
   if (f.kind === "array") return <ArrayStage frame={f as ArrayFrame} maxAbs={maxAbs} opacity={opacity} />;
   if (f.kind === "graph" && a.graph) return <GraphStage frame={f as GraphFrame} meta={a.graph} opacity={opacity} />;
   return <div className="generic-stage">This trace has no array or graph to draw yet. Follow it in the code panel and the inspector.</div>;
+}
+
+function Story({ step }: { step: Step }) {
+  const note = "note" in step ? step.note : undefined;
+  if (!note) return null;
+  if (!note.changes.length && !note.reads.length && !note.eval && !note.result) return null;
+  return (
+    <div className="story" data-testid="story">
+      {note.expr && <code className="story-expr">{note.expr.trim()}</code>}
+      <div className="story-row">
+        {note.changes.map((c) => (
+          <span key={`${c.name}:${c.prev}:${c.next}`} className="story-change" data-testid="story-change">
+            <b>{c.name}</b>
+            <span className="story-prev">{c.prev}</span>
+            <span className="story-arrow" aria-hidden>→</span>
+            {c.next}
+          </span>
+        ))}
+        {note.reads.map((r) => (
+          <span key={r.name} className="story-read">
+            <b>{r.name}</b>
+            {r.value}
+          </span>
+        ))}
+        {note.eval && <span className="story-eval" data-testid="story-eval">{note.eval}</span>}
+        {note.result && <span className="story-result" data-testid="story-result">{note.result}</span>}
+      </div>
+    </div>
+  );
 }
 
 function prettyName(n: string): string {
@@ -770,31 +814,43 @@ function Empty({ status, hasToken, dragging, onOpen }: { status: LinkStatus; has
   );
 }
 
+/** The function that contains `focus`, including its decorators. A line in a callee replaces the entry function. */
+function functionSpan(lines: string[], focus?: number): readonly [number, number] {
+  if (!focus || !lines.length) return [1, lines.length] as const;
+  // A call is attributed to its decorator line; the function it belongs to is the next def.
+  while (focus < lines.length && lines[focus - 1]?.trim().startsWith("@")) focus++;
+  let defLine = -1;
+  for (let q = Math.min(lines.length, focus) - 1; q >= 0; q--) {
+    if (/^\s*(async\s+)?def\s/.test(lines[q]) || /^\s*(?:public|private|protected|static|\s)*(?:fn|func|function)\s/.test(lines[q])) {
+      defLine = q;
+      break;
+    }
+  }
+  if (defLine < 0) return [1, lines.length] as const;
+  let start = defLine + 1;
+  while (start > 1 && lines[start - 2]?.trim().startsWith("@")) start--;
+  const indent = lines[defLine].match(/^\s*/)?.[0].length ?? 0;
+  let end = defLine + 1;
+  for (let q = end; q < lines.length; q++) {
+    const l = lines[q];
+    if (!l.trim()) continue;
+    if ((l.match(/^\s*/)?.[0].length ?? 0) <= indent) break;
+    end = q + 1;
+  }
+  return [start, end] as const;
+}
+
 function Code({ text, entryLine, line, fileFid, error }: { text?: string; entryLine?: number; line?: number; fileFid?: number; error?: boolean }) {
   const lines = useMemo(() => (text ?? "").replace(/\r\n?/g, "\n").split("\n"), [text]);
-  const range = useMemo(() => {
-    if (!entryLine || !lines.length) return [1, lines.length] as const;
-    let start = entryLine;
-    while (start > 1 && lines[start - 2]?.trim().startsWith("@")) start--;
-    const defIdx = lines.findIndex((l, q) => q >= entryLine - 1 && /^\s*(async\s+)?def\s/.test(l));
-    const indent = defIdx >= 0 ? (lines[defIdx].match(/^\s*/)?.[0].length ?? 0) : 0;
-    let end = defIdx >= 0 ? defIdx + 1 : lines.length;
-    for (let q = end; q < lines.length; q++) {
-      const l = lines[q];
-      if (!l.trim()) continue;
-      if ((l.match(/^\s*/)?.[0].length ?? 0) <= indent) break;
-      end = q + 1;
-    }
-    return [start, end] as const;
-  }, [lines, entryLine]);
-  const [a, b] = line && (line < range[0] || line > range[1]) ? [1, lines.length] : range;
+  const range = useMemo(() => functionSpan(lines, line ?? entryLine), [lines, line, entryLine]);
+  const [a, b] = range;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const box = ref.current;
     if (!box) return;
     const center = () => {
       const el = box.querySelector(".code-line.on") as HTMLElement | null;
-      if (!el || box.clientHeight < 40) return;
+      if (!el || box.clientHeight < 8) return;
       const delta = el.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2 + el.clientHeight / 2;
       const top = Math.max(0, box.scrollTop + delta);
       if (Math.abs(delta) < 2) return;

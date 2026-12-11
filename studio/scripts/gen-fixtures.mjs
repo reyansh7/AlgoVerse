@@ -101,6 +101,21 @@ def share():
     inner.append(3)
     return inner[-1], outer[0][-1], alias[-1], box["n"][-1]
 trace(open=False)(share)(); trace.last.save(out / "nested-share.avtrace")
+class Solution:
+    @trace(open=False)
+    def numSubarraysWithSum(self, nums, goal):
+        return self.atMost(nums, goal) - self.atMost(nums, goal - 1)
+    def atMost(self, nums, goal):
+        head, tail, total, result = 0, 0, 0, 0
+        for head in range(len(nums)):
+            total += nums[head]
+            while total > goal and tail <= head:
+                total -= nums[tail]
+                tail += 1
+            result += head - tail + 1
+        return result
+assert Solution().numSubarraysWithSum([1, 0, 1, 0, 1], 2) == 4
+trace.last.save(out / "window-calls.avtrace")
 `;
 execFileSync(python(), ["-c", script, root, out, join(here, "probes", "probe_renamed.py")], { stdio: "inherit", env: { ...process.env, ALGOVERSE_OPEN: "0", ALGOVERSE_QUIET: "1" } });
 // The labelled corpus (M4) as real traces too: the engine equivalence tests run over all of them.

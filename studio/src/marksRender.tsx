@@ -9,12 +9,38 @@ import { paintFrame, type PaintPalette } from "./paintFrame";
 
 export const SVG_MAX_MARKS = 2000;
 
+/** Frame the drawn marks, so a short string is not a speck inside an empty card. */
+function contentViewBox(frame: Frame, panels: Frame["panels"], marks: Frame["marks"]): string {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const grow = (x: number, y: number, w: number, h: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x + Math.max(0, w));
+    y1 = Math.max(y1, y + Math.max(0, h));
+  };
+  // The whole card, so it is not cut off and its content stays centred.
+  for (const p of panels) grow(p.x, p.y - 22, p.w, p.h + 22);
+  for (const m of marks) {
+    if (m.kind === "edge") {
+      const x2 = m.x2 ?? m.x, y2 = m.y2 ?? m.y;
+      grow(Math.min(m.x, x2), Math.min(m.y, y2), Math.abs(x2 - m.x), Math.abs(y2 - m.y));
+    } else if (m.kind === "text" || (m.w === 0 && m.h === 0)) {
+      const fs = m.fs ?? 12;
+      const half = Math.max(14, (m.label?.length ?? 1) * fs * 0.34);
+      const left = m.anchor === "end" ? half * 2 : m.anchor === "middle" ? half : 0;
+      grow(m.x - left, m.y - fs, half * 2, fs + 6);
+    } else grow(m.x, m.y, m.w, m.h);
+  }
+  if (!Number.isFinite(x0)) return `0 0 ${frame.width} ${frame.height}`;
+  const pad = 16;
+  return `${x0 - pad} ${y0 - pad} ${Math.max(48, x1 - x0 + pad * 2)} ${Math.max(48, y1 - y0 + pad * 2)}`;
+}
+
 export function SvgMarks({ frame, label, viewBox, panelId, marker = "m" }: { frame: Frame; label: string; viewBox?: string; panelId?: string; marker?: string }) {
   const panels = panelId ? frame.panels.filter((p) => p.id === panelId) : frame.panels;
   const marks = panelId ? frame.marks.filter((m) => m.panel === panelId) : frame.marks;
-  const box = viewBox ?? (panelId && panels[0]
-    ? `${panels[0].x - 12} ${panels[0].y - 36} ${panels[0].w + 24} ${panels[0].h + 48}`
-    : `0 0 ${frame.width} ${frame.height}`);
+  const box = viewBox ?? contentViewBox(frame, panels, marks);
   return (
     <svg className="stage-svg engine-stage" viewBox={box} role="img" aria-label={label} data-renderer="svg" data-marks={marks.length} data-panel={panelId ?? ""}>
       <defs>

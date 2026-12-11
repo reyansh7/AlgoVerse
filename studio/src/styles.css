@@ -176,8 +176,21 @@ button { font: inherit; color: inherit; }
 .pin-find { width: 160px; border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; }
 .pin { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .pin.on { color: var(--text); border-color: var(--active); background: var(--hl); }
-.narration { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 10px 2px 8px; flex: none; position: relative; z-index: 1; }
+.call-stack { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 2px 0; flex: none; }
+.call-frame { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.call-frame.on { color: var(--text); border-color: var(--active); background: var(--hl); }
+.index-span { fill: var(--active); opacity: 0.35; }
+.narration { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 10px 2px 8px; flex: none; position: relative; z-index: 1; }
+.narration-main { min-width: 0; flex: 1; }
 .sentence { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.015em; min-height: 30px; }
+.story { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.story-expr { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.story-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.story-change, .story-read, .story-eval, .story-result { font-family: ui-monospace, monospace; font-size: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px; color: var(--text); }
+.story-change b, .story-read b { font-weight: 650; margin-right: 6px; }
+.story-prev { color: var(--muted); }
+.story-arrow { color: var(--faint); margin: 0 4px; }
+.story-result { border-color: var(--active); }
 .prov { margin-left: 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--muted); border: 1px solid var(--line-2); border-radius: 999px; padding: 2px 8px; vertical-align: 3px; cursor: help; }
 .counter { color: var(--muted); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .counter .of { color: var(--faint); }
