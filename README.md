@@ -1,170 +1,174 @@
 # Algoverse
 
-See your code run. Algoverse traces a real program, draws what it does, and compares its output with the output you expected.
+**See your code run.** Algoverse traces a real Python, C++ or Java program and animates what it did:
+values, comparisons, writes, the call stack, and the structures you built. No animation code, no API
+key, no cloud.
 
-Python, JavaScript, TypeScript, C, C++, Java, Rust, Go, and C#. One tracing format, one Studio. No animation code, no API key, no cloud.
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-Status: **0.2.0, not published.** This branch has not been pushed and the package is not on PyPI. Install the wheel built from this tree. The measured limits are in [Limitations](#limitations).
+Status: **0.2.0, pre-release, not on PyPI.** Install the wheel built from this repository. Read
+[Limitations](#limitations) first.
 
-<p align="center">
-  <img src="docs/architecture/handover-evidence/accept2-graph-mid.png" alt="A traced graph search. The current node, the frontier, and the visited nodes are different colours." width="720">
-</p>
+![A Java binary search tree being built, with the recursive call stack](docs/images/studio-tree-java.png)
 
-## Two ways in
+![Dijkstra in Python: the graph, the distance list and the heap](docs/images/studio-dijkstra-python.png)
 
-Both use the same adapters, the same recording, and the same Studio.
-
-**CLI.** Nothing in the source changes. Algoverse detects the language, compiles if it has to, traces, and opens Studio.
+## Quick start
 
 ```bash
-pip install algoverse-0.2.0-py3-none-any.whl
+cd studio && npm ci && npm run build && cd ..   # once, builds the viewer into the package
+pip wheel ./sdk/python --no-deps -w dist
+pip install dist/algoverse-0.2.0-py3-none-any.whl
+
+algoverse doctor                                # which compilers and debuggers were found
+algoverse run solution.py
 algoverse run solution.cpp
-algoverse run solution.cpp --no-open          # same trace, no browser
+algoverse run Main.java
 ```
 
-**Python SDK.** Decorate the function you care about, then run the file as usual.
+Your source is not modified. Program stdin, stdout, stderr and exit status behave as they do without
+Algoverse; Algoverse's own messages go to stderr, prefixed `algoverse:`.
+
+```bash
+algoverse run solution.cpp --input input.txt --expected expected.txt   # compare the output
+algoverse run Main.java --save rec.avtrace --no-open                   # keep the recording
+algoverse export --html -o rec.html rec.avtrace                        # one offline HTML file
+```
+
+### Python
 
 ```python
 from algoverse import trace
 
-@trace
-def algorithm(data):
-    # your existing code
-    ...
+@trace(open=True)
+def binary_search(nums, target):
+    left, right = 0, len(nums) - 1
+    while left <= right:
+        mid = (left + right) // 2
+        if nums[mid] == target:
+            return mid
+        left, right = (mid + 1, right) if nums[mid] < target else (left, mid - 1)
+    return -1
 
-algorithm([5, 3, 8, 1])
+print(binary_search([1, 3, 5, 7, 9], 7))
 ```
+
+### C++ and Java
+
+C++ and Java need a program with a `main`. For a LeetCode-style `Solution` class, add a `main` that
+builds the inputs and calls your method. Programs that read stdin work with `< input.txt` or
+`--input`.
+
+## Toolchains
+
+Python needs nothing extra. For the others, install the tools yourself and put them on `PATH`, or
+point `ALGOVERSE_TOOLCHAIN_DIR` at the directory that holds them.
+
+| Language | Needs | Debugger interface |
+|---|---|---|
+| Python | CPython 3.11 or newer | `sys.monitoring` (3.12+), `settrace` (3.11) |
+| C++ | `g++` and `gdb` | GDB/MI |
+| Java | a JDK with `javac` and `jdk.jdi` | JDI |
+
+## What has been verified
+
+[`benchmarks/unseen`](benchmarks/unseen) holds 150 programs that are compared with their untraced
+runs (stdout, stderr, exit status) and checked against ground truth (call counts, return value,
+final array), with each recording validated against the schema and for internal consistency.
+
+| Platform | Python | C++ | Java |
+|---|---|---|---|
+| Windows 11, CPython 3.13.11, g++ 16.2, gdb 18.1, JDK 26 | 62/62 | 44/44 | 44/44 |
+| Ubuntu 26.04 (WSL2), CPython 3.14.4, g++ 15.2, gdb 17.1, JDK 25 | 62/62 | 44/44 | 44/44 |
+| macOS | not verified | not verified | not verified |
+
+[`benchmarks/oracle`](benchmarks/oracle) goes further: 30 programs (10 per language) print their
+own account of every call, return value, state change and alias, and the recording is replayed and
+compared with it. All 30 match on Windows and on Ubuntu. This checks those programs, not every
+program.
 
 ```bash
-python solution.py
+python benchmarks/unseen/run.py            # needs jsonschema and the toolchains
+python benchmarks/oracle/oracle.py
 ```
 
-## Thirty seconds
+JavaScript, TypeScript, C, Rust, Go and C# adapters are in the tree and keep their tests, but they are
+**experimental** and were not part of this verification.
 
-```bash
-algoverse doctor
-algoverse run path/to/program.py --save rec.avtrace
-algoverse inspect rec.avtrace
-algoverse export --html -o rec.html rec.avtrace
+## Performance
+
+Wall time of `algoverse run`, one program at a time
+([`perf.py`](benchmarks/unseen/perf.py)). These are tracing times, not your program's speed.
+"Windows" is a laptop with MinGW GDB; "Linux" is Ubuntu under WSL2 on the same laptop.
+Each cell is first run / repeat run.
+
+| Program | Windows | Linux | Events |
+|---|---|---|---|
+| Python quick sort | 0.17 s / 0.15 s | 0.13 s / 0.06 s | 191 |
+| Python Dijkstra | 0.15 s / 0.14 s | 0.07 s / 0.06 s | 183 |
+| Java quick sort | 5.5 s / 4.4 s | 3.1 s / 2.2 s | 188 |
+| Java Dijkstra | 5.5 s / 5.0 s | 3.1 s / 2.4 s | 208 |
+| C++ quick sort | 14.6 s / 14.4 s | 3.6 s / 2.8 s | 154 |
+| C++ Dijkstra | 20.1 s / 19.2 s | 10.0 s / 8.9 s | 125 |
+
+Event counts are the Windows ones; compilers differ slightly.
+
+**C++ is slow, mostly on Windows**, where GDB answers each request after a pause. Use small inputs.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[your program] --> B[language tracer<br/>sys.monitoring / GDB / JDI]
+    B --> C[(.avtrace<br/>IR v1 events)]
+    C --> D[engine<br/>recognises structures, plans steps]
+    D --> E[Studio]
 ```
 
-`rec.html` is one file. Double-click it. It plays with no network, server, Node, or Python.
-
-## Test cases
-
-Give Algoverse the input and the output you expected. It runs the program, and it says whether the stdout matches. Comparison ignores trailing whitespace and a final blank line.
-
-```bash
-algoverse run solution.cpp --input input.txt --expected expected.txt
-algoverse test solution.py --cases cases.json
-```
-
-`cases.json` is a list of input and output strings:
-
-```json
-{"cases": [{"name": "sample", "input": "3 1 2\n", "output": "1 2 3\n"}]}
-```
-
-`algoverse test` runs Python, JavaScript, C, and C++ without the debugger, so a batch stays fast. `--open` traces the first wrong answer and opens Studio. `algoverse run --input` traces that one case directly. Traced stdin works for Python, JavaScript, TypeScript, C, C++, and Rust. Go, Java, and C# are traced, and their stdin is not fed yet.
-
-A wrong answer is a stdout mismatch. Algoverse does not invent the algorithm you meant. It shows the execution that produced the output.
-
-## From this repository
-
-```bash
-cd studio && npm run build
-pip install -e "./sdk/python[dev]"
-algoverse run examples/m5/insertion_shift.py --no-open --save rec.avtrace
-```
-
-The Python package has **no third-party dependencies**. Node is not required to install or use a built wheel. Compilers and debuggers stay on the machine.
-
-## Verified language matrix
-
-A language is **supported** only when (1) `algoverse doctor` verifies the
-toolchain this run, (2) an IR v1 adapter is shipped, and (3) conformance
-`add` / `exc` / `list_mut` passed where that toolchain exists. Official
-figures below are from the laptop (HP Omen 16, CPython 3.13.11 / 3.11.9,
-2026-12-02, Asia/Calcutta) with `ALGOVERSE_TOOLCHAIN_DIR` set. Box
-figures are unofficial.
-
-| Language | Adapter | Official laptop toolchain | Official 6/6 | Box (unofficial) |
-|---|---|---|---|---|
-| Python | `sys.monitoring` (3.12+) / `settrace` (3.11) | CPython 3.13.11 / 3.11.9 | yes (in the full suite) | 3.13.5 / 3.11.18 |
-| JavaScript | Node inspector / CDP | Node v22.13.1 | yes | Node v24.22.1 |
-| TypeScript | `tsc` + JS inspector + source maps | tsc 5.9.3 | yes | tsc 5.9.3 |
-| C | gcc `-std=c11 -g -O0` + GDB/MI | MinGW gcc 6.3.0 + gdb 7.6.1 (C11; C17 rejected) | yes | gcc 14.2.0 + gdb 16.3 |
-| C++ | g++ `-std=c++14 -g -O0` + GDB/MI | MinGW g++ 6.3.0 + gdb 7.6.1 (C++14; C++20 rejected) | yes | g++ 14.2.0 + gdb 16.3 |
-| Go | `go build -N -l` + Delve JSON-RPC | Go 1.26.7 + Delve 1.27.2 | yes | Go 1.27.3 + Delve 1.27.2 |
-| Java | `javac -g` + shipped JDI `JavaTrace` | Oracle JDK 26.0.2 + jdk.jdi | yes | OpenJDK 25.0.5.1 |
-| Rust | `rustc -g` + GDB/MI | rustc 1.100.1 (windows-gnu) + gdb 18.1 | yes | rustc 1.85.1 + gdb 16.3 |
-| C# | `dotnet build` + netcoredbg MI | SDK 10.0.404 + netcoredbg 3.2.0-1 | yes | same SDK + netcoredbg |
-
-Studio stills of a real animation for each non-Python language live under
-[`docs/architecture/m8-evidence/`](docs/architecture/m8-evidence/).
-
-## Optional toolchains (user-level, outside the checkout)
-
-Python needs no extra toolchain. For the others, install compilers and
-debuggers **yourself** (user-level is enough; this project does not
-require admin rights). Point Algoverse at a single directory:
-
-```text
-set ALGOVERSE_TOOLCHAIN_DIR=C:\Users\<you>\toolchains
-```
-
-The adapters also honour `ALGOVERSE_TSC`, `ALGOVERSE_RUSTC`,
-`ALGOVERSE_GDB`, `ALGOVERSE_DOTNET`, `ALGOVERSE_NETCOREDBG`, and
-`PATH`. Without them, `algoverse doctor` reports **missing** or
-**unverified** honestly — a PATH `dotnet` host without an SDK is not
-C# support; a 32-bit MinGW gdb cannot load a 64-bit rustc PE.
-
-On Windows, do **not** put a foreign `w64devkit\bin` ahead of rustup's
-gnu linker on `PATH` or `rustc` may fail to link. The Rust adapter finds
-the 64-bit gdb under `ALGOVERSE_TOOLCHAIN_DIR` without needing
-w64devkit on `PATH`.
-
-Suggested user-level installs (versions we actually verified):
-
-- TypeScript: `npm install typescript@5.9.3` in the toolchain dir
-- Rust: rustup `stable-x86_64-pc-windows-gnu` plus a **64-bit** gdb
-- Go: official Go, plus `go install github.com/go-delve/delve/cmd/dlv@v1.27.2`
-- C#: official `dotnet-install` (LTS) plus Samsung **netcoredbg** (MIT).
-  Do not use vsdbg (licence-restricted).
-- Java: a JDK with `javac` and `jdk.jdi` is enough
-- C/C++: gcc/g++ and gdb on `PATH` (C11 / C++14 advertised)
-
-The .NET adapter sets `DOTNET_CLI_TELEMETRY_OPTOUT=1`.
+A trace never invents a value. When something is not recorded (a container over the size limit, a
+step limit, a debugger failure) the recording says so and is marked incomplete.
 
 ## Limitations
 
-Measured on this machine while preparing 0.2.0, not a leaderboard claim:
+- C++ takes seconds to tens of seconds even for small programs; container-heavy programs take minutes.
+- Containers longer than 256 elements (C++, Java) are cut and the trace is marked incomplete.
+- C++ and Java need a `main`; there is no automatic LeetCode harness for them.
+- C++ and Java read piped input to the end before the program starts, so interactive
+  (request and response) judge problems deadlock when another program drives them.
+  Input typed at a terminal is passed to the program as it runs; no automated test
+  covers that path. Python has no such restriction.
+- C++ pairs and plain structs held in containers are recorded as text, for example
+  `{x=1, y=2}`, not as objects with fields.
+- Only the calling thread is recorded.
+- Python 3.11 records fewer library calls than 3.12+ (module functions such as `heapq.heappush`).
+- C++ pointer structures reachable only through global variables are not drawn.
+- A program that runs forever is not stopped for you.
+- Tracing is not a sandbox. Traced code runs with your permissions.
 
-- Importing the installed wheel took a median of 47 ms across seven fresh processes. The budget that was aimed at was 30 ms.
-- A structure-mode bubble sort of 200 reversed numbers took 1.281 ms untraced and 68.695 ms traced (53.6×) on CPython 3.13.14. That recording held 19,914 events. The overhead is the tracing callbacks. It is not the program's contest runtime, and it is not a 20× result.
-- Semantic scores were not remeasured. The last held-out numbers are operations 0.887 precision / 0.797 recall and structures 0.947 / 0.923. The 0.95 / 0.90 operation targets are not met.
-- Generators, coroutines, async, and extra threads run, and the recording says they were not traced.
-- An ordinary subprocess and a timeout are not a security sandbox. Traced code runs as you.
-- The Studio page is larger than an earlier build because the replay session is in the main bundle, which is what lets a double-clicked HTML file play. The exported file no longer also carries a second copy of that session. The hub still has a separate worker file for browser sessions served over loopback.
+## Troubleshooting
 
-## Documentation
-
-| Doc | Contents |
+| Symptom | Fix |
 |---|---|
-| [`docs/architecture/FINAL-REPORT.md`](docs/architecture/FINAL-REPORT.md) | Status, matrix, benches, limitations, release steps |
-| [`docs/architecture/m7.md`](docs/architecture/m7.md) | CLI, packaging, prepare-not-publish |
-| [`docs/architecture/m8.md`](docs/architecture/m8.md) | Language adapters |
-| [`docs/architecture/api.md`](docs/architecture/api.md) | Public Python API |
-| [`docs/architecture/ir-v1/`](docs/architecture/ir-v1/) | IR v1 protocol |
-| [`docs/architecture/licenses.md`](docs/architecture/licenses.md) | Shipped-dependency licence audit |
-| [`CHANGELOG.md`](CHANGELOG.md) | Product changelog |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to work on the tree |
-| [`SECURITY.md`](SECURITY.md) | What the local runtime does and does not isolate |
-| [`sdk/python/README.md`](sdk/python/README.md) | SDK install |
+| A compiler or debugger is reported missing | Run `algoverse doctor`; set `ALGOVERSE_TOOLCHAIN_DIR` |
+| `no main function was found` | Add a `main` that calls your method |
+| The run seems to hang before compiling | It is reading stdin: pipe a file, or use `--input` |
+| No browser should open | `--no-open` or `ALGOVERSE_OPEN=0` |
 
-Older v0.x planning documents under `docs/` (and a retired Next.js
-website that may still exist as untracked or main-checkout files) are
-historical. Where they conflict with the architecture ADRs, the ADRs win.
+## Development
+
+```bash
+cd sdk/python && python -m pytest -q
+cd packages/trace && npm test
+node scripts/check-no-algorithm-branching.mjs
+```
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`SECURITY.md`](SECURITY.md), the
+[IR schema](docs/architecture/ir-v1/) and the [Python API](docs/architecture/api.md).
+
+## Roadmap
+
+Faster C++ tracing, verification on macOS, harnesses for `Solution`-only
+files, then promoting the other six languages.
 
 ## Licence
 

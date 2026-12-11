@@ -6,6 +6,21 @@ Versions before 0.2.0 were not published to PyPI.
 
 ## Unreleased
 
+### Fixed in release hardening
+
+- Java: the program could run ahead of the debugger under load, leaving calls and exceptions
+  out of the trace.
+- Locals of a calling function no longer lag behind while a callee runs (Python, C++, Java).
+- C++: call arguments, reference parameters and changed parameters are recorded. Containers are
+  read only after their construction finished. Strings, `vector<string>`, `unordered_map` with
+  string keys and containers of structs show their contents.
+- C++: output ending in digits without a newline is no longer lost. On Linux and macOS a program
+  killed by a signal exits the same way when traced.
+- C++ on Linux: GDB pretty printers are not loaded, and the line highlight no longer jumps to the
+  closing brace in the middle of a statement.
+- Python 3.12+: closing or abandoning a generator keeps frame events paired.
+- C++ tracing sends debugger queries in batches.
+
 ### Added
 
 - `algoverse run` opens Studio unless `--no-open` is set. `--input` and `--expected` feed stdin and compare stdout for Python, JavaScript, TypeScript, C, C++, and Rust.

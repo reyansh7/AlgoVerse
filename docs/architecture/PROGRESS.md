@@ -2,7 +2,11 @@
 
 **Canonical tree (2026-12-02):** `C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse`, branch `architecture/v1`. `C:\Users\reyan\Algoverse-dev` is a detached archive of `cdf4191` and is not the place to commit. Do not delete it, the recovery worktree, or `Algoverse-m2-staging\toolchains` without approval. See `docs/architecture/HANDOVER.md`.
 
-Last updated: 2026-12-04 shared cells light together. Active tree is this Desktop repo on `architecture/v1`. Uncommitted. M2 is not complete. Not publish-ready. Not published.
+Last updated: 2026-12-05 read-only calls stay on one timeline. Active tree is this Desktop repo on `architecture/v1`. Uncommitted. M2 is not complete. Not publish-ready. Not published.
+
+A numeric list that is only read now keeps calls, returns, scalar assignments and index motion as steps. Cursor-only assignments are extra steps only when that list is not also being rewritten. `studio/.fixtures/window-calls.avtrace` is one `@trace` on `numSubarraysWithSum`; `atMost` is not decorated. 130 events. The array timeline has 58 steps, including `Call atMost(nums=list of 5, goal=2)`, `atMost returns 14`, `Call atMost(nums=list of 5, goal=1)`, `atMost returns 10`, and `Done · returns 4`. `head`, `tail`, `total` and `result` are recorded bindings on those steps. The two `atMost` frames have different ids. Played at `http://127.0.0.1:8767/window-calls.html`: step 25 of 58 said `result = 14`, the code panel showed `def atMost`, the stack was `numSubarraysWithSum` then `atMost`, and the stage had cursors `head` and `tail` plus the index span. Studio gzip is 150,077 bytes (`index-swFq8XkE.js`, `index-BuUHKhEi.css`, `worker-6nxLVrq-.js`). Nothing was published.
+
+Previous note, 2026-12-04 shared cells light together.
 
 When a list or dict cell holds a reference to an object that another panel changes, that cell takes the same highlight as the change. The append in `nested-share.avtrace` now happens after `box` exists. The engine test requires the insert step to mark `array:2` and `map:3` with role `write`. Engine playback equivalence still passed on 185 traces (16,784 scenes). Studio rebuilt. Initial bundle gzip is 144,664 bytes. Assets are `index-B3tl1kYO.js`, `index-DagqVNAh.css`, and `worker-DIIdTLpp.js`.
 

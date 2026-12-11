@@ -1,0 +1,51 @@
+# Progress: release mission (2026-12-11)
+
+Verdict so far: **NO-GO**. Nothing committed, pushed or published. Never `git checkout` a file that was
+modified before this session. Diff snapshot: session scratchpad `session-m1.patch`.
+
+## Fixed (regressions in `tests/test_release_fixes.py`)
+Java main class, JDK step filter, recursion frames, user objects/statics. C++ recursion (stack depth),
+calls inside `return`, unwind recovery, pointer struct graphs (`cxx_objects.py`). C-family stderr/stdout.
+GDB chunked reads (legacy.cpp >300s -> 96s). `run` stdout clean, honours ALGOVERSE_OPEN. NUL stdin.
+User site-packages excluded. C# crash. Gap reasons schema-valid. Studio: constant index bound drawn,
+panel card no longer clipped. Python binary-search example verified in browser.
+
+Also done: items 1-4 and 6 of the old list; tsc `--ignoreConfig`; `requires-python>=3.11`; Java arrays
+tracked by object identity; schema shapes (exc, outcome, snapshot->replace); C++ return values via entry
+breakpoints; templates. Benchmark `python benchmarks/unseen/run.py` (stdio+exit parity, schema, complete,
+call count, return value, final array): py 52/52, cpp 29/29, java 26/26.
+
+Since then: benchmark is 150 programs, all passing, with per-event invariants; container caps raise
+gaps; README rewritten; `FINAL_AUDIT.md` written (NO-GO).
+
+## Final release mission (2026-12-11, second session)
+Run heavy jobs one at a time, foreground, <10 min chunks (machine is short of memory; a
+background run was reaped). Close stdin (`< /dev/null`) or `algoverse run` waits on it.
+
+Done and verified:
+- Full pytest before the fixes below: 590 passed, 14 skipped, 6 xfailed, 0 failed.
+- New oracle `benchmarks/oracle/oracle.py` (10 programs x py/cpp/java): all 30 match.
+- Fixed: stale caller locals at mid-line calls (all 3 tracers); C++ frame args, changed
+  parameters, reference aliasing, unconstructed containers read as data, vectors > 4096
+  silently skipped, trailing digits of stdout swallowed; POSIX signal exit (`-n`, CLI
+  re-raises; untested on Linux). Tests: `tests/test_trace_fidelity.py` (23 pass).
+
+Later in the same session:
+- C++: strings inside any container, `unordered_map<string,..>`, never-read containers now
+  raise a gap, half-built vectors no longer reported as cut.
+- C++ speed: Windows GDB stalls 15 ms whenever its input pipe is empty (verified), so queries
+  are batched per stop (`GdbSession.prefetch`). Recordings identical to before batching.
+  Do not add `set can-use-hw-watchpoints 0`: it did not help in a real session.
+
+## Open work, in order
+1. perf.py numbers; Studio Playwright (seek = step forward = step back; footnote overlap).
+2. Interactive stdin check; Linux C++/Java (signal exit untested there); CI (tests must fail,
+   not skip, without toolchains); publish.yml; PyPI name; wheel/sdist; README.
+3. Frozen-tree verification (pytest, 150 benchmark, oracle, engine, tsc, gate), advisor,
+   FINAL_AUDIT.md. Ask before commit/push.
+
+## Known limitations
+- C++ about 200ms per step; benchmark median 13s per program, max 64s.
+- Java startup about 5s per run.
+- CPython 3.11 records no call.native for module functions such as heapq.
+- TS/C# deferred issues: `fs` types, C# stderr on stdout.
