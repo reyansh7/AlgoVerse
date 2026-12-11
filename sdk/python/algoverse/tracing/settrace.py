@@ -36,7 +36,7 @@ import dis
 import sys
 import threading
 
-from .monitoring import MonitoringBackend, _Frame, _get_ident, _now, is_user_file
+from .monitoring import _LIB_CALLS, MonitoringBackend, _Frame, _get_ident, _now, is_user_file
 
 _FALL: dict[tuple[int, int], int | None] = {}
 
@@ -130,6 +130,11 @@ class SettraceBackend(MonitoringBackend):
             attach_frame.f_trace_lines = True
         sys.settrace(self._global)
         self._installed = True
+        # settrace has no event for a C call; the profiler does. Another tool's
+        # profiler is left alone, and library calls are then not recorded.
+        self._profiling = sys.getprofile() is None
+        if self._profiling:
+            sys.setprofile(self._profile)
         # threads started during the session: settrace is per-thread, so their user
         # code would go unrecorded silently. A probe (threading.settrace) notices the
         # first user-code call there, records it for a `gap`, and removes itself from
@@ -139,6 +144,38 @@ class SettraceBackend(MonitoringBackend):
             threading.settrace(self._thread_probe)
             self._thread_probe_on = True
         return True
+
+    def _profile(self, frame, event, arg):
+        """``call.native`` for allowlisted methods, as sys.monitoring records them.
+
+        A bound builtin carries its container as ``__self__``. A module function
+        such as ``heapq.heappush`` does not expose its argument here, so CPython
+        3.11 recordings have no call.native for those.
+        """
+        if event != "c_call" or not self.active:
+            return
+        try:
+            owner = getattr(arg, "__self__", None)
+            st = self.frames.get(id(frame))
+            if owner is None or st is None:
+                return
+            method = None
+            for cls in type(owner).__mro__:
+                if arg.__name__ in cls.__dict__:
+                    method = cls.__dict__[arg.__name__]
+                    break
+            name = _LIB_CALLS.get(id(method))
+            if name is not None:
+                self._emit("call.native", "observed", lane=0, fr=st.fr, fn=name, args=[self.enc(owner)])
+                st.dirty = True
+        except Exception as exc:  # noqa: BLE001 - never reaches user code
+            self._fail(exc)
+
+    def _remove_profiler(self) -> None:
+        if getattr(self, "_profiling", False):
+            self._profiling = False
+            if sys.getprofile() == self._profile:
+                sys.setprofile(None)
 
     def _thread_probe(self, frame, event, arg):
         try:
@@ -164,6 +201,7 @@ class SettraceBackend(MonitoringBackend):
         if _get_ident() != self.owner:
             return  # settrace is per-thread: the owner thread uninstalls in stop()
         self._installed = False
+        self._remove_profiler()
         try:
             f = sys._getframe(1)  # noqa: SLF001 - clear our local hook on the live user frames
             while f is not None:
@@ -188,6 +226,7 @@ class SettraceBackend(MonitoringBackend):
                 except Exception as exc:  # noqa: BLE001
                     self._fail(exc)
         self.active = False
+        self._remove_profiler()
         self._installed_force_off()
         self._remove_thread_probe()
         if not was_active:

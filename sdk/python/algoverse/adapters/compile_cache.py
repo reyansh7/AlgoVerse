@@ -95,7 +95,9 @@ def cached_compile(
         source = script.read_bytes()
     except OSError:
         return build(dest), False
-    key = artifact_key(source, cc=cc, std=std, flags=flags)
+    # Debug information records where the file was compiled. The same bytes at
+    # another path need their own build, or no frame is recognised as the user's.
+    key = artifact_key(source, cc=cc, std=std, flags=(*flags, str(script.resolve())))
     dest.parent.mkdir(parents=True, exist_ok=True)
     if key is None:
         return build(dest), False
@@ -136,7 +138,9 @@ def cached_classes(cc: str, script: Path, out_dir: Path, *, std: str, flags: tup
         source = script.read_bytes()
     except OSError:
         return build(out_dir), False
-    key = artifact_key(source, cc=cc, std=std, flags=flags)
+    # Debug information records where the file was compiled. The same bytes at
+    # another path need their own build, or no frame is recognised as the user's.
+    key = artifact_key(source, cc=cc, std=std, flags=(*flags, str(script.resolve())))
     out_dir.mkdir(parents=True, exist_ok=True)
     if key is None:
         return build(out_dir), False

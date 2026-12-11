@@ -66,6 +66,12 @@ def _runtime_banner(cc: str) -> str:
 
 
 def parse_compile_errors(script: Path, blob: str) -> list[str]:
+    if re.search(r"undefined reference to .{0,2}(?:WinMain|main)\b|symbol\(s\) not found.*_main|Undefined symbols.*_main", blob, re.S):
+        return [
+            "ERROR compile error: no main function was found; add a main that calls your methods with the inputs you want to see",
+            *format_location(str(script), None, None, None),
+            "  confirmed (observed): compile error; the file was not executed",
+        ]
     lines = blob.splitlines()
     matches: list[re.Match[str]] = []
     for line in lines:
@@ -173,7 +179,9 @@ def run_c(
             return 1
         from .gdbmi import trace_native
 
-        interactive = stdin_path is None and sys.stdin is not None and sys.stdin.isatty()
+        from . import stdin_is_console
+
+        interactive = stdin_path is None and stdin_is_console()
         status("Running — enter program input" if interactive else "Running...")
         rc = trace_native(
             gdb=gdb,
@@ -193,7 +201,7 @@ def run_c(
             status("Opening Studio...")
             try:
                 from algoverse.cli import cmd_open
-                cmd_open(str(out), out=None, open_browser=True, theme="dark")
+                cmd_open(str(out), out=None, open_browser=True, theme="dark", print_uri=False)
             except Exception as exc:  # noqa: BLE001
                 _stderr(f"WARNING could not open Studio: {exc}")
         return int(rc)

@@ -61,7 +61,8 @@ import java.util.UUID;
 
 public class JavaTrace {
     private static final int MAX_STEPS = 20000;
-    private static final int MAX_ITEMS = 32;
+    private static final int MAX_ITEMS = 256;
+    private static final int MAX_OBJECTS = 5000;
     private static final String[] JDK_PREFIXES = {
         "java.", "javax.", "jdk.", "sun.", "com.sun.", "org.ietf.", "org.w3c.", "org.xml."
     };
@@ -80,15 +81,31 @@ public class JavaTrace {
     private int seq = 0;
     private int nextFr = 1;
     private int nextOid = 1;
-    private final Map<String, Integer> framesOpen = new LinkedHashMap<>();
+    /** Open user frames, root first. Recursion repeats a name. */
+    private final List<OpenFrame> framesOpen = new ArrayList<>();
+    private record OpenFrame(String name, int fr) {}
+    /** A reference to a user object: encoded as {t:ref}, never as its contents. */
+    private record Ref(int oid, String type) {}
+    private boolean objectsCapped = false;
+    private boolean itemsCapped = false;
+    private final Map<Long, UserObject> userObjects = new HashMap<>();
+    private final Map<Long, ObjectReference> pendingObjects = new LinkedHashMap<>();
+    private final Set<Long> walked = new HashSet<>();
+    private final class UserObject {
+        final int oid = nextOid++;
+        final Map<String, Object> attrs = new HashMap<>();
+    }
+    private int curFr = 0;
+    private Map<String, Object> curLoc = Map.of("f", 1);
     private final Map<Integer, Integer> lastLineAt = new HashMap<>();
     private final Map<String, Object> objects = new HashMap<>();
     private final Map<Long, Map<String, Object>> identities = new HashMap<>();
     private final Set<Long> expanding = new HashSet<>();
-    private final Map<String, Object> pendingReturn = new HashMap<>();
     private boolean raised = false;
     private boolean handled = false;
     private int steps = 0;
+    private boolean capped = false;
+    private boolean incomplete = false;
     private String sourceNameLower;
 
     public JavaTrace(Path outPath, Path sourcePath, String mainClass, String classPath, List<String> userArgs, Path stdinPath, boolean interactive)
@@ -171,7 +188,9 @@ public class JavaTrace {
             ClassPrepareRequest cpr = erm.createClassPrepareRequest();
             cpr.setSuspendPolicy(EventRequest.SUSPEND_ALL);
             cpr.enable();
-            vm.resume();
+            // No vm.resume() here: the queued VMStartEvent set resumes the VM.
+            // A second resume would, under load, release the class-prepare
+            // suspension and let the program run before the breakpoint exists.
             boolean started = false;
             boolean disconnected = false;
             long quietSince = System.nanoTime();
@@ -183,9 +202,10 @@ public class JavaTrace {
                         break;
                     }
                     long quietMs = (System.nanoTime() - quietSince) / 1_000_000L;
-                    if (quietMs > (interactive ? 3_600_000L : 15000L)) {
+                    // Past the cap there are no events to wait for.
+                    if (!capped && quietMs > (interactive ? 3_600_000L : 15000L)) {
                         complete = false;
-                        addGap("truncated", "timed out waiting for a JDI event");
+                        addGap("timeout", "timed out waiting for a JDI event");
                         break;
                     }
                     continue;
@@ -218,6 +238,21 @@ public class JavaTrace {
                         onException(ex);
                         continue;
                     }
+                    if (capped) continue;
+                    if (ev instanceof MethodEntryEvent || ev instanceof MethodExitEvent || ev instanceof StepEvent) {
+                        // Every one of these snapshots the frame, so all of them count.
+                        if (++steps > MAX_STEPS) {
+                            capped = true;
+                            complete = false;
+                            addGap("max_events", "stopped after " + MAX_STEPS + " debugger events");
+                            // Let the program finish at full speed.
+                            erm.deleteEventRequests(new ArrayList<>(erm.stepRequests()));
+                            erm.deleteEventRequests(new ArrayList<>(erm.methodEntryRequests()));
+                            erm.deleteEventRequests(new ArrayList<>(erm.methodExitRequests()));
+                            erm.deleteEventRequests(new ArrayList<>(erm.exceptionRequests()));
+                            continue;
+                        }
+                    }
                     if (ev instanceof MethodEntryEvent me) {
                         if (isUserLocation(me.location())) {
                             onUserStop(me.thread(), me.location(), null);
@@ -231,16 +266,6 @@ public class JavaTrace {
                         continue;
                     }
                     if (ev instanceof StepEvent se) {
-                        steps++;
-                        if (steps > MAX_STEPS) {
-                            complete = false;
-                            addGap("truncated", "stopped after " + MAX_STEPS + " debugger steps");
-                            // let the program finish without more stepping
-                            for (StepRequest sr : new ArrayList<>(erm.stepRequests())) {
-                                sr.disable();
-                            }
-                            continue;
-                        }
                         if (isUserLocation(se.location())) {
                             onUserStop(se.thread(), se.location(), null);
                         }
@@ -271,10 +296,10 @@ public class JavaTrace {
             errT.join(2000);
             try { vm.dispose(); } catch (Exception ignored) {}
         }
-        String outcome = (raised && !handled && exit != 0) ? "exception" : (exit != 0 ? "exit" : "return");
+        String outcome = (raised && !handled && exit != 0) ? "exception" : "return";
         Map<String, Object> end = new LinkedHashMap<>();
         end.put("outcome", outcome);
-        end.put("complete", complete);
+        end.put("complete", complete && !incomplete);
         end.put("events", events.size() + 1);
         end.put("dropped", 0);
         end.put("exit_code", exit);
@@ -304,18 +329,19 @@ public class JavaTrace {
         // suspends on every JDK call, including Scanner, and those events were
         // not arriving back in main.
         MethodEntryRequest mer = erm.createMethodEntryRequest();
-        mer.addClassFilter(userType);
+        for (String p : JDK_PREFIXES) mer.addClassExclusionFilter(p + "*");
         mer.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
         mer.enable();
         MethodExitRequest mxr = erm.createMethodExitRequest();
-        mxr.addClassFilter(userType);
+        for (String p : JDK_PREFIXES) mxr.addClassExclusionFilter(p + "*");
         mxr.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
         mxr.enable();
         for (StepRequest old : new ArrayList<>(erm.stepRequests())) old.disable();
-        // Step over calls. The line after nextInt is still a user line, and the
-        // JDK frames in between are not part of the recorded program.
-        StepRequest sr = erm.createStepRequest(thread, StepRequest.STEP_LINE, StepRequest.STEP_OVER);
-        for (String p : JDK_PREFIXES) sr.addClassExclusionFilter(p);
+        // Step into the user's own methods so a comparison inside a helper is
+        // recorded. JDK frames stay out via the exclusion filters below.
+        StepRequest sr = erm.createStepRequest(thread, StepRequest.STEP_LINE, StepRequest.STEP_INTO);
+        // JDI patterns need the wildcard: a bare "java." excludes nothing.
+        for (String p : JDK_PREFIXES) sr.addClassExclusionFilter(p + "*");
         sr.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
         sr.enable();
     }
@@ -338,8 +364,7 @@ public class JavaTrace {
         Location catchLoc = ev.catchLocation();
         int fr = currentFr(ev.thread());
         Map<String, Object> exc = new LinkedHashMap<>();
-        exc.put("t", "obj");
-        exc.put("type", mapOf("name", typeName, "kind", "exception"));
+        exc.put("type", typeName);
         exc.put("msg", msg);
         if (!raised) {
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -355,35 +380,63 @@ public class JavaTrace {
             payload.put("lane", 0);
             payload.put("fr", fr);
             payload.put("loc", locOf(catchLoc));
+            payload.put("exc", exc);
             addEvent("exc.handled", "observed", payload);
             handled = true;
         }
     }
 
     private void onMethodExit(MethodExitEvent ev) {
+        if (framesOpen.isEmpty()) return;
+        OpenFrame top = framesOpen.get(framesOpen.size() - 1);
+        if (!top.name().equals(frameName(ev.method()))) return;
+        framesOpen.remove(framesOpen.size() - 1);
+        curFr = top.fr();
+        curLoc = locOf(ev.location());
+        walked.clear();
         String name = ev.method().name();
-        if ("<init>".equals(name) || "<clinit>".equals(name)) return;
-        if (isJdk(ev.method().declaringType().name())) return;
-        Object rv = decodeValue(ev.returnValue());
-        pendingReturn.put(name, rv);
-        // Frame exit is emitted when the user stack shrinks in onUserStop.
+        Object rv = "<init>".equals(name) || "<clinit>".equals(name) ? null : decodeValue(ev.returnValue());
+        drainObjects();
+        emitExit(top.fr(), rv);
+    }
+
+    private void emitExit(int fr, Object returned) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("lane", 0);
+        payload.put("fr", fr);
+        payload.put("how", "return");
+        if (returned != null) payload.put("v", encValue(returned));
+        addEvent("frame.exit", "observed", payload);
+    }
+
+    private static String frameName(Method m) {
+        String n = m.name();
+        if (!"<init>".equals(n) && !"<clinit>".equals(n)) return n;
+        String type = m.declaringType().name();
+        return type.substring(Math.max(type.lastIndexOf('.'), type.lastIndexOf('$')) + 1);
     }
 
     private void onUserStop(ThreadReference thread, Location loc, Value unused) {
         List<String> stack = userStack(thread);
+        walked.clear();
         syncFrames(thread, stack);
         if (stack.isEmpty()) return;
-        String top = stack.get(0);
-        Integer frObj = framesOpen.get(top);
-        int fr = frObj == null ? 0 : frObj;
+        int fr = framesOpen.isEmpty() ? 0 : framesOpen.get(framesOpen.size() - 1).fr();
         Map<String, Object> locm = locOf(loc);
         Object lineObj = locm.get("l");
         int line = lineObj instanceof Integer i ? i : 0;
-        if (line > 0 && !Integer.valueOf(line).equals(lastLineAt.get(fr))) {
+        boolean newLine = line > 0 && !Integer.valueOf(line).equals(lastLineAt.get(fr));
+        if (newLine) lastLineAt.put(fr, line);
+        curFr = fr;
+        curLoc = locm;
+        snapshotStatics(loc.declaringType(), fr, locm);
+        snapshotLocals(thread, 0, fr, locm);
+        drainObjects();
+        if (newLine) {
+            // After the snapshot, so a comparison on this line sees the values
+            // the debugger is showing for it.
             addEvent("line", "observed", mapOf("lane", 0, "fr", fr, "loc", locm));
-            lastLineAt.put(fr, line);
         }
-        snapshotLocals(thread, fr, locm);
     }
 
     private List<String> userStack(ThreadReference thread) {
@@ -394,40 +447,34 @@ public class JavaTrace {
                 if (loc == null || !isUserLocation(loc)) continue;
                 Method m = loc.method();
                 if (m == null) continue;
-                String n = m.name();
-                if ("<init>".equals(n) || "<clinit>".equals(n)) n = m.declaringType().name();
-                names.add(n);
+                names.add(frameName(m));
             }
         } catch (Exception ignored) {}
         return names;
     }
 
     private void syncFrames(ThreadReference thread, List<String> names) {
-        List<String> open = new ArrayList<>(framesOpen.keySet());
-        // stacks are top-first; compare from the root (end).
-        List<String> prevRoot = reverse(open);
+        // stacks are top-first; compare from the root.
         List<String> newRoot = reverse(names);
         int common = 0;
-        while (common < prevRoot.size() && common < newRoot.size() && prevRoot.get(common).equals(newRoot.get(common))) {
+        while (common < framesOpen.size() && common < newRoot.size() && framesOpen.get(common).name().equals(newRoot.get(common))) {
             common++;
         }
-        for (int i = prevRoot.size() - 1; i >= common; i--) {
-            String name = prevRoot.get(i);
-            Integer fr = framesOpen.remove(name);
-            if (fr == null) continue;
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("lane", 0);
-            payload.put("fr", fr);
-            payload.put("how", "return");
-            if (pendingReturn.containsKey(name)) {
-                payload.put("v", encValue(pendingReturn.remove(name)));
-            }
-            addEvent("frame.exit", "observed", payload);
+        // Normal returns were closed by their exit event; these were unwound.
+        for (int i = framesOpen.size() - 1; i >= common; i--) {
+            emitExit(framesOpen.remove(i).fr(), null);
         }
         for (int i = common; i < newRoot.size(); i++) {
             String name = newRoot.get(i);
+            // A call in the middle of a line (a one-line loop): the caller's
+            // locals must be current before the callee starts.
+            if (i > 0 && i == newRoot.size() - 1 && !framesOpen.isEmpty()) snapshotCaller(thread);
+            curFr = framesOpen.isEmpty() ? nextFr : framesOpen.get(framesOpen.size() - 1).fr();
             int fr = nextFr++;
-            framesOpen.put(name, fr);
+            framesOpen.add(new OpenFrame(name, fr));
+            try {
+                curLoc = locOf(thread.frame(0).location());
+            } catch (Exception ignored) {}
             List<Object> args = new ArrayList<>();
             try {
                 if (!thread.frames().isEmpty()) {
@@ -445,6 +492,7 @@ public class JavaTrace {
             Map<String, Object> fn = new LinkedHashMap<>();
             fn.put("name", name);
             fn.put("qualname", name);
+            if (name.startsWith("lambda$")) fn.put("implicit", true);
             fn.put("fid", 1);
             fn.put("line", line);
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -455,118 +503,161 @@ public class JavaTrace {
             payload.put("loc", mapOf("f", 1, "l", line));
             addEvent("frame.enter", "observed", payload);
         }
-        // Rebuild insertion order to match current stack (root to top stored as top-first keys).
-        Map<String, Integer> rebuilt = new LinkedHashMap<>();
-        for (String n : names) {
-            Integer fr = framesOpen.get(n);
-            if (fr != null) rebuilt.put(n, fr);
-        }
-        framesOpen.clear();
-        framesOpen.putAll(rebuilt);
     }
 
     private List<Object> encodeArgs(StackFrame frame) {
         List<Object> out = new ArrayList<>();
         try {
-            List<LocalVariable> vars = frame.visibleVariables();
-            for (LocalVariable lv : vars) {
+            List<LocalVariable> vars = new ArrayList<>();
+            List<Value> values = new ArrayList<>();
+            for (LocalVariable lv : frame.visibleVariables()) {
                 if (!lv.isArgument()) continue;
-                Object item = new LinkedHashMap<>();
-                ((Map<String, Object>) item).put("name", lv.name());
-                ((Map<String, Object>) item).put("v", encValue(decodeValue(frame.getValue(lv))));
-                out.add(item);
+                vars.add(lv);
+                values.add(frame.getValue(lv));
+            }
+            for (int i = 0; i < vars.size(); i++) {
+                out.add(mapOf("name", vars.get(i).name(), "v", encValue(decodeValue(values.get(i)))));
             }
         } catch (Exception ignored) {}
         return out;
     }
 
-    @SuppressWarnings("unchecked")
-    private void snapshotLocals(ThreadReference thread, int fr, Map<String, Object> loc) {
+    private void snapshotCaller(ThreadReference thread) {
         try {
-            if (thread.frameCount() == 0) return;
-            StackFrame frame = thread.frame(0);
-            List<LocalVariable> vars;
-            try { vars = frame.visibleVariables(); } catch (AbsentInformationException e) { return; }
-            for (LocalVariable lv : vars) {
-                Value val;
-                try { val = frame.getValue(lv); } catch (Exception e) { continue; }
-                if (!(val instanceof ArrayReference)) {
-                    Observed observed = observeObject(val);
-                    if (observed != null && val instanceof ObjectReference obj) {
-                        recordObserved(fr, lv.name(), loc, typName(val), observed, obj);
-                        continue;
-                    }
-                }
-                if (val instanceof ArrayReference arr) {
-                    List<Object> items = arrayItems(arr);
-                    String key = fr + ":" + lv.name();
-                    if (!objects.containsKey(key)) {
-                        int oid = nextOid++;
-                        Map<String, Object> rec = new HashMap<>();
-                        rec.put("oid", oid);
-                        rec.put("items", items);
-                        objects.put(key, rec);
-                        Map<String, Object> payload = new LinkedHashMap<>();
-                        payload.put("lane", 0);
-                        payload.put("fr", fr);
-                        payload.put("loc", loc);
-                        payload.put("oid", oid);
-                        payload.put("gen", 1);
-                        payload.put("type", mapOf("name", typName(val), "kind", "list"));
-                        payload.put("snap", snapOf(items));
-                        addEvent("obj.new", "reconstructed", payload);
-                    } else {
-                        Map<String, Object> rec = (Map<String, Object>) objects.get(key);
-                        List<Object> old = (List<Object>) rec.get("items");
-                        if (!old.equals(items)) {
-                            int oid = (Integer) rec.get("oid");
-                            int n = Math.max(old.size(), items.size());
-                            for (int i = 0; i < Math.min(n, MAX_ITEMS); i++) {
-                                Object ov = i < old.size() ? old.get(i) : null;
-                                Object nv = i < items.size() ? items.get(i) : null;
-                                if (ov == null ? nv != null : !ov.equals(nv)) {
-                                    Map<String, Object> mut = new LinkedHashMap<>();
-                                    mut.put("lane", 0);
-                                    mut.put("fr", fr);
-                                    mut.put("loc", loc);
-                                    mut.put("oid", oid);
-                                    mut.put("op", "set");
-                                    mut.put("path", List.of(i));
-                                    mut.put("v", encValue(nv));
-                                    if (ov != null) mut.put("old", encValue(ov));
-                                    addEvent("obj.mut", "reconstructed", mut);
-                                }
-                            }
-                            rec.put("items", items);
-                            Map<String, Object> snap = new LinkedHashMap<>();
-                            snap.put("lane", 0);
-                            snap.put("fr", fr);
-                            snap.put("loc", loc);
-                            snap.put("oid", oid);
-                            snap.put("op", "snapshot");
-                            snap.put("snap", snapOf(items));
-                            addEvent("obj.mut", "reconstructed", snap);
-                        }
-                    }
-                } else if (val instanceof PrimitiveValue || val instanceof StringReference) {
-                    Object decoded = decodeValue(val);
-                    if (decoded instanceof Number || decoded instanceof String || decoded instanceof Boolean) {
-                        String key = "var:" + fr + ":" + lv.name();
-                        if (!decoded.equals(objects.get(key))) {
-                            objects.put(key, decoded);
-                            Map<String, Object> payload = new LinkedHashMap<>();
-                            payload.put("lane", 0);
-                            payload.put("fr", fr);
-                            payload.put("loc", loc);
-                            payload.put("scope", "local");
-                            payload.put("name", lv.name());
-                            payload.put("v", encValue(decoded));
-                            addEvent("var.set", "observed", payload);
-                        }
-                    }
-                }
+            int seen = 0;
+            List<StackFrame> frames = thread.frames();
+            for (int index = 0; index < frames.size(); index++) {
+                Location at = frames.get(index).location();
+                if (at == null || !isUserLocation(at) || at.method() == null) continue;
+                if (seen++ == 0) continue;
+                curFr = framesOpen.get(framesOpen.size() - 1).fr();
+                curLoc = locOf(at);
+                snapshotLocals(thread, index, curFr, curLoc);
+                drainObjects();
+                return;
             }
         } catch (Exception ignored) {}
+    }
+
+    @SuppressWarnings("unchecked")
+    private void snapshotLocals(ThreadReference thread, int index, int fr, Map<String, Object> loc) {
+        try {
+            if (thread.frameCount() <= index) return;
+            StackFrame frame = thread.frame(index);
+            List<LocalVariable> vars;
+            try { vars = frame.visibleVariables(); } catch (AbsentInformationException e) { return; }
+            ObjectReference self = frame.thisObject();
+            if (self != null && isUserObject(self)) recordValue(fr, "this", "local", self, loc);
+            // Reading a field invalidates the stack frame, so take the values first.
+            List<Value> values = new ArrayList<>();
+            StackFrame fresh = thread.frame(index);
+            for (LocalVariable lv : vars) values.add(fresh.getValue(lv));
+            for (int v = 0; v < vars.size(); v++) recordValue(fr, vars.get(v).name(), "local", values.get(v), loc);
+        } catch (Exception ignored) {}
+    }
+
+    private void snapshotStatics(ReferenceType type, int fr, Map<String, Object> loc) {
+        try {
+            for (Field f : type.fields()) {
+                if (!f.isStatic() || f.isSynthetic()) continue;
+                recordValue(fr, f.name(), "global", type.getValue(f), loc);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void recordValue(int fr, String name, String scope, Value val, Map<String, Object> loc) {
+        int owner = "global".equals(scope) ? 0 : fr;
+        String refKey = "ref:" + owner + ":" + name;
+        String varKey = "var:" + owner + ":" + name;
+        Object decoded = decodeValue(val);
+        if (decoded instanceof Ref ref) {
+            objects.remove(varKey);
+            if (!ref.equals(objects.get(refKey))) {
+                objects.put(refKey, ref);
+                bindVar(fr, name, scope, loc, ref);
+            }
+        } else if (val == null) {
+            // A variable set to null no longer refers to what it did.
+            boolean wasBound = objects.remove(refKey) != null;
+            wasBound |= objects.remove(varKey) != null;
+            if (wasBound) bindVar(fr, name, scope, loc, null);
+        } else if ((val instanceof PrimitiveValue || val instanceof StringReference)
+                && (decoded instanceof Number || decoded instanceof String || decoded instanceof Boolean)) {
+            objects.remove(refKey);
+            if (!decoded.equals(objects.get(varKey))) {
+                objects.put(varKey, decoded);
+                bindVar(fr, name, scope, loc, decoded);
+            }
+        }
+    }
+
+    private void bindVar(int fr, String name, String scope, Map<String, Object> loc, Object value) {
+        Map<String, Object> bind = new LinkedHashMap<>();
+        bind.put("lane", 0);
+        bind.put("fr", fr);
+        bind.put("loc", loc);
+        bind.put("scope", scope);
+        bind.put("name", name);
+        bind.put("v", encValue(value));
+        addEvent("var.set", "observed", bind);
+    }
+
+    private boolean isUserObject(ObjectReference obj) {
+        ReferenceType type = obj.referenceType();
+        if (!(type instanceof ClassType cls) || cls.isEnum()) return false;
+        String name = type.name();
+        return !isJdk(name) && !name.contains("$$");
+    }
+
+    /** The object's id. A new object is announced before anything refers to it. */
+    private Ref refTo(ObjectReference obj) {
+        long uid = obj.uniqueID();
+        UserObject known = userObjects.get(uid);
+        String name = obj.referenceType().name();
+        name = name.substring(Math.max(name.lastIndexOf('.'), name.lastIndexOf('$')) + 1);
+        if (known == null) {
+            if (userObjects.size() >= MAX_OBJECTS) {
+                // Past the cap the object is opaque, never "null".
+                capObjects();
+                return new Ref(0, name);
+            }
+            known = new UserObject();
+            userObjects.put(uid, known);
+            addEvent("obj.new", "reconstructed", mapOf("lane", 0, "fr", curFr, "loc", curLoc, "oid", known.oid, "gen", 1,
+                "type", mapOf("name", name, "kind", "object"),
+                "snap", mapOf("kind", "object", "attrs", Map.of(), "len", 0)));
+        }
+        if (!walked.contains(uid)) pendingObjects.put(uid, obj);
+        return new Ref(known.oid, name);
+    }
+
+    /** Report changed fields of every user object reached at this stop. Breadth first, so cycles end. */
+    private void drainObjects() {
+        while (!pendingObjects.isEmpty()) {
+            Long uid = pendingObjects.keySet().iterator().next();
+            ObjectReference obj = pendingObjects.remove(uid);
+            if (!walked.add(uid)) continue;
+            UserObject state = userObjects.get(uid);
+            try {
+                for (Field f : obj.referenceType().allFields()) {
+                    if (f.isStatic() || f.isSynthetic() || isJdk(f.declaringType().name())) continue;
+                    Object now = encValue(decodeValue(obj.getValue(f)));
+                    Object old = state.attrs.get(f.name());
+                    if (now.equals(old)) continue;
+                    state.attrs.put(f.name(), now);
+                    Map<String, Object> mut = new LinkedHashMap<>();
+                    mut.put("lane", 0);
+                    mut.put("fr", curFr);
+                    mut.put("loc", curLoc);
+                    mut.put("oid", state.oid);
+                    mut.put("op", "attr.set");
+                    mut.put("path", List.of(mapOf("t", "str", "v", f.name())));
+                    mut.put("v", now);
+                    if (old != null) mut.put("old", old);
+                    addEvent("obj.mut", "reconstructed", mut);
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
     /** A JDK collection read from its fields. Method calls are not used. */
@@ -574,6 +665,7 @@ public class JavaTrace {
         final String kind;
         final List<Object> items;
         final List<List<Object>> entries;
+        int total;
         Observed(String kind, List<Object> items, List<List<Object>> entries) {
             this.kind = kind;
             this.items = items;
@@ -636,6 +728,7 @@ public class JavaTrace {
                         for (int i = h, guard = 0; i != t && items.size() < MAX_ITEMS && guard < cap; i = (i + 1) % cap, guard++) {
                             items.add(decodeValue(arr.getValue(i)));
                         }
+                        noteSize((t - h + cap) % cap);
                     }
                     return new Observed("list", items, null);
                 }
@@ -654,6 +747,7 @@ public class JavaTrace {
                         Value nxt = cur.getValue(next);
                         cur = nxt instanceof ObjectReference o ? o : null;
                     }
+                    if (cur != null) noteSize(MAX_ITEMS + 1);
                     return new Observed("list", items, null);
                 }
             }
@@ -662,6 +756,7 @@ public class JavaTrace {
                 Integer n = intOf(obj.getValue(size));
                 Value data = obj.getValue(table);
                 if (n == null) return null;
+                noteSize(n);
                 List<List<Object>> entries = new ArrayList<>();
                 if (n > 0 && data instanceof ArrayReference arr) {
                     for (int i = 0; i < arr.length() && entries.size() < MAX_ITEMS; i++) {
@@ -687,6 +782,7 @@ public class JavaTrace {
             if (root != null && jdkField(root) && "java.util.TreeMap".equals(root.declaringType().name()) && size != null) {
                 Integer n = intOf(obj.getValue(size));
                 if (n == null) return null;
+                noteSize(n);
                 List<List<Object>> entries = new ArrayList<>();
                 if (n == 0) return new Observed("dict", null, entries);
                 Value node = obj.getValue(root);
@@ -724,53 +820,60 @@ public class JavaTrace {
         } catch (Exception ignored) {}
     }
 
-    private void recordObserved(int fr, String name, Map<String, Object> loc, String typeName, Observed observed, ObjectReference obj) {
-        long uid;
-        try { uid = obj.uniqueID(); } catch (Exception e) { return; }
-        String key = fr + ":" + name;
-        Object sig = "dict".equals(observed.kind) ? observed.entries : observed.items;
-        Map<String, Object> snap = "dict".equals(observed.kind) ? dictSnap(observed.entries) : snapOf(observed.items);
+    /** The id of an array or JDK collection. Announced when new, compared again once per stop. */
+    private Ref refContainer(ObjectReference obj, Observed observed) {
+        long uid = obj.uniqueID();
+        String type = obj.referenceType().name();
         Map<String, Object> rec = identities.get(uid);
         if (rec == null) {
-            int oid = nextOid++;
+            if (identities.size() >= MAX_OBJECTS) {
+                capObjects();
+                return new Ref(0, type);
+            }
             rec = new HashMap<>();
-            rec.put("oid", oid);
-            rec.put("sig", sig);
+            rec.put("oid", nextOid++);
             identities.put(uid, rec);
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("lane", 0);
-            payload.put("fr", fr);
-            payload.put("loc", loc);
-            payload.put("oid", oid);
-            payload.put("gen", 1);
-            payload.put("type", mapOf("name", typeName, "kind", observed.kind));
-            payload.put("snap", snap);
-            addEvent("obj.new", "reconstructed", payload);
-        } else if (sig == null ? rec.get("sig") != null : !sig.equals(rec.get("sig"))) {
-            rec.put("sig", sig);
-            Map<String, Object> mut = new LinkedHashMap<>();
-            mut.put("lane", 0);
-            mut.put("fr", fr);
-            mut.put("loc", loc);
-            mut.put("oid", rec.get("oid"));
-            mut.put("op", "replace");
-            mut.put("snap", snap);
-            addEvent("obj.mut", "reconstructed", mut);
         }
-        if (objects.get(key) != rec) {
-            objects.put(key, rec);
-            Map<String, Object> bind = new LinkedHashMap<>();
-            bind.put("lane", 0);
-            bind.put("fr", fr);
-            bind.put("loc", loc);
-            bind.put("scope", "local");
-            bind.put("name", name);
-            Map<String, Object> ref = new LinkedHashMap<>();
-            ref.put("t", "ref");
-            ref.put("oid", rec.get("oid"));
-            bind.put("v", ref);
-            addEvent("var.set", "observed", bind);
+        int oid = (Integer) rec.get("oid");
+        boolean dict = "dict".equals(observed.kind);
+        Map<String, Object> snap = dict ? dictSnap(observed.entries) : snapOf(observed.items);
+        if (observed.total > MAX_ITEMS && !dict) snap.put("len", observed.total);
+        Object sig = dict ? snap.get("entries") : snap.get("items");
+        Object old = rec.put("sig", sig);
+        if (old == null) {
+            addEvent("obj.new", "reconstructed", mapOf("lane", 0, "fr", curFr, "loc", curLoc, "oid", oid, "gen", 1,
+                "type", mapOf("name", type, "kind", observed.kind), "snap", snap));
+        } else if (!old.equals(sig)) {
+            List<?> before = (List<?>) old;
+            List<?> after = (List<?>) sig;
+            if (!dict && before.size() == after.size()) {
+                // Same length: one write per changed slot.
+                for (int i = 0; i < after.size(); i++) {
+                    if (after.get(i).equals(before.get(i))) continue;
+                    addEvent("obj.mut", "reconstructed", mapOf("lane", 0, "fr", curFr, "loc", curLoc, "oid", oid,
+                        "op", "set", "path", List.of(i), "v", after.get(i), "old", before.get(i)));
+                }
+            } else {
+                addEvent("obj.mut", "reconstructed", mapOf("lane", 0, "fr", curFr, "loc", curLoc, "oid", oid,
+                    "op", "replace", "snap", snap));
+            }
         }
+        return new Ref(oid, type);
+    }
+
+    private void capObjects() {
+        if (!objectsCapped) addEvent("gap", "observed", mapOf("lane", 0, "reason", "unsupported", "scope", "values",
+            "detail", "more than " + MAX_OBJECTS + " objects; later ones are not expanded"));
+        objectsCapped = true;
+        incomplete = true;
+    }
+
+    private void noteSize(int size) {
+        if (size <= MAX_ITEMS || itemsCapped) return;
+        addEvent("gap", "observed", mapOf("lane", 0, "reason", "unsupported", "scope", "values",
+            "detail", "only the first " + MAX_ITEMS + " elements of larger containers are recorded"));
+        itemsCapped = true;
+        incomplete = true;
     }
 
     private Map<String, Object> dictSnap(List<List<Object>> entries) {
@@ -791,6 +894,7 @@ public class JavaTrace {
     }
 
     private List<Object> arrayPrefix(ArrayReference arr, int n) {
+        noteSize(n);
         List<Object> items = new ArrayList<>();
         if (n < 0 || n > 1_000_000) return items;
         int count = Math.min(n, Math.min(arr.length(), MAX_ITEMS));
@@ -828,6 +932,7 @@ public class JavaTrace {
         List<Object> items = new ArrayList<>();
         try {
             int len = arr.length();
+            noteSize(len);
             List<Value> values = arr.getValues(0, Math.min(len, MAX_ITEMS));
             for (Value v : values) items.add(decodeValue(v));
         } catch (Exception ignored) {}
@@ -845,7 +950,7 @@ public class JavaTrace {
     }
 
     private Object decodeValue(Value val) {
-        if (val == null) return null;
+        if (val == null || val instanceof com.sun.jdi.VoidValue) return null;
         if (val instanceof IntegerValue iv) return iv.intValue();
         if (val instanceof PrimitiveValue pv) {
             try {
@@ -864,19 +969,24 @@ public class JavaTrace {
             return pv.toString();
         }
         if (val instanceof StringReference s) return s.value();
-        if (val instanceof ArrayReference arr) return arrayItems(arr);
-        Object nested = nestedCollection(val);
-        if (nested != null) return nested;
+        if (val instanceof ArrayReference arr) {
+            long uid = arr.uniqueID();
+            // An array that contains itself is not expanded again.
+            if (!expanding.add(uid)) return new Ref(0, arr.referenceType().name());
+            try {
+                Observed observed = new Observed("list", arrayItems(arr), null);
+                observed.total = arr.length();
+                return refContainer(arr, observed);
+            } finally {
+                expanding.remove(uid);
+            }
+        }
+        Observed collection = observeObject(val);
+        if (collection != null && val instanceof ObjectReference obj) return refContainer(obj, collection);
         Object boxed = unbox(val);
         if (boxed != null) return boxed;
+        if (val instanceof ObjectReference user && isUserObject(user)) return refTo(user);
         return val.type().name();
-    }
-
-    /** Nested collection contents. A cycle returns null instead of looping. */
-    private Object nestedCollection(Value val) {
-        Observed observed = observeObject(val);
-        if (observed == null) return null;
-        return "dict".equals(observed.kind) ? observed.entries : observed.items;
     }
 
     /** Read a java.lang boxed primitive's value field. No method call. */
@@ -896,11 +1006,21 @@ public class JavaTrace {
     private Map<String, Object> encValue(Object v) {
         Map<String, Object> m = new LinkedHashMap<>();
         if (v == null) { m.put("t", "none"); return m; }
+        if (v instanceof Ref r) {
+            if (r.oid() > 0) { m.put("t", "ref"); m.put("oid", r.oid()); }
+            else { m.put("t", "opaque"); m.put("type", r.type()); }
+            return m;
+        }
         if (v instanceof Boolean b) { m.put("t", "bool"); m.put("v", b); return m; }
         if (v instanceof Integer i) { m.put("t", "int"); m.put("v", i); return m; }
         if (v instanceof Long l) { m.put("t", "int"); m.put("v", l); return m; }
         if (v instanceof Number n) { m.put("t", "float"); m.put("v", n); return m; }
-        if (v instanceof String s) { m.put("t", "str"); m.put("v", s.length() > 200 ? s.substring(0, 200) : s); return m; }
+        if (v instanceof String s) {
+            m.put("t", "str");
+            m.put("v", s.length() > 200 ? s.substring(0, 200) : s);
+            if (s.length() > 200) { m.put("len", s.length()); m.put("trunc", true); }
+            return m;
+        }
         if (v instanceof List<?> list) {
             m.put("t", "list");
             List<Object> items = new ArrayList<>();
@@ -948,24 +1068,12 @@ public class JavaTrace {
     }
 
     private int currentFr(ThreadReference thread) {
-        List<String> st = userStack(thread);
-        if (st.isEmpty()) return 0;
-        Integer fr = framesOpen.get(st.get(0));
-        return fr == null ? 0 : fr;
+        return framesOpen.isEmpty() ? 0 : framesOpen.get(framesOpen.size() - 1).fr();
     }
 
     private void closeOpenFrames() {
-        List<String> names = new ArrayList<>(framesOpen.keySet());
-        for (int i = names.size() - 1; i >= 0; i--) {
-            String name = names.get(i);
-            Integer fr = framesOpen.remove(name);
-            if (fr == null) continue;
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("lane", 0);
-            payload.put("fr", fr);
-            payload.put("how", "return");
-            if (pendingReturn.containsKey(name)) payload.put("v", encValue(pendingReturn.remove(name)));
-            addEvent("frame.exit", "observed", payload);
+        for (int i = framesOpen.size() - 1; i >= 0; i--) {
+            emitExit(framesOpen.remove(i).fr(), null);
         }
     }
 

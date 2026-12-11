@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import runpy
 import sys
 import tempfile
@@ -121,6 +122,7 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
         options["save"] = save
     if not open_browser:
         options["live"] = False
+    script = os.path.abspath(path)  # as the interpreter names a script
     old_argv = sys.argv
     old_stdin = sys.stdin
     stdin_fh = open(stdin_path, encoding="utf-8-sig") if stdin_path else None
@@ -129,14 +131,22 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
         sys.stdin = stdin_fh
     try:
         with trace(**options):
-            runpy.run_path(str(path), run_name="__main__")
+            runpy.run_path(script, run_name="__main__")
         return 0
     except SystemExit as exc:
         code = exc.code
         if code in (0, None):
             return 0
-        return int(code) if isinstance(code, int) else 1
-    except BaseException:
+        if isinstance(code, int):
+            return int(code)
+        print(code, file=sys.stderr)
+        return 1
+    except BaseException as exc:  # noqa: BLE001 - report it as the interpreter would
+        # Start at the program's own frame; ours and runpy's are not its frames.
+        tb = exc.__traceback__
+        while tb is not None and tb.tb_frame.f_code.co_filename != script:
+            tb = tb.tb_next
+        sys.excepthook(type(exc), exc.with_traceback(tb), tb)
         return 1
     finally:
         sys.argv = old_argv
@@ -236,7 +246,7 @@ def _write_standalone_html(path: Path, text: str, dest: Path, theme: str) -> int
     return 0
 
 
-def cmd_open(trace: str, *, out: str | None, open_browser: bool, theme: str) -> int:
+def cmd_open(trace: str, *, out: str | None, open_browser: bool, theme: str, print_uri: bool = True) -> int:
     loaded = _load_trace(trace)
     if isinstance(loaded, int):
         return loaded
@@ -256,7 +266,8 @@ def cmd_open(trace: str, *, out: str | None, open_browser: bool, theme: str) -> 
     else:
         try:
             uri = _open_via_hub(text)
-            sys.stdout.write(uri + "\n")
+            if print_uri:  # `open` answers with the URL; `run` keeps stdout for the program
+                sys.stdout.write(uri + "\n")
             _stderr(f"Studio {uri}")
         except Exception as exc:  # noqa: BLE001
             _stderr(f"WARNING hub replay failed ({type(exc).__name__}: {exc}); writing standalone HTML")
@@ -659,13 +670,15 @@ def _run_and_compare(args) -> int:
         return 2
     stdin_path = _without_bom(args.input) if args.input else None
     tee = _Tee(sys.stdout) if expected is not None else None
+    from .tracing.api import _resolve_open
+
     if tee is not None:
         sys.stdout = tee
     try:
         code = cmd_run(
             args.script,
             list(args.args),
-            open_browser=not bool(args.no_open),
+            open_browser=_resolve_open(True if args.open else False if args.no_open else None),
             save=args.save,
             stdin_path=stdin_path,
         )
@@ -685,6 +698,20 @@ def _run_and_compare(args) -> int:
     return code if code not in (0, None) else 1
 
 
+def _die_by_signal(number: int) -> None:
+    """End the way the traced program did, so a shell or a judge sees the same
+    status. Called after the recording is saved."""
+    import signal
+
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        signal.signal(number, signal.SIG_DFL)
+    except (OSError, ValueError):  # SIGKILL cannot be reset and needs no reset
+        pass
+    os.kill(os.getpid(), number)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = _parser()
@@ -694,6 +721,8 @@ def main(argv: list[str] | None = None) -> int:
         return int(exc.code) if isinstance(exc.code, int) else 1
     if args.cmd == "run":
         code = _run_and_compare(args)
+        if code < 0 and os.name != "nt":
+            _die_by_signal(-code)
         return code
     if args.cmd == "test":
         return cmd_test(args.script, args.cases, timeout=float(args.timeout), open_browser=bool(args.open))

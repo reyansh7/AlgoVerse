@@ -20,6 +20,27 @@ def runtime_js_trace() -> Path:
 _STDIN_LANGUAGES = {"javascript", "typescript", "c", "cpp", "rust", "go", "java", "csharp"}
 
 
+def stdin_is_console(stream=None) -> bool:
+    """True only when a person can type into stdin.
+
+    Windows reports the NUL device as a tty, so there the console API decides.
+    """
+    stream = sys.stdin if stream is None else stream
+    try:
+        if stream is None or not stream.isatty():
+            return False
+        if sys.platform != "win32":
+            return True
+        import ctypes
+        import msvcrt
+
+        mode = ctypes.c_ulong()
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+        return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def spool_piped_stdin(stdin_path: Path | None) -> Path | None:
     """Turn a redirected pipe into a file. A terminal is left alone so the program can read it live.
 
@@ -29,14 +50,14 @@ def spool_piped_stdin(stdin_path: Path | None) -> Path | None:
     if stdin_path is not None:
         return stdin_path
     stream = sys.stdin
-    if stream is None or stream.isatty():
+    if stream is None or stdin_is_console(stream):
         return None
     try:
         data = stream.buffer.read()
     except Exception:  # noqa: BLE001
         return None
-    if not data:
-        return None
+    # Empty input still becomes a file: the program must see end of file, not
+    # inherit the debugger's own command pipe.
     fd, name = tempfile.mkstemp(prefix="algoverse-stdin-", suffix=".txt")
     os.write(fd, data)
     os.close(fd)

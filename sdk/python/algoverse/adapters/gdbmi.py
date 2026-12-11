@@ -12,6 +12,7 @@ import json
 import os
 import queue
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23,10 +24,33 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .cxx_callables import find_callables, lambda_name
+from .cxx_objects import ObjectGraph
+
 MAX_STEPS = 20000
-MAX_ITEMS = 32
+MAX_ITEMS = 256
+_clipped = False  # a container held more than MAX_ITEMS during this recording
+
+
+def _clip(count: int) -> int:
+    """``count`` bounded by MAX_ITEMS, remembering that something was left out."""
+    global _clipped
+    if count > MAX_ITEMS:
+        _clipped = True
+        return MAX_ITEMS
+    return count
 _MI_LINE = re.compile(r"^\d*[\^*+=~@&]|^[(]gdb[)]")
 _GLUED_STREAM = re.compile(r'([~@&])"(?:\\.|[^"\\])*"')
+# An async record written after program output that had no trailing newline.
+_GLUED_ASYNC = re.compile(r'(?<=.)(?=\*stopped,reason="|\*running,thread-id="|=thread-(?:group-)?(?:created|exited),|=library-(?:un)?loaded,)')
+_NO_NEWLINE = "\x01"
+_ILL_TYPED = re.compile(r"no member named|not a structure", re.I)
+# GDB never puts a command token on a console, target or log record, so digits in
+# front of one are program output that had no newline.
+_OUTPUT_DIGITS = re.compile(r'^(\d+)(?=[~@&]")')
+# A value GDB cut at ``print elements``: ``255...}`` or ``"abc"...``. A bare
+# ``{...}`` is only an unexpanded aggregate.
+_CUT_VALUE = re.compile(r"""(?:[^{ .]\.\.\.\}|["']\.\.\.)""")
 _THREAD_EXIT = re.compile(r"\s*\[Thread .+ exited with code \d+\]\s*")
 
 
@@ -51,6 +75,21 @@ def names_written(line: str) -> set[str]:
         if name and name not in {"if", "while", "for", "return", "switch"}:
             found.add(name)
     return found
+
+
+_LINE_IDENT = re.compile(r"\b[A-Za-z_]\w*\b")
+_LINE_SKIP = {
+    "if", "for", "while", "return", "int", "auto", "const", "void", "struct", "class",
+    "using", "else", "switch", "case", "new", "this", "long", "short", "bool", "char",
+    "true", "false", "std", "unsigned", "signed", "sizeof",
+}
+
+
+def line_idents(line: str) -> set[str]:
+    """Identifiers on a source line. The next stop re-reads these containers,
+    because a stop is the start of the new line: the previous line has finished."""
+    code = line.split("//", 1)[0]
+    return {name for name in _LINE_IDENT.findall(code) if name not in _LINE_SKIP}
 
 
 def _private_tty_copy(stdin_path: Path) -> tuple[Path, bytes]:
@@ -235,6 +274,13 @@ def _debugger_note(text: str) -> bool:
 
 
 def program_text(line: str) -> str:
+    """``line`` as the program wrote it; see ``_program_part``."""
+    if line.endswith(_NO_NEWLINE):
+        return _program_part(line[:-1]).removesuffix("\n")
+    return _program_part(line)
+
+
+def _program_part(line: str) -> str:
     """Inferior text from one read line, with debugger streams removed.
 
     A program that prints no trailing newline can share a line with a GDB
@@ -492,6 +538,69 @@ def _parse_exit_code(raw: str | None) -> int | None:
         return None
 
 
+def declaration_lines(src_lines: list[str], name: str) -> list[int]:
+    """Line numbers that declare ``name`` with a type, C or C++."""
+    declares = re.compile(
+        rf"^\s*(?!return\b|delete\b|else\b|case\b)(?:(?:const|static|struct|unsigned|signed|long|short)\s+)*"
+        rf"[A-Za-z_][\w:]*(?:\s*<[^()]*>)?(?:\s*[*&]+\s*|\s+){re.escape(name)}\s*(?:\(|\{{|;|=(?!=)|\[|,)"
+    )
+    return [i for i, line in enumerate(src_lines, 1) if declares.match(line)]
+
+
+def function_start(src_lines: list[str], func: str, line: int) -> int:
+    """The header line of ``func`` above ``line``, or 1 when it is not found."""
+    names = re.findall(r"[A-Za-z_]\w*", func.split("(", 1)[0].split("<", 1)[0])
+    if names:
+        header = re.compile(rf"\b{re.escape(names[-1])}\s*\([^;]*$")
+        for number in range(min(line, len(src_lines)), 0, -1):
+            if header.search(src_lines[number - 1]):
+                return number
+    return 1
+
+
+_CODE_NOISE = re.compile(r"""//.*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""")
+
+
+def detour_to_end(src_lines: list[str], func: str, prev: int | None, line: int) -> bool:
+    """True when a stop on ``func``'s closing brace cannot be the end of it.
+
+    GCC can give the clean-up of a statement's temporaries the line of the
+    function's closing brace, so GDB stops there in the middle of a statement.
+    A plain statement followed by another one in its block cannot flow to the
+    end of the function.
+    """
+    if not prev or not 1 <= prev < line <= len(src_lines):
+        return False
+    done = _CODE_NOISE.sub("", src_lines[prev - 1]).strip()
+    if not done.endswith(";") or re.search(r"\b(return|throw|break|continue|goto|exit|abort)\b", done):
+        return False
+    following = next(
+        (text for text in (_CODE_NOISE.sub("", later).strip() for later in src_lines[prev:line]) if text), ""
+    )
+    if not following or following.startswith(("}", "else", "case", "default")):
+        return False
+    start = function_start(src_lines, func, line)
+    depth, opened = 0, False
+    for number in range(start, line + 1):
+        for char in _CODE_NOISE.sub("", src_lines[number - 1]):
+            if char == "{":
+                depth, opened = depth + 1, True
+            elif char == "}":
+                depth -= 1
+                if opened and depth == 0:
+                    return number == line
+    return False
+
+
+def deref_value(raw: str, type_text: str) -> str:
+    """GDB prints a reference as ``@0x...: value``; keep the value."""
+    if type_text.rstrip().endswith("&"):
+        inline = re.match(r"@0x[0-9a-fA-F]+:\s*(.*)$", raw, re.S)
+        if inline:
+            return inline.group(1)
+    return raw
+
+
 def parse_gdb_value(text: str) -> Any:
     """Best-effort decode of a GDB ``value=`` string (C literals, arrays)."""
     s = text.strip()
@@ -562,6 +671,24 @@ def parse_gdb_value(text: str) -> Any:
     return s
 
 
+def libstd_string(raw: str) -> str | None:
+    """The characters of a libstdc++ string already printed by GDB.
+
+    The dump carries ``_M_p`` and ``_M_string_length``. Nothing is called in
+    the program. The local buffer is ignored because it contains bytes past
+    the length.
+    """
+    length = re.search(r"_M_string_length = (\d+)", raw)
+    ptr = re.search(r'_M_p = 0x[0-9a-fA-F]+ "((?:\\.|[^"\\])*)"', raw)
+    if not length or not ptr:
+        return None
+    n = int(length.group(1))
+    text = parse_gdb_value('"' + ptr.group(1) + '"')
+    if not isinstance(text, str) or len(text) < n:
+        return None
+    return text[:n]
+
+
 def enc_value(v: Any) -> dict[str, Any]:
     if v is None:
         return {"t": "none"}
@@ -572,15 +699,15 @@ def enc_value(v: Any) -> dict[str, Any]:
     if isinstance(v, float):
         return {"t": "float", "v": v}
     if isinstance(v, list):
-        items = [enc_value(x) for x in v[:MAX_ITEMS]]
+        items = [enc_value(x) for x in v[:_clip(len(v))]]
         snap: dict[str, Any] = {"kind": "list", "items": items, "len": len(v)}
         if len(v) > MAX_ITEMS:
             snap["trunc"] = True
         return {"t": "ref", "oid": -1, "snap": snap}  # oid filled by caller if needed
     if isinstance(v, str) and _HEX.match(v):
-        return {"t": "ptr", "v": v}
+        return {"t": "opaque", "type": "pointer"}
     if isinstance(v, str):
-        return {"t": "str", "v": v[:200]}
+        return {"t": "str", "v": v} if len(v) <= 200 else {"t": "str", "v": v[:200], "len": len(v), "trunc": True}
     return {"t": "str", "v": str(v)[:200]}
 
 
@@ -589,7 +716,12 @@ def _fn_stem(func: str | None) -> str:
         return "<unknown>"
     name = func.strip()
     if "(" in name:
-        name = name.split("(", 1)[0].strip()
+        # ``Cmp::operator()(int, int)``: the first parentheses are the name.
+        name = name.split("operator()", 1)[0] + "operator()" if "operator()" in name else name.split("(", 1)[0].strip()
+    # ``f<int>`` is the user's ``f``.
+    if not name.startswith(("operator", "<")):
+        while (bare := re.sub(r"<[^<>]*>", "", name)) != name and bare:
+            name = bare
     # C++ qualified, then C# Program.Add
     if "::" in name:
         name = name.rsplit("::", 1)[-1]
@@ -622,6 +754,14 @@ def _norm_path(p: str) -> str:
         return p.replace("\\", "/").lower()
 
 
+# ``int *``, ``const unsigned long long *``, ``double * const``.
+_SCALAR_POINTER = re.compile(
+    r"\s*(?:const\s+|volatile\s+)*(?:(?:unsigned|signed|short|long)\s+)*"
+    r"(?:int|long|short|char|bool|float|double|unsigned|signed|size_t|u?int(?:8|16|32|64)_t)\s*\*(?:\s*const)?\s*$"
+)
+_PROMPT = re.compile(rb"\(gdb\) ?\r?\n")
+
+
 @dataclass
 class GdbSession:
     gdb: str
@@ -630,56 +770,85 @@ class GdbSession:
     launch: list[str] | None = None
     proc: subprocess.Popen[bytes] | None = None
     _q: queue.Queue[bytes | None] = field(default_factory=queue.Queue, repr=False)
-    _acc: bytes = b""
+    _buf: bytearray = field(default_factory=bytearray, repr=False)  # read, not yet consumed
     _token: int = 0
     inferior_out: list[str] = field(default_factory=list)
+    _err_thread: threading.Thread | None = field(default=None, init=False, repr=False)
     env: dict[str, str] | None = None
+    ready: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)  # see prefetch
 
     def start(self) -> None:
-        argv = self.launch or [self.gdb, "--interpreter=mi", "--nx", "-q", str(self.binary)]
+        # No auto-load: a GDB built with Python would load the libstdc++ pretty
+        # printers and change the form of every value read, and it would run
+        # scripts found beside the binary.
+        argv = self.launch or [self.gdb, "--interpreter=mi", "--nx", "-q", "-iex", "set auto-load off", str(self.binary)]
         self.proc = subprocess.Popen(
             argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            stderr=subprocess.PIPE,
             bufsize=0,
             env=self.env,
         )
         threading.Thread(target=self._reader, daemon=True).start()
+        self._err_thread = threading.Thread(target=self._forward_stderr, daemon=True)
+        self._err_thread.start()
         self._wait_prompt(timeout=8)
 
     def _reader(self) -> None:
         assert self.proc is not None and self.proc.stdout is not None
         while True:
-            chunk = self.proc.stdout.read(1)
+            chunk = self.proc.stdout.read(65536)  # unbuffered: returns what is there
             if not chunk:
                 self._q.put(None)
                 break
             self._q.put(chunk)
 
-    def _collect(self, timeout: float, pred) -> str:
+    def _forward_stderr(self) -> None:
+        """The debuggee inherits GDB's stderr handle; pass its bytes through as stderr."""
+        assert self.proc is not None and self.proc.stderr is not None
+        while True:
+            chunk = self.proc.stderr.read(4096)
+            if not chunk:
+                break
+            out = getattr(sys.stderr, "buffer", None)
+            if out is None:
+                sys.stderr.write(chunk.decode("utf-8", "replace"))
+            else:
+                sys.stderr.flush()
+                out.write(chunk)
+            sys.stderr.flush()
+
+    def _wait_prompt(self, timeout: float = 5.0) -> str:
+        """Everything up to and including the next prompt; later output stays buffered."""
         end = time.time() + timeout
-        start = len(self._acc)
-        while time.time() < end:
-            rem = max(0.01, end - time.time())
+        scanned = 0
+        while True:
+            hit = _PROMPT.search(self._buf, max(0, scanned - 8))
+            if hit:
+                cut = hit.end()
+                break
+            scanned = len(self._buf)
+            remaining = end - time.time()
+            if remaining <= 0:
+                cut = len(self._buf)
+                break
             try:
-                item = self._q.get(timeout=rem)
+                item = self._q.get(timeout=max(0.01, remaining))
             except queue.Empty:
                 continue
             if item is None:
+                cut = len(self._buf)
                 break
-            self._acc += item
-            if pred(self._acc[start:]):
-                break
-        return self._acc[start:].decode("utf-8", "replace")
-
-    def _wait_prompt(self, timeout: float = 5.0) -> str:
-        def pred(b: bytes) -> bool:
-            return b.endswith(b"(gdb) \n") or b.endswith(b"(gdb)\n") or b.endswith(b"(gdb) \r\n") or b.endswith(b"(gdb)\r\n")
-        return self._collect(timeout, pred)
+            self._buf += item
+        out = self._buf[:cut].decode("utf-8", "replace")
+        del self._buf[:cut]
+        return out
 
     def cmd(self, command: str, *, running: bool = False, timeout: float = 8.0) -> list[dict[str, Any]]:
         """Send an MI command. If ``running``, wait for *stopped or ^error after the prompt."""
+        if running:
+            self.ready.clear()  # the program moves, so earlier answers are stale
         assert self.proc is not None and self.proc.stdin is not None
         self._token += 1
         token = str(self._token)
@@ -697,8 +866,36 @@ class GdbSession:
         self._emit_inferior(recs, leftover)
         return recs
 
+    def prefetch(self, commands: list[str], timeout: float = 8.0) -> None:
+        """Send read-only MI commands in one write; the answers wait in ``ready``.
+
+        Windows GDB sleeps a timer tick (15 ms) whenever it finds its input pipe
+        empty, so a query sent alone costs about 100 times what it costs queued.
+        """
+        self.ready.clear()
+        if not commands:
+            return
+        assert self.proc is not None and self.proc.stdin is not None
+        lines = []
+        for command in commands:
+            self._token += 1
+            lines.append(f"{self._token}{command}\n")
+        self.proc.stdin.write("".join(lines).encode("utf-8"))
+        self.proc.stdin.flush()
+        results: list[dict[str, Any]] = []
+        while len(results) < len(commands):
+            blob = self._wait_prompt(timeout=timeout)
+            if not blob:
+                return  # the debugger stopped answering; the next command reports it
+            recs, leftover = self._split(blob)
+            self._emit_inferior(recs, leftover)
+            results += [r for r in recs if r.get("kind") == "^"]
+        self.ready = dict(zip(commands, results))
+
     def cli(self, command: str, *, running: bool = False, timeout: float = 8.0) -> list[dict[str, Any]]:
         """Send a GDB CLI command (needed on GDB 7.6, which lacks some MI catch commands)."""
+        if running:
+            self.ready.clear()  # the program moves, so earlier answers are stale
         assert self.proc is not None and self.proc.stdin is not None
         self.proc.stdin.write((command + "\n").encode("utf-8"))
         self.proc.stdin.flush()
@@ -716,17 +913,23 @@ class GdbSession:
         recs: list[dict[str, Any]] = []
         leftover: list[str] = []
         for line in blob.splitlines():
-            s = line.rstrip("\r")
-            if not s:
-                continue
-            if _MI_LINE.match(s):
-                rec = parse_mi_record(s)
-                if rec:
-                    recs.append(rec)
+            segments = _GLUED_ASYNC.split(line.rstrip("\r"))
+            digits = _OUTPUT_DIGITS.match(segments[0])
+            if digits:
+                segments[:1] = [digits.group(1), segments[0][digits.end():]]
+            for position, s in enumerate(segments):
+                if position < len(segments) - 1 and not _MI_LINE.match(s):
+                    s += _NO_NEWLINE  # the record shared its line, so there was none
+                if not s:
+                    continue
+                if _MI_LINE.match(s):
+                    rec = parse_mi_record(s)
+                    if rec:
+                        recs.append(rec)
+                    else:
+                        leftover.append(s)
                 else:
                     leftover.append(s)
-            else:
-                leftover.append(s)
         return recs, leftover
 
     def _emit_inferior(self, recs: list[dict[str, Any]], leftover: list[str]) -> None:
@@ -769,6 +972,8 @@ class GdbSession:
             self.proc.wait(timeout=2)
         except Exception:  # noqa: BLE001
             pass
+        if self._err_thread is not None:
+            self._err_thread.join(2.0)  # the program's last stderr bytes
 
 
 def _has_stop_or_error(recs: list[dict[str, Any]]) -> bool:
@@ -800,7 +1005,12 @@ def session_result(outcome: str, exit_code: int, events: list[dict[str, Any]]) -
     stays complete. A truncated recording or a ``gdb_error`` / ``tracer_error``
     diagnostic does not.
     """
-    truncated = any(e.get("k") == "gap" and e.get("reason") == "truncated" for e in events)
+    # Every gap means something was not recorded, except the documented note
+    # that C has no language exceptions.
+    truncated = any(
+        e.get("k") == "gap" and (e.get("reason"), e.get("scope", "events")) != ("unsupported", "events")
+        for e in events
+    )
     debugger_failed = any(
         e.get("k") == "diag" and e.get("level") == "error" and e.get("code") in {"gdb_error", "tracer_error"}
         for e in events
@@ -821,6 +1031,19 @@ def _stop_frame(stop: dict[str, Any] | None) -> dict[str, Any]:
         return {}
     fr = (stop.get("results") or {}).get("frame") or {}
     return fr if isinstance(fr, dict) else {}
+
+
+# NTSTATUS values as signed exit codes, which is how Windows ends such a process.
+_WINDOWS_FAULTS = {"SIGSEGV": -1073741819, "SIGFPE": -1073741676, "SIGILL": -1073741795, "SIGABRT": 3}
+
+
+def _signal_status(name: str) -> int:
+    """The exit status an untraced run reports for a fatal signal."""
+    if os.name == "nt":
+        return _WINDOWS_FAULTS.get(name, 1)
+    number = getattr(signal, name, None)
+    # Negative, as subprocess reports it: the CLI ends itself by the same signal.
+    return -int(number) if number is not None else 1
 
 
 def _exit_from(recs: list[dict[str, Any]]) -> int | None:
@@ -968,13 +1191,20 @@ def trace_native(
         "text": src_text,
     })
     log.add("checkpoint", "reconstructed", {"objects": [], "lanes": []})
+    global _clipped
+    _clipped = False
     log.add("lane.start", "observed", {"lane": 0, "kind": "main", "name": "main"})
 
     src_lines = src_text.splitlines()
     # Functions defined in this file. Step into those; step over library calls.
     user_fns = set(re.findall(r"(?m)^[ \t]*(?:[\w:<>,\*&]+\s+)+([A-Za-z_]\w*)\s*\(", src_text))
     user_fns -= {"if", "for", "while", "switch", "return", "catch"}
+    # Names bound to lambdas or std::function: calling one runs user code.
+    lambda_names = set(re.findall(r"(?:\bauto|\bfunction\s*<[^;=]*>)\s*&?\s*([A-Za-z_]\w*)\s*(?:=\s*\[|;)", src_text))
+    user_fns |= lambda_names
+    cxx_callbacks = lang == "cpp" and re.search(r"\[[^\]\n]*\]\s*\(|\boperator\s*(?:\(\)|[<>=!]+)", src_text) is not None
     rust_ends = rust_fn_end_lines(src_text) if lang == "rust" else {}
+    callables = find_callables(src_text) if lang == "cpp" else []
     sess = GdbSession(gdb=gdb, binary=binary, args=argv)
     outcome = "return"
     exit_code = 0
@@ -983,7 +1213,9 @@ def trace_native(
     pending_return: dict[str, Any] = {}
     # A human typing at cin can sit on one step for a long time. A file or a
     # pipe is already complete, so a stuck step is still a hang.
-    interactive = stdin_path is None and bool(getattr(sys.stdin, "isatty", lambda: False)())
+    from . import stdin_is_console
+
+    interactive = stdin_path is None and stdin_is_console()
     run_timeout = 3600.0 if interactive else 15.0
     # A regular file on modern GDB is `run < file`, so the program's stdout
     # stays on the MI pipe. Old Windows GDB ignores that redirect.
@@ -995,6 +1227,7 @@ def trace_native(
         sess.start()
         sess.cmd("-gdb-set confirm off")
         sess.cmd("-gdb-set pagination off")
+        sess.cmd("-gdb-set style enabled off")  # no ANSI codes in errors or values
         # A shell wrapper (the Windows default) can exit before the inferior
         # exists; the next step then fails with "The program is not being run."
         sess.cmd("-gdb-set startup-with-shell off")
@@ -1032,10 +1265,19 @@ def trace_native(
                 "rbreak try::do_catch",
             ):
                 sess.cli(cli)
+        if lang == "cpp":
+            for body in callables:
+                sess.cmd(f"-break-insert {_mi_quote(f'{source.name}:{body.first}')}")
         # Do not step into the C++ standard library. Those frames are not the
         # algorithm, and printing them on every line dominates the trace.
         for pat in ("^std::", "^__gnu_cxx::", "^__cxxabiv1::"):
             sess.cli(f"skip -rfunction {pat}")
+        entry_points: set[str] = set()
+        if lang in {"c", "cpp"}:
+            for fn_name in sorted(user_fns - lambda_names - {"main"}):
+                inserted = sess.cmd(f"-break-insert --source {_mi_quote(source.name)} --function {fn_name}")
+                if any(r.get("kind") == "^" and r.get("cls") == "done" for r in inserted):
+                    entry_points.add(fn_name)
         recs = sess.cmd(f"-break-insert {_mi_quote(entry)}")
         if last_error(recs):
             # Fall back to an unquoted insert or the C ABI main.
@@ -1065,7 +1307,7 @@ def trace_native(
             sess.cli(f"set inferior-tty {quoted}")
             recs = sess.cmd("-exec-run", running=True, timeout=run_timeout)
         elif stdin_path is not None:
-            redirected = str(stdin_path.resolve()).replace("\\", "/").replace('"', "")
+            redirected = re.sub(r"([$`])", r"\\\1", str(stdin_path.resolve()).replace("\\", "/").replace('"', ""))
             sess.cli("set startup-with-shell on")
             recs = sess.cli(f'run < "{redirected}"', running=True, timeout=run_timeout)
         else:
@@ -1094,9 +1336,37 @@ def trace_native(
         last_user_stack: list[str] = []
         last_line_at: dict[int, int] = {}
         written: dict[int, set[str]] = {}
+        # C/C++: identifiers on the lines each frame has finished. A local that no
+        # finished line names has not been constructed; reading it invents data.
+        ran: dict[int, set[str]] = {}
+        scope = [""]  # the function whose frame is being read
+        ill_typed: set[tuple[str, str]] = set()
+        # Queries made since the last stop, and per function all made so far:
+        # what a function asks for barely changes from one stop to the next.
+        asked: dict[str, None] = {}
+        history: dict[str, dict[str, None]] = {}
+        never_read: set[tuple[int, str]] = set()  # standard containers no stop could read
+        listing = "-stack-list-variables --simple-values"
+        declared: dict[str, list[int]] = {}
+
+        def constructed(fr_id: int, name: str, line: int) -> bool:
+            if name not in ran.get(fr_id, ()):
+                return False
+            if name not in declared:
+                declared[name] = declaration_lines(src_lines, name)
+            # A loop body's local is listed again before its next construction,
+            # still holding what the destroyed object left behind.
+            start = function_start(src_lines, scope[0], line)
+            own = [n for n in declared[name] if n >= start]
+            return not own or line > own[0]
         objects: dict[str, dict[str, Any]] = {}  # key -> {oid, items}
         next_oid = 1
+        # C++: storage address of each observed container -> its key in
+        # ``objects``, so a reference parameter shares the caller's object.
+        owners: dict[str, str] = {}
+        addressed: set[str] = set()  # keys whose address has been looked up
         pending_return: dict[str, Any] = {}
+        return_candidate: tuple[str, Any] | None = None
         raised = False
         handled = False
 
@@ -1104,7 +1374,14 @@ def trace_native(
             return [f for f in frames if is_user_frame(f, user_files)]
 
         def frame_stem(fr: dict[str, Any]) -> str:
-            return _fn_stem(fr.get("func"))
+            func = str(fr.get("func") or "")
+            if "<lambda" in func or func.startswith("operator()"):
+                # GDB names a lambda after its enclosing function.
+                try:
+                    return lambda_name(callables, int(fr.get("line") or 0))
+                except ValueError:
+                    return "lambda"
+            return _fn_stem(func)
 
         def stack_keys(users: list[dict[str, Any]]) -> list[str]:
             # Depth from the root, not the program counter. The counter changes
@@ -1112,6 +1389,13 @@ def trace_native(
             # returns, including when the same function calls itself.
             n = len(users)
             return [f"{frame_stem(fr)}#{n - 1 - i}" for i, fr in enumerate(users)]
+
+        def user_site() -> dict[str, Any]:
+            """``loc`` of the innermost user line, for stops inside the runtime."""
+            for fr in list_frames():
+                if is_user_frame(fr, user_files) and "l" in (here := loc_of(fr)):
+                    return {"loc": here}
+            return {}
 
         def loc_of(fr: dict[str, Any]) -> dict[str, int]:
             try:
@@ -1129,12 +1413,13 @@ def trace_native(
                 return src_lines[line - 1]
             return ""
 
-        def list_vars(focus: str = "") -> list[dict[str, Any]]:
+        def list_vars(focus: str = "", extra: set[str] | None = None) -> list[dict[str, Any]]:
             # simple-values leaves containers as {...}. Expanding every one on
             # every line is what makes a graph trace take minutes, so only a
             # container named on this source line is printed, and only up to
             # the element cap set above.
-            r = sess.cmd("-stack-list-variables --simple-values")
+            known = sess.ready.pop(listing, None)
+            r = [known] if known else sess.cmd(listing)
             for rec in r:
                 if rec.get("kind") == "^" and rec.get("cls") == "done":
                     variables = (rec.get("results") or {}).get("variables") or []
@@ -1148,18 +1433,33 @@ def trace_native(
                             elif isinstance(item, dict):
                                 out.append(item)
                         for item in out:
+                            if item.get("value") is not None:
+                                item["value"] = deref_value(str(item["value"]), str(item.get("type") or ""))
                             raw = str(item.get("value") or "").strip()
                             name = str(item.get("name") or "")
                             parsed = parse_gdb_value(raw) if raw else None
-                            omitted = raw in {"", "{...}", "..."} or raw.startswith("{") or raw.endswith("]")
-                            if (
-                                omitted
-                                and name
-                                and focus
-                                and not isinstance(parsed, (int, float, list))
-                                and re.search(rf"\b{re.escape(name)}\b", focus)
-                            ):
+                            omitted = raw in {"", "{...}", "..."} or raw.startswith(("{", "@")) or raw.endswith("]") or "{...}" in raw
+                            named = bool(name) and (
+                                (bool(focus) and re.search(rf"\b{re.escape(name)}\b", focus) is not None)
+                                or name in (extra or set())
+                            )
+                            if omitted and named and not isinstance(parsed, (int, float, list)):
                                 shown = evaluate(name)
+                                if shown and shown.startswith("@") and " " not in shown.strip():
+                                    # A libstdc++ string reference prints as an address. Read the
+                                    # pointer and the length already stored in the object.
+                                    ptr = evaluate(f"{name}._M_dataplus._M_p")
+                                    length = evaluate(f"{name}._M_string_length")
+                                    quoted = re.search(r'"((?:\\.|[^"\\])*)"', ptr or "")
+                                    if quoted and length and re.fullmatch(r"\d+", length.strip()):
+                                        text = parse_gdb_value('"' + quoted.group(1) + '"')
+                                        n = int(length.strip())
+                                        if isinstance(text, str) and len(text) >= n:
+                                            shown = json.dumps(text[:n])
+                                if shown and str(item.get("type") or "").endswith("&"):
+                                    shown = deref_value(shown, str(item.get("type") or ""))
+                                    if shown.startswith("@"):
+                                        shown = "{...}"  # a container: read through its fields
                                 if shown:
                                     item["value"] = shown
                         return out
@@ -1172,27 +1472,75 @@ def trace_native(
                     return _unwrap_frames((rec.get("results") or {}).get("stack"))
             return []
 
+        recovery_points: list[str] = []
+
+        def resume_to_user_line() -> list[dict[str, Any]]:
+            """Leave library code the debugger cannot unwind: run to the next user line.
+
+            ``-exec-finish`` fails in a statically linked library with no frame
+            information. Continuing blindly would drop the rest of the program
+            from the recording.
+            """
+            if not recovery_points:
+                for number, text in enumerate(src_lines, 1):
+                    code_text = text.strip()
+                    if not code_text or code_text.startswith(("//", "/*", "*", "#", "}")):
+                        continue
+                    for rec in sess.cmd(f"-break-insert {_mi_quote(f'{source.name}:{number}')}"):
+                        bkpt = (rec.get("results") or {}).get("bkpt")
+                        if isinstance(bkpt, dict) and bkpt.get("number"):
+                            recovery_points.append(str(bkpt["number"]))
+            else:
+                sess.cmd("-break-enable " + " ".join(recovery_points))
+            recs = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+            if recovery_points:
+                sess.cmd("-break-disable " + " ".join(recovery_points))
+            return recs
+
+        def stack_depth() -> str | None:
+            for rec in sess.cmd("-stack-info-depth"):
+                if rec.get("kind") == "^" and rec.get("cls") == "done":
+                    return (rec.get("results") or {}).get("depth")
+            return None
+
         def evaluate(expr: str) -> str | None:
-            r = sess.cmd(f"-data-evaluate-expression {_mi_quote(expr)}")
+            # A layout probe that the static type rules out fails every time it
+            # is repeated in that function, and a failure costs far more than a
+            # value (about 15 ms on Windows).
+            probe = (scope[0], expr)
+            if probe in ill_typed:
+                return None
+            command = f"-data-evaluate-expression {_mi_quote(expr)}"
+            asked.setdefault(command, None)
+            known = sess.ready.get(command)
+            r = [known] if known else sess.cmd(command)
             for rec in r:
                 if rec.get("kind") == "^" and rec.get("cls") == "done":
                     val = (rec.get("results") or {}).get("value")
-                    return None if val is None else str(val)
+                    if val is None:
+                        return None
+                    return fold_strings(str(val)) if "_M_dataplus" in str(val) else str(val)
+                if rec.get("kind") == "^" and _ILL_TYPED.search(str((rec.get("results") or {}).get("msg") or "")):
+                    ill_typed.add(probe)
             return None
 
         type_cache: dict[str, str] = {}
         focus_line = [""]
+        pending_line: list[dict[str, int] | None] = [None]
 
-        def _storage_kind(name: str, storage: str) -> str:
-            if storage != "adapter":
-                return storage
+        def _type_text(name: str) -> str:
             if name not in type_cache:
                 text = ""
                 for rec in sess.cli(f"whatis {name}"):
                     if rec.get("kind") == "~":
                         text += str(rec.get("text") or "")
                 type_cache[name] = text
-            text = type_cache[name]
+            return type_cache[name]
+
+        def _storage_kind(name: str, storage: str) -> str:
+            if storage != "adapter":
+                return storage
+            text = _type_text(name)
             if "priority_queue" in text:
                 return "priority_queue"
             if "stack" in text and "queue" not in text:
@@ -1201,12 +1549,23 @@ def trace_native(
                 return "queue"
             return "vector"
 
-        def snapshot_arrays(fr_id: int, variables: list[dict[str, Any]], loc: dict[str, int]) -> None:
+        def note_cut(name: str) -> None:
+            """Mark the recording if a cut value is real and not uninitialised memory."""
+            kind = _type_text(name)
+            if any(int(size) > MAX_ITEMS for size in re.findall(r"\[(\d+)\]", kind)):
+                _clip(MAX_ITEMS + 1)  # the declared size is over the cap
+            elif "string" in kind:
+                length = _eval_int(evaluate, f"{name}._M_string_length")
+                room = _eval_int(evaluate, f"{name}._M_allocated_capacity")
+                if length and room and length <= room < 1 << 28:
+                    _clip(length)
+
+        def snapshot_arrays(fr_id: int, variables: list[dict[str, Any]], loc: dict[str, int], executed: str = "") -> None:
             nonlocal next_oid
 
-            def _publish_rust_map(fr: int, bound: str, entries: list[tuple[Any, Any]], here: dict[str, int]) -> None:
+            def _publish_rust_map(fr: int, bound: str, entries: list[tuple[Any, Any]], here: dict[str, int], type_name: str = "HashMap") -> None:
                 nonlocal next_oid
-                encoded = [[enc_value(key), enc_value(val)] for key, val in entries[:MAX_ITEMS]]
+                encoded = [[enc_value(key), enc_value(val)] for key, val in entries[:_clip(len(entries))]]
                 snap = {"kind": "dict", "entries": encoded, "len": len(entries)}
                 key = f"{fr}:{bound}"
                 current = {json.dumps(enc_value(k), sort_keys=True): (k, v) for k, v in entries}
@@ -1216,7 +1575,7 @@ def trace_native(
                     objects[key] = {"oid": oid, "entries": current}
                     log.add("obj.new", "reconstructed", {
                         "lane": 0, "fr": fr, "loc": here, "oid": oid, "gen": 1,
-                        "type": {"name": "HashMap", "kind": "dict"}, "snap": snap,
+                        "type": {"name": type_name, "kind": "dict"}, "snap": snap,
                     })
                     log.add("var.set", "observed", {
                         "lane": 0, "fr": fr, "loc": here, "scope": "local",
@@ -1255,6 +1614,9 @@ def trace_native(
                 raw = str(item.get("value") or "")
                 if not name or name.startswith("__"):
                     continue
+                if (lang in {"c", "cpp"} and str(item.get("arg")) not in {"1", "true"}
+                        and not constructed(fr_id, name, int(loc.get("l") or 0))):
+                    continue
                 if lang == "rust":
                     if "hash::map::HashMap" in raw:
                         entries = _rust_hashmap_entries(evaluate, name)
@@ -1269,24 +1631,35 @@ def trace_native(
                     if rust_items is not None:
                         arrays.append((name, rust_items, "array"))
                         continue
+                if lang in {"c", "cpp"} and _CUT_VALUE.search(raw):
+                    note_cut(name)
                 parsed = parse_gdb_value(raw)
                 if isinstance(parsed, int):
                     ints[name] = parsed
                 elif isinstance(parsed, list) and all(isinstance(x, (int, float)) for x in parsed):
                     arrays.append((name, parsed, "array"))
-                elif lang == "cpp" and (raw.startswith("{") or "vector" in raw or "queue" in raw or raw in {"{...}", "..."}):
-                    got = _cxx_container(evaluate, name)
+                elif lang == "cpp" and (raw.startswith("{") or any(k in raw for k in ("vector", "queue", "list", "unordered")) or raw in {"{...}", "..."}):
+                    got = _cxx_container(evaluate, name, _type_text(name))
+                    if got:
+                        never_read.discard((fr_id, name))
+                    elif _STD_CONTAINER.match(_type_text(name)) and f"{fr_id}:{name}" not in objects:
+                        never_read.add((fr_id, name))
                     if got:
                         items, storage = got
-                        arrays.append((name, _plain_items(items), _storage_kind(name, storage)))
+                        if storage in {"map", "set"}:
+                            arrays.append((name, items, storage))
+                        else:
+                            arrays.append((name, _plain_items(items), _storage_kind(name, storage)))
                 elif isinstance(parsed, str) and _HEX.match(parsed):
-                    ptrs.append((name, parsed))
+                    # ``p@n`` past a pointer to one struct reads unrelated memory.
+                    if _SCALAR_POINTER.match(str(item.get("type") or "")):
+                        ptrs.append((name, parsed))
             # Pointer + nearby length: *name@count
             for name, _ptr in ptrs:
                 count = None
                 for cand in ("n", "len", "length", "size", "count", "N"):
                     if cand in ints and ints[cand] > 0:
-                        count = min(ints[cand], MAX_ITEMS)
+                        count = _clip(ints[cand])
                         break
                 if count is None:
                     continue
@@ -1298,17 +1671,21 @@ def trace_native(
             def publish(key: str, items: list[Any], storage: str, bound: str | None = None) -> int:
                 nonlocal next_oid
                 encoded: list[Any] = []
-                for i, item in enumerate(items[:MAX_ITEMS]):
+                for i, item in enumerate(items[:_clip(len(items))]):
                     if isinstance(item, list):
-                        encoded.append({"t": "ref", "oid": publish(f"{key}[{i}]", item, "vector")})
+                        base = objects.get(key, {}).get("key", key)
+                        encoded.append({"t": "ref", "oid": publish(f"{base}[{i}]", item, "vector")})
                     else:
                         encoded.append(enc_value(item))
                 snap = {"kind": "list", "items": encoded, "len": len(items), **({"trunc": True} if len(items) > MAX_ITEMS else {})}
-                type_name = {"priority_queue": "priority_queue", "queue": "queue", "stack": "stack", "vector": "vector"}.get(storage, "array")
+                type_name = {
+                    "priority_queue": "priority_queue", "queue": "queue", "stack": "stack",
+                    "vector": "vector", "deque": "deque", "list": "list",
+                }.get(storage, "array")
                 if key not in objects:
                     oid = next_oid
                     next_oid += 1
-                    objects[key] = {"oid": oid, "items": items}
+                    objects[key] = {"oid": oid, "items": items, "key": key}
                     log.add("obj.new", "reconstructed", {
                         "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "gen": 1,
                         "type": {"name": type_name, "kind": "list"}, "snap": snap,
@@ -1346,19 +1723,67 @@ def trace_native(
                             })
                 return oid
 
+            def _publish_set(fr: int, bound: str, members: list[Any], here: dict[str, int]) -> None:
+                nonlocal next_oid
+                encoded = [enc_value(item) for item in members[:_clip(len(members))]]
+                snap = {"kind": "set", "items": encoded, "len": len(members), "unordered": True}
+                key = f"{fr}:{bound}"
+                current = {json.dumps(enc_value(item), sort_keys=True): item for item in members}
+                if key not in objects:
+                    oid = next_oid
+                    next_oid += 1
+                    objects[key] = {"oid": oid, "members": current}
+                    log.add("obj.new", "reconstructed", {
+                        "lane": 0, "fr": fr, "loc": here, "oid": oid, "gen": 1,
+                        "type": {"name": "set", "kind": "set"}, "snap": snap,
+                    })
+                    log.add("var.set", "observed", {
+                        "lane": 0, "fr": fr, "loc": here, "scope": "local",
+                        "name": bound, "v": {"t": "ref", "oid": oid},
+                    })
+                    return
+                oid = objects[key]["oid"]
+                old = objects[key].get("members") or {}
+                if old == current:
+                    return
+                for ident, item in current.items():
+                    if ident not in old:
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr, "loc": here, "oid": oid,
+                            "op": "insert", "v": enc_value(item),
+                        })
+                for ident, item in old.items():
+                    if ident not in current:
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr, "loc": here, "oid": oid,
+                            "op": "delete", "old": enc_value(item),
+                        })
+                objects[key]["members"] = current
+
             for name, items, storage in arrays:
+                if storage == "map":
+                    _publish_rust_map(fr_id, name, items, loc, "map")
+                    continue
+                if storage == "set":
+                    _publish_set(fr_id, name, items, loc)
+                    continue
                 key = f"{fr_id}:{name}"
-                oid = publish(key, items, storage, name)
-                if storage == "priority_queue" and focus_line[0]:
+                known = objects.get(key)
+                # The call is the line that just finished. Emitting it before the
+                # new snapshot keeps the recorded head as the value the call returned.
+                if storage == "priority_queue" and executed and known:
                     fn = None
-                    if re.search(rf"\b{re.escape(name)}\s*\.\s*(?:push|emplace)\b", focus_line[0]):
+                    if re.search(rf"\b{re.escape(name)}\s*\.\s*(?:push|emplace)\b", executed):
                         fn = "std.priority_queue.push"
-                    elif re.search(rf"\b{re.escape(name)}\s*\.\s*pop\b", focus_line[0]):
+                    elif re.search(rf"\b{re.escape(name)}\s*\.\s*pop\b", executed):
                         fn = "std.priority_queue.pop"
                     if fn:
                         log.add("call.native", "observed", {
-                            "lane": 0, "fr": fr_id, "fn": fn, "args": [{"t": "ref", "oid": oid}],
+                            "lane": 0, "fr": fr_id, "fn": fn, "args": [{"t": "ref", "oid": known["oid"]}],
                         })
+                publish(key, items, storage, name)
+            for name, _items, _storage in arrays:
+                register_owner(f"{fr_id}:{name}", name)
             # Globals are not in -stack-list-variables. A name on this line that is
             # not a local is read only when it is actually a container.
             if lang == "cpp" and focus_line[0]:
@@ -1374,11 +1799,88 @@ def trace_native(
                     tried += 1
                     if tried > 6:
                         break
-                    got = _cxx_container(evaluate, ident)
+                    got = _cxx_container(evaluate, ident, _type_text(ident))
                     if not got:
                         continue
                     items, storage = got
-                    publish(f"g:{ident}", _plain_items(items), _storage_kind(ident, storage), ident)
+                    if storage == "map":
+                        _publish_rust_map(fr_id, ident, items, loc, "map")
+                    elif storage == "set":
+                        _publish_set(fr_id, ident, items, loc)
+                    else:
+                        publish(f"g:{ident}", _plain_items(items), _storage_kind(ident, storage), ident)
+                    register_owner(f"{fr_id}:{ident}" if storage in {"map", "set"} else f"g:{ident}", ident)
+
+        def address_of(name: str) -> str | None:
+            found = re.search(r"0x[0-9a-fA-F]+", evaluate(f"&{name}") or "")
+            return found.group(0) if found else None
+
+        def register_owner(key: str, name: str) -> None:
+            if lang == "cpp" and key in objects and key not in addressed:
+                addressed.add(key)
+                address = address_of(name)
+                if address:
+                    owners.setdefault(address, key)
+
+        def variables_at(level: Any) -> list[dict[str, Any]]:
+            r = sess.cmd(f"-stack-list-variables --thread 1 --frame {int(level or 0)} --simple-values")
+            for rec in r:
+                if rec.get("kind") == "^" and rec.get("cls") == "done":
+                    found = (rec.get("results") or {}).get("variables") or []
+                    return [v for v in found if isinstance(v, dict) and v.get("name")]
+            return []
+
+        def entry_args(fr: dict[str, Any], fr_id: int, aliases: list[tuple[str, int]]) -> list[dict[str, Any]]:
+            args = []
+            for item in variables_at(fr.get("level")):
+                if str(item.get("arg")) not in {"1", "true"}:
+                    continue
+                name = str(item["name"])
+                raw = str(item.get("value") or "").strip()
+                type_text = str(item.get("type") or "")
+                raw = deref_value(raw, type_text)
+                if lang == "cpp" and type_text.endswith("&") and int(fr.get("level") or 0) == 0:
+                    owner = owners.get(address_of(name) or "")
+                    if owner in objects:
+                        objects[f"{fr_id}:{name}"] = objects[owner]
+                        oid = objects[owner]["oid"]
+                        aliases.append((name, oid))
+                        args.append({"name": name, "v": {"t": "ref", "oid": oid}})
+                        continue
+                if not raw:
+                    # A container or struct parameter; its contents are
+                    # recorded by the snapshots inside the function.
+                    args.append({"name": name, "v": {"t": "opaque", "type": str(item.get("type") or "object")}})
+                    continue
+                parsed = parse_gdb_value(raw)
+                if isinstance(parsed, int):
+                    objects[f"var:{fr_id}:{name}"] = parsed  # type: ignore[assignment]
+                args.append({"name": name, "v": enc_value(parsed)})
+            return args
+
+        def refresh_caller(caller: dict[str, Any], fr_id: int, callee: str) -> None:
+            """A call in the middle of a line (a one-line loop): record the caller's
+            integers that the call passes, which are therefore initialised."""
+            text = source_line(caller)
+            call = re.search(rf"\b{re.escape(callee)}\s*\(", text)
+            if not call:
+                return
+            passed = line_idents(re.sub(r"&\s*\w+", " ", text[call.end():]))
+            if not passed:
+                return
+            for item in variables_at(caller.get("level")):
+                name = str(item["name"])
+                value = parse_gdb_value(deref_value(str(item.get("value") or "").strip(), str(item.get("type") or "")))
+                if name not in passed or not isinstance(value, int):
+                    continue
+                written.setdefault(fr_id, set()).add(name)
+                key = f"var:{fr_id}:{name}"
+                if objects.get(key) != value:
+                    objects[key] = value  # type: ignore[assignment]
+                    log.add("var.set", "observed", {
+                        "lane": 0, "fr": fr_id, "loc": loc_of(caller), "scope": "local",
+                        "name": name, "v": enc_value(value),
+                    })
 
         def sync_frames(frames: list[dict[str, Any]], stop: dict[str, Any] | None) -> list[dict[str, Any]]:
             nonlocal next_fr
@@ -1403,6 +1905,8 @@ def trace_native(
                 fr_id = frames_open.pop(name, None)
                 if fr_id is None:
                     continue
+                for address in [a for a, key in owners.items() if key.startswith(f"{fr_id}:")]:
+                    del owners[address]
                 ret = pending_return.pop(name, None)
                 payload: dict[str, Any] = {"lane": 0, "fr": fr_id, "how": "return"}
                 if ret is not None:
@@ -1415,13 +1919,20 @@ def trace_native(
                 fr = by_key.get(name, {})
                 fr_id = next_fr
                 next_fr += 1
+                if lang in {"c", "cpp"} and len(entering) == 1 and len(users) > 1 and fr:
+                    caller_id = frames_open.get(keys[1])
+                    if caller_id is not None:
+                        refresh_caller(users[1], caller_id, frame_stem(fr))
                 frames_open[name] = fr_id
                 args = []
+                aliases: list[tuple[str, int]] = []
                 raw_args = fr.get("args") if isinstance(fr, dict) else None
                 if isinstance(raw_args, list):
                     for a in raw_args:
                         if isinstance(a, dict) and a.get("name"):
                             args.append({"name": a["name"], "v": enc_value(parse_gdb_value(str(a.get("value") or "")))})
+                elif lang in {"c", "cpp"} and fr:
+                    args = entry_args(fr, fr_id, aliases)
                 shown = frame_stem(fr) or name.split("#", 1)[0]
                 log.add("frame.enter", "observed", {
                     "lane": 0,
@@ -1430,15 +1941,37 @@ def trace_native(
                     "args": args,
                     "loc": loc_of(fr),
                 })
+                for alias, oid in aliases:
+                    log.add("var.set", "observed", {
+                        "lane": 0, "fr": fr_id, "loc": loc_of(fr), "scope": "local",
+                        "name": alias, "v": {"t": "ref", "oid": oid},
+                    })
             last_user_stack[:] = keys
             return users
+
+        def new_object_id() -> int:
+            nonlocal next_oid
+            next_oid += 1
+            return next_oid - 1
+
+        def members_text(type_name: str) -> str:
+            return "".join(str(r.get("text") or "") for r in sess.cli(f"ptype/m {type_name}") if r.get("kind") == "~")
+
+        def field_items(expr: str, type_text: str) -> list[Any] | None:
+            got = _cxx_container(evaluate, expr, type_text)
+            if got is None:
+                return None
+            return got[0] if got[1] in {"map", "set"} else _plain_items(got[0])
+
+        graph = ObjectGraph(log, evaluate, members_text, field_items, enc_value, new_object_id)
 
         steps = 0
         current = recs
         recovered = False
         cached_frames: list[dict[str, Any]] = []
+        last_signal = ""
         last_fn = ""
-        last_level: Any = None
+        last_depth: str | None = None
         while steps < MAX_STEPS and not gdb_failed and not exited_immediately:
             stop = last_stop(current)
             reason = _stop_reason(stop)
@@ -1449,7 +1982,9 @@ def trace_native(
                     exit_code = maybe
                 if reason == "exited-signalled":
                     uncaught = True
-                    exit_code = exit_code or 1
+                if last_signal and (uncaught or exit_code):
+                    uncaught = True
+                    exit_code = _signal_status(last_signal)
                 break
             if last_error(current) and not stop:
                 # finish in the outermost frame. Recover once; a second error
@@ -1457,7 +1992,7 @@ def trace_native(
                 msg = last_error(current) or ""
                 if not recovered and ("outermost" in msg.lower() or "not meaningful" in msg.lower()):
                     recovered = True
-                    current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+                    current = resume_to_user_line()
                     continue
                 log.add("diag", "observed", {
                     "level": "error",
@@ -1478,7 +2013,7 @@ def trace_native(
                 # while a user caller is still the top user frame.
                 if last_user_stack and rv is not None:
                     finished = last_user_stack[0]
-                    parsed = parse_gdb_value(str(rv))
+                    parsed = {"true": True, "false": False}[str(rv)] if str(rv) in {"true", "false"} else parse_gdb_value(str(rv))
                     if isinstance(parsed, (int, float, bool)) or parsed is None:
                         pending_return[finished] = parsed
 
@@ -1492,18 +2027,18 @@ def trace_native(
                     raw_join = json.dumps(results)
                     if "exception throw" in raw_join or func in {"__cxa_throw", "__cxa_rethrow"} or "catch-type" in raw_join and "throw" in raw_join:
                         if not raised:
-                            exc = {"t": "obj", "type": {"name": "exception", "kind": "exception"}, "msg": "throw"}
-                            log.add("exc.raise", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, "loc": loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1}, "exc": exc})
+                            exc = {"type": "exception", "msg": "throw"}
+                            log.add("exc.raise", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, **user_site(), "exc": exc})
                             raised = True
                     if "exception caught" in raw_join or func in {"__cxa_begin_catch"} or "catch-type" in raw_join and "catch" in raw_join:
                         if not handled:
-                            log.add("exc.handled", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, "loc": loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1}})
+                            log.add("exc.handled", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, **user_site(), "exc": {"type": "exception"}})
                             handled = True
             elif exception_kind == "rust":
                 frame = _stop_frame(stop)
                 func = str(frame.get("func") or "")
                 if "begin_panic" in func and not raised:
-                    exc = {"t": "obj", "type": {"name": "panic", "kind": "exception"}, "msg": "panic"}
+                    exc = {"type": "panic", "msg": "panic"}
                     loc = loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1}
                     frames_now = list_frames()
                     for fr in frames_now:
@@ -1525,29 +2060,33 @@ def trace_native(
                             "lane": 0,
                             "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0,
                             "loc": {"f": 1},
-                            "exc": {"t": "obj", "type": {"name": "panic", "kind": "exception"}, "msg": "panic"},
+                            "exc": {"type": "panic", "msg": "panic"},
                         })
                         raised = True
                     log.add("exc.handled", "observed", {
                         "lane": 0,
                         "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0,
                         "loc": {"f": 1},
+                        "exc": {"type": "panic"},
                     })
                     handled = True
 
             if reason == "signal-received":
                 # Observed OS signal, not a language exception. Do not invent exc.raise
                 # for C; continue so a handler (if any) can run.
+                last_signal = str(results.get("signal-name") or "")
                 current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
                 steps += 1
                 continue
 
             stop_fr = _stop_frame(stop)
             fn = str(stop_fr.get("func") or "")
-            level = stop_fr.get("level")
-            if not cached_frames or fn != last_fn or level != last_level:
+            # Recursion keeps the function name, so the depth decides whether
+            # the cached stack is still the live one.
+            depth = stack_depth()
+            if not cached_frames or fn != last_fn or depth is None or depth != last_depth:
                 cached_frames = list_frames()
-                last_fn, last_level = fn, level
+                last_fn, last_depth = fn, depth
             if cached_frames and stop_fr.get("line"):
                 top = dict(cached_frames[0])
                 top["line"] = stop_fr.get("line")
@@ -1558,34 +2097,76 @@ def trace_native(
                 frame = _stop_frame(stop)
                 if frame:
                     frames = [frame]
-            users = sync_frames(frames, stop)
+            if return_candidate is not None:
+                fn_name, fn_value = return_candidate
+                new_users = user_stack(frames)
+                new_top = stack_keys(new_users)
+                still_here = bool(new_top) and new_top[0] == fn_name
+                # GDB often stops on the closing brace after a return on the
+                # same line as a condition. That brace is still this function.
+                brace = bool(new_users) and source_line(new_users[0]).strip() in {"}", "};"}
+                if not still_here:
+                    if fn_name not in pending_return:
+                        pending_return[fn_name] = fn_value
+                    return_candidate = None
+                elif not brace:
+                    return_candidate = None
+            # A stop with no user frame (library code, or a stack the debugger
+            # cannot walk) says nothing about which frames returned.
+            users = sync_frames(frames, stop) if user_stack(frames) else []
             top_user = users[0] if users else None
             current_frame = frames[0] if frames else _stop_frame(stop)
             in_user = bool(current_frame and is_user_frame(current_frame, user_files))
 
-            if in_user and top_user:
+            detour = bool(lang in {"c", "cpp"} and in_user and top_user) and detour_to_end(
+                src_lines, str(top_user.get("func") or ""),
+                last_line_at.get(frames_open.get(stack_keys(users)[0], 0)), int(top_user.get("line") or 0),
+            )
+            if in_user and top_user and not detour:
+                history.setdefault(scope[0], {}).update(asked)
+                asked.clear()
+                scope[0] = str(top_user.get("func") or "")
                 fr_id = frames_open.get(stack_keys(users)[0], 0)
                 loc = loc_of(top_user)
                 line_no = loc.get("l")
+                executed = ""
+                reread: set[str] = set()
                 if line_no and last_line_at.get(fr_id) != line_no:
                     prev = last_line_at.get(fr_id)
                     if lang in {"c", "cpp"} and prev and 1 <= prev <= len(src_lines):
-                        written.setdefault(fr_id, set()).update(names_written(src_lines[prev - 1]))
-                    log.add("line", "observed", {"lane": 0, "fr": fr_id, "loc": loc})
+                        executed = src_lines[prev - 1]
+                        written.setdefault(fr_id, set()).update(names_written(executed))
+                        reread = line_idents(executed)
+                        ran.setdefault(fr_id, set()).update(reread)
                     last_line_at[fr_id] = line_no
+                    pending_line[0] = loc
+                else:
+                    pending_line[0] = None
                 focus_line[0] = source_line(top_user)
-                variables = list_vars(focus_line[0])
+                if lang in {"c", "cpp"}:
+                    sess.prefetch([listing, *list(history.get(scope[0], {}))[:400]])
+                variables = list_vars(focus_line[0], reread)
                 # var.set for scalar ints
                 for item in variables:
                     name = str(item.get("name") or "")
                     if not name or name.startswith("__") or item.get("arg") in {"1", 1, "true", True}:
                         # still snapshot arrays even if args
                         pass
-                snapshot_arrays(fr_id, variables, loc)
+                snapshot_arrays(fr_id, variables, loc, executed)
+                if lang in {"c", "cpp"}:
+                    # A local pointer is followed only once a line has written
+                    # it; before that it holds whatever was on the stack.
+                    graph.snapshot(fr_id, [
+                        (str(v.get("name")), str(v.get("type") or ""), str(v.get("value") or ""))
+                        for v in variables
+                        if str(v.get("type") or "").rstrip().endswith(("*", "* const"))
+                        and (str(v.get("arg")) in {"1", "true"} or v.get("name") in written.get(fr_id, ()))
+                    ], loc)
                 for item in variables:
                     name = str(item.get("name") or "")
-                    if not name or name.startswith("__") or str(item.get("arg")) in {"1", "true"}:
+                    if not name or name.startswith("__"):
                         continue
+                    is_arg = str(item.get("arg")) in {"1", "true"}
                     raw = str(item.get("value") or "").strip()
                     key = f"var:{fr_id}:{name}"
                     parsed = parse_gdb_value(raw)
@@ -1595,6 +2176,7 @@ def trace_native(
                     unread = (
                         lang in {"c", "cpp"}
                         and isinstance(parsed, int)
+                        and not is_arg
                         and name not in written.get(fr_id, ())
                     )
                     if unavailable or unread:
@@ -1605,7 +2187,7 @@ def trace_native(
                                 "name": name, "v": {"t": "none"},
                             })
                         continue
-                    if isinstance(parsed, int):
+                    if isinstance(parsed, int) and (not is_arg or lang in {"c", "cpp"}):
                         prev = objects.get(key)
                         if prev != parsed:
                             objects[key] = parsed  # type: ignore[assignment]
@@ -1613,35 +2195,72 @@ def trace_native(
                                 "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
                                 "name": name, "v": enc_value(parsed),
                             })
+                    else:
+                        shown = parsed if isinstance(parsed, str) and len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"' else None
+                        if shown is None and lang in {"c", "cpp"}:
+                            shown = libstd_string(raw)
+                        if lang in {"c", "cpp"} and not is_arg and not constructed(fr_id, name, int(loc.get("l") or 0)):
+                            shown = None
+                        if isinstance(shown, str) and objects.get(key) != shown:
+                            objects[key] = shown
+                            log.add("var.set", "observed", {
+                                "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                                "name": name, "v": enc_value(shown),
+                            })
+                if pending_line[0] is not None:
+                    # After the snapshot, so a comparison on this line sees the values
+                    # the debugger is showing for it.
+                    log.add("line", "observed", {"lane": 0, "fr": fr_id, "loc": pending_line[0]})
+                    pending_line[0] = None
 
             # Decide the next debugger command
             steps += 1
             if in_user and top_user is not None:
                 text = source_line(top_user).strip()
+                returned = re.search(r"\breturn\s+([^;]+)", text)
+                if returned and last_user_stack:
+                    expr = returned.group(1).strip()
+                    if re.fullmatch(r"-?\d+", expr):
+                        return_candidate = (last_user_stack[0], int(expr))
+                    elif re.fullmatch(r"[A-Za-z_]\w*", expr):
+                        raw_ret = evaluate(expr)
+                        parsed_ret = parse_gdb_value(raw_ret or "")
+                        if isinstance(parsed_ret, int):
+                            return_candidate = (last_user_stack[0], parsed_ret)
                 is_return = text.startswith("return") or text.startswith("return;")
                 if lang == "rust" and not is_return:
                     stem = frame_stem(top_user)
                     line_here = loc_of(top_user).get("l")
                     if stem != "main" and line_here and rust_ends.get(stem) == line_here:
                         is_return = True
+                calls = set(re.findall(r"\b([A-Za-z_]\w*)\s*(?:<(?:[^;()<>]|<[^;()<>]*>)*>)?\s*\(", text))
+                # C++ reaches user code through lambdas, functors and
+                # operators that no definition pattern names; the skip
+                # rules keep stepping out of the library.
+                step_in = bool(calls & user_fns) or (lang == "cpp" and cxx_callbacks)
+                # A return that still has user code to run is stepped, not
+                # finished over, or `return f(n - 1)` records no recursion.
+                # With a breakpoint in every callee, ``finish`` stops there, and
+                # otherwise returns with this frame's value.
+                if is_return and bool(calls & (user_fns | lambda_names) - entry_points - lambda_names):
+                    is_return = False
                 # Outermost user frame (typically main): continue through a return
                 if is_return and len(users) <= 1:
                     current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
                 elif is_return:
                     current = sess.cmd("-exec-finish", running=True, timeout=run_timeout)
                 else:
-                    calls = set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", text))
-                    command = "-exec-step" if calls & user_fns else "-exec-next"
+                    command = "-exec-step" if step_in else "-exec-next"
                     current = sess.cmd(command, running=True, timeout=run_timeout)
             else:
                 # Library / trampoline: step out, or continue if finish is meaningless.
                 current = sess.cmd("-exec-finish", running=True, timeout=run_timeout)
                 if last_error(current) and not last_stop(current):
-                    current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+                    current = resume_to_user_line()
         else:
             log.add("gap", "observed", {
                 "lane": 0,
-                "reason": "truncated",
+                "reason": "max_events",
                 "scope": "events",
                 "detail": f"stopped after {MAX_STEPS} debugger steps",
             })
@@ -1653,6 +2272,12 @@ def trace_native(
             if maybe is not None:
                 exit_code = maybe
 
+        if never_read:
+            names = ", ".join(sorted({name for _, name in never_read}))
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "unsupported", "scope": "values",
+                "detail": f"the contents of these containers could not be read: {names}",
+            })
         if not catch_exceptions and exception_kind is None and lang == "c":
             log.add("gap", "observed", {
                 "lane": 0,
@@ -1661,6 +2286,7 @@ def trace_native(
                 "detail": "C has no language exceptions; this adapter does not invent them.",
             })
     except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"algoverse: ERROR tracer stopped: {type(exc).__name__}: {exc}. The recording is incomplete.\n")
         log.add("diag", "observed", {
             "level": "error",
             "code": "tracer_error",
@@ -1694,9 +2320,17 @@ def trace_native(
     log.add("lane.end", "observed", {"lane": 0})
     if uncaught:
         outcome = "exception"
-    elif exit_code != 0:
-        outcome = "exit"
     # The C exception gap is a documented language limitation, not a truncated recording.
+    if _clipped:
+        log.add("gap", "observed", {
+            "lane": 0, "reason": "unsupported", "scope": "values",
+            "detail": f"only the first {MAX_ITEMS} elements of larger containers are recorded",
+        })
+    if not any(e.get("k") == "line" for e in log.events):
+        log.add("gap", "observed", {
+            "lane": 0, "reason": "tracer_error", "scope": "events",
+            "detail": "no line of the program was observed",
+        })
     outcome, complete = session_result(outcome, exit_code, log.events)
     log.add("session.end", "observed", {
         "outcome": outcome,
@@ -1712,6 +2346,15 @@ def trace_native(
 
 
 
+def _whole_vector(evaluate, start: str, size: int) -> bool:
+    """Whether ``size`` elements from ``start`` can really belong to a vector."""
+    address = _ptr_int(evaluate(start))
+    if address is None or address < 0x10000:
+        return False
+    room = _eval_int(evaluate, f"{start.rsplit('.', 1)[0]}._M_end_of_storage-{start}") if "_M_start" in start else None
+    return (room is None or room >= size) and evaluate(f"*(({start})+{size - 1})") is not None
+
+
 def _cxx_vector(evaluate, expr: str) -> list[Any] | None:
     """Read a libstdc++ or libc++ vector's live storage. No inferior call.
 
@@ -1723,31 +2366,37 @@ def _cxx_vector(evaluate, expr: str) -> list[Any] | None:
         (f"({expr}).__begin_", f"({expr}).__end_"),
     ):
         size = _eval_int(evaluate, f"{finish}-{start}")
-        if size is None or size < 0 or size > 4096:
+        if size is None or size < 0 or size > 1 << 24:  # not a constructed vector
             continue
         if size == 0:
             if evaluate(start) is None:
                 continue
             return []
-        count = min(size, MAX_ITEMS)
+        if size > MAX_ITEMS and not _whole_vector(evaluate, start, size):
+            continue  # a half-built or destroyed object, not a long vector
+        count = _clip(size)
         raw = evaluate(f"*({start})@{count}")
         parsed = parse_gdb_value(raw) if raw else None
         if not isinstance(parsed, list) or len(parsed) != count:
             continue
         items: list[Any] = []
-        usable = False
+        # Strings are real elements; other text may be uninitialised memory.
+        usable = raw.startswith('{"')
+        nested = True  # until the first element proves not to be a container
         for i, item in enumerate(parsed):
             if isinstance(item, (int, float)):
                 items.append(item)
                 usable = True
                 continue
-            child = _cxx_vector(evaluate, f"({start})[{i}]")
+            child = _cxx_vector(evaluate, f"({start})[{i}]") if nested else None
+            # A vector is homogeneous: do not probe the siblings of a pair or struct.
+            nested = nested and (child is not None or i > 0)
             if child is not None:
                 items.append(child)
                 usable = True
                 continue
             cell = _cxx_cell(item)
-            if isinstance(cell, (list, int, float, tuple)):
+            if isinstance(cell, (list, int, float, tuple)) or (isinstance(item, dict) and isinstance(cell, str)):
                 usable = True
             items.append(cell)
         if usable:
@@ -1803,7 +2452,7 @@ def _cxx_vector_bool(evaluate, expr: str) -> list[int] | None:
         return None
     if size == 0:
         return []
-    count = min(size, MAX_ITEMS)
+    count = _clip(size)
     nwords = (start_off + count + bits - 1) // bits
     if nwords <= 0 or nwords > 128:
         return None
@@ -1834,19 +2483,357 @@ def _plain_items(items: list[Any]) -> list[Any]:
     return out
 
 
+def _closing_brace(text: str, start: int) -> int:
+    """The index of the brace closing ``text[start]``, skipping quoted text."""
+    depth, quote, i = 0, "", start
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if not depth:
+                return i
+        i += 1
+    return -1
+
+
+def fold_strings(raw: str) -> str:
+    """Every ``std::string`` dump in a printed value, replaced by its text.
+
+    Without pretty printers GDB prints the object's fields, which would be
+    recorded as the contents of whatever holds the string.
+    """
+    at = 0
+    while True:
+        start = raw.find("{_M_dataplus = ", at)
+        if start < 0:
+            return raw
+        end = _closing_brace(raw, start)
+        text = libstd_string(raw[start:end + 1]) if end > 0 else None
+        if text is None:
+            at = start + 1
+            continue
+        quoted = '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        raw = raw[:start] + quoted + raw[end + 1:]
+        at = start + len(quoted)
+
+
+def _struct_text(value: Any) -> str | None:
+    """A plain struct as ``{x=1, y=2}``; None when it holds library internals."""
+    if isinstance(value, dict):
+        parts = []
+        for name, field_value in value.items():
+            text = _struct_text(field_value)
+            if text is None or name.startswith(("_M_", "<")):
+                return None
+            parts.append(f"{name}={text}")
+        return "{" + ", ".join(parts) + "}"
+    text = str(value)
+    return None if "_M_" in text else text
+
+
 def _cxx_cell(item: Any) -> Any:
-    """A std::pair as its two observed fields. Anything else is left as printed."""
-    if isinstance(item, dict) and "first" in item and "second" in item:
-        return (item["first"], item["second"])
+    """A std::pair as its two observed fields, a plain struct as its fields' text.
+    Anything else is left as printed."""
+    if isinstance(item, dict):
+        # A pair prints its empty base class as a "<...>" entry beside its fields.
+        if {k for k in item if not str(k).startswith("<")} == {"first", "second"}:
+            return (_cxx_cell(item["first"]), _cxx_cell(item["second"]))
+        text = _struct_text(item)
+        return item if text is None else text
     return item
 
 
-def _cxx_container(evaluate, name: str) -> tuple[list[Any], str] | None:
-    """(items, storage) for a vector, or for the vector stored inside an adapter.
+def _tmpl_args(text: str, head: str) -> list[str] | None:
+    """Top-level template arguments of ``head<...>`` inside a gdb type string."""
+    match = re.search(rf"\b{re.escape(head)}\s*<", text)
+    if not match:
+        return None
+    start = match.end()
+    depth = 1
+    args: list[str] = []
+    buf = ""
+    for ch in text[start:]:
+        if ch == "<":
+            depth += 1
+            buf += ch
+        elif ch == ">":
+            depth -= 1
+            if depth == 0:
+                if buf.strip():
+                    args.append(buf.strip())
+                return args
+            buf += ch
+        elif ch == "," and depth == 1:
+            args.append(buf.strip())
+            buf = ""
+        else:
+            buf += ch
+    return None
+
+
+def _cxx_deque(evaluate, expr: str) -> list[Any] | None:
+    """libstdc++ deque from its block map. No inferior call.
+
+    The live range is ``_M_start`` to ``_M_finish``. Reading the container as a
+    vector takes words past that range.
+    """
+    start = f"({expr})._M_impl._M_start"
+    finish = f"({expr})._M_impl._M_finish"
+    if _ptr_int(evaluate(f"{start}._M_node")) is None:
+        return None
+    if _ptr_int(evaluate(f"{finish}._M_node")) is None:
+        return None
+    same = _ptr_int(evaluate(f"{start}._M_node")) == _ptr_int(evaluate(f"{finish}._M_node"))
+    if same:
+        count = _eval_int(evaluate, f"({finish}._M_cur)-({start}._M_cur)")
+        if count is None or count < 0 or count > 4096:
+            return None
+        if count == 0:
+            return []
+        raw = evaluate(f"*({start}._M_cur)@{_clip(count)}")
+        parsed = parse_gdb_value(raw) if raw else None
+        if not isinstance(parsed, list):
+            return None
+        return [_cxx_cell(item) if not isinstance(item, (int, float)) else item for item in parsed]
+    nodes = _eval_int(evaluate, f"({finish}._M_node)-({start}._M_node)")
+    buf = _eval_int(evaluate, f"({start}._M_last)-({start}._M_first)")
+    head = _eval_int(evaluate, f"({start}._M_last)-({start}._M_cur)")
+    tail = _eval_int(evaluate, f"({finish}._M_cur)-({finish}._M_first)")
+    if None in (nodes, buf, head, tail) or nodes is None or nodes < 1 or buf is None or buf < 1:
+        return None
+    if head is None or tail is None or head < 0 or tail < 0:
+        return None
+    _clip(head + (nodes - 1) * buf + tail)  # flags a deque longer than the cap
+    if nodes > 64:
+        return None
+    items: list[Any] = []
+
+    def take(raw: str | None, count: int) -> bool:
+        parsed = parse_gdb_value(raw) if raw else None
+        if count == 1 and isinstance(parsed, (int, float)):
+            parsed = [parsed]
+        if not isinstance(parsed, list) or len(parsed) != count:
+            return False
+        for item in parsed:
+            items.append(item if isinstance(item, (int, float)) else _cxx_cell(item))
+        return True
+
+    room = MAX_ITEMS
+    if head and room:
+        n = min(head, room)
+        if not take(evaluate(f"*({start}._M_cur)@{n}"), n):
+            return None
+        room -= n
+    for i in range(1, nodes):
+        if room <= 0:
+            break
+        n = min(buf, room)
+        if not take(evaluate(f"*(({start}._M_node)[{i}])@{n}"), n):
+            return None
+        room -= n
+    if room and tail:
+        n = min(tail, room)
+        if not take(evaluate(f"*({finish}._M_first)@{n}"), n):
+            return None
+    return items
+
+
+def _cxx_assoc(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | None:
+    """(kind, items) for a libstdc++ map or set. The tree is walked by parent
+    and child pointers. No lookup call."""
+    count = _eval_int(evaluate, f"({name})._M_t._M_impl._M_node_count")
+    if count is None or count < 0 or count > 4096:
+        return None
+    map_args = _tmpl_args(type_text, "map")
+    set_args = _tmpl_args(type_text, "set")
+    if map_args and len(map_args) >= 2:
+        kind = "map"
+        key = map_args[0] if "const" in map_args[0] else f"{map_args[0]} const"
+        value_type = f"std::pair<{key}, {map_args[1]}>"
+    elif set_args:
+        kind = "set"
+        value_type = set_args[0]
+    else:
+        return None
+    if count == 0:
+        return kind, []
+    base = f"({name})._M_t._M_impl"
+    header = _ptr_int(evaluate(f"&({base}._M_header)"))
+    node = _ptr_int(evaluate(f"{base}._M_header._M_left"))
+    if not header or not node:
+        return None
+    out: list[Any] = []
+    seen: set[int] = set()
+    while node and node != header and len(out) < _clip(count):
+        if node in seen:
+            return None
+        seen.add(node)
+        addr = hex(node)
+        raw = evaluate(f"*({value_type}*)((std::_Rb_tree_node<{value_type} >*){addr})->_M_storage._M_storage")
+        parsed = parse_gdb_value(raw) if raw else None
+        if kind == "map":
+            cell = _cxx_cell(parsed)
+            if not isinstance(cell, tuple):
+                return None
+            out.append(cell)
+        else:
+            parsed = _cxx_cell(parsed)
+            if not isinstance(parsed, (int, float, str, tuple)):
+                return None
+            out.append(parsed)
+        right = _ptr_int(evaluate(f"((std::_Rb_tree_node_base*){addr})->_M_right"))
+        if right and right != header:
+            node = right
+            while True:
+                left = _ptr_int(evaluate(f"((std::_Rb_tree_node_base*){hex(node)})->_M_left"))
+                if not left or left == header:
+                    break
+                node = left
+            continue
+        parent = _ptr_int(evaluate(f"((std::_Rb_tree_node_base*){addr})->_M_parent"))
+        while parent and parent != header:
+            right_of = _ptr_int(evaluate(f"((std::_Rb_tree_node_base*){hex(parent)})->_M_right"))
+            if right_of != node:
+                break
+            node = parent
+            parent = _ptr_int(evaluate(f"((std::_Rb_tree_node_base*){hex(node)})->_M_parent"))
+        node = parent or 0
+    return kind, out
+
+
+def _cxx_list(evaluate, name: str, type_text: str) -> list[Any] | None:
+    """libstdc++ list from the sentinel's circular links. No inferior call.
+
+    The header stores the size. Each node holds the element in ``_M_storage``,
+    the same aligned buffer a red-black node uses.
+    """
+    args = _tmpl_args(type_text, "list")
+    if not args:
+        return None
+    value_type = args[0]
+    count = _eval_int(evaluate, f"({name})._M_impl._M_node._M_size")
+    if count is None or count < 0 or count > 4096:
+        return None
+    if count == 0:
+        return []
+    sentinel = _ptr_int(evaluate(f"&({name})._M_impl._M_node"))
+    node = _ptr_int(evaluate(f"({name})._M_impl._M_node._M_next"))
+    if not sentinel or not node:
+        return None
+    out: list[Any] = []
+    seen: set[int] = set()
+    while node and node != sentinel and len(out) < _clip(count):
+        if node in seen:
+            return None
+        seen.add(node)
+        addr = hex(node)
+        raw = evaluate(f"*({value_type}*)((std::_List_node<{value_type} >*){addr})->_M_storage._M_storage")
+        parsed = parse_gdb_value(raw) if raw else None
+        if not isinstance(parsed, (int, float, str)):
+            return None
+        out.append(parsed)
+        node = _ptr_int(evaluate(f"((std::__detail::_List_node_base*){addr})->_M_next")) or 0
+    if len(out) != _clip(count):
+        return None
+    return out
+
+
+def _cxx_hash(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | None:
+    """(kind, items) for a libstdc++ unordered_map or unordered_set.
+
+    Elements are the chain that starts at ``_M_before_begin``, not a walk of
+    the buckets. No hash or lookup call.
+    """
+    map_args = _tmpl_args(type_text, "unordered_map")
+    set_args = _tmpl_args(type_text, "unordered_set")
+    if map_args and len(map_args) >= 2:
+        kind = "map"
+        key = map_args[0] if "const" in map_args[0] else f"{map_args[0]} const"
+        value_type = f"std::pair<{key}, {map_args[1]}>"
+    elif set_args:
+        kind = "set"
+        value_type = set_args[0]
+    else:
+        return None
+    count = _eval_int(evaluate, f"({name})._M_h._M_element_count")
+    if count is None or count < 0 or count > 4096:
+        return None
+    if count == 0:
+        return kind, []
+    node = _ptr_int(evaluate(f"({name})._M_h._M_before_begin._M_nxt"))
+    if not node:
+        return None
+    out: list[Any] = []
+    seen: set[int] = set()
+    while node and len(out) < _clip(count):
+        if node in seen:
+            return None
+        seen.add(node)
+        addr = hex(node)
+        raw = None
+        for cached in ("false", "true"):  # string keys keep their hash in the node
+            raw = raw or evaluate(
+                f"*({value_type}*)((std::__detail::_Hash_node<{value_type}, {cached}>*){addr})->_M_storage._M_storage"
+            )
+        parsed = parse_gdb_value(raw) if raw else None
+        if kind == "map":
+            cell = _cxx_cell(parsed)
+            if not isinstance(cell, tuple):
+                return None
+            out.append(cell)
+        else:
+            parsed = _cxx_cell(parsed)
+            if not isinstance(parsed, (int, float, str, tuple)):
+                return None
+            out.append(parsed)
+        node = _ptr_int(evaluate(f"((std::__detail::_Hash_node_base*){addr})->_M_nxt")) or 0
+    if len(out) != _clip(count):
+        return None
+    return kind, out
+
+
+_STD_CONTAINER = re.compile(
+    r"\s*type = (?:const )?std::(?:__cxx11::)?(?:vector|deque|list|map|set|unordered_map|unordered_set|"
+    r"queue|stack|priority_queue)<")
+_PLAIN_VECTOR = re.compile(r"\s*type = (?:const )?std::vector<")
+
+
+def _cxx_container(evaluate, name: str, type_text: str = "") -> tuple[list[Any], str] | None:
+    """(items, storage) for a vector, deque, map, set, or an adapter's vector.
 
     ``adapter`` means the elements came from the wrapped container (``.c``).
     The caller decides queue, stack or priority_queue from the real type.
     """
+    if _PLAIN_VECTOR.match(type_text):
+        # The debugger already named the layout; skip probing the others.
+        seq = _cxx_vector(evaluate, name)
+        return (seq, "vector") if seq is not None else None
+    assoc = _cxx_assoc(evaluate, name, type_text)
+    if assoc is not None:
+        return assoc[1], assoc[0]
+    hashed = _cxx_hash(evaluate, name, type_text)
+    if hashed is not None:
+        return hashed[1], hashed[0]
+    if _tmpl_args(type_text, "unordered_map") or _tmpl_args(type_text, "unordered_set"):
+        return None
+    listed = _cxx_list(evaluate, name, type_text)
+    if listed is not None:
+        return listed, "list"
+    if _tmpl_args(type_text, "list"):
+        return None
+    is_deque = _ptr_int(evaluate(f"({name})._M_impl._M_start._M_node")) is not None
+    deq = _cxx_deque(evaluate, name) if is_deque else None
+    if is_deque:
+        return (deq, "deque") if deq is not None else None
     seq = _cxx_vector(evaluate, name)
     if seq is not None:
         return seq, "vector"
@@ -1878,7 +2865,7 @@ def _rust_vec_items(sess: GdbSession, evaluate, name: str) -> list[Any] | None:
         return None
     if length == 0:
         return []
-    count = min(int(length), MAX_ITEMS)
+    count = _clip(int(length))
     ptr_exprs = (
         f"{name}.buf.inner.ptr.pointer",  # rustc 1.100 RawVecInner / NonNull
         f"{name}.buf.inner.ptr.pointer.pointer",  # rustc 1.85 Unique<NonNull>
@@ -1915,7 +2902,7 @@ def _rust_slice_items(sess: GdbSession, evaluate, name: str) -> list[Any] | None
         return None
     if length == 0:
         return []
-    count = min(int(length), MAX_ITEMS)
+    count = _clip(int(length))
     raw_ptr = evaluate(f"{name}.data_ptr") or evaluate(f"{name}.ptr")
     if not raw_ptr:
         return None

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import sys
 import uuid
 from pathlib import Path
 from typing import Any
@@ -388,13 +389,15 @@ def trace_csharp(
                     entries = _csharp_dict(sess, name, raw)
                     if entries is not None:
                         publish_dict(name, entries)
-                        continue
+                    # A dictionary also answers .Count and an indexer; it is never a list.
+                    continue
                 items = _csharp_list(sess, name, raw)
                 if items is None:
                     continue
                 key = f"{fr_id}:{name}"
                 items_enc = [enc_value(x) for x in items[:MAX_ITEMS]]
-                if key not in objects:
+                if "items" not in objects.get(key, {}):
+                    # New name, or the name now holds a different kind of object.
                     oid = next_oid
                     next_oid += 1
                     objects[key] = {"oid": oid, "items": items}
@@ -407,7 +410,8 @@ def trace_csharp(
                     old = objects[key]["items"]
                     oid = objects[key]["oid"]
                     if old != items:
-                        n = max(len(old), len(items))
+                        # Same length: one write per changed slot. Otherwise one replace.
+                        n = len(items) if len(old) == len(items) else 0
                         for i in range(min(n, MAX_ITEMS)):
                             ov = old[i] if i < len(old) else None
                             nv = items[i] if i < len(items) else None
@@ -420,10 +424,11 @@ def trace_csharp(
                                     rec["old"] = enc_value(ov)
                                 log.add("obj.mut", "reconstructed", rec)
                         objects[key]["items"] = items
-                        log.add("obj.mut", "reconstructed", {
-                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "op": "snapshot",
-                            "snap": {"kind": "list", "items": items_enc, "len": len(items)},
-                        })
+                        if len(old) != len(items):
+                            log.add("obj.mut", "reconstructed", {
+                                "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "op": "replace",
+                                "snap": {"kind": "list", "items": items_enc, "len": len(items)},
+                            })
 
         def sync_frames(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
             nonlocal next_fr
@@ -507,7 +512,7 @@ def trace_csharp(
                         "lane": 0,
                         "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0,
                         "loc": loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1},
-                        "exc": {"t": "obj", "type": {"name": name, "kind": "exception"}, "msg": msg or "throw"},
+                        "exc": {"type": name, "msg": msg or "throw"},
                     })
                     raised = True
                 if stage in {"catch", "user-unhandled"} and raised and not handled and stage == "catch":
@@ -515,8 +520,7 @@ def trace_csharp(
                     log.add("exc.handled", "observed", {
                         "lane": 0,
                         "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0,
-                        "loc": loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1},
-                    })
+                        "loc": loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1}, "exc": {"type": "exception"}})
 
             frames = list_frames()
             if not frames:
@@ -577,15 +581,15 @@ def trace_csharp(
                         log.add("exc.handled", "observed", {
                             "lane": 0,
                             "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0,
-                            "loc": loc_of(nframe),
-                        })
+                            "loc": loc_of(nframe), "exc": {"type": "exception"}})
                         handled = True
         else:
             log.add("gap", "observed", {
-                "lane": 0, "reason": "truncated", "scope": "events",
+                "lane": 0, "reason": "max_events", "scope": "events",
                 "detail": f"stopped after {MAX_STEPS} debugger steps",
             })
     except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"algoverse: ERROR tracer stopped: {type(exc).__name__}: {exc}. The recording is incomplete.\n")
         log.add("diag", "observed", {
             "level": "error", "code": "tracer_error", "message": str(exc),
             "component": "adapter",
@@ -607,10 +611,8 @@ def trace_csharp(
     log.add("lane.end", "observed", {"lane": 0})
     if uncaught:
         outcome = "exception"
-    elif exit_code != 0:
-        outcome = "exit"
     complete = True
-    if any(e.get("k") == "gap" and e.get("reason") == "truncated" for e in log.events):
+    if any(e.get("k") == "gap" and e.get("reason") in {"max_events", "timeout"} for e in log.events):
         complete = False
     log.add("session.end", "observed", {
         "outcome": outcome, "complete": complete,

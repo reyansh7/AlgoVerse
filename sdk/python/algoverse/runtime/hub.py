@@ -452,7 +452,8 @@ class HubHandler(BaseHTTPRequestHandler):
             return self._send(404, b"not found")
         ctype = _MIME.get(target.suffix.lower(), "application/octet-stream")
         extra = {"Content-Security-Policy": _CSP} if target.suffix == ".html" else {}
-        if rel.startswith("assets/"):
+        # The shell names a hashed bundle. Caching index.html keeps a session on the previous Studio.
+        if target.suffix == ".html" or rel.startswith("assets/"):
             extra["Cache-Control"] = "no-store"
         self._send(200, target.read_bytes(), ctype, extra)
 

@@ -133,13 +133,16 @@ def _excluded_prefixes() -> tuple[str, ...]:
 
 
 _EXCLUDED = _excluded_prefixes()
+_SITE_MARKERS = (f"{os.sep}site-packages{os.sep}", f"{os.sep}dist-packages{os.sep}")
 
 
 def is_user_file(filename: str) -> bool:
     if not filename or filename.startswith("<"):
         return False
     p = os.path.normcase(os.path.abspath(filename))
-    return not p.startswith(_EXCLUDED)
+    # Per-user and extra site directories are libraries too; sysconfig only
+    # names the interpreter's own.
+    return not p.startswith(_EXCLUDED) and not any(m in p for m in _SITE_MARKERS)
 
 
 def _type_name(t: type) -> str:
@@ -196,6 +199,12 @@ def _object_capturable(t) -> bool:
         return hit[1]
     ok = True
     try:
+        # A library's object (a decorator, an import hook, a logger) is not the
+        # program's data.
+        owner = sys.modules.get(_TYPE_DICT(t).get("__module__"))
+        origin = getattr(owner, "__dict__", {}).get("__file__")
+        if type(origin) is str and not is_user_file(origin):
+            ok = False
         mro = _TYPE_MRO(t)
         if mro[-1] is not object:
             ok = False
@@ -1225,6 +1234,11 @@ class MonitoringBackend:
             ps = frames.get(id(f))
             if ps is not None:
                 parent = ps.fr
+                # A call in the middle of a line (``for v in xs: f(v)``): the
+                # caller's names must be current before the callee starts.
+                li = ps.info.lines.get(ps.line) if ps.line is not None else None
+                if li is not None and li.stores:
+                    self._stores(ps, f, li, li.loc or {"f": ps.info.fid, "l": ps.line})
                 break
             f = f.f_back
             hops += 1
@@ -1302,6 +1316,48 @@ class MonitoringBackend:
             except (LookupError, ArithmeticError):
                 st.pend = None
 
+    def _stores(self, st: _Frame, frame, li, loc: dict):
+        """Record the names the current line binds that differ from what was
+        recorded. Safe in the middle of a line: an unassigned name is unchanged."""
+        fl = frame.f_locals
+        g = frame.f_globals
+        keys = st.keys
+        # structure detail is "frames, objects, mutations" (api.md): induction
+        # variables of ``for x in range(...)`` are not structure mutations.
+        skip_range_for = li.range_for and not self.lines_detail
+        for scope, nm in li.stores:
+            v = g.get(nm, _MISSING) if scope == "global" else fl.get(nm, _MISSING)
+            old = keys.get(nm, _MISSING)
+            if type(v) is int and -_MAX_SAFE <= v <= _MAX_SAFE:
+                # hot path: exact small int (loop counters)
+                if old is not _MISSING and old[0] is int and old[1] == v:
+                    continue
+                keys[nm] = (int, v)
+                st.vals[nm] = v
+                if not skip_range_for:
+                    evl = self.ev
+                    evl.append((2, len(evl), _now() - self.t0, st.fr, loc["f"], loc["l"], scope, nm, v))
+                continue
+            if v is _MISSING:
+                if old is not _MISSING:
+                    del st.keys[nm]
+                    st.vals.pop(nm, None)
+                    e = {"seq": 0, "k": "var.del", "t": _now() - self.t0, "p": "reconstructed",
+                         "lane": 0, "fr": st.fr, "loc": loc, "scope": scope, "name": nm}
+                    self._add(e)
+                continue
+            k = self._key(v)
+            # exact built-in scalars or ids only: no user __eq__ can run here
+            if old is not _MISSING and old[0] is k[0] and (old[1] is k[1] or old[1] == k[1]):
+                continue
+            st.keys[nm] = k
+            ev = self.enc(v)
+            st.vals[nm] = ev
+            e = {"seq": 0, "k": "var.set", "t": _now() - self.t0, "p": "reconstructed", "lane": 0,
+                 "fr": st.fr, "loc": loc, "scope": scope, "name": nm, "v": ev}
+            self._add(e)
+        return fl
+
     def _flush(self, st: _Frame, frame) -> None:
         li = st.info.lines.get(st.line)
         if li is None:
@@ -1309,45 +1365,7 @@ class MonitoringBackend:
         loc = li.loc
         if loc is None:
             loc = li.loc = {"f": st.info.fid, "l": st.line}
-        fl = None
-        if li.stores:
-            fl = frame.f_locals
-            g = frame.f_globals
-            keys = st.keys
-            # structure detail is "frames, objects, mutations" (api.md): induction
-            # variables of ``for x in range(...)`` are not structure mutations.
-            skip_range_for = li.range_for and not self.lines_detail
-            for scope, nm in li.stores:
-                v = g.get(nm, _MISSING) if scope == "global" else fl.get(nm, _MISSING)
-                old = keys.get(nm, _MISSING)
-                if type(v) is int and -_MAX_SAFE <= v <= _MAX_SAFE:
-                    # hot path: exact small int (loop counters)
-                    if old is not _MISSING and old[0] is int and old[1] == v:
-                        continue
-                    keys[nm] = (int, v)
-                    st.vals[nm] = v
-                    if not skip_range_for:
-                        evl = self.ev
-                        evl.append((2, len(evl), _now() - self.t0, st.fr, loc["f"], loc["l"], scope, nm, v))
-                    continue
-                if v is _MISSING:
-                    if old is not _MISSING:
-                        del st.keys[nm]
-                        st.vals.pop(nm, None)
-                        e = {"seq": 0, "k": "var.del", "t": _now() - self.t0, "p": "reconstructed",
-                             "lane": 0, "fr": st.fr, "loc": loc, "scope": scope, "name": nm}
-                        self._add(e)
-                    continue
-                k = self._key(v)
-                # exact built-in scalars or ids only: no user __eq__ can run here
-                if old is not _MISSING and old[0] is k[0] and (old[1] is k[1] or old[1] == k[1]):
-                    continue
-                st.keys[nm] = k
-                ev = self.enc(v)
-                st.vals[nm] = ev
-                e = {"seq": 0, "k": "var.set", "t": _now() - self.t0, "p": "reconstructed", "lane": 0,
-                     "fr": st.fr, "loc": loc, "scope": scope, "name": nm, "v": ev}
-                self._add(e)
+        fl = self._stores(st, frame, li, loc) if li.stores else None
         if li.hint is not None and not st.dirty:
             p = st.pend
             if p is not None:
@@ -1702,7 +1720,10 @@ class MonitoringBackend:
                         st.dirty = True
                 except Exception as exc:  # noqa: BLE001
                     backend._fail(exc)
-                return DISABLE
+                # This call can run again at the same instruction (a loop).
+                # DISABLE would turn that instruction off, so the second
+                # heappop would vanish and its list edit would never be diffed.
+                return None
             if id(callable_) in _PURE_CALLABLES:
                 return DISABLE
             try:
@@ -1754,6 +1775,18 @@ class MonitoringBackend:
                     st = backend._attach(frame, code)
                     return None
                 backend._emit("frame.resume", "observed", lane=0, fr=st.fr, how="next")
+            except Exception as exc:  # noqa: BLE001
+                backend._fail(exc)
+            return None
+
+        def py_throw(code, off, exc_):
+            # close() and throw() resume a suspended frame without PY_RESUME.
+            if code not in codes or _get_ident() != owner:
+                return None
+            try:
+                st = frames.get(id(_getframe(1)))
+                if st is not None:
+                    backend._emit("frame.resume", "observed", lane=0, fr=st.fr, how="throw")
             except Exception as exc:  # noqa: BLE001
                 backend._fail(exc)
             return None
@@ -1821,6 +1854,7 @@ class MonitoringBackend:
         reg(tool, E.PY_YIELD, py_yield)
         reg(tool, E.PY_RESUME, py_resume)
         reg(tool, E.PY_UNWIND, py_unwind)
+        reg(tool, E.PY_THROW, py_throw)
         reg(tool, E.RAISE, mk_exc("exc.raise"))
         reg(tool, E.RERAISE, mk_exc("exc.reraise"))
         reg(tool, E.EXCEPTION_HANDLED, mk_exc("exc.handled"))
@@ -1829,7 +1863,7 @@ class MonitoringBackend:
         else:  # 3.14+
             reg(tool, E.BRANCH_LEFT, branch)
             reg(tool, E.BRANCH_RIGHT, branch)
-        self._registered = [E.PY_START, E.LINE, E.CALL, E.PY_RETURN, E.PY_YIELD, E.PY_RESUME, E.PY_UNWIND,
+        self._registered = [E.PY_START, E.LINE, E.CALL, E.PY_RETURN, E.PY_YIELD, E.PY_RESUME, E.PY_UNWIND, E.PY_THROW,
                             E.RAISE, E.RERAISE, E.EXCEPTION_HANDLED] + (
             [E.BRANCH] if hasattr(E, "BRANCH") else [E.BRANCH_LEFT, E.BRANCH_RIGHT])
 
@@ -1860,7 +1894,7 @@ class MonitoringBackend:
             info = self.codes.get(attach_frame.f_code) or self._code_info(attach_frame.f_code)
             st = self._enter(attach_frame, info, attached=True)
             st.line = None
-        _mon.set_events(self.tool, E.PY_START | E.PY_UNWIND | E.RAISE | E.RERAISE | E.EXCEPTION_HANDLED)
+        _mon.set_events(self.tool, E.PY_START | E.PY_UNWIND | E.PY_THROW | E.RAISE | E.RERAISE | E.EXCEPTION_HANDLED)
         return True
 
     def _disable_hooks(self) -> None:

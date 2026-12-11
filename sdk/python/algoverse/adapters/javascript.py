@@ -138,7 +138,7 @@ def run_javascript(
         if open_browser and out.is_file():
             try:
                 from algoverse.cli import cmd_open
-                cmd_open(str(out), out=None, open_browser=True, theme="dark")
+                cmd_open(str(out), out=None, open_browser=True, theme="dark", print_uri=False)
             except Exception as exc:  # noqa: BLE001
                 _stderr(f"WARNING could not open Studio: {exc}")
         return int(code or 0)

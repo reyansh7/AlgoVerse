@@ -509,7 +509,8 @@ def trace_go(
                 old = objects[key]["items"]
                 oid = objects[key]["oid"]
                 if old != items:
-                    n = max(len(old), len(items))
+                    # Same length: one write per changed slot. Otherwise one replace.
+                    n = len(items) if len(old) == len(items) else 0
                     for i in range(min(n, MAX_ITEMS)):
                         ov = old[i] if i < len(old) else None
                         nv = items[i] if i < len(items) else None
@@ -522,11 +523,12 @@ def trace_go(
                                 rec["old"] = enc_value(ov)
                             log.add("obj.mut", "reconstructed", rec)
                     objects[key]["items"] = items
-                    log.add("obj.mut", "reconstructed", {
-                        "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
-                        "op": "snapshot",
-                        "snap": {"kind": "list", "items": items_enc, "len": len(items)},
-                    })
+                    if len(old) != len(items):
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                            "op": "replace",
+                            "snap": {"kind": "list", "items": items_enc, "len": len(items)},
+                        })
 
     def user_stack_from() -> tuple[list[str], dict[str, Any]]:
         assert rpc is not None
@@ -580,15 +582,14 @@ def trace_go(
                     "lane": 0,
                     "fr": frames_open.get(names[0], 0) if names else 0,
                     "loc": loc_of(top_user) if top_user else {"f": 1},
-                    "exc": {"t": "obj", "type": {"name": "panic", "kind": "exception"}, "msg": "panic"},
+                    "exc": {"type": "panic", "msg": "panic"},
                 })
                 raised = True
             if raised and not handled and is_user:
                 log.add("exc.handled", "observed", {
                     "lane": 0,
                     "fr": frames_open.get(names[0], 0) if names else 0,
-                    "loc": loc_of(th),
-                })
+                    "loc": loc_of(th), "exc": {"type": "panic"}})
                 handled = True
 
             sync_frames(names, top_user or th)
@@ -628,7 +629,7 @@ def trace_go(
                 result = command("stepOut")
         else:
             log.add("gap", "observed", {
-                "lane": 0, "reason": "truncated", "scope": "events",
+                "lane": 0, "reason": "max_events", "scope": "events",
                 "detail": f"stopped after {MAX_STEPS} debugger steps",
             })
             result = command("halt")
@@ -636,6 +637,7 @@ def trace_go(
             if state.get("exited"):
                 exit_code = int(state.get("exitStatus") or 0)
     except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"algoverse: ERROR tracer stopped: {type(exc).__name__}: {exc}. The recording is incomplete.\n")
         log.add("diag", "observed", {
             "level": "error", "code": "tracer_error", "message": str(exc),
             "component": "adapter",
@@ -688,11 +690,9 @@ def trace_go(
     log.add("lane.end", "observed", {"lane": 0})
     if uncaught or (raised and not handled and exit_code != 0):
         outcome = "exception"
-    elif exit_code != 0:
-        outcome = "exit"
     else:
         outcome = "return"
-    complete = not any(e.get("k") == "gap" and e.get("reason") == "truncated" for e in log.events)
+    complete = not any(e.get("k") == "gap" and e.get("reason") in {"max_events", "timeout"} for e in log.events)
     log.add("session.end", "observed", {
         "outcome": outcome, "complete": complete,
         "events": len(log.events) + 1, "dropped": 0, "exit_code": exit_code,
@@ -736,7 +736,7 @@ def run_go(script: Path, argv: list[str], *, save: str | None, open_browser: boo
         if open_browser and out.is_file():
             try:
                 from algoverse.cli import cmd_open
-                cmd_open(str(out), out=None, open_browser=True, theme="dark")
+                cmd_open(str(out), out=None, open_browser=True, theme="dark", print_uri=False)
             except Exception as exc:  # noqa: BLE001
                 _stderr(f"WARNING could not open Studio: {exc}")
         return int(rc)

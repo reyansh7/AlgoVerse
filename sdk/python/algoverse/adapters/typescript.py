@@ -66,6 +66,9 @@ def compile_report(script: Path, blob: str) -> list[str]:
 def emit_js(tsc: str, script: Path, outdir: Path) -> tuple[int, str]:
     cmd = [tsc, *_TSC_FLAGS, "--outDir", str(outdir), str(script)]
     proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    if proc.returncode and "TS5112" in (proc.stdout or ""):
+        # TypeScript 6+ refuses file arguments below a tsconfig.json without this.
+        proc = subprocess.run([tsc, "--ignoreConfig", *cmd[1:]], check=False, capture_output=True, text=True)
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
