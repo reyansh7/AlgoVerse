@@ -19,6 +19,7 @@ import type { IrEvent, Value } from "../types";
 import { STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
 import { choosePanels, describe, streamHasString } from "../structures";
 import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
+import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote } from "./note";
 import {
   adjacency, CAP_CELLS, CAP_FRAMES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
   layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
@@ -46,6 +47,8 @@ export interface EngineStep {
   line?: number;
   hl: [string, Role][];
   ids: IdOp[];
+  /** Values read and written, from the replayed frame. Absent when nothing was bound. */
+  note?: StepNote;
 }
 
 export interface EngineOptions {
@@ -128,11 +131,18 @@ export class Engine {
   private tree: { nodes: CallNode[]; leaves: number; depth: number } | null = null;
   /** String shown at each step. After the frame returns, the last text stays so the panel does not go blank. */
   private stringAt: string[] = [];
+  /** First heapq or priority-queue call for a list. Earlier steps are still an array. */
+  private heapFrom = new Map<number, number>();
 
   constructor(private stream: IrStream, private rec: Recognition, private opts: EngineOptions = {}) {
     this.width = opts.width ?? 1000;
     this.height = opts.height ?? 560;
     this.replay = new Replay(stream.events, opts.checkpointEvery ?? 2048);
+    for (const e of stream.events) {
+      if (e.k !== "call.native" || !(e.fn.startsWith("heapq.heap") || e.fn.startsWith("std.priority_queue."))) continue;
+      const a = e.args?.[0];
+      if (a && a.t === "ref" && !this.heapFrom.has(a.oid)) this.heapFrom.set(a.oid, e.seq);
+    }
     this.choose(opts);
     this.omitted = this.plan(opts.maxSteps ?? 20000);
     this.addCallTree();
@@ -226,13 +236,17 @@ export class Engine {
     let omitted = 0;
     let usedOps = 0;
     let capped = false;
+    let resultText = "";
+    const liveBinds: Map<string, LiveBind> = new Map();
+    const pending: Map<string, StepChange> = new Map();
 
     const push = (s: Omit<EngineStep, "i">) => {
       if (this.steps.length >= maxSteps) return false;
       if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
       const live = this.pickString(state);
       this.stringAt.push(live || this.stringAt[this.stringAt.length - 1] || "");
-      this.steps.push({ ...s, i: this.steps.length });
+      const note = finishNote(pending, state, this.lineOf(s.fid, s.line), s.sentence, resultText);
+      this.steps.push({ ...s, note, i: this.steps.length });
       for (const op of s.ids) applyId(ids, op);
       return true;
     };
@@ -265,6 +279,11 @@ export class Engine {
       const e = events[q];
       while (bi < events.length && events[bi].seq < e.seq) apply(before, events[bi++]);
       apply(state, e);
+      if (e.k === "frame.exit" && e.how === "return" && e.v && e.v.t !== "none") {
+        const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "";
+        if (name && !name.startsWith("<")) resultText = `${name} returns ${short(state, e.v, 24)}`;
+      }
+      absorb(liveBinds, pending, snapLive(state));
       this.track(e, state, panelOids, maxLen);
       if (hasFrames) this.noteCall(e, state);
       // obj.* events carry no location: use the line the active frame is on
@@ -482,7 +501,8 @@ export class Engine {
     if (this.opts.done && !capped) {
       const out: IdOp[] = [];
       reconcile(out);
-      push({ seq: events.length, primitive: "highlight", label: "Done", sentence: "Finished", evidence: this.stream.end ? [this.stream.end.seq] : [], hl: [], ids: out });
+      const answer = this.finishedAnswer(state);
+      push({ seq: events.length, primitive: "highlight", label: "Done", sentence: answer.text ? `Finished · ${answer.text}` : "Finished", evidence: this.stream.end ? [this.stream.end.seq] : [], fid: answer.fid, line: answer.line, hl: [], ids: out });
     }
 
     if (this.panels.some((p) => p.kind === "array" || p.kind === "string")) { this.cursors = discoverCursors(events, this.stream.sources.values()); this.targets = cursorTargets(this.stream.sources.values()); }
@@ -726,19 +746,20 @@ export class Engine {
       const show = [...main].sort((a, b) => this.gridRank(a.kind) - this.gridRank(b.kind));
       const live = show.filter((p) => !empty(p));
       const dead = show.filter((p) => empty(p));
-      const gap = 16;
-      const deadH = dead.length ? dead.length * COLLAPSED + (dead.length - 1) * 8 + gap : 0;
+      // Rows need room for the lower panel's title, which sits above its box.
+      const gap = 16, rowGap = 32;
+      const deadH = dead.length ? dead.length * COLLAPSED + (dead.length - 1) * 8 + rowGap : 0;
       const gridH = Math.max(COLLAPSED, H - top - pad - deadH);
       const cols = 2;
       const rows = Math.max(1, Math.ceil(live.length / cols));
       const cw = (width - gap * (cols - 1)) / cols;
-      const ch = (gridH - gap * (rows - 1)) / rows;
+      const ch = (gridH - rowGap * (rows - 1)) / rows;
       live.forEach((p, i) => {
         const c = i % cols;
         const r = Math.floor(i / cols);
-        boxes.set(p.id, { x: pad + c * (cw + gap), y: top + r * (ch + gap), w: cw, h: ch });
+        boxes.set(p.id, { x: pad + c * (cw + gap), y: top + r * (ch + rowGap), w: cw, h: ch });
       });
-      let y = top + gridH + (dead.length ? gap : 0);
+      let y = top + gridH + (dead.length ? rowGap : 0);
       for (const p of dead) {
         boxes.set(p.id, { x: pad, y, w: width, h: COLLAPSED });
         y += COLLAPSED + 8;
@@ -799,6 +820,31 @@ export class Engine {
     return ids;
   }
 
+  private lineOf(fid: number | undefined, line: number | undefined): string | undefined {
+    if (fid === undefined || line === undefined || line < 1) return undefined;
+    const text = this.stream.sources.get(fid)?.text;
+    if (!text) return undefined;
+    return text.split("\n")[line - 1];
+  }
+
+  /** The last user-function return still on the recording. The finished step keeps it, and stays on that function's file. */
+  private finishedAnswer(state: State): { text: string; fid?: number; line?: number } {
+    const names = new Map<number, { name: string; fid?: number; line?: number }>();
+    const at = new Map<number, { f: number; l: number }>();
+    let hit: { text: string; fid?: number; line?: number } = { text: "" };
+    for (const e of this.stream.events) {
+      if (e.k === "line") at.set(e.fr, e.loc);
+      if (e.k === "frame.enter") names.set(e.fr, { name: e.fn.name, fid: e.fn.fid, line: e.fn.line });
+      if (e.k !== "frame.exit" || e.how !== "return" || !e.v || e.v.t === "none") continue;
+      const fn = names.get(e.fr);
+      const label = fn?.name;
+      if (!fn || !label || label.startsWith("<")) continue;
+      const loc = at.get(e.fr);
+      hit = { text: `${fn.name} returns ${short(state, e.v, 24)}`, fid: loc?.f ?? fn.fid, line: loc?.l ?? fn.line };
+    }
+    return hit;
+  }
+
   setPinned(ids: string[]): void {
     this.pinned = ids.filter((id) => this.panels.some((p) => p.id === id));
   }
@@ -816,7 +862,7 @@ export class Engine {
     for (const p of this.panels) {
       const box = boxes.get(p.id);
       if (!box) continue;
-      if (box.h <= 40 && box.w > 80) {
+      if (box.h <= 40) {
         const o = p.oids[0] !== undefined ? state.objects.get(p.oids[0]) : undefined;
         const n = o ? (p.kind === "map" ? o.entries.length : o.items.length) : 0;
         const title = p.caption ? `${p.title} · ${p.caption}` : p.title;
@@ -827,11 +873,18 @@ export class Engine {
       const ctx: Ctx = { state, ids, hl, panel: p.id };
       let note: string | undefined;
       const oid = p.oids[0];
+      const heapLive = p.kind !== "heap" || this.heapFrom.get(oid) === undefined || step.seq > (this.heapFrom.get(oid) ?? 0);
+      const drawnKind = p.kind === "heap" && !heapLive ? "array" : p.kind;
+      const drawnTitle = drawnKind === "array" && p.kind === "heap" ? "List" : (p.caption ? `${p.title} · ${p.caption}` : p.title);
       switch (p.kind) {
         case "array": marks.push(...(p.bars ? layoutBars(ctx, oid, box, this.maxAbs.get(oid) ?? 1) : layoutRow(ctx, oid, box))); break;
         case "queue": marks.push(...layoutRow(ctx, oid, box, { ends: ["front", "back"] })); break;
         case "stack": marks.push(...layoutStack(ctx, oid, box)); break;
-        case "heap": marks.push(...layoutHeap(ctx, oid, box, p.base ?? 0)); if (p.base === 1) note = "slot 0 unused"; break;
+        case "heap": {
+          if (heapLive) { marks.push(...layoutHeap(ctx, oid, box, p.base ?? 0)); if (p.base === 1) note = "slot 0 unused"; }
+          else marks.push(...layoutRow(ctx, oid, box));
+          break;
+        }
         case "matrix": marks.push(...layoutMatrix(ctx, oid, box)); break;
         case "linked_list": marks.push(...layoutList(ctx, p.oids, box, p.slots ?? [])); break;
         case "tree": marks.push(...layoutTree(ctx, p.oids, box, p.slots ?? [])); break;
@@ -854,7 +907,7 @@ export class Engine {
       const obj = oid !== undefined ? state.objects.get(oid) : undefined;
       const len = p.kind === "map" ? obj?.entries.length : obj?.items.length;
       if (p.kind !== "callstack" && p.kind !== "calltree" && p.kind !== "graph" && p.kind !== "string" && len !== undefined && len > CAP_CELLS && !p.bars) note = `${len} items, first ${CAP_CELLS} drawn`;
-      panels.push({ id: p.id, kind: p.kind, title: p.caption ? `${p.title} · ${p.caption}` : p.title, ...box, note });
+      panels.push({ id: p.id, kind: drawnKind, title: drawnTitle, ...box, note });
     }
     this.pointers(state, marks);
     this.cursorMarks(state, ids, marks);

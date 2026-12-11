@@ -147,6 +147,49 @@ test("a C-like strict equality still compares both characters", () => {
   assert.ok(step.hl.some(([k]) => k === "s:0") && step.hl.some(([k]) => k === "s:4"));
 });
 
+test("a C++ or Java line with no branch event still compares both indexes", () => {
+  const src = "bool pair(const std::string& s) {\n  int n = (int)s.size();\n  int i = 0;\n  if (s[i] == s[n - i - 1]) return true;\n  return false;\n}\n";
+  let seq = 1;
+  const lines: AvtraceLine[] = [
+    ev(seq++, { k: "source", fid: 1, path: "pair.cpp", sha256: "0", lang: "cpp", text: src }),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "pair", fid: 1, line: 1 }, args: [{ name: "s", v: { t: "str", v: "abba" } }] }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "s", v: { t: "str", v: "abba" } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "n", v: { t: "int", v: 4 } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "i", v: { t: "int", v: 0 } }),
+    ev(seq++, { k: "line", fr: 1, loc: { f: 1, l: 4 } }),
+    ev(seq++, { k: "frame.exit", fr: 1, how: "return", v: { t: "bool", v: true }, loc: { f: 1, l: 4 } }),
+    ev(seq++, { k: "session.end", outcome: "return", complete: true, events: seq - 1, dropped: 0 }),
+  ];
+  const s = stream(lines);
+  const a = analyse(s);
+  const step = a.steps.find((st) => st.primitive === "compare");
+  assert.ok(step, "line-only compare was dropped");
+  assert.match(step.sentence, /s\[i\] == s\[n - i - 1\]/);
+  assert.match(step.sentence, /'a' == 'a'/);
+  assert.match(step.sentence, /true/);
+});
+
+test("a Java charAt comparison uses the recorded string", () => {
+  const src = "class P {\n  static int hit(String s) {\n    int n = s.length();\n    int i = 0;\n    if (s.charAt(i) == s.charAt(n - i - 1)) return i;\n    return -1;\n  }\n}\n";
+  let seq = 1;
+  const lines: AvtraceLine[] = [
+    ev(seq++, { k: "source", fid: 1, path: "P.java", sha256: "0", lang: "java", text: src }),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "hit", fid: 1, line: 2 }, args: [{ name: "s", v: { t: "str", v: "kayak" } }] }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "s", v: { t: "str", v: "kayak" } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "n", v: { t: "int", v: 5 } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "i", v: { t: "int", v: 0 } }),
+    ev(seq++, { k: "line", fr: 1, loc: { f: 1, l: 5 } }),
+    ev(seq++, { k: "session.end", outcome: "return", complete: true, events: seq - 1, dropped: 0 }),
+  ];
+  const s = stream(lines);
+  const eng = new Engine(s, recognize(s));
+  const step = compares(eng).at(-1);
+  assert.ok(step, "charAt compare was dropped");
+  assert.match(step.sentence, /charAt/);
+  assert.match(step.sentence, /'k' == 'k'/);
+  assert.ok(step.hl.some(([k]) => k === "s:0") && step.hl.some(([k]) => k === "s:4"));
+});
+
 test("adjacent list slots are compared as a pair, not as two lone reads", () => {
   const src = ["def adjacent(xs):", "    i = 0", "    if xs[i] == xs[i + 1]:", "        return i", "    return -1"].join("\n");
   let seq = 1;
@@ -172,4 +215,65 @@ test("adjacent list slots are compared as a pair, not as two lone reads", () => 
   const scene = eng.sceneAt(step.i);
   assert.ok(scene.marks.some((m) => m.kind === "edge" && m.role === "match"));
   assert.ok(scene.marks.filter((m) => m.role === "match" && m.kind === "rect").length >= 2);
+});
+
+test("a false and does not read or compare the operand that did not run", () => {
+  const src = ["def gate(nums, i, ok):", "    if ok and nums[i] == 1:", "        return i", "    return -1"].join("\n");
+  let seq = 1;
+  const lines: AvtraceLine[] = [
+    ev(seq++, { k: "source", fid: 1, path: "gate.py", sha256: "0", lang: "python", text: src }),
+    ev(seq++, { k: "obj.new", oid: 1, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: 3, items: [{ t: "int", v: 1 }, { t: "int", v: 2 }, { t: "int", v: 3 }] } }),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "gate", fid: 1, line: 1 }, args: [] }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "nums", v: { t: "ref", oid: 1 } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "i", v: { t: "int", v: 0 } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "ok", v: { t: "bool", v: false } }),
+    ev(seq++, { k: "line", fr: 1, loc: { f: 1, l: 2 } }),
+    ev(seq++, { k: "branch", fr: 1, loc: { f: 1, l: 2 }, dir: "not_taken", x: { py: { jump_if: true } } }),
+    ev(seq++, { k: "frame.exit", fr: 1, how: "return", v: { t: "int", v: -1 }, loc: { f: 1, l: 4 } }),
+    ev(seq++, { k: "session.end", outcome: "return", complete: true, events: seq - 1, dropped: 0 }),
+  ];
+  const eng = new Engine(stream(lines), recognize(stream(lines)));
+  const text = eng.steps.map((s) => s.sentence).join(" | ");
+  assert.equal(eng.steps.some((s) => s.primitive === "compare" || s.primitive === "read"), false, text);
+});
+
+test("an and whose first operand holds still compares the operand that ran", () => {
+  const src = ["def gate(nums, i, ok):", "    if ok and nums[i] == 1:", "        return i", "    return -1"].join("\n");
+  let seq = 1;
+  const lines: AvtraceLine[] = [
+    ev(seq++, { k: "source", fid: 1, path: "gate.py", sha256: "0", lang: "python", text: src }),
+    ev(seq++, { k: "obj.new", oid: 1, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: 3, items: [{ t: "int", v: 1 }, { t: "int", v: 2 }, { t: "int", v: 3 }] } }),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "gate", fid: 1, line: 1 }, args: [] }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "nums", v: { t: "ref", oid: 1 } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "i", v: { t: "int", v: 0 } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "ok", v: { t: "bool", v: true } }),
+    ev(seq++, { k: "line", fr: 1, loc: { f: 1, l: 2 } }),
+    ev(seq++, { k: "branch", fr: 1, loc: { f: 1, l: 2 }, dir: "taken", x: { py: { jump_if: true } } }),
+    ev(seq++, { k: "frame.exit", fr: 1, how: "return", v: { t: "int", v: 0 }, loc: { f: 1, l: 3 } }),
+    ev(seq++, { k: "session.end", outcome: "return", complete: true, events: seq - 1, dropped: 0 }),
+  ];
+  const eng = new Engine(stream(lines), recognize(stream(lines)));
+  const step = compares(eng).at(-1);
+  assert.ok(step, eng.steps.map((s) => s.sentence).join(" | "));
+  assert.match(step.sentence, /nums\[i\] == 1/);
+  assert.match(step.sentence, /true/);
+});
+
+test("a c-style and does not reconstruct the comparison after a false operand", () => {
+  const src = ["int gate(int *nums, int i, int ok) {", "  if (ok && nums[i] == 1) return i;", "  return -1;", "}"].join("\n");
+  let seq = 1;
+  const lines: AvtraceLine[] = [
+    ev(seq++, { k: "source", fid: 1, path: "gate.cpp", sha256: "0", lang: "cpp", text: src }),
+    ev(seq++, { k: "obj.new", oid: 1, gen: 1, type: { name: "vector", kind: "list" }, snap: { kind: "list", len: 3, items: [{ t: "int", v: 1 }, { t: "int", v: 2 }, { t: "int", v: 3 }] } }),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "gate", fid: 1, line: 1 }, args: [] }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "nums", v: { t: "ref", oid: 1 } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "i", v: { t: "int", v: 0 } }),
+    ev(seq++, { k: "var.set", fr: 1, scope: "local", name: "ok", v: { t: "int", v: 0 } }),
+    ev(seq++, { k: "line", fr: 1, loc: { f: 1, l: 2 } }),
+    ev(seq++, { k: "frame.exit", fr: 1, how: "return", v: { t: "int", v: -1 }, loc: { f: 1, l: 3 } }),
+    ev(seq++, { k: "session.end", outcome: "return", complete: true, events: seq - 1, dropped: 0 }),
+  ];
+  const eng = new Engine(stream(lines), recognize(stream(lines)));
+  const text = eng.steps.map((s) => s.sentence).join(" | ");
+  assert.equal(eng.steps.some((s) => s.primitive === "compare" || (s.primitive === "read" && s.line === 2)), false, text);
 });

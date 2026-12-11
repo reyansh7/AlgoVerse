@@ -16,7 +16,7 @@ function overlap(a: { x: number; y: number; w: number; h: number }, b: { x: numb
 function assertPacked(boxes: Map<string, { x: number; y: number; w: number; h: number }>) {
   const list = [...boxes.entries()];
   for (const [, b] of list) {
-    assert.ok(b.w > 40 && b.h > 40, `box too small ${b.w}x${b.h}`);
+    assert.ok(b.w >= 36 && b.h >= 24, `box too small ${b.w}x${b.h}`);
     assert.ok(b.x >= 0 && b.y >= 0 && b.x + b.w <= W + 1 && b.y + b.h <= H + 1, `box outside the stage`);
   }
   for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
@@ -45,11 +45,12 @@ test("three trees, two matrices and five arrays do not need a graph", () => {
   const drawnCanvas = ["tree:a", "trie", "matrix:a"].filter((id) => boxes.has(id));
   assert.equal(drawnCanvas.length, 3, `expected the three largest 2D structures, got ${[...boxes.keys()].join(",")}`);
   assert.ok(boxes.has("array:0"), "the busiest array takes the band");
-  assert.ok(!boxes.has("array:1"), "a quieter array stays in the pin row");
+  assert.ok(boxes.has("array:1"), "a quieter array stays visible");
+  assert.ok((boxes.get("array:1")?.h ?? 99) < 40, "a quieter array is a compact row, not a second stage");
   assert.ok(boxes.has("callstack"));
   const wide = boxes.get("matrix:a")!;
   const narrow = boxes.get("tree:b");
-  assert.equal(narrow, undefined, "the smaller tree loses the third 2D slot to the matrix and the trie");
+  assert.ok(narrow && narrow.h < 40, "the smaller tree loses the third 2D slot and stays as a compact row");
   assert.ok(wide.w > boxes.get("tree:a")!.w * 0.5);
   assert.ok(wide.w > boxes.get("trie")!.w);
 });
@@ -65,7 +66,7 @@ test("a pin keeps a small structure on stage and puts it first in its class", ()
   const boxes = packStage(slots, ["array:pinned", "tree:small"], W, H);
   assertPacked(boxes);
   assert.ok(boxes.has("array:pinned"));
-  assert.ok(!boxes.has("array:long"), "the pin replaces the automatic band");
+  assert.ok(boxes.has("array:long") && (boxes.get("array:long")?.h ?? 99) < 40, "the pin takes the band and the busier array stays visible below it");
   assert.ok(boxes.has("tree:small"));
   assert.ok(boxes.get("tree:small")!.x < boxes.get("tree:big")!.x);
 });
@@ -96,4 +97,13 @@ test("an edge that becomes current draws outward and is complete at the end", ()
   const mid = interpolate(scene("muted", 0), scene("current", 1), 0.5);
   assert.ok((mid.marks[0].x2 ?? 0) < 100 && (mid.marks[0].x2 ?? 0) > 40);
   assert.equal(interpolate(scene("muted", 0), scene("current", 1), 1).marks[0].x2, 100);
+});
+
+test("stacked panels leave room for the lower panel's title", () => {
+  const slot = (id: string, kind: StageSlot["kind"]) => ({ id, kind }) as StageSlot;
+  const boxes = [...packStage([slot("t", "tree"), slot("g", "graph"), slot("a", "array"), slot("c", "callstack"), slot("m", "map"), slot("s", "set")], [], 900, 560).values()];
+  for (const upper of boxes) for (const lower of boxes) {
+    const overlapsAcross = upper.x < lower.x + lower.w && lower.x < upper.x + upper.w;
+    if (upper !== lower && overlapsAcross && upper.y < lower.y) assert.ok(lower.y - (upper.y + upper.h) >= 24, `${JSON.stringify(upper)} / ${JSON.stringify(lower)}`);
+  }
 });

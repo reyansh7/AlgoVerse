@@ -44,8 +44,11 @@ export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSourc
     for (const m of src.text.matchAll(/^[ \t]*([A-Za-z_]\w*)[ \t]*(?:[-+*\/%]|\/\/)?=(?!=)[ \t]*([^\n#]+)/gm)) assigns.push([m[1], [...ids(m[2])].map((x) => x[0])]);
   }
   for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) if (subscripted.has(lhs)) for (const r of rhs) subscripted.add(r);
+  // A bound that did not move on this run is still a cursor when the source can
+  // move it from another index (`right = mid - 1` never taken).
+  const movable = (name: string) => assigns.some(([lhs, rhs]) => lhs === name && rhs.some((r) => r !== name && subscripted.has(r)));
   return [...stats.entries()]
-    .filter(([name, st]) => subscripted.has(name) && st.min >= -1 && st.max <= seqMax && (st.n >= 2 || st.max !== st.min))
+    .filter(([name, st]) => subscripted.has(name) && st.min >= -1 && st.max <= seqMax && (st.n >= 2 || st.max !== st.min || movable(name)))
     .sort((a, b) => b[1].n - a[1].n)
     .slice(0, 4)
     .map(([name]) => name);

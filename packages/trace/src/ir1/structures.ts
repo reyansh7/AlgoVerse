@@ -134,6 +134,57 @@ function nodeLabel(state: State, o: ObjState): string {
   for (const [, v] of o.entries) if (v.t === "ref" && state.objects.get(v.oid)?.kind === "tuple") return short(state, v);
   return o.type.name;
 }
+function vkey(v: Value): string {
+  if (v.t === "ref") return `ref:${v.oid}`;
+  if (v.t === "int" || v.t === "float") return `${v.t}:${"v" in v ? v.v : v.s}`;
+  if (v.t === "str") return `str:${v.v}`;
+  if (v.t === "bool") return `b:${v.v}`;
+  if (v.t === "none") return "none";
+  return `${v.t}`;
+}
+
+/** The one element a length change of 1 added or removed. Its index is where it sits in the longer list. */
+function oneListChange(prev: Value[] | undefined, next: Value[] | undefined): { v: Value; at: number; grow: boolean } | undefined {
+  if (!prev || !next) return undefined;
+  const d = next.length - prev.length;
+  if (d !== 1 && d !== -1) return undefined;
+  const grow = d === 1;
+  const left = new Map<string, number>();
+  for (const v of (grow ? prev : next)) left.set(vkey(v), (left.get(vkey(v)) ?? 0) + 1);
+  const scan = grow ? next : prev;
+  let hit: { v: Value; at: number } | undefined;
+  for (let i = 0; i < scan.length; i++) {
+    const n = left.get(vkey(scan[i])) ?? 0;
+    if (n > 0) { left.set(vkey(scan[i]), n - 1); continue; }
+    if (hit) return undefined;
+    hit = { v: scan[i], at: i };
+  }
+  return hit ? { ...hit, grow } : undefined;
+}
+
+function oneEntryChange(prev: [Value, Value][] | undefined, next: [Value, Value][] | undefined): { kind: "add" | "set" | "del"; key: Value; val?: Value } | undefined {
+  if (!prev || !next) return undefined;
+  const pm = new Map(prev.map(([k, v]) => [vkey(k), { k, v }]));
+  const nm = new Map(next.map(([k, v]) => [vkey(k), { k, v }]));
+  const added: string[] = [], removed: string[] = [], changed: string[] = [];
+  for (const [k, nv] of nm) {
+    const pv = pm.get(k);
+    if (!pv) added.push(k);
+    else if (vkey(pv.v) !== vkey(nv.v)) changed.push(k);
+  }
+  for (const k of pm.keys()) if (!nm.has(k)) removed.push(k);
+  if (added.length === 1 && !removed.length && !changed.length) { const e = nm.get(added[0])!; return { kind: "add", key: e.k, val: e.v }; }
+  if (changed.length === 1 && !added.length && !removed.length) { const e = nm.get(changed[0])!; return { kind: "set", key: e.k, val: e.v }; }
+  if (removed.length === 1 && !added.length && !changed.length) return { kind: "del", key: pm.get(removed[0])!.k };
+  return undefined;
+}
+
+function listItems(st: State, oid: number | undefined): Value[] | undefined {
+  if (oid === undefined) return undefined;
+  const o = st.objects.get(oid);
+  return o && (o.kind === "list" || o.kind === "tuple" || o.kind === "set") ? o.items : undefined;
+}
+
 // ------------------------------------------------------------------ narration
 const LABEL: Record<string, string> = {
   swap: "Swap", compare: "Compare", write: "Write", push: "Push", pop: "Pop", enqueue: "Enqueue", dequeue: "Dequeue",
@@ -155,29 +206,53 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       return { label, sentence: "Swap two values" };
     }
     case "compare": {
-      const m = /agrees with (.*?) evaluated on replayed state(?: · (.+?) · (match|differ))?$/.exec(o.why);
+      const m = /(?:agrees with|operands of) (.*?) evaluated on replayed state(?: · (.+?) · (match|differ))?$/.exec(o.why);
       if (!m) return { label, sentence: "Compare two values" };
       const expr = m[1].trim();
       if (m[2] && m[3]) return { label, sentence: `Compare ${expr}: ${m[2].trim()} — ${m[3] === "match" ? "true" : "false"}` };
       return { label, sentence: `Compare ${expr}` };
     }
     case "push": case "enqueue": case "insert": {
+      const keyed = t0?.path?.[0];
+      if (keyed && typeof keyed === "object" && obj?.kind === "dict") {
+        const en = obj.entries.find((e) => vkey(e[0]) === vkey(keyed as Value));
+        if (en) return { label: "Insert", sentence: `Insert ${short(s, en[0])} = ${short(s, en[1])}` };
+      }
       const n = obj?.items.length ?? 0;
-      const v = idx !== undefined ? at(s, t0!.oid, idx) : obj?.kind === "list" ? obj.items[n - 1] : undefined;
+      const changed = idx === undefined ? oneListChange(listItems(before, t0?.oid), listItems(s, t0?.oid)) : undefined;
+      if ((obj?.kind === "set" || o.structure === "set") && (changed || (idx !== undefined && at(s, t0!.oid, idx)))) {
+        const member = changed?.v ?? (idx !== undefined ? at(s, t0!.oid, idx) : undefined);
+        return { label, sentence: `${label} ${member ? short(s, member) : "a value"}` };
+      }
+      const v = idx !== undefined ? at(s, t0!.oid, idx) : changed?.v ?? (obj?.kind === "list" ? obj.items[n - 1] : undefined);
       const shown = v ? short(s, v) : "a value";
       if (o.structure === "heap") {
-        const which = o.why.includes("min-heap") ? "min-heap" : "heap";
+        const which = o.why.includes("max-heap") ? "max-heap" : o.why.includes("min-heap") ? "min-heap" : "heap";
         return { label: "Insert", sentence: `Insert ${shown} into the ${which}` };
       }
-      const where = o.op === "push" ? "onto the top" : o.op === "enqueue" ? "at the back" : idx !== undefined ? `at position ${idx}` : "";
+      const where = o.op === "push" ? "onto the top" : o.op === "enqueue" ? "at the back" : idx !== undefined ? `at position ${idx}` : changed ? `at position ${changed.at}` : "";
       return { label, sentence: `${label} ${shown}${where ? " " + where : ""}` };
     }
     case "pop": case "dequeue": case "delete": {
       const prev = t0 ? before.objects.get(t0.oid) : undefined;
-      const v = idx !== undefined ? prev?.items[idx] : o.op === "pop" ? prev?.items[prev.items.length - 1] : o.op === "dequeue" ? prev?.items[0] : undefined;
+      const keyed = t0?.path?.[0];
+      if (o.op === "delete" && keyed && typeof keyed === "object") {
+        const owner = prev ?? obj;
+        if (owner && (owner.kind === "dict" || owner.kind === "set" || owner.kind === "frozenset" || o.structure === "set")) {
+          return { label: "Delete", sentence: `Delete ${short(before, keyed)}` };
+        }
+      }
+      const changed = idx === undefined ? oneListChange(prev?.items, obj?.kind === "list" ? obj.items : undefined) : undefined;
+      const v = idx !== undefined ? prev?.items[idx] : changed?.v ?? (o.op === "pop" ? prev?.items[prev.items.length - 1] : o.op === "dequeue" ? prev?.items[0] : undefined);
       const shown = v ? short(before, v) : "a value";
       if (o.structure === "heap") {
-        const which = o.why.includes("min-heap") ? "min-heap" : "heap";
+        const pulled = /^extracted (.+) from a (min-heap|max-heap|heap);/.exec(o.why);
+        // The recogniser cannot print a compound value; the heap's head can be.
+        const root = pulled && pulled[1] === "?" && prev?.items[0] ? short(before, prev.items[0]) : pulled?.[1];
+        if (pulled) return { label: "Extract", sentence: `Extract ${root} from the ${pulled[2]}` };
+        const which = o.why.includes("max-heap") ? "max-heap" : o.why.includes("min-heap") ? "min-heap" : "heap";
+        const head = prev?.items[0];
+        if (changed && head && vkey(changed.v) === vkey(head)) return { label: "Extract", sentence: `Extract ${short(before, changed.v)} from the ${which}` };
         return { label: "Remove", sentence: `Remove ${shown} from the ${which}` };
       }
       const where = o.op === "pop" ? " from the top" : o.op === "dequeue" ? " from the front" : "";
@@ -190,6 +265,10 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         return { label: "Read", sentence: `Read cell [${t0.path[0]}][${t0.path[1]}] = ${short(s, row?.items[t0.path[1]])}` };
       }
       const field = t0?.path?.[0];
+      if (t0 && field && typeof field === "object" && obj?.kind === "dict") {
+        const en = obj.entries.find((e) => vkey(e[0]) === vkey(field));
+        return { label: "Read", sentence: en ? `Read ${short(s, en[0])} = ${short(s, en[1])}` : `Read ${short(s, field)}` };
+      }
       if (t0 && field && typeof field === "object" && (field as Value).t === "str") {
         const name = (field as { t: "str"; v: string }).v;
         const owner = s.objects.get(t0.oid);
@@ -208,6 +287,13 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       return { label, sentence: "Fill a table cell" };
     }
     case "write": case "relax": {
+      if (o.why === "the list is arranged into a min-heap") return { label: "Build heap", sentence: "Arrange the list into a min-heap" };
+      if (o.why === "the dict contents are replaced" && t0) {
+        const delta = oneEntryChange(before.objects.get(t0.oid)?.entries, s.objects.get(t0.oid)?.entries);
+        if (delta?.kind === "add" && delta.val) return { label: "Insert", sentence: `Insert ${short(s, delta.key)} = ${short(s, delta.val)}` };
+        if (delta?.kind === "set" && delta.val) return { label: "Set", sentence: `Set ${short(s, delta.key)} to ${short(s, delta.val)}` };
+        if (delta?.kind === "del") return { label: "Delete", sentence: `Delete ${short(before, delta.key)}` };
+      }
       const v = idx !== undefined ? at(s, t0!.oid, idx) : undefined;
       const verb = o.op === "relax" ? "Lower" : "Set";
       return { label, sentence: idx !== undefined ? `${verb} slot ${idx} to ${short(s, v)}` : `${verb} a value` };

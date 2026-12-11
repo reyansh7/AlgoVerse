@@ -350,9 +350,9 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
       : { id: `ne:${best[q]}>${best[q + 1]}`, kind: "edge", panel: ctx.panel, x: a.x + w / 2, y: a.y + h, x2: b.x + w / 2, y2: b.y - 4, w: 0, h: 0, role: roleOf(ctx, `e:${best[q]}>${best[q + 1]}`, "muted"), arrow: true };
     out.push(e);
   }
-  if (best.length) out.push({ id: `head:${ctx.panel}`, kind: "text", panel: ctx.panel, x: at(0).x + w / 2, y: at(0).y - 10, w: 0, h: 0, label: "head", role: "muted", fs: 11, anchor: "middle" });
+  if (best.length) out.push({ id: `head:${ctx.panel}`, kind: "text", panel: ctx.panel, x: at(0).x + w / 2, y: at(0).y - 10, w: 0, h: 0, label: "start", role: "muted", fs: 11, anchor: "middle" });
   const hidden = nodes.size - best.length;
-  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 4, y: box.y + box.h - 4, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
+  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 4, y: box.y + 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
 }
 
@@ -401,7 +401,7 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     out.push({ id: `n:${id}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: nodeLabel(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(10, Math.min(17, r * 0.72)) });
   }
   const hidden = nodes.size - pos.size;
-  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 4, y: box.y + box.h - 4, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
+  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 4, y: box.y + 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
 }
 
@@ -708,9 +708,10 @@ export function structureScore(slot: StageSlot): number {
  * Anything not placed is left out of the map (the pin row draws it).
  */
 export function packStage(slots: StageSlot[], pins: readonly string[], width: number, height: number): Map<string, Box> {
-  const pad = 16, top = 28, gap = 14;
+  const pad = 16, top = 28, gap = 14, chipH = 26;
+  // Rows need more room than columns: each panel's title sits above its box.
+  const rowGap = 32;
   const innerW = width - 2 * pad;
-  const innerH = height - top - pad;
   const byId = new Map(slots.map((s) => [s.id, s]));
   const pinSlots = pins.map((id) => byId.get(id)).filter((s): s is StageSlot => !!s);
   const railKind = (k: PanelKind) => k === "stack" || k === "callstack";
@@ -728,31 +729,42 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
   const canvas = take(slots.filter((s) => CANVAS_KIND.has(s.kind)), 3);
   const bands = take(slots.filter((s) => BAND_KIND.has(s.kind)), canvas.length ? 1 : 3);
   const rails = take(slots.filter((s) => railKind(s.kind)), 2);
+  const used = new Set<string>([...canvas, ...bands, ...rails].map((s) => s.id));
+  const rest = slots.filter((s) => !used.has(s.id));
+  const strip = rest.length ? chipH + rowGap : 0;
+  const innerH = height - top - pad - strip;
   const boxes = new Map<string, Box>();
+  const placeRest = () => {
+    if (!rest.length) return;
+    const y = height - pad - chipH;
+    const cw = (innerW - gap * (rest.length - 1)) / rest.length;
+    rest.forEach((s, i) => boxes.set(s.id, { x: pad + i * (cw + gap), y, w: Math.max(36, cw), h: chipH }));
+  };
   const railW = rails.length ? Math.min(220, Math.round(innerW * 0.22)) : 0;
   const mainW = Math.max(80, innerW - (railW ? railW + gap : 0));
   const placeRail = (h: number, y: number) => {
     if (!rails.length || railW <= 0) return;
-    const rh = (h - gap * (rails.length - 1)) / rails.length;
-    rails.forEach((s, i) => boxes.set(s.id, { x: pad + mainW + gap, y: y + i * (rh + gap), w: railW, h: Math.max(48, rh) }));
+    const rh = (h - rowGap * (rails.length - 1)) / rails.length;
+    rails.forEach((s, i) => boxes.set(s.id, { x: pad + mainW + gap, y: y + i * (rh + rowGap), w: railW, h: Math.max(48, rh) }));
   };
   if (!canvas.length) {
     const ranked = [...bands].sort((a, b) => structureScore(b) - structureScore(a) || (a.id < b.id ? -1 : 1));
     const hero = ranked[0];
     const rest = ranked.slice(1, 3);
     const restH = rest.length ? Math.min(150, Math.round(innerH * 0.32)) : 0;
-    const heroH = innerH - (restH ? restH + gap : 0);
+    const heroH = innerH - (restH ? restH + rowGap : 0);
     if (hero) boxes.set(hero.id, { x: pad, y: top, w: mainW, h: Math.max(80, heroH) });
     if (rest.length) {
       const cw = (mainW - gap * (rest.length - 1)) / rest.length;
-      rest.forEach((s, i) => boxes.set(s.id, { x: pad + i * (cw + gap), y: top + heroH + gap, w: Math.max(40, cw), h: restH }));
+      rest.forEach((s, i) => boxes.set(s.id, { x: pad + i * (cw + gap), y: top + heroH + rowGap, w: Math.max(40, cw), h: restH }));
     }
     placeRail(innerH, top);
+    placeRest();
     return boxes;
   }
   const band = bands[0];
   const bandH = band ? Math.min(156, Math.round(innerH * 0.28)) : 0;
-  const canvasH = Math.max(80, innerH - (bandH ? bandH + gap : 0));
+  const canvasH = Math.max(80, innerH - (bandH ? bandH + rowGap : 0));
   const scored = canvas.map((s) => Math.max(1, structureScore(s)));
   const sum = scored.reduce((a, x) => a + x, 0);
   const gaps = Math.max(0, canvas.length - 1) * gap;
@@ -774,8 +786,9 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
     boxes.set(s.id, { x, y: top, w, h: canvasH });
     x += w + gap;
   });
-  if (band) boxes.set(band.id, { x: pad, y: top + canvasH + gap, w: mainW, h: bandH });
+  if (band) boxes.set(band.id, { x: pad, y: top + canvasH + rowGap, w: mainW, h: bandH });
   placeRail(canvasH, top);
+  placeRest();
   return boxes;
 }
 

@@ -256,7 +256,7 @@ test("universality: BFS with every identifier renamed gives the same graph steps
   assert.equal(b.scene, "graph");
   assert.equal(b.graph!.nodes.length, a.graph!.nodes.length);
   assert.deepEqual(b.steps.map((s) => s.tone), a.steps.map((s) => s.tone));
-  const strip = (s: string) => s.replace(/\b(path|r)\b/g, "_");
+  const strip = (s: string) => s.replace(/\b(path|r)\b/g, "_").replace(/^Call \w+\((.*)\)$/, (_, args: string) => `Call (${args.replace(/\w+=/g, "")})`);
   assert.deepEqual(b.steps.map((s) => strip(s.sentence)), a.steps.map((s) => strip(s.sentence)));
   for (const st of b.steps as GraphStep[]) {
     assert.deepEqual(st.frontier, (a.steps[st.i] as GraphStep).frontier);

@@ -45,3 +45,12 @@ test("cursors: a one-shot iterator of sources is fully consumed (regression: der
   assert.ok(discoverCursors(ev, it).includes("hi"));
 });
 
+
+test("a bound that never moved is a cursor when the source can move it from an index", () => {
+  const set = (name: string, v: number) => ({ k: "var.set", name, v: { t: "int", v } }) as never;
+  const list = { k: "obj.new", snap: { items: [1, 2, 3, 4, 5] } } as never;
+  const text = "lo, hi = 0, 4\nwhile lo <= hi:\n    m = (lo + hi) // 2\n    if a[m] < t:\n        lo = m + 1\n    else:\n        hi = m - 1\n";
+  const events = [list, set("lo", 0), set("hi", 4), set("m", 2), set("lo", 3), set("m", 3)];
+  assert.deepEqual(discoverCursors(events, [{ text }]).sort(), ["hi", "lo", "m"]);
+  assert.deepEqual(discoverCursors([list, set("k", 2)], [{ text: "k = 2\nprint(a[k])\n" }]), []);
+});
