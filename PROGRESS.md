@@ -52,3 +52,4 @@ Later in the same session:
 
 ## Session 3 log (2026-12-12): drive to GO/NO-GO. Local commits only; the user does all pushing.
 - Step 0 done: work committed locally in 9 commits (59a3702..9d12a36). `test_algo.py` (scratch, user's) left uncommitted on purpose.
+- Step 1 done: mutation proof that the 3 changed expectations + footnote spec still fail when behaviour breaks (logs: scratchpad mut1.log, mut2b.log, mut3.log, mut4.log). m4: "Done ·" sentence fails; bfs+bubble smoothness: tween removed gives 2 distinct frames < 4; failure workload: CAP_CELLS=4 fails; footnote: card-escaping note fails in tree and linked_list. Mutations reverted, tree clean. (A first smoothness mutation on advancePlay did not bite because keyboard steps use the target tween; the tween mutation is the real guard.)
