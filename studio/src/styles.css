@@ -115,8 +115,8 @@ button { font: inherit; color: inherit; }
 .code-panel > .panel-label { padding: 0 24px 14px; }
 .code { flex: 1; overflow: auto; font-family: var(--mono); font-size: 13.5px; line-height: 1.7; padding: 4px 0 24px; scrollbar-width: thin; scroll-padding: 48px; }
 .code.dense { font-size: 13px; line-height: 1.65; }
-.code-line { display: flex; padding: 0 18px 0 0; border-left: 2px solid transparent; transition: background 0.18s, border-color 0.18s; min-width: max-content; }
-.code-line .src { white-space: pre; padding-right: 24px; }
+.code-line { display: flex; padding: 0 18px 0 0; border-left: 2px solid transparent; transition: background 0.18s, border-color 0.18s; }
+.code-line .src { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: var(--ind, 0ch); padding-right: 24px; text-indent: calc(-1 * var(--ind, 0ch)); }
 .reduced .code-line { transition: none; }
 .code-line .ln { width: 46px; flex: none; text-align: right; padding-right: 18px; color: var(--faint); user-select: none; }
 .code-line.on { background: var(--hl); border-left-color: var(--hl-edge); }
