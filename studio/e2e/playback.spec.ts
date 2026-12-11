@@ -89,7 +89,11 @@ for (const wl of [
             }
             return 1;
           })()
-        : 5;
+        : (() => {
+            // the first step whose rendered scene differs from the previous one (a real node transition)
+            for (let i = 1; i <= K; i++) if (linear[i] !== linear[i - 1]) return i;
+            return 5;
+          })();
       await page.getByTestId("scrubber").fill(String(target - 1));
       await settled(page, target - 1);
       const samples: string[] = await page.evaluate(async (kind) => {
