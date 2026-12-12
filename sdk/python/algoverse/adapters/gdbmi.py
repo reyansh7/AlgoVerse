@@ -1297,7 +1297,13 @@ def trace_native(
                 sess.cmd("-gdb-set new-console on")
             recs = sess.cmd("-exec-run", running=True, timeout=run_timeout)
         elif interactive:
-            sess.cli("set inferior-tty /dev/tty")
+            # GDB starts the inferior in a new session, which has no controlling
+            # terminal, so "/dev/tty" cannot be opened there (ENXIO). Name the device.
+            try:
+                tty_path = os.ttyname(sys.stdin.fileno())
+            except (OSError, ValueError, AttributeError):
+                tty_path = "/dev/tty"
+            sess.cli(f"set inferior-tty {tty_path}")
             recs = sess.cmd("-exec-run", running=True, timeout=run_timeout)
         elif tty_file and stdin_path is not None:
             # Same handle is stdin and stdout, so this is a private copy.

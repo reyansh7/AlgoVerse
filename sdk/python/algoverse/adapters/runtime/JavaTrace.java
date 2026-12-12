@@ -173,7 +173,14 @@ public class JavaTrace {
         Thread inT = new Thread(() -> {
             try (InputStream in = stdinPath != null ? Files.newInputStream(stdinPath) : System.in) {
                 OutputStream dest = proc.getOutputStream();
-                in.transferTo(dest);
+                // The pipe to the debuggee is buffered. Flush each chunk, or a line typed
+                // at a terminal waits for an end-of-input that a terminal never sends.
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    dest.write(buf, 0, n);
+                    dest.flush();
+                }
                 dest.close();
             } catch (Exception ignored) {}
         }, "algoverse-java-stdin");
