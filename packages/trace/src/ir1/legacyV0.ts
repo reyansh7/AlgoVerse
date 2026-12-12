@@ -12,7 +12,7 @@ import { parseTrace } from "../serializer";
 import { reduceTrace } from "../reduce";
 import type { Frame, TraceDocument, TraceGraphEdge } from "../schema";
 import type { Value } from "./types";
-import type { FrameState, ObjState } from "./replay";
+import { newLocals, type FrameState, type ObjState } from "./replay";
 import type {
   Analysis,
   ArrayDelta,
@@ -335,7 +335,7 @@ function encode(x: unknown, objects: Map<number, ObjState>, next: { n: number })
 function stateOf(frame: Frame, _index: number, seq: number): LegacyState {
   const objects = new Map<number, ObjState>();
   const next = { n: 1 };
-  const locals: Record<string, Value> = {};
+  const locals = newLocals();
   for (const [k, v] of Object.entries(frame.variables ?? {})) locals[k] = encode(v, objects, next);
   // Surface the primary structure when variables did not already name it.
   if (frame.structures.array && locals.array === undefined && locals.nums === undefined) {

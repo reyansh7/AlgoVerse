@@ -48,7 +48,7 @@ export function cloneState(s: State): State {
   return {
     seq: s.seq,
     objects,
-    frames: s.frames.map((f) => ({ ...f, locals: { ...f.locals } })),
+    frames: s.frames.map((f) => ({ ...f, locals: Object.assign(newLocals(), f.locals) })),
     done: s.done,
   };
 }
@@ -81,6 +81,11 @@ export function numeric(v: Value | undefined): number | null {
   if ((v.t === "int" || v.t === "float") && "v" in v) return v.v;
   if (v.t === "bool") return v.v ? 1 : 0;
   return null;
+}
+
+/** Frame locals are keyed by program identifiers. No prototype, so `toString` or `constructor` is not already a "local". */
+export function newLocals(): Record<string, Value> {
+  return Object.create(null) as Record<string, Value>;
 }
 
 export function display(v: Value | undefined): string {
@@ -199,7 +204,7 @@ export function apply(s: State, e: IrEvent): void {
       break;
     }
     case "frame.enter": {
-      const locals: Record<string, Value> = {};
+      const locals = newLocals();
       const receivers: string[] = [];
       for (const a of e.args ?? []) {
         locals[a.name] = a.v;
@@ -244,7 +249,7 @@ export function apply(s: State, e: IrEvent): void {
         for (const lane of e.lanes)
           for (const f of lane.frames) {
             const prev = known.get(f.fr);
-            const locals: Record<string, Value> = {};
+            const locals = newLocals();
             const marked: string[] = [];
             for (const nv of f.locals) {
               locals[nv.name] = nv.v;
