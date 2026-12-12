@@ -119,10 +119,10 @@ jobs:
         working-directory: sdk/python
         run: python -m pytest tests tests_gate -q --tb=short
 
-  ground-truth:
-    name: Unseen programs against ground truth
+  oracle:
+    name: Recorded values match each program's own account
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -138,10 +138,66 @@ jobs:
         run: python -m pip install -e "./sdk/python[dev]"
       - name: Toolchain report
         run: algoverse doctor
-      - name: Recorded values match each program's own account
-        run: python benchmarks/oracle/oracle.py
-      - name: 150 programs keep their output and finish complete
-        run: python benchmarks/unseen/run.py --jobs 2
+      - run: python benchmarks/oracle/oracle.py
+
+  # 150 programs, one shard per job at --jobs 1: a C++ program costs about 15 s traced
+  # (the slowest about 2 min), so shards keep each job's memory and time small.
+  ground-truth:
+    name: Unseen programs ${{ matrix.lang }} ${{ matrix.shard }}/${{ matrix.of }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { lang: py, shard: 1, of: 1 }
+          - { lang: cpp, shard: 1, of: 4 }
+          - { lang: cpp, shard: 2, of: 4 }
+          - { lang: cpp, shard: 3, of: 4 }
+          - { lang: cpp, shard: 4, of: 4 }
+          - { lang: java, shard: 1, of: 2 }
+          - { lang: java, shard: 2, of: 2 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Install g++ and gdb
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+      - name: Install SDK
+        run: python -m pip install -e "./sdk/python[dev]"
+      - name: Toolchain report
+        run: algoverse doctor
+      - name: Run this shard
+        run: python benchmarks/unseen/run.py ${{ matrix.lang }} --shard ${{ matrix.shard }}/${{ matrix.of }} --jobs 1 --out shard-${{ matrix.lang }}-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shard-${{ matrix.lang }}-${{ matrix.shard }}
+          path: shard-${{ matrix.lang }}-${{ matrix.shard }}.json
+          if-no-files-found: error
+
+  ground-truth-total:
+    name: All 150 programs accounted for and passing
+    needs: ground-truth
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: shard-*
+          merge-multiple: true
+      - name: Aggregate
+        run: python benchmarks/unseen/aggregate.py shard-*.json --expect py=62 cpp=44 java=44
 
   studio:
     name: Studio and trace package
