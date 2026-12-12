@@ -2,6 +2,9 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "e2e",
+  // categories.spec.ts replays recordings made beforehand (see its header). Without them it
+  // cannot load, and one load error stops the whole run, so it only joins when they are named.
+  testIgnore: process.env.FRESH_TRACES ? [] : ["**/categories.spec.ts"],
   timeout: 120_000,
   workers: 1,
   fullyParallel: false,
