@@ -2032,12 +2032,14 @@ class MonitoringBackend:
     def detach_for_timeout(self, seconds: float) -> None:
         """Called from the opt-in timeout thread: stop recording before the
         policy interrupts the program, and say so in the trace."""
-        if self.stopped_for_limit or self.failed:
+        if self.failed:
             return
-        self.stopped_for_limit = True
-        self.active = False
-        self._disable_hooks()
-        time.sleep(0.02)  # an in-flight callback on the traced thread finishes its append
+        if not self.stopped_for_limit:
+            self.stopped_for_limit = True
+            self.active = False
+            self._disable_hooks()
+            time.sleep(0.02)  # an in-flight callback on the traced thread finishes its append
+        # Recording may already have stopped at a size limit; the trace must still say the program was cut.
         self._emit("gap", "observed", reason="timeout", scope="events", from_seq=len(self.ev),
                    detail=f"timeout={seconds}s (opt-in execution policy) expired")
 

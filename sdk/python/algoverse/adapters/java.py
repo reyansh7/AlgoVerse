@@ -218,6 +218,9 @@ def run_java(script: Path, argv: list[str], *, save: str | None, open_browser: b
         from . import stdin_is_console
 
         interactive = stdin_path is None and stdin_is_console()
+        budget = os.environ.get("ALGOVERSE_RUN_TIMEOUT")
+        if budget:
+            cmd.extend(["--timeout-s", budget])
         if stdin_path is not None:
             cmd.extend(["--stdin", str(stdin_path.resolve())])
         elif interactive:

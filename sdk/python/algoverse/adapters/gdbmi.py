@@ -1978,7 +1978,22 @@ def trace_native(
         last_signal = ""
         last_fn = ""
         last_depth: str | None = None
+        # Opt-in wall-clock budget (algoverse run --timeout): checked between debugger steps.
+        budget = os.environ.get("ALGOVERSE_RUN_TIMEOUT")
+        deadline = time.monotonic() + float(budget) if budget else None
+        timed_out = False
         while steps < MAX_STEPS and not gdb_failed and not exited_immediately:
+            if deadline is not None and time.monotonic() > deadline:
+                timed_out = True
+                log.add("gap", "observed", {
+                    "lane": 0, "reason": "timeout", "scope": "events",
+                    "detail": f"timeout={float(budget):g}s expired; the program was stopped",
+                })
+                try:
+                    sess.cli("kill")
+                except Exception:  # noqa: BLE001 - the debugger may already be gone
+                    pass
+                break
             stop = last_stop(current)
             reason = _stop_reason(stop)
             results = (stop.get("results") or {}) if stop else {}
@@ -2326,6 +2341,8 @@ def trace_native(
     log.add("lane.end", "observed", {"lane": 0})
     if uncaught:
         outcome = "exception"
+    if timed_out:
+        outcome, exit_code = "timeout", 124
     # The C exception gap is a documented language limitation, not a truncated recording.
     if _clipped:
         log.add("gap", "observed", {

@@ -76,6 +76,8 @@ public class JavaTrace {
     private final List<String> userArgs;
     private final Path stdinPath;
     private final boolean interactive;
+    private double timeoutS = 0;
+    private boolean timedOut = false;
     private final List<String> events = new ArrayList<>();
     private final long t0 = System.nanoTime();
     private int seq = 0;
@@ -129,6 +131,7 @@ public class JavaTrace {
         String cp = ".";
         Path stdin = null;
         boolean interactive = false;
+        double timeoutS = 0;
         List<String> rest = new ArrayList<>();
         for (int i = 0; i < args.length; i++) {
             if ("--out".equals(args[i]) && i + 1 < args.length) out = Path.of(args[++i]);
@@ -137,6 +140,7 @@ public class JavaTrace {
             else if ("--cp".equals(args[i]) && i + 1 < args.length) cp = args[++i];
             else if ("--stdin".equals(args[i]) && i + 1 < args.length) stdin = Path.of(args[++i]);
             else if ("--interactive".equals(args[i])) interactive = true;
+            else if ("--timeout-s".equals(args[i]) && i + 1 < args.length) timeoutS = Double.parseDouble(args[++i]);
             else if ("--".equals(args[i])) {
                 for (int j = i + 1; j < args.length; j++) rest.add(args[j]);
                 break;
@@ -149,6 +153,7 @@ public class JavaTrace {
             System.exit(2);
         }
         JavaTrace tracer = new JavaTrace(out, source, mainClass, cp, rest, stdin, interactive);
+        tracer.timeoutS = timeoutS;
         int rc = tracer.run();
         System.exit(rc);
     }
@@ -201,7 +206,15 @@ public class JavaTrace {
             boolean started = false;
             boolean disconnected = false;
             long quietSince = System.nanoTime();
+            final long startedAt = System.nanoTime();
             while (!disconnected) {
+                if (timeoutS > 0 && (System.nanoTime() - startedAt) / 1e9 > timeoutS) {
+                    // The caller asked for a wall-clock limit: say so, then end the program below.
+                    timedOut = true;
+                    complete = false;
+                    addGap("timeout", "timeout=" + timeoutS + "s expired; the program was stopped");
+                    break;
+                }
                 EventSet set = vm.eventQueue().remove(500);
                 if (set == null) {
                     if (!proc.isAlive()) {
@@ -292,10 +305,13 @@ public class JavaTrace {
             closeOpenFrames();
             addEvent("lane.end", "observed", mapOf("lane", 0));
             try {
+                if (timedOut && proc.isAlive()) {
+                    proc.destroyForcibly();
+                }
                 if (proc.isAlive()) {
                     proc.waitFor();
                 }
-                exit = proc.exitValue();
+                exit = timedOut ? 124 : proc.exitValue();
             } catch (Exception ignored) {
                 try { exit = proc.exitValue(); } catch (Exception ignored2) { exit = 0; }
             }
@@ -303,7 +319,7 @@ public class JavaTrace {
             errT.join(2000);
             try { vm.dispose(); } catch (Exception ignored) {}
         }
-        String outcome = (raised && !handled && exit != 0) ? "exception" : "return";
+        String outcome = timedOut ? "timeout" : (raised && !handled && exit != 0) ? "exception" : "return";
         Map<String, Object> end = new LinkedHashMap<>();
         end.put("outcome", outcome);
         end.put("complete", complete && !incomplete);

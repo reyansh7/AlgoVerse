@@ -569,12 +569,20 @@ class _Tracer:
             self._session.start(attach_frame=self._frame)
         except Exception as exc:  # noqa: BLE001
             _stderr(f"could not start tracing ({type(exc).__name__}); running untraced")
+        if self.options.get("timeout") is not None:
+            self._deadline = _Deadline(self.options["timeout"], self._session.backend)
         return self._session.rec
 
     def __exit__(self, et, ev, tb) -> bool:
         if self._owned:
+            deadline = getattr(self, "_deadline", None)
+            self._deadline = None
+            if deadline is not None:
+                deadline.cancel()
             try:
-                outcome = "return" if et is None else ("cancelled" if et is KeyboardInterrupt else "exception")
+                outcome = ("return" if et is None
+                           else "timeout" if et is TraceTimeout and deadline is not None and deadline.fired
+                           else "cancelled" if et is KeyboardInterrupt else "exception")
                 try:
                     rec = self._session.finish(outcome, attach_frame=self._frame, exc=ev if outcome == "exception" else None)
                     if outcome == "exception" and ev is not None:

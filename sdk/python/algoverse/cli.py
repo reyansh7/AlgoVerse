@@ -87,7 +87,7 @@ class _Tee:
         return getattr(self.real, name)
 
 
-def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | None, stdin_path: str | None = None) -> int:
+def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | None, stdin_path: str | None = None, timeout: float | None = None) -> int:
     path = Path(script)
     if not path.is_file():
         _stderr(f"ERROR file not found: {script}")
@@ -104,6 +104,8 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
             _stderr("  confirmed (observed): the file was not executed")
             return 2
         fed = Path(stdin_path) if stdin_path else None
+        if timeout is not None:
+            os.environ["ALGOVERSE_RUN_TIMEOUT"] = repr(float(timeout))  # read by the native and Java adapters
         return run_language(lang, path, argv, save=save, open_browser=open_browser, stdin_path=fed)
     source, err = _read_source(path)
     if err is not None:
@@ -115,11 +117,13 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
         for line in err:
             _stderr(line)
         return 1
-    from .tracing.api import trace
+    from .tracing.api import TraceTimeout, trace
 
     options: dict = {"open": open_browser, "name": path.name, "scope": "files"}
     if save:
         options["save"] = save
+    if timeout is not None:
+        options["timeout"] = float(timeout)
     if not open_browser:
         options["live"] = False
     script = os.path.abspath(path)  # as the interpreter names a script
@@ -141,6 +145,9 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
             return int(code)
         print(code, file=sys.stderr)
         return 1
+    except TraceTimeout:
+        _stderr(f"stopped the program after {timeout:g}s (--timeout); the recording holds what ran until then")
+        return 124
     except BaseException as exc:  # noqa: BLE001 - report it as the interpreter would
         # Start at the program's own frame; ours and runpy's are not its frames.
         tb = exc.__traceback__
@@ -598,6 +605,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--save", metavar="PATH", help="write an .avtrace on exit")
     run.add_argument("--input", metavar="FILE", help="file fed to the program's stdin")
     run.add_argument("--expected", metavar="FILE", help="compare the program's stdout with this file")
+    run.add_argument("--timeout", type=float, metavar="SECONDS", help="stop the program after this long (exit 124) and keep the recording of what ran; default: never")
 
     test = sub.add_parser("test", help="run stdin/stdout cases without tracing")
     test.add_argument("script", help="source file (Python, JavaScript, TypeScript, C, C++, Java, Rust, Go, or C#)")
@@ -681,6 +689,7 @@ def _run_and_compare(args) -> int:
             open_browser=_resolve_open(True if args.open else False if args.no_open else None),
             save=args.save,
             stdin_path=stdin_path,
+            timeout=args.timeout,
         )
     finally:
         if tee is not None:
