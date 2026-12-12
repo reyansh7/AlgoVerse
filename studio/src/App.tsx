@@ -15,6 +15,7 @@ import { GraphStage } from "./GraphStage";
 import { EngineStage, type Renderer } from "./EngineStage";
 import { highlight } from "./highlight";
 import { nextBreak, toggleBreak } from "./breakpoints";
+import { currentLine, functionSpan } from "./functionSpan";
 import { Icon } from "./icons";
 import { GenericStage } from "./GenericStage";
 import workerUrl from "./worker.ts?worker&url";
@@ -243,17 +244,19 @@ export function App() {
   const si = timeline ? stepIndexAt(timeline, pb.p) : 0;
   const step = timeline?.steps[si];
   const fault = step?.tone === "error" ? step.fault : undefined;
+  const stepLines = useMemo(() => timeline?.steps.map((s) => s.line) ?? [], [timeline]);
+  const shownLine = currentLine(stepLines, si);
 
   // Breakpoints are source lines. `c` / `C` run the recorded timeline to the next / previous hit.
   const runToBreak = useCallback(
     (dir: 1 | -1) => {
       if (!timeline) return;
-      const at = nextBreak(timeline.steps.map((s) => s.line), si, dir, bps);
+      const at = nextBreak(stepLines, si, dir, bps);
       if (at === null) return;
       pb.pause();
       pb.seek(at);
     },
-    [timeline, si, bps, pb],
+    [timeline, stepLines, si, bps, pb],
   );
   const lastSi = useRef(si);
   useEffect(() => {
@@ -505,7 +508,7 @@ export function App() {
         <main className="body" style={{ ["--code-w" as string]: `${codeW}px` }}>
           <section className="panel code-panel" aria-label="Algorithm">
             <div className="panel-label">Algorithm</div>
-            <Code text={src?.text} entryLine={a.entry?.line} line={step?.line} fileFid={src?.fid} error={step?.tone === "error"} bps={bps} onToggle={(l) => setBps((s) => toggleBreak(s, l))} />
+            <Code text={src?.text} entryLine={a.entry?.line} line={shownLine} fileFid={src?.fid} error={step?.tone === "error"} bps={bps} onToggle={(l) => setBps((s) => toggleBreak(s, l))} />
             <div className="op-box" data-testid="operation">
               <span className="op-label">Current operation</span>
               <span className={`op-value tone-${step?.tone}`}>{step ? (((step.scene === "generic" || step.scene === "structures") && step.label) || TONE_LABEL[step.tone]) : ""}</span>
@@ -836,32 +839,6 @@ function Empty({ status, hasToken, dragging, onOpen }: { status: LinkStatus; has
       </div>
     </main>
   );
-}
-
-/** The function that contains `focus`, including its decorators. A line in a callee replaces the entry function. */
-function functionSpan(lines: string[], focus?: number): readonly [number, number] {
-  if (!focus || !lines.length) return [1, lines.length] as const;
-  // A call is attributed to its decorator line; the function it belongs to is the next def.
-  while (focus < lines.length && lines[focus - 1]?.trim().startsWith("@")) focus++;
-  let defLine = -1;
-  for (let q = Math.min(lines.length, focus) - 1; q >= 0; q--) {
-    if (/^\s*(async\s+)?def\s/.test(lines[q]) || /^\s*(?:public|private|protected|static|\s)*(?:fn|func|function)\s/.test(lines[q])) {
-      defLine = q;
-      break;
-    }
-  }
-  if (defLine < 0) return [1, lines.length] as const;
-  let start = defLine + 1;
-  while (start > 1 && lines[start - 2]?.trim().startsWith("@")) start--;
-  const indent = lines[defLine].match(/^\s*/)?.[0].length ?? 0;
-  let end = defLine + 1;
-  for (let q = end; q < lines.length; q++) {
-    const l = lines[q];
-    if (!l.trim()) continue;
-    if ((l.match(/^\s*/)?.[0].length ?? 0) <= indent) break;
-    end = q + 1;
-  }
-  return [start, end] as const;
 }
 
 function Code({ text, entryLine, line, fileFid, error, bps, onToggle }: { text?: string; entryLine?: number; line?: number; fileFid?: number; error?: boolean; bps: ReadonlySet<number>; onToggle: (line: number) => void }) {

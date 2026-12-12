@@ -69,7 +69,14 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
     lastPost = performance.now();
     const view = live && n > LIVE_PREFIX ? (Object.create(stream, { events: { value: stream.events.slice(0, LIVE_PREFIX) } }) as typeof stream) : stream;
     analysedPrefix = view === stream ? -1 : LIVE_PREFIX;
-    const analysis = analyse(view);
+    let analysis: Analysis;
+    try {
+      analysis = analyse(view);
+    } catch (e) {
+      // Say so. An exception here used to leave the page on "Open a trace" with no message.
+      post({ type: "error", message: `Studio could not analyse this recording: ${e instanceof Error ? e.message : String(e)}` });
+      return;
+    }
     current = analysis;
     ver++;
     post({
