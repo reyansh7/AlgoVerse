@@ -118,7 +118,8 @@ button { font: inherit; color: inherit; }
 .code-line { display: flex; padding: 0 18px 0 0; border-left: 2px solid transparent; transition: background 0.18s, border-color 0.18s; }
 .code-line .src { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: var(--ind, 0ch); padding-right: 24px; text-indent: calc(-1 * var(--ind, 0ch)); }
 .reduced .code-line { transition: none; }
-.code-line .ln { width: 46px; flex: none; text-align: right; padding-right: 18px; color: var(--faint); user-select: none; }
+.code-line .ln { width: 46px; flex: none; text-align: right; padding-right: 18px; color: var(--faint); user-select: none; background: none; border: 0; font: inherit; cursor: pointer; position: relative; }
+.code-line.bp .ln::before { content: ""; position: absolute; left: 12px; top: 50%; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: var(--err, #e5484d); }
 .code-line.on { background: var(--hl); border-left-color: var(--hl-edge); }
 .code-line.on .ln { color: var(--active); }
 .tk-kw { color: var(--tk-kw); } .tk-fn { color: var(--tk-fn); } .tk-str { color: var(--tk-str); } .tk-num { color: var(--tk-num); }

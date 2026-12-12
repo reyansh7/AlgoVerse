@@ -14,6 +14,7 @@ import { ArrayStage } from "./ArrayStage";
 import { GraphStage } from "./GraphStage";
 import { EngineStage, type Renderer } from "./EngineStage";
 import { highlight } from "./highlight";
+import { nextBreak, toggleBreak } from "./breakpoints";
 import { Icon } from "./icons";
 import { GenericStage } from "./GenericStage";
 import workerUrl from "./worker.ts?worker&url";
@@ -81,6 +82,7 @@ export function App() {
   const [inspector, setInspector] = useState(false);
   const [tab, setTab] = useState<"diag" | "vars" | "step" | "stack" | "events">("vars");
   const [help, setHelp] = useState(false);
+  const [bps, setBps] = useState<ReadonlySet<number>>(() => new Set());
   const [dragging, setDragging] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -242,6 +244,25 @@ export function App() {
   const step = timeline?.steps[si];
   const fault = step?.tone === "error" ? step.fault : undefined;
 
+  // Breakpoints are source lines. `c` / `C` run the recorded timeline to the next / previous hit.
+  const runToBreak = useCallback(
+    (dir: 1 | -1) => {
+      if (!timeline) return;
+      const at = nextBreak(timeline.steps.map((s) => s.line), si, dir, bps);
+      if (at === null) return;
+      pb.pause();
+      pb.seek(at);
+    },
+    [timeline, si, bps, pb],
+  );
+  const lastSi = useRef(si);
+  useEffect(() => {
+    const moved = lastSi.current !== si;
+    lastSi.current = si;
+    const line = step?.line;
+    if (moved && pb.playing && line !== undefined && bps.has(line)) pb.pause();
+  }, [si, step, bps, pb]);
+
   const frame = useMemo(() => (timeline && n ? frameAt(timeline, pb.p) : null), [timeline, n, pb.p]);
   const lo = timeline && n ? frameAt(timeline, Math.floor(pb.p)) : null;
   const hi = timeline && n ? frameAt(timeline, Math.min(n - 1, Math.ceil(pb.p))) : null;
@@ -315,6 +336,9 @@ export function App() {
       } else if (e.key === "End") {
         e.preventDefault();
         pb.end();
+      } else if ((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        runToBreak(e.key === "C" ? -1 : 1);
       } else if (e.key === "i") setInspector((v) => !v);
       else if (e.key === "t") setTheme((v) => (v === "dark" ? "light" : "dark"));
       else if (e.key === "?") setHelp((v) => !v);
@@ -337,7 +361,7 @@ export function App() {
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [pb, help, focusMode, doExport, toggleFocus]);
+  }, [pb, help, focusMode, doExport, toggleFocus, runToBreak]);
 
   useEffect(() => {
     const sync = () => {
@@ -481,7 +505,7 @@ export function App() {
         <main className="body" style={{ ["--code-w" as string]: `${codeW}px` }}>
           <section className="panel code-panel" aria-label="Algorithm">
             <div className="panel-label">Algorithm</div>
-            <Code text={src?.text} entryLine={a.entry?.line} line={step?.line} fileFid={src?.fid} error={step?.tone === "error"} />
+            <Code text={src?.text} entryLine={a.entry?.line} line={step?.line} fileFid={src?.fid} error={step?.tone === "error"} bps={bps} onToggle={(l) => setBps((s) => toggleBreak(s, l))} />
             <div className="op-box" data-testid="operation">
               <span className="op-label">Current operation</span>
               <span className={`op-value tone-${step?.tone}`}>{step ? (((step.scene === "generic" || step.scene === "structures") && step.label) || TONE_LABEL[step.tone]) : ""}</span>
@@ -642,7 +666,7 @@ export function App() {
                 <Icon.close />
               </button>
             </div>
-            {[["Space", "Play / pause"], ["← →", "Previous / next step"], ["Home End", "First / last step"], ["o", "Open a trace"], ["e", "Export HTML"], ["f", "Fullscreen"], ["i", "Inspector"], ["t", "Theme"], ["?", "This help"], ["Esc", "Close / exit fullscreen"]].map(([k, v]) => (
+            {[["Space", "Play / pause"], ["← →", "Previous / next step"], ["Home End", "First / last step"], ["c  Shift+C", "Run to next / previous breakpoint (click a line number to set one)"], ["o", "Open a trace"], ["e", "Export HTML"], ["f", "Fullscreen"], ["i", "Inspector"], ["t", "Theme"], ["?", "This help"], ["Esc", "Close / exit fullscreen"]].map(([k, v]) => (
               <div key={k} className="help-row"><kbd>{k}</kbd><span>{v}</span></div>
             ))}
           </div>
@@ -840,7 +864,7 @@ function functionSpan(lines: string[], focus?: number): readonly [number, number
   return [start, end] as const;
 }
 
-function Code({ text, entryLine, line, fileFid, error }: { text?: string; entryLine?: number; line?: number; fileFid?: number; error?: boolean }) {
+function Code({ text, entryLine, line, fileFid, error, bps, onToggle }: { text?: string; entryLine?: number; line?: number; fileFid?: number; error?: boolean; bps: ReadonlySet<number>; onToggle: (line: number) => void }) {
   const lines = useMemo(() => (text ?? "").replace(/\r\n?/g, "\n").split("\n"), [text]);
   const range = useMemo(() => functionSpan(lines, line ?? entryLine), [lines, line, entryLine]);
   const [a, b] = range;
@@ -866,8 +890,8 @@ function Code({ text, entryLine, line, fileFid, error }: { text?: string; entryL
       {lines.slice(a - 1, b).map((l, q) => {
         const no = a + q;
         return (
-          <div key={no} className={`code-line ${no === line ? (error ? "on err" : "on") : ""}`} data-line={no}>
-            <span className="ln">{no}</span>
+          <div key={no} className={`code-line ${no === line ? (error ? "on err" : "on") : ""}${bps.has(no) ? " bp" : ""}`} data-line={no}>
+            <button type="button" className="ln" tabIndex={-1} aria-pressed={bps.has(no)} aria-label={`Breakpoint on line ${no}`} onClick={() => onToggle(no)}>{no}</button>
             <span className="src">{highlight(l)}</span>
           </div>
         );
