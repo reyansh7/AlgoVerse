@@ -86,6 +86,8 @@ def check(lang: str, path: Path, env: dict[str, str]) -> dict:
             return result
         events = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
         result["events"] = len(events)
+        if env.get("BENCH_KEEP"):
+            shutil.copy(trace, Path(env["BENCH_KEEP"]) / f"{lang}_{name}.avtrace")
         bad = next((x for x in events if not unseen.SCHEMA.is_valid(x)), None)
         if bad:
             result["fail"].append(f"schema: {json.dumps(bad)[:160]}")
@@ -109,8 +111,12 @@ def main() -> int:
     ap.add_argument("--shard", default="1/1")
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--out", default=str(HERE / "results.json"))
+    ap.add_argument("--keep", type=Path, help="copy each recording into this directory as <lang>_<name>.avtrace")
     args = ap.parse_args()
     env = {**os.environ, "ALGOVERSE_OPEN": "0", "PYTHONPATH": str(unseen.SDK)}
+    if args.keep:
+        args.keep.mkdir(parents=True, exist_ok=True)
+        env["BENCH_KEEP"] = str(args.keep.resolve())
     todo = [(lang, p) for lang in args.langs for p in programs(lang) if not args.only or args.only == p.stem]
     part, parts = map(int, args.shard.split("/"))
     todo = todo[part - 1::parts]
