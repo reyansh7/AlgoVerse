@@ -336,6 +336,18 @@ class _Session:
             ok = False
         return ok
 
+    def check_recordable(self, fn: Callable) -> None:
+        """Only code from the program's own files is recorded; say when the target is not."""
+        import inspect
+
+        from .monitoring import is_user_file
+
+        code = getattr(inspect.unwrap(fn), "__code__", None)
+        if code is not None and not is_user_file(code.co_filename):
+            self.rec._log.add("gap", "observed", reason="unsupported", scope="events",
+                              detail="the traced function has no source file of the program's own, "
+                                     "so it is not recorded")
+
     def finish(self, outcome: str, attach_frame=None, exc: BaseException | None = None) -> Recording:
         rec = self.rec
         b = self.backend
@@ -520,7 +532,8 @@ class _Tracer:
             try:
                 sess = _Session(name, options)
                 try:
-                    sess.start()
+                    if sess.start():
+                        sess.check_recordable(fn)
                 except Exception as exc:  # noqa: BLE001 - fail open
                     _stderr(f"could not start tracing ({type(exc).__name__}); running untraced")
                 deadline = (_Deadline(options["timeout"], sess.backend) if options["timeout"] is not None

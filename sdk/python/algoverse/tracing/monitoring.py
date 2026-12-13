@@ -802,6 +802,8 @@ class MonitoringBackend:
         self.next_oid = 1
         self.unread: set[str] = set()  # types already reported as not recorded
         self.defaults = False  # a defaultdict has been seen
+        self.finalizers = False  # the source defines __del__, so object lifetime shows
+        self.released_unseen = False  # said once: a finaliser ran while recording paused
         # id(dict) -> (dict, type name) of scalar subclass instances recorded by value
         self.scalar_states: dict[int, tuple] = {}
         self.next_fr = 1
@@ -1336,6 +1338,8 @@ class MonitoringBackend:
         if text is not None:
             ev["text"] = text
             self.src_text[fid] = text
+            if "__del__" in text:
+                self.finalizers = True
         self._emit("source", "observed", **ev)
 
     def _enter(self, frame, info: _Code, attached: bool = False) -> _Frame:
@@ -1475,6 +1479,38 @@ class MonitoringBackend:
         return fl
 
     def _flush(self, st: _Frame, frame) -> None:
+        self._flush_line(st, frame)
+        if self.finalizers:
+            self._release_dead()
+
+    def _release_dead(self) -> None:
+        """Let go of containers and objects the program no longer holds.
+
+        The recorder's own reference would otherwise delay ``__del__`` to the end
+        of the run and reorder the program's output.
+        """
+        while True:
+            # Two references: the entry's and the one passed to getrefcount.
+            containers = [k for k, e in self.reg.items() if sys.getrefcount(e[1]) <= 2]
+            objects = [k for k, e in self.oreg.items() if e[1]() is None]
+            if not containers and not objects:
+                return
+            held = [x for k in containers for x in (self.reg[k][2].values() if type(self.reg[k][2]) is dict
+                                                    else self.reg[k][2])]
+            held += [x for k in objects for x in self.oreg[k][3]]
+            if not self.released_unseen and any(
+                    "__del__" in _TYPE_DICT(c) for x in held for c in _TYPE_MRO(type(x))[:-1]):
+                self.released_unseen = True
+                self._emit("gap", "observed", reason="unsupported", scope="events",
+                           detail="a __del__ method ran while the recorder released its object; "
+                                  "its lines are not recorded")
+            held = None
+            for k in containers:
+                del self.reg[k]
+            for k in objects:
+                del self.oreg[k]
+
+    def _flush_line(self, st: _Frame, frame) -> None:
         li = st.info.lines.get(st.line)
         if li is None:
             return
