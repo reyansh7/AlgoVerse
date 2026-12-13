@@ -3,8 +3,10 @@ name: CI
 
 on:
   push:
+    branches: ["**"] # tags are covered by publish.yml, which calls this workflow
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}

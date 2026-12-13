@@ -1,25 +1,41 @@
 # Trusted Publishing config for PyPI.
 #
-# Real uploads happen ONLY for a pushed version tag (v*) whose number matches
-# sdk/python/pyproject.toml, and only after the `pypi` environment approves
-# (configure required reviewers on that environment). A manual dispatch is a
-# dry-run: it builds and checks the artifacts and can never upload.
+# Every run first passes the whole CI workflow on the same commit, then builds
+# the wheel and sdist once and installs them into a clean environment
+# (scripts/verify_wheel.py). Only those verified files can be uploaded.
 #
-# No PyPI token is stored. The upload job uses GitHub OIDC (id-token: write)
+#   push a v* tag     -> PyPI, only if the tag matches the version in
+#                        sdk/python/pyproject.toml and the `pypi` environment
+#                        approves (configure required reviewers on it)
+#   dispatch dry-run  -> builds and verifies, uploads nothing
+#   dispatch testpypi -> rehearsal upload to TestPyPI (`testpypi` environment)
+#
+# No PyPI token is stored. The upload jobs use GitHub OIDC (id-token: write)
 # with pypa/gh-action-pypi-publish, so nothing secret can reach a log.
 name: Publish
 
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch: # dry-run only: builds and checks, never uploads
+  workflow_dispatch:
+    inputs:
+      target:
+        description: What to do after the build is verified
+        type: choice
+        options: [dry-run, testpypi]
+        default: dry-run
 
 permissions:
   contents: read
 
 jobs:
+  tests:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
   build:
-    name: Build wheel and sdist
+    name: Build and verify wheel and sdist
+    needs: [tests]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -32,11 +48,6 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: studio/package-lock.json
-      - name: Build Studio
-        working-directory: studio
-        run: |
-          npm ci
-          npm run build
       - name: Tag matches the package version
         if: github.ref_type == 'tag'
         env:
@@ -44,16 +55,41 @@ jobs:
         run: |
           VERSION=$(python -c "import tomllib;print(tomllib.load(open('sdk/python/pyproject.toml','rb'))['project']['version'])")
           test "$TAG" = "v$VERSION" || { echo "tag $TAG does not match version $VERSION"; exit 1; }
-      - name: Build artifacts
+      - name: Build Studio
+        working-directory: studio
         run: |
-          python -m pip install build twine
-          python -m build --outdir dist sdk/python
-          python -m twine check --strict dist/algoverse-*
+          npm ci
+          npm run build
+      - name: Build wheel and sdist, install them in a clean environment
+        run: python scripts/verify_wheel.py --outside "$RUNNER_TEMP/verify"
+      - name: Check package metadata
+        run: |
+          python -m pip install twine
+          python -m twine check --strict "$RUNNER_TEMP"/verify/dist/algoverse-*
       - uses: actions/upload-artifact@v7
         with:
           name: python-dist
-          path: dist/algoverse-*
+          path: ${{ runner.temp }}/verify/dist/algoverse-*
           if-no-files-found: error
+
+  testpypi:
+    name: Rehearsal upload to TestPyPI
+    needs: [build]
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: python-dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          repository-url: https://test.pypi.org/legacy/
 
   publish:
     name: Upload to PyPI (version tags only)
