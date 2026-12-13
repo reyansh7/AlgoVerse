@@ -454,6 +454,9 @@ def _parse_value(s: str, i: int) -> tuple[Any, int]:
 def _parse_cstring(s: str, i: int) -> tuple[str, int]:
     assert s[i] == '"'
     i += 1
+    end = s.find('"', i)
+    if end >= 0 and s.find("\\", i, end) < 0:  # nothing escaped: most strings
+        return s[i:end], end + 1
     out: list[str] = []
     while i < len(s):
         ch = s[i]
@@ -822,6 +825,29 @@ def enc_value(v: Any) -> dict[str, Any]:
     return {"t": "str", "v": str(v)[:200]}
 
 
+# Listing a deep stack costs the debugger and this parser one entry per frame, on
+# every stop. Past this depth only the innermost frames are asked for.
+_DEEP_STACK = 40
+_TOP_FRAMES = "-stack-list-frames 0 7"
+
+
+def splice_frames(top: list[dict[str, Any]], cached: list[dict[str, Any]], depth: int
+                  ) -> list[dict[str, Any]] | None:
+    """The stack of ``depth`` frames, from its innermost ``top`` and an earlier listing.
+
+    Frames below the innermost few are the same activations as before. The last
+    frame of ``top`` is where the two meet, and must agree with the earlier one.
+    """
+    start = len(cached) - (depth - len(top) + 1)
+    if not top or start < 0 or start >= len(cached):
+        return None
+    if any(top[-1].get(key) != cached[start].get(key) for key in ("func", "addr", "line", "fullname")):
+        return None
+    joined = top[:-1] + cached[start:]
+    return [{**frame, "level": str(level)} for level, frame in enumerate(joined)]
+
+
+@lru_cache(maxsize=4096)
 def _fn_stem(func: str | None) -> str:
     if not func:
         return "<unknown>"
@@ -1772,9 +1798,9 @@ def trace_native(
                         return out
             return []
 
-        def list_frames() -> list[dict[str, Any]]:
-            known = sess.ready.get("-stack-list-frames")
-            r = [known] if known else sess.cmd("-stack-list-frames")
+        def list_frames(command: str = "-stack-list-frames") -> list[dict[str, Any]]:
+            known = sess.ready.get(command)
+            r = [known] if known else sess.cmd(command)
             for rec in r:
                 if rec.get("kind") == "^" and rec.get("cls") == "done":
                     return _unwrap_frames((rec.get("results") or {}).get("stack"))
@@ -1808,7 +1834,8 @@ def trace_native(
         def go(command: str) -> list[dict[str, Any]]:
             """Resume, asking in the same write what the last stop in this function asked."""
             expected = {**history.get(scope[0], {}), **asked}
-            queries = ["-stack-info-depth", "-stack-list-frames", listing, *list(expected)[:400]]
+            frames_query = _TOP_FRAMES if len(cached_frames) > _DEEP_STACK else "-stack-list-frames"
+            queries = ["-stack-info-depth", frames_query, listing, *list(expected)[:400]]
             return sess.resume(command, list(dict.fromkeys(queries)), timeout=run_timeout)
 
         def stack_depth() -> str | None:
@@ -2244,7 +2271,9 @@ def trace_native(
                     owners.setdefault(address, key)
 
         def variables_at(level: Any) -> list[dict[str, Any]]:
-            r = sess.cmd(f"-stack-list-variables --thread 1 --frame {int(level or 0)} --simple-values")
+            command = f"-stack-list-variables --thread 1 --frame {int(level or 0)} --simple-values"
+            asked[command] = command  # so the next step in this function brings it along
+            r = [sess.ready[command]] if command in sess.ready else sess.cmd(command)
             for rec in r:
                 if rec.get("kind") == "^" and rec.get("cls") == "done":
                     found = (rec.get("results") or {}).get("variables") or []
@@ -2576,7 +2605,10 @@ def trace_native(
             # the cached stack is still the live one.
             depth = stack_depth()
             if not cached_frames or fn != last_fn or depth is None or depth != last_depth:
-                cached_frames = list_frames()
+                joined = None
+                if depth and depth.isdigit() and len(cached_frames) > _DEEP_STACK and int(depth) > _DEEP_STACK:
+                    joined = splice_frames(list_frames(_TOP_FRAMES), cached_frames, int(depth))
+                cached_frames = joined or list_frames()
                 last_fn, last_depth = fn, depth
             if cached_frames and stop_fr.get("line"):
                 top = dict(cached_frames[0])
