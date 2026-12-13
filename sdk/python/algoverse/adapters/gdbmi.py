@@ -2059,7 +2059,7 @@ def trace_native(
                 snap = {"kind": "list", "items": encoded, "len": len(items), **({"trunc": True} if len(items) > MAX_ITEMS else {})}
                 type_name = {
                     "priority_queue": "priority_queue", "queue": "queue", "stack": "stack",
-                    "vector": "vector", "deque": "deque", "list": "list",
+                    "vector": "vector", "deque": "deque", "list": "list", "multiset": "multiset", "tuple": "tuple",
                 }.get(storage, "array")
                 if key not in objects:
                     oid = next_oid
@@ -3385,13 +3385,14 @@ def _cxx_assoc(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | N
     if count is None or count < 0 or count > 4096:
         return None
     map_args = _tmpl_args(type_text, "map")
-    set_args = _tmpl_args(type_text, "set")
+    set_args = _tmpl_args(type_text, "set") or _tmpl_args(type_text, "multiset")
     if map_args and len(map_args) >= 2:
         kind = "map"
         key = map_args[0] if "const" in map_args[0] else f"{map_args[0]} const"
         value_type = f"std::pair<{key}, {map_args[1]}{' ' if map_args[1].endswith('>') else ''}>"  # ``>>`` would parse as a shift
     elif set_args:
-        kind = "set"
+        # A multiset keeps repeats, which a set cannot show: it is the sorted sequence.
+        kind = "multiset" if _tmpl_args(type_text, "multiset") else "set"
         value_type = set_args[0]
     else:
         return None
@@ -3533,9 +3534,53 @@ def _cxx_hash(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | No
 
 
 _STD_CONTAINER = re.compile(
-    r"\s*type = (?:const )?std::(?:__cxx11::)?(?:vector|deque|list|map|set|unordered_map|unordered_set|"
-    r"queue|stack|priority_queue)<")
+    r"\s*type = (?:const )?std::(?:__cxx11::)?(?:vector|deque|list|map|set|multiset|unordered_map|unordered_set|"
+    r"queue|stack|priority_queue|array|tuple)<")
 _PLAIN_VECTOR = re.compile(r"\s*type = (?:const )?std::vector<")
+
+
+_ARRAY_OR_TUPLE = re.compile(r"\s*type = (?:const )?std::(?:array|tuple)<")
+_HEX_IN = re.compile(r"0x[0-9a-fA-F]+")
+
+
+def _std_array(evaluate, expr: str, args: list[str]) -> tuple[list[Any], str] | None:
+    """A std::array is the C array it holds."""
+    size = re.match(r"\s*(\d+)", args[-1])
+    if not size:
+        return None
+    if not int(size[1]):
+        return [], "array"
+    parsed = parse_gdb_value(evaluate(f"({expr})._M_elems") or "")
+    if not isinstance(parsed, list):
+        return None
+    items = [_cxx_cell(item) for item in parsed]
+    if args[0].strip() == "bool":
+        items = [{"true": True, "false": False}.get(item, item) if isinstance(item, str) else item for item in items]
+    if any(not isinstance(item, (int, float, str)) for item in items):
+        return None
+    return items, "array"
+
+
+def _std_tuple(evaluate, expr: str, args: list[str]) -> tuple[list[Any], str] | None:
+    """A libstdc++ tuple stores element ``i`` in its ``_Head_base<i, ...>`` base."""
+    items: list[Any] = []
+    for i, declared in enumerate(args):
+        element = declared.strip()
+        printed = None
+        for empty_base in ("false", "true"):
+            base = f"std::_Head_base<{i}, {element}, {empty_base}>"
+            # The cast moves to the right base; MI answers it with the address only.
+            found = _HEX_IN.search(evaluate(f"({base} &) ({expr})") or "")
+            if found:
+                printed = evaluate(f"(({base} *) {found[0]})->_M_head_impl")
+                break
+        item = _cxx_cell(parse_gdb_value(printed)) if printed else None
+        if element == "bool" and printed in {"true", "false"}:
+            item = printed == "true"
+        if not isinstance(item, (int, float, str)):
+            return None
+        items.append(item)
+    return items, "tuple"
 
 
 def _cxx_container(evaluate, name: str, type_text: str = "") -> tuple[list[Any], str] | None:
@@ -3544,6 +3589,11 @@ def _cxx_container(evaluate, name: str, type_text: str = "") -> tuple[list[Any],
     ``adapter`` means the elements came from the wrapped container (``.c``).
     The caller decides queue, stack or priority_queue from the real type.
     """
+    if _ARRAY_OR_TUPLE.match(type_text):
+        args = _tmpl_args(type_text, "array")
+        if args:
+            return _std_array(evaluate, name, args)
+        return _std_tuple(evaluate, name, _tmpl_args(type_text, "tuple") or [])
     if _PLAIN_VECTOR.match(type_text):
         # The debugger already named the layout; skip probing the others.
         seq = _cxx_vector(evaluate, name)
