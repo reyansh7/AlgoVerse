@@ -19,6 +19,7 @@ from typing import Any
 from algoverse.diagnostics import format_location
 
 from .gdbmi import MAX_ITEMS, MAX_STEPS, EventLog, enc_value
+from .processes import kill_tree, spawn
 from .tools import which
 
 _GO_ERROR = re.compile(
@@ -359,7 +360,7 @@ def trace_go(
         cmd.append("--")
         cmd.extend(argv)
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    proc = spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     rpc: DelveRPC | None = None
     exit_code = 0
     frames_open: dict[str, int] = {}
@@ -714,9 +715,7 @@ def trace_go(
             except OSError:
                 pass
         try:
-            if timed_out and os.name == "nt":  # the debuggee is Delve's child
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
-            proc.kill()
+            kill_tree(proc)  # the debuggee is Delve's child
             proc.wait(timeout=3)
         except Exception:  # noqa: BLE001
             pass

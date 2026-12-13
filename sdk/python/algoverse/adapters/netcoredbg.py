@@ -32,6 +32,7 @@ from .gdbmi import (
     last_stop,
     parse_gdb_value,
 )
+from .processes import kill_tree
 
 
 def _stem(func: str | None) -> str:
@@ -695,8 +696,8 @@ def trace_csharp(
         exit_code = exit_code or 1
     finally:
         try:
-            if timed_out and os.name == "nt" and sess.proc is not None:  # the debuggee is netcoredbg's child
-                subprocess.run(["taskkill", "/T", "/F", "/PID", str(sess.proc.pid)], capture_output=True, check=False)
+            if timed_out and sess.proc is not None:  # the debuggee is netcoredbg's child
+                kill_tree(sess.proc)
             sess.close()
         except Exception:  # noqa: BLE001
             pass

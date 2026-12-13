@@ -28,6 +28,7 @@ from typing import Any
 from .cxx_callables import find_callables, lambda_name
 from .cxx_objects import ObjectGraph
 from .cxx_values import TypeBook, array_type, array_values, bare_type, is_handle, scalar_value, typed_items
+from .processes import kill_tree, spawn
 
 MAX_STEPS = 20000
 MAX_ITEMS = 256
@@ -802,7 +803,7 @@ class GdbSession:
         # printers and change the form of every value read, and it would run
         # scripts found beside the binary.
         argv = self.launch or [self.gdb, "--interpreter=mi", "--nx", "-q", "-iex", "set auto-load off", str(self.binary)]
-        self.proc = subprocess.Popen(
+        self.proc = spawn(
             argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -993,7 +994,7 @@ class GdbSession:
                     self.proc.stdin.flush()
                 except OSError:
                     pass
-            self.proc.kill()
+            kill_tree(self.proc)
         except OSError:
             pass
         try:

@@ -11,6 +11,7 @@ from pathlib import Path
 from algoverse.diagnostics import format_location
 
 from . import runtime_js_trace
+from .processes import kill_tree, spawn
 from .tools import which
 
 _SYNTAX_AT = re.compile(r"^(?P<file>.+):(?P<line>\d+)(?::(?P<col>\d+))?\s*$")
@@ -121,8 +122,9 @@ def run_javascript(
     cmd.extend(["--", str(script), *argv])
     try:
         stdin_fh = open(stdin_path, "rb") if stdin_path is not None else None
+        proc = None
         try:
-            proc = subprocess.Popen(cmd, stdin=stdin_fh, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            proc = spawn(cmd, stdin=stdin_fh, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             threads = [
                 threading.Thread(target=_pump, args=(proc.stdout, sys.stdout), daemon=True),
                 threading.Thread(target=_pump, args=(proc.stderr, sys.stderr), daemon=True),
@@ -133,6 +135,8 @@ def run_javascript(
             for thread in threads:
                 thread.join()
         finally:
+            if proc is not None and proc.poll() is None:  # interrupted
+                kill_tree(proc)
             if stdin_fh is not None:
                 stdin_fh.close()
         if open_browser and out.is_file():

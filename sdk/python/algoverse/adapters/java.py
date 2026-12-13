@@ -11,6 +11,7 @@ from pathlib import Path
 
 from algoverse.diagnostics import format_location
 
+from .processes import kill_tree, spawn
 from .tools import which
 
 _JAVAC_ERROR = re.compile(
@@ -237,9 +238,14 @@ def run_java(script: Path, argv: list[str], *, save: str | None, open_browser: b
         cmd.extend(["--", *argv])
         # A terminal stays attached so prompts and answers are live. A file or
         # pipe is captured and printed after the debuggee exits.
-        proc = subprocess.run(cmd, check=False, stdout=None if interactive else subprocess.PIPE)
-        if proc.stdout:
-            sys.stdout.buffer.write(proc.stdout)
+        proc = spawn(cmd, stdout=None if interactive else subprocess.PIPE)
+        try:
+            output = proc.communicate()[0]
+        finally:
+            if proc.poll() is None:  # interrupted
+                kill_tree(proc)
+        if output:
+            sys.stdout.buffer.write(output)
             sys.stdout.buffer.flush()
         if open_browser and out.is_file():
             try:
