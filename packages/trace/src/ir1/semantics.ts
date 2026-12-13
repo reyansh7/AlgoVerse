@@ -1175,7 +1175,9 @@ function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
   const drives = (k: string) => !!rec?.structures.some((s) => s.kind === k && rec.ops.some((o) => o.op !== "read" && o.targets.some((t) => s.oids.includes(t.oid))));
   const listed = rec?.structures.find((s) => s.kind === "graph")?.oids[0];
   const withFrontier = gid ?? listed;
-  if (withFrontier !== undefined && rec && (drives("stack") || drives("heap")) && !drives("queue")) {
+  // Linked nodes the program also builds (a tree, a chain) would be left off the single graph scene.
+  const besides = drives("tree") || drives("linked_list");
+  if (withFrontier !== undefined && rec && (besides || ((drives("stack") || drives("heap")) && !drives("queue")))) {
     const built = engineScene(stream, rec, { graphOid: withFrontier });
     if (built) return { ...base, ...built };
   }

@@ -180,3 +180,11 @@ test("a string index cursor highlights the character it names", () => {
   }
   assert.ok(hit, "no step showed the string cursor on a focused character");
 });
+
+test("a program with a graph and a tree keeps both on screen", () => {
+  const stream = load("m5-graph-tree.avtrace");
+  const a = analyse(stream);
+  assert.equal(a.scene, "structures");
+  const kinds = a.engine!.panels.map((p) => p.kind);
+  assert.ok(kinds.includes("graph") && kinds.includes("tree"), kinds.join(","));
+});
