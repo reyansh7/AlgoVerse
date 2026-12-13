@@ -296,6 +296,13 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       }
       const v = idx !== undefined ? at(s, t0!.oid, idx) : undefined;
       const verb = o.op === "relax" ? "Lower" : "Set";
+      const field = t0?.path?.[0];
+      const owner = t0 ? s.objects.get(t0.oid) : undefined;
+      if (owner?.kind === "object" && field && typeof field === "object" && (field as Value).t === "str") {
+        const name = (field as { t: "str"; v: string }).v;
+        const en = owner.entries.find((e) => e[0].t === "str" && e[0].v === name);
+        if (en) return { label, sentence: `${verb} ${nodeLabel(s, owner)}.${name} to ${short(s, en[1])}` };
+      }
       return { label, sentence: idx !== undefined ? `${verb} slot ${idx} to ${short(s, v)}` : `${verb} a value` };
     }
     case "visit": {

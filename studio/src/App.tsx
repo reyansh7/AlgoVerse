@@ -762,7 +762,11 @@ function Diagnostics({ snap, fault }: { snap: Snapshot; fault?: Fault }) {
     else confirmed.push(item);
   }
   if (snap.analysis.gaps > 0) {
-    confirmed.push({ title: `${snap.analysis.gaps} recording gap(s)`, detail: "Sequence numbers are missing in the stream. Those steps were not invented." });
+    const missed = snap.analysis.gapDetails ?? [];
+    confirmed.push({
+      title: `Incomplete recording: ${snap.analysis.gaps} gap(s)`,
+      detail: `${missed.slice(0, 8).join("; ")}${missed.length > 8 ? `; and ${missed.length - 8} more` : ""}. Nothing missing was guessed.`,
+    });
   }
   for (const problem of snap.problems) {
     if (problem.startsWith("Legacy ")) notes.push({ title: "Legacy v0.x document", detail: problem });

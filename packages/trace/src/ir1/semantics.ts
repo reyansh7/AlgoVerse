@@ -169,6 +169,8 @@ export interface Analysis {
   outcome?: string;
   events: number;
   gaps: number;
+  /** What each gap says was not recorded, without repeats. */
+  gapDetails?: string[];
   problems: string[];
   /** M4 recognition summary (inspector); every entry is inferred */
   recognition?: { structures: { kind: string; oids: number[]; confidence: number; basis: string; why: string }[]; ops: number };
@@ -1153,7 +1155,9 @@ function programEntry(stream: IrStream, sc: Scan): { name: string; fid?: number;
 
 function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
   const sc = scan(stream.events);
-  const gaps = stream.events.filter((e) => e.k === "gap").length;
+  const gapEvents = stream.events.filter((e) => e.k === "gap");
+  const gaps = gapEvents.length;
+  const gapDetails = [...new Set(gapEvents.map((e) => (e.k === "gap" && e.detail) || (e.k === "gap" ? e.reason.replace(/_/g, " ") : "")))];
   const base = {
     cursors: discoverCursors(stream.events, stream.sources.values()),
     entry: withScope(programEntry(stream, sc)),
@@ -1161,6 +1165,7 @@ function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
     outcome: stream.end?.outcome,
     events: stream.events.length + (stream.header ? 1 : 0),
     gaps,
+    gapDetails,
     problems: stream.problems.slice(),
   };
   const gid = findGraph(sc);
