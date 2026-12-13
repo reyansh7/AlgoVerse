@@ -2417,7 +2417,10 @@ def trace_native(
                         # exception on its way to std::terminate.
                         callers = list_frames()
                         stems = [_fn_stem(caller.get("func")) for caller in callers]
-                        if stems[1:2] in (["__cxa_throw"], ["__cxa_rethrow"]) or "__terminate" in stems:
+                        # A runtime without debug symbols shows only std::terminate.
+                        terminating = any(str(caller.get("func") or "").split("(")[0] in
+                                          {"std::terminate", "__cxxabiv1::__terminate"} for caller in callers)
+                        if stems[1:2] in (["__cxa_throw"], ["__cxa_rethrow"]) or terminating:
                             uncaught = True
                         elif not handled:
                             log.add("exc.handled", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, **user_site(), "exc": {"type": "exception"}})
