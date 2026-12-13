@@ -27,6 +27,7 @@ subclasses of scalars that carry their own attributes.
 **Java.** Primitives, boxed values, enums, strings, `StringBuilder`, arrays,
 collections, `BitSet`, map entries, objects and statics.
 Iterators, lambdas, streams and I/O objects are not values and are not recorded.
+Gap: `Optional`.
 
 **Which C/C++ compiler is used.** GCC is preferred, newest first. Clang is used
 only when no GCC works, and tracing it is not verified. Set `ALGOVERSE_CXX` or
@@ -75,9 +76,11 @@ integers, dictionaries. Objects and other types are gaps.
   `null`, not as whatever is on the stack.
 - **C++ pairs inside containers** (`vector<pair<int,int>>`) of plain values are
   recorded as the text `"first, second"`, which Studio reads as a weighted edge.
-- **Python:** while tracing, the recursion limit is 50 higher to make room for
-  the tracer. A program that overflows the stack on purpose behaves as before,
-  but its recording stops there and is marked incomplete. A `__del__` that runs
+- **Python recursion:** the program reaches the same depth and fails the same way
+  as untraced. Inside it, `sys.getrecursionlimit()` reads 50 higher, the room the
+  tracer uses. On CPython 3.11 the limit is not enforced exactly: a program can
+  recurse up to about 50 calls deeper than untraced.
+- **Python lifetime:** a `__del__` that runs
   while the tracer releases its object is not recorded and marks the trace
   incomplete.
 - **Python speed on large linked structures:** every line re-reads everything
