@@ -2859,7 +2859,10 @@ def trace_native(
                 if lang in {"c", "cpp"} and not is_return and len(users) > 1:
                     # A whole body on one line, or the brace a return jumps to:
                     # finishing from either gives the returned value.
-                    is_return = bool(re.fullmatch(r"[^;{}]*\{\s*return\b[^;{}]*;\s*\}", text)) or (
+                    is_return = bool(
+                        re.fullmatch(r"[^;{}]*\{(?:[^{}]*;)?\s*return\b[^;{}]*;\s*\}", text)
+                        and len(re.findall(r"\breturn\b", text)) == 1
+                    ) or (
                         text.startswith("}")
                         and closes_function(str(top_user.get("func") or ""), int(loc_of(top_user).get("l") or 0))
                     )
