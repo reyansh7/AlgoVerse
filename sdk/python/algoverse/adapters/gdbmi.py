@@ -3554,7 +3554,10 @@ def _std_array(evaluate, expr: str, args: list[str]) -> tuple[list[Any], str] | 
     parsed = parse_gdb_value(evaluate(f"({expr})._M_elems") or "")
     if not isinstance(parsed, list):
         return None
-    items = [_cxx_cell(item) for item in parsed]
+    wanted = _clip(int(size[1]))  # a longer array is cut, and the recording says so
+    items = [_cxx_cell(item) for item in parsed[:wanted]]
+    if len(items) != wanted:
+        return None
     if args[0].strip() == "bool":
         items = [{"true": True, "false": False}.get(item, item) if isinstance(item, str) else item for item in items]
     if any(not isinstance(item, (int, float, str)) for item in items):
