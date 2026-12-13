@@ -26,6 +26,7 @@ from typing import Any
 
 from .cxx_callables import find_callables, lambda_name
 from .cxx_objects import ObjectGraph
+from .cxx_values import TypeBook, array_type, array_values, bare_type, is_handle, scalar_value, typed_items
 
 MAX_STEPS = 20000
 MAX_ITEMS = 256
@@ -66,6 +67,11 @@ _WRITTEN = re.compile(
 )
 
 
+_ALLOCATES = re.compile(r"\bnew\b|\b(?:m|c|re)alloc\s*\(")
+_RELEASES = re.compile(
+    r"\bfree\s*\(\s*([A-Za-z_][\w.\->\[\]]*)\s*\)|\bdelete(?:\s*\[\s*\])?\s+([A-Za-z_][\w.\->\[\]]*)")
+
+
 def names_written(line: str) -> set[str]:
     """Names a C/C++ line assigns. Used so an unread local is not shown as a value."""
     code = line.split("//", 1)[0]
@@ -83,6 +89,20 @@ _LINE_SKIP = {
     "using", "else", "switch", "case", "new", "this", "long", "short", "bool", "char",
     "true", "false", "std", "unsigned", "signed", "sizeof",
 }
+
+
+# What ``whatis`` prints for a number or a function. Neither has elements, so
+# probing one for a container layout only costs failed round trips.
+_NO_ELEMENTS = re.compile(
+    r"type = (?:(?:const|volatile|unsigned|signed|char|short|int|long|bool|float|double|wchar_t|void) *)+&{0,2}"
+    r"|type = .*\)(?: const)?"
+)
+
+
+def may_hold_elements(type_text: str) -> bool:
+    """False when ``whatis`` found nothing, a number or a function."""
+    text = type_text.strip()
+    return bool(text) and not _NO_ELEMENTS.fullmatch(text)
 
 
 def line_idents(line: str) -> set[str]:
@@ -303,6 +323,9 @@ def _program_part(line: str) -> str:
     return line + "\n"
 _HEX = re.compile(r"^0x[0-9a-fA-F]+$")
 _INT = re.compile(r"^-?\d+$")
+# A printed element that can only be a real value: a number, a name, or a character.
+_POINTER_VALUE = re.compile(r'^(0x[0-9a-fA-F]+)(?:\s+<[^>]*>)?(?:\s+("(?:\\.|[^"\\])*"))?$')
+_PRINTED_SCALAR = re.compile(r"-?\d+(\.\d+)?([eE][+-]?\d+)?|-?(inf|nan\(.*\))|[A-Za-z_][\w:]*|-?\d+ '.*'|0x[0-9a-fA-F]+")
 
 
 def _sha256_text(text: str) -> str:
@@ -549,7 +572,7 @@ def declaration_lines(src_lines: list[str], name: str) -> list[int]:
 
 def function_start(src_lines: list[str], func: str, line: int) -> int:
     """The header line of ``func`` above ``line``, or 1 when it is not found."""
-    names = re.findall(r"[A-Za-z_]\w*", func.split("(", 1)[0].split("<", 1)[0])
+    names = re.findall(r"[A-Za-z_]\w*", func.split("[abi:", 1)[0].split("(", 1)[0].split("<", 1)[0])
     if names:
         header = re.compile(rf"\b{re.escape(names[-1])}\s*\([^;]*$")
         for number in range(min(line, len(src_lines)), 0, -1):
@@ -594,7 +617,7 @@ def detour_to_end(src_lines: list[str], func: str, prev: int | None, line: int) 
 
 def deref_value(raw: str, type_text: str) -> str:
     """GDB prints a reference as ``@0x...: value``; keep the value."""
-    if type_text.rstrip().endswith("&"):
+    if type_text.rstrip().endswith("&") or "(&)" in type_text:
         inline = re.match(r"@0x[0-9a-fA-F]+:\s*(.*)$", raw, re.S)
         if inline:
             return inline.group(1)
@@ -690,6 +713,8 @@ def libstd_string(raw: str) -> str | None:
 
 
 def enc_value(v: Any) -> dict[str, Any]:
+    if isinstance(v, dict) and v.get("t") in {"ref", "none", "opaque", "str"}:
+        return v  # already a reference made by the object graph
     if v is None:
         return {"t": "none"}
     if isinstance(v, bool):
@@ -697,6 +722,8 @@ def enc_value(v: Any) -> dict[str, Any]:
     if isinstance(v, int):
         return {"t": "int", "v": v}
     if isinstance(v, float):
+        if v != v or v in (float("inf"), float("-inf")):
+            return {"t": "float", "s": "nan" if v != v else ("inf" if v > 0 else "-inf")}
         return {"t": "float", "v": v}
     if isinstance(v, list):
         items = [enc_value(x) for x in v[:_clip(len(v))]]
@@ -714,7 +741,7 @@ def enc_value(v: Any) -> dict[str, Any]:
 def _fn_stem(func: str | None) -> str:
     if not func:
         return "<unknown>"
-    name = func.strip()
+    name = re.sub(r"\[abi:\w+\]", "", func.strip())
     if "(" in name:
         # ``Cmp::operator()(int, int)``: the first parentheses are the name.
         name = name.split("operator()", 1)[0] + "operator()" if "operator()" in name else name.split("(", 1)[0].strip()
@@ -773,6 +800,7 @@ class GdbSession:
     _buf: bytearray = field(default_factory=bytearray, repr=False)  # read, not yet consumed
     _token: int = 0
     inferior_out: list[str] = field(default_factory=list)
+    stderr_tail: bytes = field(default=b"", repr=False)  # the end of the program's stderr
     _err_thread: threading.Thread | None = field(default=None, init=False, repr=False)
     env: dict[str, str] | None = None
     ready: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)  # see prefetch
@@ -811,6 +839,7 @@ class GdbSession:
             chunk = self.proc.stderr.read(4096)
             if not chunk:
                 break
+            self.stderr_tail = (self.stderr_tail + chunk)[-4096:]
             out = getattr(sys.stderr, "buffer", None)
             if out is None:
                 sys.stderr.write(chunk.decode("utf-8", "replace"))
@@ -912,7 +941,9 @@ class GdbSession:
     def _split(self, blob: str) -> tuple[list[dict[str, Any]], list[str]]:
         recs: list[dict[str, Any]] = []
         leftover: list[str] = []
-        for line in blob.splitlines():
+        for line in blob.split("\n"):
+            # A carriage return is the program's when the line is its output.
+            end = "\r" if line.endswith("\r") else ""
             segments = _GLUED_ASYNC.split(line.rstrip("\r"))
             digits = _OUTPUT_DIGITS.match(segments[0])
             if digits:
@@ -927,33 +958,36 @@ class GdbSession:
                     if rec:
                         recs.append(rec)
                     else:
-                        leftover.append(s)
+                        leftover.append(s + end)
                 else:
-                    leftover.append(s)
+                    leftover.append(s + end if position == len(segments) - 1 else s)
         return recs, leftover
+
+    def _write_program(self, text: str) -> None:
+        """The program's output, unchanged: as bytes, so no newline is translated."""
+        sys.stdout.flush()
+        out = getattr(sys.stdout, "buffer", None)
+        if out is None:
+            sys.stdout.write(text)
+        else:
+            out.write(text.encode("utf-8"))
+        sys.stdout.flush()
+        self.inferior_out.append(text)
 
     def _emit_inferior(self, recs: list[dict[str, Any]], leftover: list[str]) -> None:
         for rec in recs:
-            if rec.get("kind") == "@":
-                text = rec.get("text") or ""
-                if text:
-                    sys.stdout.write(text)
-                    sys.stdout.flush()
-                    self.inferior_out.append(text)
+            if rec.get("kind") == "@" and rec.get("text"):
+                self._write_program(str(rec["text"]))
             if rec.get("kind") == "=" and rec.get("cls") == "message":
+                # netcoredbg emits C# Console output as =message, a bare
+                # newline among them.
                 text = str((rec.get("results") or {}).get("text") or "")
-                if text and not _debugger_note(text):
-                    # netcoredbg emits C# Console output as =message
-                    sys.stdout.write(text)
-                    sys.stdout.flush()
-                    self.inferior_out.append(text)
-        for s in leftover:
-            text = program_text(s)
-            if not text:
-                continue
-            sys.stdout.write(text)
-            sys.stdout.flush()
-            self.inferior_out.append(text)
+                if text and not (text.strip() and _debugger_note(text)):
+                    self._write_program(text)
+        for line in leftover:
+            text = program_text(line)
+            if text:
+                self._write_program(text)
 
     def close(self) -> None:
         if self.proc is None:
@@ -1203,6 +1237,9 @@ def trace_native(
     lambda_names = set(re.findall(r"(?:\bauto|\bfunction\s*<[^;=]*>)\s*&?\s*([A-Za-z_]\w*)\s*(?:=\s*\[|;)", src_text))
     user_fns |= lambda_names
     cxx_callbacks = lang == "cpp" and re.search(r"\[[^\]\n]*\]\s*\(|\boperator\s*(?:\(\)|[<>=!]+)", src_text) is not None
+    # A destructor runs on a line that names no call, so every line is stepped
+    # into and a return is never finished over.
+    cxx_destructors = lang == "cpp" and re.search(r"~\w+\s*\(\s*\)[^;{=]*\{", src_text) is not None
     rust_ends = rust_fn_end_lines(src_text) if lang == "rust" else {}
     callables = find_callables(src_text) if lang == "cpp" else []
     sess = GdbSession(gdb=gdb, binary=binary, args=argv)
@@ -1265,9 +1302,29 @@ def trace_native(
                 "rbreak try::do_catch",
             ):
                 sess.cli(cli)
+        entry_breakpoints: set[str] = set()
+
+        def mark_entry(records: list[dict[str, Any]]) -> None:
+            for rec in records:
+                bkpt = (rec.get("results") or {}).get("bkpt")
+                if isinstance(bkpt, dict) and bkpt.get("number"):
+                    entry_breakpoints.add(str(bkpt["number"]))
+
         if lang == "cpp":
             for body in callables:
-                sess.cmd(f"-break-insert {_mi_quote(f'{source.name}:{body.first}')}")
+                records = sess.cmd(f"-break-insert {_mi_quote(f'{source.name}:{body.first}')}")
+                mark_entry(records)
+                if not body.is_lambda:
+                    continue
+                # A lambda's line also belongs to the function around it, and
+                # that location can sit on a caller's resume address, where it
+                # stops ``finish`` before the returned value is reported.
+                for rec in records:
+                    bkpt = (rec.get("results") or {}).get("bkpt")
+                    places = bkpt.get("locations") if isinstance(bkpt, dict) else None
+                    for place in places or []:
+                        if not re.search(r"lambda|operator\s*\(\)", str(place.get("func") or "")):
+                            sess.cmd(f"-break-disable {place.get('number')}")
         # Do not step into the C++ standard library. Those frames are not the
         # algorithm, and printing them on every line dominates the trace.
         for pat in ("^std::", "^__gnu_cxx::", "^__cxxabiv1::"):
@@ -1278,6 +1335,7 @@ def trace_native(
                 inserted = sess.cmd(f"-break-insert --source {_mi_quote(source.name)} --function {fn_name}")
                 if any(r.get("kind") == "^" and r.get("cls") == "done" for r in inserted):
                     entry_points.add(fn_name)
+                    mark_entry(inserted)
         recs = sess.cmd(f"-break-insert {_mi_quote(entry)}")
         if last_error(recs):
             # Fall back to an unquoted insert or the C ABI main.
@@ -1352,6 +1410,13 @@ def trace_native(
         asked: dict[str, None] = {}
         history: dict[str, dict[str, None]] = {}
         never_read: set[tuple[int, str]] = set()  # standard containers no stop could read
+        reported_shadows: set[str] = set()
+        previous_line = [""]  # the source line of the last user stop
+        unwinding = [False]  # an exception was thrown and has not been caught
+        user_finish = [False]  # the last resume was a ``finish`` of a user frame
+        handles_skipped = [False]
+        user_globals: list[tuple[str, str, str]] = []  # (name, type, expression)
+        globals_listed = [False]
         listing = "-stack-list-variables --simple-values"
         declared: dict[str, list[int]] = {}
 
@@ -1375,6 +1440,112 @@ def trace_native(
         return_candidate: tuple[str, Any] | None = None
         raised = False
         handled = False
+
+        def innermost_visible(name: str, line: int) -> bool | None:
+            """Whether the first ``name`` GDB lists is the one the program sees at ``line``.
+
+            GDB lists a block's variables before their declarations run. That only
+            misleads when a variable not yet declared sits deeper than every declared one.
+            """
+            start = function_start(src_lines, scope[0], line)
+            # At the start of a statement or a ``for`` header, possibly after other declarators.
+            declares = re.compile(
+                rf"(?:^\s*|\bfor\s*\(\s*|[{{;]\s*)(?:(?:const|static|unsigned|signed|long|struct)\s+)*"
+                rf"(?!return\b|else\b|delete\b|case\b|goto\b)[A-Za-z_][\w:]*(?:\s*<[^;()]*>)?(?:\s*[*&]+\s*|\s+)"
+                rf"(?:[^;(){{}}]*,\s*)?{re.escape(name)}\s*(?:=(?!=)|;|:(?!:)|\[|,|\{{)"
+            )
+            own = [n for n in range(start, len(src_lines) + 1) if declares.search(src_lines[n - 1])]
+
+            def depth(n: int) -> int:
+                before = "\n".join(src_lines[start - 1:n - 1])
+                header = bool(re.search(rf"\bfor\s*\([^;:)]*\b{re.escape(name)}\b", src_lines[n - 1]))
+                return before.count("{") - before.count("}") + header
+
+            declared_depths = [depth(n) for n in own if n < line]
+            if not declared_depths:
+                return None
+            return all(depth(n) < max(declared_depths) for n in own if n >= line)
+
+        def rust_declared(name: str, line: int) -> bool:
+            """False while every ``let`` of the name is at or below ``line``."""
+            if not re.fullmatch(r"\w+", name):
+                return True
+            lets = [i for i, text in enumerate(src_text.splitlines(), 1)
+                    if re.search(rf"\blet\s+(?:mut\s+)?{name}\b", text)]
+            return not lets or min(lets) < line
+
+        def declared_return(func: str, line: int) -> str:
+            """The return type written before ``func``'s name, for the definition holding ``line``."""
+            names = re.findall(r"[A-Za-z_]\w*", func.split("[abi:", 1)[0].split("(", 1)[0].split("<", 1)[0])
+            if not names:
+                return ""
+            start = function_start(src_lines, func, line)
+            head = re.search(rf"^(.*?)(?:\b\w+::)?\b{re.escape(names[-1])}\s*\(", src_lines[start - 1])
+            text = head[1].strip() if head else ""
+            if not text and head and start > 1:
+                text = src_lines[start - 2].strip()  # the type on its own line
+            text = re.sub(r"^.*[;{}]", "", text)
+            return re.sub(r"\b(static|inline|constexpr|virtual|extern|friend)\b", " ", text).strip()
+
+        def returned_value(raw: str, type_text: str) -> Any:
+            """A return value read as ``type_text`` says, or None when that cannot be told."""
+            if lang in {"c", "cpp"}:
+                kind = book.kind(type_text) if type_text else None
+                return scalar_value(raw, kind) if kind else None  # never guess the type
+            if raw in {"true", "false"}:
+                return raw == "true"
+            if type_text in {"f32", "f64"}:  # GDB prints 2.0 as ``2``
+                return scalar_value(raw, "float")
+            parsed = parse_gdb_value(raw)
+            return parsed if isinstance(parsed, (int, float)) else None
+
+        def type_of(expr: str) -> str:
+            shown = "".join(str(r.get("text") or "") for r in sess.cli(f"whatis {expr}") if r.get("kind") == "~")
+            return shown.partition("type = ")[2].strip()
+
+        def compound_return(expr: str, type_text: str, func: str, loc: dict[str, int]) -> dict[str, Any] | None:
+            """A returned pointer, string or container as a trace value, or None when it cannot be read."""
+            fr = frames_open.get(func, 0)
+            bare = re.sub(r"\b(const|volatile)\b", " ", type_text).strip().rstrip("&").strip()
+            if bare.endswith("*"):
+                raw = evaluate(expr) or ""
+                address = re.search(r"0x[0-9a-fA-F]+", raw)
+                if address and not int(address[0], 16):
+                    return {"t": "none"}
+                return graph.pointer(bare[:-1].strip(), address[0], fr, loc) if address else None
+            if re.match(r"(std::)?(__cxx11::)?(string$|basic_string<char\b)", bare):
+                text = string_text(evaluate(expr) or "")
+                return None if text is None else {"t": "str", "v": text}
+            got = field_items(expr, bare, fr, loc) if bare.startswith("std::") else None
+            if got is None:
+                return None
+            value = graph._container_value(*got)
+            return graph._materialize((fr, "return", len(log.events)), value, {"lane": 0, "fr": fr, "loc": loc})
+
+        def returns_a_value(line: int) -> bool:
+            """Whether the function starting at ``line`` has a ``return`` with a value."""
+            depth, opened = 0, False
+            for text in src_lines[max(line, 1) - 1:]:
+                code = text.split("//", 1)[0]
+                if re.search(r"\breturn\b\s*[^;\s]", code):
+                    return True
+                depth += code.count("{") - code.count("}")
+                opened = opened or "{" in code
+                if opened and depth <= 0:
+                    break
+            return False
+
+        def closes_function(func: str, line: int) -> bool:
+            """Whether ``line`` is the closing brace of ``func``, which every return passes."""
+            start = function_start(src_lines, func, line)
+            depth, opened = 0, False
+            for number in range(start, len(src_lines) + 1):
+                code = src_lines[number - 1].split("//", 1)[0]
+                depth += code.count("{") - code.count("}")
+                opened = opened or "{" in code
+                if opened and depth <= 0:
+                    return number == line and returns_a_value(start)
+            return False
 
         def user_stack(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
             return [f for f in frames if is_user_frame(f, user_files)]
@@ -1446,6 +1617,7 @@ def trace_native(
                             parsed = parse_gdb_value(raw) if raw else None
                             omitted = raw in {"", "{...}", "..."} or raw.startswith(("{", "@")) or raw.endswith("]") or "{...}" in raw
                             named = bool(name) and (
+                                lang == "rust" or
                                 (bool(focus) and re.search(rf"\b{re.escape(name)}\b", focus) is not None)
                                 or name in (extra or set())
                             )
@@ -1462,7 +1634,7 @@ def trace_native(
                                         n = int(length.strip())
                                         if isinstance(text, str) and len(text) >= n:
                                             shown = json.dumps(text[:n])
-                                if shown and str(item.get("type") or "").endswith("&"):
+                                if shown and (str(item.get("type") or "").endswith("&") or "(&)" in str(item.get("type") or "")):
                                     shown = deref_value(shown, str(item.get("type") or ""))
                                     if shown.startswith("@"):
                                         shown = "{...}"  # a container: read through its fields
@@ -1530,18 +1702,29 @@ def trace_native(
                     ill_typed.add(probe)
             return None
 
-        type_cache: dict[str, str] = {}
+        type_cache: dict[tuple[str, str], str] = {}
+        unknown_here: set[tuple[str, str, str]] = set()
         focus_line = [""]
         pending_line: list[dict[str, int] | None] = [None]
 
         def _type_text(name: str) -> str:
-            if name not in type_cache:
-                text = ""
-                for rec in sess.cli(f"whatis {name}"):
-                    if rec.get("kind") == "~":
-                        text += str(rec.get("text") or "")
-                type_cache[name] = text
-            return type_cache[name]
+            # A name means different things in different functions. "No symbol"
+            # holds only for the line that asked: it may come into scope later.
+            known = type_cache.get((scope[0], name))
+            if known is not None:
+                return known
+            missing = (scope[0], name, focus_line[0])
+            if missing in unknown_here:
+                return ""
+            text = ""
+            for rec in sess.cli(f"whatis {name}"):
+                if rec.get("kind") == "~":
+                    text += str(rec.get("text") or "")
+            if text:
+                type_cache[scope[0], name] = text
+            else:
+                unknown_here.add(missing)
+            return text
 
         def _storage_kind(name: str, storage: str) -> str:
             if storage != "adapter":
@@ -1569,11 +1752,12 @@ def trace_native(
         def snapshot_arrays(fr_id: int, variables: list[dict[str, Any]], loc: dict[str, int], executed: str = "") -> None:
             nonlocal next_oid
 
-            def _publish_rust_map(fr: int, bound: str, entries: list[tuple[Any, Any]], here: dict[str, int], type_name: str = "HashMap") -> None:
+            def _publish_rust_map(fr: int, bound: str, entries: list[tuple[Any, Any]], here: dict[str, int], type_name: str = "HashMap",
+                                  scope: str = "local") -> None:
                 nonlocal next_oid
                 encoded = [[enc_value(key), enc_value(val)] for key, val in entries[:_clip(len(entries))]]
                 snap = {"kind": "dict", "entries": encoded, "len": len(entries)}
-                key = f"{fr}:{bound}"
+                key = f"g:{bound}" if scope == "global" else f"{fr}:{bound}"
                 current = {json.dumps(enc_value(k), sort_keys=True): (k, v) for k, v in entries}
                 if key not in objects:
                     oid = next_oid
@@ -1584,7 +1768,7 @@ def trace_native(
                         "type": {"name": type_name, "kind": "dict"}, "snap": snap,
                     })
                     log.add("var.set", "observed", {
-                        "lane": 0, "fr": fr, "loc": here, "scope": "local",
+                        "lane": 0, "fr": fr, "loc": here, "scope": scope,
                         "name": bound, "v": {"t": "ref", "oid": oid},
                     })
                     return
@@ -1631,14 +1815,27 @@ def trace_native(
                             continue
                     rust_items = parse_rust_list(raw)
                     if rust_items is None and ("alloc::vec::Vec" in raw or "RawVec" in raw):
-                        rust_items = _rust_vec_items(sess, evaluate, name)
+                        rust_items = _rust_vec_items(sess, evaluate, name, _type_text(name))
                     if rust_items is None and ("data_ptr" in raw or "&mut [" in raw or raw.strip().startswith("&[")):
-                        rust_items = _rust_slice_items(sess, evaluate, name)
+                        rust_items = _rust_slice_items(sess, evaluate, name, _type_text(name))
                     if rust_items is not None:
                         arrays.append((name, rust_items, "array"))
                         continue
+                    if raw.startswith(("alloc::", "std::", "core::")):
+                        continue  # a library layout is not the program's data
                 if lang in {"c", "cpp"} and _CUT_VALUE.search(raw):
                     note_cut(name)
+                if lang in {"c", "cpp"}:
+                    element, dims = array_type(str(item.get("type") or ""))
+                    kind = book.kind(element) if dims else None
+                    if kind and "(&)" in str(item.get("type") or ""):
+                        shown = evaluate(f"*&{name}") or ""  # a reference prints as an address
+                        raw = shown[shown.find("{"):] if "{" in shown else raw
+                    if kind and (kind != "char" or len(dims) > 1):
+                        values = (parse_gdb_value(raw) if kind == "char" else array_values(raw, kind, len(dims)))
+                        if isinstance(values, list):
+                            arrays.append((name, values, "array"))
+                        continue
                 parsed = parse_gdb_value(raw)
                 if isinstance(parsed, int):
                     ints[name] = parsed
@@ -1647,8 +1844,10 @@ def trace_native(
                 elif lang == "cpp" and (raw.startswith("{") or any(k in raw for k in ("vector", "queue", "list", "unordered")) or raw in {"{...}", "..."}):
                     got = _cxx_container(evaluate, name, _type_text(name))
                     if got:
+                        got = typed_items(got[0], _type_text(name), book, lambda t, v: graph.pointer(t, v, fr_id, loc)), got[1]
                         never_read.discard((fr_id, name))
-                    elif _STD_CONTAINER.match(_type_text(name)) and f"{fr_id}:{name}" not in objects:
+                    elif _STD_CONTAINER.match(_type_text(name)):
+                        # Also when an earlier stop read it: what is recorded may be stale.
                         never_read.add((fr_id, name))
                     if got:
                         items, storage = got
@@ -1729,11 +1928,11 @@ def trace_native(
                             })
                 return oid
 
-            def _publish_set(fr: int, bound: str, members: list[Any], here: dict[str, int]) -> None:
+            def _publish_set(fr: int, bound: str, members: list[Any], here: dict[str, int], scope: str = "local") -> None:
                 nonlocal next_oid
                 encoded = [enc_value(item) for item in members[:_clip(len(members))]]
                 snap = {"kind": "set", "items": encoded, "len": len(members), "unordered": True}
-                key = f"{fr}:{bound}"
+                key = f"g:{bound}" if scope == "global" else f"{fr}:{bound}"
                 current = {json.dumps(enc_value(item), sort_keys=True): item for item in members}
                 if key not in objects:
                     oid = next_oid
@@ -1744,7 +1943,7 @@ def trace_native(
                         "type": {"name": "set", "kind": "set"}, "snap": snap,
                     })
                     log.add("var.set", "observed", {
-                        "lane": 0, "fr": fr, "loc": here, "scope": "local",
+                        "lane": 0, "fr": fr, "loc": here, "scope": scope,
                         "name": bound, "v": {"t": "ref", "oid": oid},
                     })
                     return
@@ -1802,20 +2001,89 @@ def trace_native(
                     if ident in seen or ident in skip:
                         continue
                     seen.add(ident)
+                    if any(ident == g[0] for g in user_globals):
+                        continue  # read at every stop below
                     tried += 1
                     if tried > 6:
                         break
+                    if not may_hold_elements(_type_text(ident)):
+                        continue
                     got = _cxx_container(evaluate, ident, _type_text(ident))
                     if not got:
                         continue
-                    items, storage = got
+                    items, storage = typed_items(got[0], _type_text(ident), book, lambda t, v: graph.pointer(t, v, fr_id, loc)), got[1]
                     if storage == "map":
-                        _publish_rust_map(fr_id, ident, items, loc, "map")
+                        _publish_rust_map(fr_id, ident, items, loc, "map", scope="global")
                     elif storage == "set":
-                        _publish_set(fr_id, ident, items, loc)
+                        _publish_set(fr_id, ident, items, loc, scope="global")
                     else:
                         publish(f"g:{ident}", _plain_items(items), _storage_kind(ident, storage), ident)
-                    register_owner(f"{fr_id}:{ident}" if storage in {"map", "set"} else f"g:{ident}", ident)
+                    register_owner(f"g:{ident}", ident)
+            if lang not in {"c", "cpp"}:
+                return
+            if not globals_listed[0]:
+                list_globals()
+            for name, type_text, expr in user_globals:
+                element, dims = array_type(type_text)
+                kind = book.kind(element)
+                if not kind and not dims and element.startswith("std::"):
+                    got = field_items(expr, f"type = {element}", fr_id, loc)
+                    if got is None:
+                        never_read.add((0, name))
+                        continue
+                    never_read.discard((0, name))
+                    items, storage = got
+                    if storage == "map":
+                        _publish_rust_map(fr_id, name, items, loc, "map", scope="global")
+                    elif storage == "set":
+                        _publish_set(fr_id, name, items, loc, scope="global")
+                    else:
+                        publish(f"g:{name}", items, _storage_kind(name, storage), name)
+                    register_owner(f"g:{name}", name)
+                    continue
+                if not kind:
+                    if len(dims) == 1 and dims[0] <= 32 and element.startswith("std::"):
+                        rows = [field_items(f"{expr}[{i}]", f"type = {element}", fr_id, loc) for i in range(dims[0])]
+                        if all(row is not None for row in rows):
+                            publish(f"g:{name}", [row[0] for row in rows], "array", name)
+                    continue
+                if len(dims) == 1 and dims[0] > MAX_ITEMS:
+                    _clip(dims[0])
+                    expr = f"{expr}[0]@{MAX_ITEMS}"
+                raw = evaluate(expr)
+                if raw is None:
+                    continue
+                if dims and not (kind == "char" and len(dims) == 1):
+                    values = parse_gdb_value(raw) if kind == "char" else array_values(raw, kind, len(dims))
+                    if isinstance(values, list):
+                        publish(f"g:{name}", values, "array", name)
+                    continue
+                value = parse_gdb_value(raw) if dims else scalar_value(raw, kind)
+                if value is None:
+                    continue
+                encoded = enc_value(value)
+                if objects.get(f"global:{name}") != json.dumps(encoded):
+                    objects[f"global:{name}"] = json.dumps(encoded)  # type: ignore[assignment]
+                    log.add("var.set", "observed", {
+                        "lane": 0, "fr": fr_id, "loc": loc, "scope": "global", "name": name, "v": encoded,
+                    })
+
+        def list_globals() -> None:
+            """The program's own file-scope variables; -stack-list-variables omits them."""
+            globals_listed[0] = True
+            for rec in sess.cmd("-symbol-info-variables", timeout=20.0):
+                if rec.get("kind") != "^" or rec.get("cls") != "done":
+                    continue
+                for unit in ((rec.get("results") or {}).get("symbols") or {}).get("debug") or []:
+                    path = str(unit.get("fullname") or unit.get("filename") or "")
+                    if _norm_path(path) not in user_files:
+                        continue
+                    for symbol in unit.get("symbols") or []:
+                        name = str(symbol.get("name") or "")
+                        if not name or name.startswith("__"):
+                            continue
+                        expr = name if "::" in name else f"'{Path(path).name}'::{name}"
+                        user_globals.append((name, str(symbol.get("type") or ""), expr))
 
         def address_of(name: str) -> str | None:
             found = re.search(r"0x[0-9a-fA-F]+", evaluate(f"&{name}") or "")
@@ -1858,8 +2126,12 @@ def trace_native(
                     # recorded by the snapshots inside the function.
                     args.append({"name": name, "v": {"t": "opaque", "type": str(item.get("type") or "object")}})
                     continue
-                parsed = parse_gdb_value(raw)
-                if isinstance(parsed, int):
+                kind = typed_kind(type_text, raw)
+                parsed = scalar_value(raw, kind) if kind else parse_gdb_value(raw)
+                if kind and parsed is None:
+                    args.append({"name": name, "v": {"t": "opaque", "type": type_text}})
+                    continue
+                if isinstance(parsed, int) and not kind:
                     objects[f"var:{fr_id}:{name}"] = parsed  # type: ignore[assignment]
                 args.append({"name": name, "v": enc_value(parsed)})
             return args
@@ -1877,7 +2149,12 @@ def trace_native(
             for item in variables_at(caller.get("level")):
                 name = str(item["name"])
                 value = parse_gdb_value(deref_value(str(item.get("value") or "").strip(), str(item.get("type") or "")))
-                if name not in passed or not isinstance(value, int):
+                if name not in passed:
+                    continue
+                if lang in {"c", "cpp"} and book.kind(str(item.get("type") or "")) not in (None, "int"):
+                    written.setdefault(fr_id, set()).add(name)  # the callee's stop records it
+                    continue
+                if not isinstance(value, int):
                     continue
                 written.setdefault(fr_id, set()).add(name)
                 key = f"var:{fr_id}:{name}"
@@ -1914,7 +2191,7 @@ def trace_native(
                 for address in [a for a, key in owners.items() if key.startswith(f"{fr_id}:")]:
                     del owners[address]
                 ret = pending_return.pop(name, None)
-                payload: dict[str, Any] = {"lane": 0, "fr": fr_id, "how": "return"}
+                payload: dict[str, Any] = {"lane": 0, "fr": fr_id, "how": "unwind" if unwinding[0] else "return"}
                 if ret is not None:
                     payload["v"] = enc_value(ret)
                 log.add("frame.exit", "observed", payload)
@@ -1963,13 +2240,32 @@ def trace_native(
         def members_text(type_name: str) -> str:
             return "".join(str(r.get("text") or "") for r in sess.cli(f"ptype/m {type_name}") if r.get("kind") == "~")
 
-        def field_items(expr: str, type_text: str) -> list[Any] | None:
+        def field_items(expr: str, type_text: str, fr: int, loc: dict[str, int]) -> tuple[list[Any], str] | None:
             got = _cxx_container(evaluate, expr, type_text)
             if got is None:
                 return None
-            return got[0] if got[1] in {"map", "set"} else _plain_items(got[0])
+            items = typed_items(got[0], type_text, book, lambda t, v: graph.pointer(t, v, fr, loc))
+            return (items if got[1] in {"map", "set"} else _plain_items(items)), got[1]
 
-        graph = ObjectGraph(log, evaluate, members_text, field_items, enc_value, new_object_id)
+        def string_text(printed: str) -> str | None:
+            """A std::string, whether or not ``evaluate`` already folded its dump to text."""
+            if printed.startswith('"') and printed.endswith('"'):
+                text = parse_gdb_value(printed)
+                return text if isinstance(text, str) else None
+            return libstd_string(printed)
+
+        book = TypeBook(members_text)
+        graph = ObjectGraph(log, evaluate, members_text, field_items, enc_value, new_object_id, book, string_text)
+        # C/C++: every local that should be in the recording, by (frame, name).
+        # Whatever is still unbound at the end is reported as missing.
+        locals_seen: dict[tuple[int, str], str] = {}
+
+        def typed_kind(type_text: str, raw: str) -> str | None:
+            """The kind of a scalar the plain integer path cannot record, else None."""
+            if lang not in {"c", "cpp"}:
+                return None
+            kind = book.kind(type_text)
+            return None if kind == "int" and _INT.match(raw) else kind
 
         steps = 0
         current = recs
@@ -2032,10 +2328,24 @@ def trace_native(
                 # The finished function is the one that left; infer from previous top.
                 # Ignore library return values (Rust fmt structs, etc.) that land
                 # while a user caller is still the top user frame.
-                if last_user_stack and rv is not None:
+                # Stepping out of library code also finishes a function; that
+                # value belongs to the library, not to a user frame.
+                if user_finish[0] and last_user_stack and rv is not None:
                     finished = last_user_stack[0]
-                    parsed = {"true": True, "false": False}[str(rv)] if str(rv) in {"true", "false"} else parse_gdb_value(str(rv))
-                    if isinstance(parsed, (int, float, bool)) or parsed is None:
+                    result_type = ""
+                    if results.get("gdb-result-var"):
+                        shown = "".join(
+                            str(r.get("text") or "") for r in sess.cli(f"whatis {results['gdb-result-var']}")
+                            if r.get("kind") == "~"
+                        )
+                        result_type = shown.partition("type = ")[2].strip()
+                    parsed = returned_value(str(rv), result_type)
+                    if parsed is None and result_type:
+                        parsed = compound_return(
+                            results["gdb-result-var"], result_type, finished,
+                            user_site().get("loc") or loc_of(_stop_frame(stop) or {}),
+                        )
+                    if parsed is not None:
                         pending_return[finished] = parsed
 
             # C++ exception catchpoints
@@ -2047,12 +2357,18 @@ def trace_native(
                     # also scan raw
                     raw_join = json.dumps(results)
                     if "exception throw" in raw_join or func in {"__cxa_throw", "__cxa_rethrow"} or "catch-type" in raw_join and "throw" in raw_join:
+                        unwinding[0] = True
                         if not raised:
                             exc = {"type": "exception", "msg": "throw"}
                             log.add("exc.raise", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, **user_site(), "exc": exc})
                             raised = True
                     if "exception caught" in raw_join or func in {"__cxa_begin_catch"} or "catch-type" in raw_join and "catch" in raw_join:
-                        if not handled:
+                        # With no handler, the throw routine itself "catches" the
+                        # exception on its way to std::terminate.
+                        callers = list_frames()
+                        if len(callers) > 1 and _fn_stem(callers[1].get("func")) == "__cxa_throw":
+                            uncaught = True
+                        elif not handled:
                             log.add("exc.handled", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, **user_site(), "exc": {"type": "exception"}})
                             handled = True
             elif exception_kind == "rust":
@@ -2122,7 +2438,7 @@ def trace_native(
                 fn_name, fn_value = return_candidate
                 new_users = user_stack(frames)
                 new_top = stack_keys(new_users)
-                still_here = bool(new_top) and new_top[0] == fn_name
+                still_here = fn_name in new_top  # entering a callee is not leaving
                 # GDB often stops on the closing brace after a return on the
                 # same line as a condition. That brace is still this function.
                 brace = bool(new_users) and source_line(new_users[0]).strip() in {"}", "};"}
@@ -2130,11 +2446,25 @@ def trace_native(
                     if fn_name not in pending_return:
                         pending_return[fn_name] = fn_value
                     return_candidate = None
-                elif not brace:
+                elif not brace or new_top[0] != fn_name:
                     return_candidate = None
+            # A call can return and the next one start at the same depth without
+            # a stop in the caller between them. The start of the new one shows it.
+            hit = str(((stop or {}).get("results") or {}).get("bkptno") or "")
+            again = user_stack(frames)
+            if (hit in entry_breakpoints and again and last_user_stack
+                    and stack_keys(again)[0] == last_user_stack[0]
+                    and re.search(r"\breturn\b|^\s*\}", previous_line[0])):
+                if return_candidate is not None and return_candidate[0] == last_user_stack[0]:
+                    pending_return.setdefault(*return_candidate)
+                    return_candidate = None
+                sync_frames(frames[frames.index(again[1]):] if len(again) > 1 else [], None)
+
             # A stop with no user frame (library code, or a stack the debugger
             # cannot walk) says nothing about which frames returned.
             users = sync_frames(frames, stop) if user_stack(frames) else []
+            if users and results.get("reason") != "breakpoint-hit":
+                unwinding[0] = False  # running user code again
             top_user = users[0] if users else None
             current_frame = frames[0] if frames else _stop_frame(stop)
             in_user = bool(current_frame and is_user_frame(current_frame, user_files))
@@ -2167,6 +2497,35 @@ def trace_native(
                 if lang in {"c", "cpp"}:
                     sess.prefetch([listing, *list(history.get(scope[0], {}))[:400]])
                 variables = list_vars(focus_line[0], reread)
+                if lang == "rust":
+                    line_now = int(loc.get("l") or 0)
+                    variables = [
+                        v for v in variables
+                        if str(v.get("arg")) in {"1", "true"}
+                        or rust_declared(str(v.get("name") or ""), line_now)
+                    ]
+                    for v in variables:
+                        if not str(v.get("name") or "__").startswith("__") and re.search(rf"\b{re.escape(str(v['name']))}\b", src_text):
+                            locals_seen[fr_id, str(v["name"])] = str(v.get("type") or "type not reported")
+                if lang in {"c", "cpp"}:
+                    listed = [str(v.get("name") or "") for v in variables]
+                    line_now = int(loc.get("l") or 0)
+                    seen_by = {
+                        n: innermost_visible(n, line_now)
+                        for n in listed if listed.count(n) > 1 and not n.startswith("__")
+                    }
+                    shadowed = {n for n, visible in seen_by.items() if visible is False}
+                    for name in sorted(shadowed - reported_shadows):
+                        reported_shadows.add(name)
+                        log.add("gap", "observed", {
+                            "lane": 0, "reason": "unsupported", "scope": "objects",
+                            "detail": f"{name} is declared in two nested scopes; its values are not recorded there",
+                        })
+                    first: dict[str, dict[str, Any]] = {}  # GDB lists the innermost block first
+                    for v in variables:
+                        first.setdefault(str(v.get("name") or ""), v)
+                    # None: none of them is declared yet, so there is nothing to record.
+                    variables = [v for n, v in first.items() if n not in shadowed and seen_by.get(n, True)]
                 # var.set for scalar ints
                 for item in variables:
                     name = str(item.get("name") or "")
@@ -2177,12 +2536,19 @@ def trace_native(
                 if lang in {"c", "cpp"}:
                     # A local pointer is followed only once a line has written
                     # it; before that it holds whatever was on the stack.
+                    # An object held by value or by reference exists from its
+                    # declaration on, like any other local.
                     graph.snapshot(fr_id, [
                         (str(v.get("name")), str(v.get("type") or ""), str(v.get("value") or ""))
                         for v in variables
-                        if str(v.get("type") or "").rstrip().endswith(("*", "* const"))
-                        and (str(v.get("arg")) in {"1", "true"} or v.get("name") in written.get(fr_id, ()))
-                    ], loc)
+                        if str(v.get("arg")) in {"1", "true"}
+                        or (v.get("name") in written.get(fr_id, ())
+                            if str(v.get("type") or "").rstrip().endswith(("*", "* const"))
+                            else constructed(fr_id, str(v.get("name")), int(loc.get("l") or 0)))
+                    ], loc, [
+                        g for g in user_globals
+                        if not book.kind(array_type(g[1])[0]) and not array_type(g[1])[0].startswith("std::")
+                    ])
                 for item in variables:
                     name = str(item.get("name") or "")
                     if not name or name.startswith("__"):
@@ -2190,6 +2556,62 @@ def trace_native(
                     is_arg = str(item.get("arg")) in {"1", "true"}
                     raw = str(item.get("value") or "").strip()
                     key = f"var:{fr_id}:{name}"
+                    if lang in {"c", "cpp"} and (is_arg or constructed(fr_id, name, int(loc.get("l") or 0))
+                                                or name in written.get(fr_id, ())):
+                        type_text = str(item.get("type") or "")
+                        lambda_here = "{...}" in type_text and re.search(rf"\b{re.escape(name)}\s*=\s*\[", src_text)
+                        if is_handle(type_text) or lambda_here:
+                            handles_skipped[0] = True
+                        elif name != "this":  # its object is recorded through the object graph
+                            locals_seen[fr_id, name] = type_text
+                    pointer_type = bare_type(str(item.get("type") or ""))
+                    if lang in {"c", "cpp"} and pointer_type.endswith("*") and (is_arg or name in written.get(fr_id, ())):
+                        held = _POINTER_VALUE.match(raw)
+                        text = None
+                        if held and not int(held[1], 16):
+                            text = {"t": "none"}
+                        elif held and held[2] and pointer_type == "char *":
+                            text = enc_value(parse_gdb_value(held[2]))
+                        elif held and pointer_type.count("*") == 1 and (owner := owners.get(held[1])) in objects:
+                            text = {"t": "ref", "oid": objects[owner]["oid"]}
+                        if text is not None:
+                            if objects.get(key) != json.dumps(text):
+                                objects[key] = json.dumps(text)  # type: ignore[assignment]
+                                log.add("var.set", "observed", {
+                                    "lane": 0, "fr": fr_id, "loc": loc, "scope": "local", "name": name, "v": text,
+                                })
+                            continue
+                    kind = typed_kind(str(item.get("type") or ""), raw)
+                    if kind:
+                        value = scalar_value(raw, kind) if is_arg or name in written.get(fr_id, ()) else None
+                        encoded = {"t": "none"} if value is None else enc_value(value)
+                        shown_key = json.dumps(encoded)
+                        if objects.get(key) != shown_key:
+                            objects[key] = shown_key  # type: ignore[assignment]
+                            log.add("var.set", "observed", {
+                                "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                                "name": name, "v": encoded,
+                            })
+                        continue
+                    if lang == "rust" and str(item.get("type") or "") in {"bool", "char", "f32", "f64"}:
+                        value = None
+                        if str(item.get("type")) == "char":
+                            code = raw.split(" ", 1)[0]
+                            value = chr(int(code)) if code.isdigit() and int(code) < 0x110000 else None
+                        elif str(item.get("type")) == "bool":
+                            value = {"true": True, "false": False}.get(raw)
+                        else:
+                            value = scalar_value(raw, "double")
+                        if value is not None:
+                            encoded = enc_value(value)
+                            if objects.get(key) != json.dumps(encoded):
+                                objects[key] = json.dumps(encoded)  # type: ignore[assignment]
+                                log.add("var.set", "observed", {
+                                    "lane": 0, "fr": fr_id, "loc": loc, "scope": "local", "name": name, "v": encoded,
+                                })
+                        continue
+                    if lang == "rust" and raw.startswith(("alloc::", "std::", "core::")):
+                        continue
                     parsed = parse_gdb_value(raw)
                     # Stack garbage and debugger placeholders are not algorithm state.
                     # Only scalar integers are gated: containers stay on the array path.
@@ -2208,7 +2630,7 @@ def trace_native(
                                 "name": name, "v": {"t": "none"},
                             })
                         continue
-                    if isinstance(parsed, int) and (not is_arg or lang in {"c", "cpp"}):
+                    if isinstance(parsed, int):
                         prev = objects.get(key)
                         if prev != parsed:
                             objects[key] = parsed  # type: ignore[assignment]
@@ -2238,17 +2660,41 @@ def trace_native(
             steps += 1
             if in_user and top_user is not None:
                 text = source_line(top_user).strip()
-                returned = re.search(r"\breturn\s+([^;]+)", text)
+                if lang in {"c", "cpp"}:
+                    if _ALLOCATES.search(text):
+                        graph.allocating()
+                    for released in _RELEASES.finditer(text):
+                        address = _ptr_int(evaluate(released[1] or released[2]))
+                        if address:
+                            graph.release(address)
+                previous_line[0] = text
+                # The statement must be the only way the line leaves the function:
+                # ``return x;``, alone or behind one condition.
+                returned = re.fullmatch(
+                    r"(?:[^;{}]*\{)?\s*(?:(?:if\s*\(.*\)|else)\s*)?return\s+([^;]+);\s*\}?", text,
+                ) if len(re.findall(r"\breturn\b", text)) == 1 else None
                 if returned and last_user_stack:
                     expr = returned.group(1).strip()
-                    if re.fullmatch(r"-?\d+", expr):
-                        return_candidate = (last_user_stack[0], int(expr))
-                    elif re.fullmatch(r"[A-Za-z_]\w*", expr):
-                        raw_ret = evaluate(expr)
-                        parsed_ret = parse_gdb_value(raw_ret or "")
-                        if isinstance(parsed_ret, int):
-                            return_candidate = (last_user_stack[0], parsed_ret)
+                    literal = re.fullmatch(r"-?\d+", expr)
+                    if literal or re.fullmatch(r"[A-Za-z_]\w*", expr):
+                        raw_ret = expr if literal or expr in {"true", "false"} else evaluate(expr)
+                        value = returned_value(
+                            raw_ret or "",
+                            declared_return(str(top_user.get("func") or ""), int(loc_of(top_user).get("l") or 0))
+                            if lang in {"c", "cpp"} else "",
+                        )
+                        if value is None and lang in {"c", "cpp"} and not literal:
+                            value = compound_return(expr, type_of(expr), last_user_stack[0], loc_of(top_user))
+                        if value is not None:
+                            return_candidate = (last_user_stack[0], value)
                 is_return = text.startswith("return") or text.startswith("return;")
+                if lang in {"c", "cpp"} and not is_return and len(users) > 1:
+                    # A whole body on one line, or the brace a return jumps to:
+                    # finishing from either gives the returned value.
+                    is_return = bool(re.fullmatch(r"[^;{}]*\{\s*return\b[^;{}]*;\s*\}", text)) or (
+                        text.startswith("}")
+                        and closes_function(str(top_user.get("func") or ""), int(loc_of(top_user).get("l") or 0))
+                    )
                 if lang == "rust" and not is_return:
                     stem = frame_stem(top_user)
                     line_here = loc_of(top_user).get("l")
@@ -2258,7 +2704,7 @@ def trace_native(
                 # C++ reaches user code through lambdas, functors and
                 # operators that no definition pattern names; the skip
                 # rules keep stepping out of the library.
-                step_in = bool(calls & user_fns) or (lang == "cpp" and cxx_callbacks)
+                step_in = bool(calls & user_fns) or (lang == "cpp" and cxx_callbacks) or cxx_destructors
                 # A return that still has user code to run is stepped, not
                 # finished over, or `return f(n - 1)` records no recursion.
                 # With a breakpoint in every callee, ``finish`` stops there, and
@@ -2266,6 +2712,14 @@ def trace_native(
                 if is_return and bool(calls & (user_fns | lambda_names) - entry_points - lambda_names):
                     is_return = False
                 # Outermost user frame (typically main): continue through a return
+                if lang == "cpp" and not is_return and len(users) > 1:
+                    func = str(top_user.get("func") or "")
+                    is_return = ("lambda" in func or "operator()" in func) and len(
+                        re.findall(r"\]\s*\([^()]*\)[^{;]*\{\s*return\b[^;{}]*;\s*\}", text)
+                    ) == 1
+                if cxx_destructors:
+                    is_return = False
+                user_finish[0] = is_return and len(users) > 1
                 if is_return and len(users) <= 1:
                     current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
                 elif is_return:
@@ -2293,6 +2747,47 @@ def trace_native(
             if maybe is not None:
                 exit_code = maybe
 
+        graph.finish()
+        unreturned: set[str] = set()
+        entered: dict[int, dict[str, Any]] = {}
+        for event in log.events:
+            if event["k"] == "frame.enter":
+                entered[event["fr"]] = event["fn"]
+            elif event["k"] == "frame.exit" and event.get("how") == "return" and "v" not in event:
+                fn = entered.get(event["fr"]) or {}
+                if fn.get("name") != "main" and returns_a_value(int(fn.get("line") or 1)):
+                    unreturned.add(str(fn.get("name")))
+        for name in sorted(unreturned):
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "unsupported", "scope": "values",
+                "detail": f"a return value of {name} was not observed",
+            })
+        if handles_skipped[0] or graph.handles_skipped:
+            log.add("diag", "observed", {
+                "level": "info", "code": "capture_scope", "component": "adapter",
+                "message": "Iterators, function objects and streams are not recorded as values.",
+                "hint": "What they refer to is recorded where it lives.",
+                "data": {"category": "note", "certainty": "confirmed"},
+            })
+        bound: set[tuple[int, str]] = set()
+        for event in log.events:
+            if event["k"] == "var.set":
+                if event["v"].get("t") != "opaque":
+                    bound.add((event.get("fr"), event["name"]))
+            elif event["k"] == "frame.enter":
+                bound.update((event["fr"], a["name"]) for a in event.get("args") or [] if a["v"].get("t") != "opaque")
+        for name, type_text in sorted({(n, t) for (fr, n), t in locals_seen.items() if (fr, n) not in bound}):
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "unsupported", "scope": "objects",
+                "detail": f"the local {name} ({type_text}) is not recorded",
+            })
+        global_names = {e["name"] for e in log.events if e["k"] == "var.set" and e.get("scope") == "global"}
+        for name, type_text, _expr in user_globals:
+            if name not in global_names:
+                log.add("gap", "observed", {
+                    "lane": 0, "reason": "unsupported", "scope": "objects",
+                    "detail": f"the global {name} ({type_text}) is not recorded",
+                })
         if never_read:
             names = ", ".join(sorted({name for _, name in never_read}))
             log.add("gap", "observed", {
@@ -2339,6 +2834,9 @@ def trace_native(
         log.add("frame.exit", "observed", payload)
 
     log.add("lane.end", "observed", {"lane": 0})
+    # A Rust panic that reaches the top ends the process with 101 and a report.
+    if lang == "rust" and exit_code == 101 and b"panicked at" in sess.stderr_tail:
+        uncaught = True
     if uncaught:
         outcome = "exception"
     if timed_out:
@@ -2400,11 +2898,15 @@ def _cxx_vector(evaluate, expr: str) -> list[Any] | None:
         count = _clip(size)
         raw = evaluate(f"*({start})@{count}")
         parsed = parse_gdb_value(raw) if raw else None
+        if isinstance(parsed, str) and raw.startswith('"') and len(parsed) == count:
+            return list(parsed)  # a vector of characters
         if not isinstance(parsed, list) or len(parsed) != count:
             continue
         items: list[Any] = []
         # Strings are real elements; other text may be uninitialised memory.
-        usable = raw.startswith('{"')
+        usable = raw.startswith('{"') or all(
+            isinstance(p, str) and _PRINTED_SCALAR.fullmatch(p) for p in parsed
+        )
         nested = True  # until the first element proves not to be a container
         for i, item in enumerate(parsed):
             if isinstance(item, (int, float)):
@@ -2498,7 +3000,8 @@ def _plain_items(items: list[Any]) -> list[Any]:
     out: list[Any] = []
     for item in items:
         if isinstance(item, tuple) and len(item) == 2:
-            out.append(f"{item[0]}, {item[1]}")
+            # A pair holding an object keeps its two parts; text would lose the reference.
+            out.append(list(item) if any(isinstance(x, dict) for x in item) else f"{item[0]}, {item[1]}")
         elif isinstance(item, list):
             out.append(_plain_items(item))
         else:
@@ -2882,9 +3385,27 @@ def _eval_int(evaluate, expr: str) -> int | None:
     return None
 
 
-def _rust_vec_items(sess: GdbSession, evaluate, name: str) -> list[Any] | None:
+# Element types whose memory can be read back exactly, as the C type of that width.
+_RUST_ELEMENTS = {
+    "i16": "short", "u16": "unsigned short", "i32": "int", "u32": "unsigned int",
+    "i64": "long long", "u64": "unsigned long long", "isize": "long long", "usize": "unsigned long long",
+    "f32": "float", "f64": "double",
+}
+
+
+def _rust_element(type_text: str) -> str | None:
+    found = re.fullmatch(
+        r"(?:type = )?(?:&(?:mut )?)?(?:alloc::vec::Vec<(\w+),.*>|\[(\w+)(?:; \d+)?\])", type_text.strip(),
+    )
+    return _RUST_ELEMENTS.get(found[1] or found[2]) if found else None
+
+
+def _rust_vec_items(sess: GdbSession, evaluate, name: str, type_text: str) -> list[Any] | None:
     length = _eval_int(evaluate, f"{name}.len")
     if length is None or length < 0:
+        return None
+    element = _rust_element(type_text)
+    if element is None:
         return None
     if length == 0:
         return []
@@ -2908,7 +3429,7 @@ def _rust_vec_items(sess: GdbSession, evaluate, name: str) -> list[Any] | None:
             continue
         sess.cli("set language c")
         try:
-            dumped = evaluate(f"*(int *){ptr}@{count}")
+            dumped = evaluate(f"*({element} *){ptr}@{count}")
         finally:
             sess.cli("set language auto")
         if not dumped:
@@ -2919,9 +3440,12 @@ def _rust_vec_items(sess: GdbSession, evaluate, name: str) -> list[Any] | None:
     return None
 
 
-def _rust_slice_items(sess: GdbSession, evaluate, name: str) -> list[Any] | None:
+def _rust_slice_items(sess: GdbSession, evaluate, name: str, type_text: str) -> list[Any] | None:
     length = _eval_int(evaluate, f"{name}.length") or _eval_int(evaluate, f"{name}.len")
     if length is None or length < 0:
+        return None
+    element = _rust_element(type_text)
+    if element is None:
         return None
     if length == 0:
         return []
@@ -2938,7 +3462,7 @@ def _rust_slice_items(sess: GdbSession, evaluate, name: str) -> list[Any] | None
         return None
     sess.cli("set language c")
     try:
-        raw = evaluate(f"*(int *){ptr}@{count}")
+        raw = evaluate(f"*({element} *){ptr}@{count}")
     finally:
         sess.cli("set language auto")
     if not raw:
