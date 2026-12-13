@@ -20,6 +20,17 @@ Versions before 0.2.0 were not published to PyPI.
   closing brace in the middle of a statement.
 - Python 3.12+: closing or abandoning a generator keeps frame events paired.
 - C++ tracing sends debugger queries in batches.
+- C and C++ tracing is much faster on Windows: debugger commands travel with each step, the
+  compiler check runs once instead of every time, and deep stacks are read from the top.
+- C and C++: a variable declared again is shown as unset until its line has run; memory
+  released inside a one-line loop is no longer read as live values; methods written on one
+  line report their return values.
+- C++: `std::queue`, `std::stack` and `std::deque` contents are recorded, and Studio draws a
+  declared queue or stack as one even when a single line changes it several times.
+- Studio keeps up when a step arrow is held down.
+- Windows: the debugger launch check works, static linking avoids runtime DLL mismatches, and
+  debugger noise is no longer mixed into program output.
+- The release workflow runs the full test suite before anything can be published.
 
 ### Added
 
