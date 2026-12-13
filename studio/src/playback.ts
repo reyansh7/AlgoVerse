@@ -37,6 +37,16 @@ export function advancePlay(p: number, phase: number, dt: number, dur: number, m
   return { p: base + (f >= 1 ? HOLD : f), phase: next };
 }
 
+/**
+ * One frame of moving to a chosen step. The further behind the view is, the
+ * faster it goes, so repeated key presses do not leave it steps behind.
+ */
+export function advanceSeek(p: number, target: number, dt: number, dur: number): number {
+  const left = target - p;
+  const move = (dt * Math.max(1, Math.abs(left))) / (dur * ANIM);
+  return Math.abs(left) <= move ? target : p + Math.sign(left) * move;
+}
+
 export interface Playback {
   p: number;
   playing: boolean;
@@ -108,12 +118,8 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
       const max = Math.max(0, nRef.current - 1);
       const dur = STEP_MS / speedRef.current;
       if (target.current !== null) {
-        const dir = Math.sign(target.current - pRef.current);
-        let v = pRef.current + (dir * dt) / (dur * ANIM);
-        if ((dir > 0 && v >= target.current) || (dir < 0 && v <= target.current) || dir === 0) {
-          v = target.current;
-          target.current = null;
-        }
+        const v = advanceSeek(pRef.current, target.current, dt, dur);
+        if (v === target.current) target.current = null;
         commit(Math.max(0, Math.min(max, v)));
       } else if (playRef.current) {
         const base = Math.floor(pRef.current + 1e-9);

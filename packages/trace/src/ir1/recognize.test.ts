@@ -93,3 +93,20 @@ test("M9: nodes that reach their own kind through a dict or list of children are
   }
   assert.ok(!summary(recognize(load("sem-trie.avtrace"))).structures.includes("map"));
 });
+
+test("a container declared as a queue or a stack is one, even when a line changed it twice", () => {
+  const header = readFileSync(join(FIX, "bubble10.avtrace"), "utf8").split("\n")[0];
+  const list = (vals: number[]) => ({ kind: "list", items: vals.map((v) => ({ t: "int", v })), len: vals.length });
+  const event = (seq: number, rest: object) => JSON.stringify({ seq, t: seq, p: "reconstructed", lane: 0, fr: 1, loc: { f: 1, l: 1 }, ...rest });
+  const make = (oid: number, name: string, seq: number) => event(seq, { k: "obj.new", oid, gen: 1, type: { name, kind: "list" }, snap: list([]) });
+  const set = (oid: number, vals: number[], seq: number) => event(seq, { k: "obj.mut", oid, op: "replace", snap: list(vals) });
+  const s = new IrStream();
+  assert.ok(s.pushText([
+    header,
+    JSON.stringify({ seq: 1, t: 1, p: "observed", k: "frame.enter", lane: 0, fr: 1, fn: { name: "main", qualname: "main", fid: 1, line: 1 }, args: [] }),
+    make(1, "queue", 2), make(2, "stack", 3),
+    set(1, [10, 20], 4), set(2, [10, 20], 5), set(1, [20], 6), set(2, [10], 7),
+  ].join("\n") + "\n"), s.problems.join("; "));
+  const kinds = recognize(s).structures.map((x) => x.kind).sort();
+  assert.ok(kinds.includes("queue") && kinds.includes("stack"), kinds.join(","));
+});

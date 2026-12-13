@@ -1068,6 +1068,9 @@ function classify(
     // A recorded heapq call wins over a FIFO reading of the same before/after diff.
     if (nativeHeap.has(oid)) { role.set(oid, "heap"); continue; }
     if (nativeQueue.has(oid)) { role.set(oid, "queue"); continue; }
+    // The container's own type says so (``std::stack``, ``java.util.Stack``), whatever one line did to it.
+    const declared = o.type?.name?.toLowerCase();
+    if (declared === "queue" || declared === "stack") { role.set(oid, declared); continue; }
     const adds = ms.filter((m) => m.op === "append" || m.op === "insert" || (m.op === "replace" && (m.lenAfter ?? 0) > m.lenBefore));
     const rems = ms.filter((m) => m.op === "pop" || m.op === "delete" || (m.op === "replace" && (m.lenAfter ?? Infinity) < m.lenBefore));
     const hc0 = heapChecks.get(oid) ?? [];
