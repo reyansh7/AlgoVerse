@@ -66,3 +66,22 @@ Later in the same session:
 - Adapter audit: JavaScript/TypeScript, C, Rust, Go and C# were probed. All dropped or invented values while claiming `complete: true` (worst: Rust read any `Vec` as `int`s; Go and C# recorded addresses or pre-declaration zeroes). Now they record or name a gap; per-language coverage is in `LANGUAGE_SUPPORT.md`. JavaScript also leaked inspector text to stderr; fixed.
 - Open, other: JavaScript once exited 0xC0000005 with correct stdout (seen once for TypeScript too), not reproduced on rerun. JavaScript emits a second frame for a class field initializer. Python: a `defaultdict` held as an attribute that gains a key by a read is not recorded at that line; watched containers stay alive until the trace ends, so a `__del__` can run late and reorder stdout. C and C++ show allocated-but-unwritten memory as the bytes it holds. C++ and Java still miss the 3 s speed target.
 - Changed test expectations: `parse_members` returns array dimensions instead of a bool (`test_release_fixes.py`); the replay test now compares slotted objects attribute by attribute (`test_m3_reconstruction.py`).
+
+## Session 4 (2026-12-13): finish for release. Local commits only; the user pushes.
+Committed since pushed `c57446d`: CI and publish pipeline, toolchain/debugger fixes, compiler cache,
+queued stepping, deep-stack listing, unset redeclared variables, one-line release loops and returns,
+declared queue/stack panels, arrow-key seeking, changelog.
+Measured (Windows, `--jobs 1`): quick_sort C++ 4.8 s; C++ medians 5.6 s (unseen) / 5.0 s (fresh),
+max 38.6 s; depth-900 recursion Python 0.4 s, Java 5 s, C++ 84 s. Traces compared identical to the
+previous tracer. 42/42 Playwright; clean wheel install and README quick start pass; offline export
+makes no network request. Full pytest last run before the speed commits (737 passed).
+
+Order of open work:
+1. New C++ baseline from `git archive HEAD` (include `docs/architecture/ir-v1`).
+2. Cheap C++ speed: cache `whatis` per full function signature; send startup breakpoints in one write.
+3. In-process GDB Python: measure the raw step+read floor first (WinLibs GDB, `PYTHONHOME`); build
+   only if several times below 15 ms/step, behind a flag, traces identical.
+4. Python: watched containers must not delay `__del__` output.
+5. Studio: draw graph and tree together (`packages/trace/src/ir1/structures.ts`).
+6. `algoverse doctor`, then Rust/Go/C# gaps with whatever toolchains can run.
+7. Security review findings. 8. One final battery with `set -o pipefail`. 9. Reports, GO/NO-GO.
