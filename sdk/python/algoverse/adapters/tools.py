@@ -220,6 +220,32 @@ def _candidates_in(root: Path, name: str) -> list[Path]:
     return [root / n for n in names if (root / n).is_file()]
 
 
+def _named_in_path(folder: Path) -> bool:
+    wanted = os.path.normcase(os.path.realpath(folder))
+    if wanted != os.path.normcase(os.path.realpath(os.getcwd())):
+        return True
+    return any(os.path.normcase(os.path.realpath(entry)) == wanted
+               for entry in os.environ.get("PATH", "").split(os.pathsep) if entry not in ("", "."))
+
+
+# Local system, administrators, TrustedInstaller.
+_SYSTEM_OWNERS = {"S-1-5-18", "S-1-5-32-544",
+                  "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"}
+
+
+def _trusted_location(path: Path) -> bool:
+    """Whether a program in a well-known folder was put there by this user or the system.
+
+    Any user may create ``C:\\mingw64`` on Windows, and every match found is run.
+    """
+    if not _NT:
+        return True
+    from .win_owner import current_user_sid, owner_sid
+
+    mine = _SYSTEM_OWNERS | {current_user_sid()}
+    return all(owner_sid(str(item)) in mine for item in (path, path.parent))
+
+
 def _pinned(name: str, env_var: str | None) -> str | None:
     if env_var:
         pinned = os.environ.get(env_var)
@@ -252,7 +278,8 @@ def which_all(name: str, *, env_var: str | None = None, extra: list[Path] | None
     if pin:
         add(pin, "env/config")
     on_path = shutil.which(name)
-    if on_path:
+    # Windows searches the current directory first, which may hold anything.
+    if on_path and (not _NT or _named_in_path(Path(on_path).parent)):
         add(on_path, "PATH")
     for root in extra or []:
         for c in _candidates_in(root, name):
@@ -263,7 +290,8 @@ def which_all(name: str, *, env_var: str | None = None, extra: list[Path] | None
                 add(c, f"toolchain dir {base}")
     for root in standard_roots(name):
         for c in _candidates_in(root, name):
-            add(c, f"standard location {root}")
+            if _trusted_location(c):
+                add(c, f"standard location {root}")
     return found
 
 
@@ -497,7 +525,7 @@ def gdb_can_start(gdb: str, binary: str, *, cache_key: str | None = None) -> boo
             commands = Path(d) / "probe.gdb"
             commands.write_text(script, encoding="utf-8")
             r = subprocess.run(
-                [gdb, "--nx", "--batch", "-x", str(commands), str(binary)],
+                [gdb, "--nx", "-iex", "set auto-load off", "--batch", "-x", str(commands), str(binary)],
                 capture_output=True, text=True, timeout=20, check=False,
             )
         text = f"{r.stdout or ''}\n{r.stderr or ''}"

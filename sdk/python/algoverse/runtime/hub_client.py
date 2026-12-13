@@ -63,18 +63,6 @@ def health(info: HubInfo, timeout: float = 1.0) -> bool:
         return False
 
 
-def _kill_pid(pid: int) -> None:
-    if pid <= 0:
-        return
-    try:
-        if sys.platform == "win32":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=5)
-        else:
-            os.kill(pid, 15)
-    except (OSError, subprocess.SubprocessError):
-        pass
-
-
 def _read_state(home: Path) -> HubInfo | None:
     try:
         d = json.loads((home / "hub.json").read_text(encoding="utf-8"))
@@ -109,12 +97,11 @@ def ensure_hub(home: Path | None = None, idle: float | None = None, timeout: flo
     existing = _read_state(home)
     if existing is not None and health(existing):
         return existing
-    if existing is not None:
-        _kill_pid(existing.pid)
     if idle is None:
         idle = float(os.environ.get("ALGOVERSE_HUB_IDLE") or 600)
     # The hub always binds 127.0.0.1 (HubServer refuses anything else).
-    args = [sys.executable, "-m", "algoverse.runtime.hub", "--idle", str(idle), "--home", str(home),
+    # -P: nothing in the user's current directory may be imported in place of a module.
+    args = [sys.executable, "-P", "-m", "algoverse.runtime.hub", "--idle", str(idle), "--home", str(home),
             "--ready-stdout"]
     env = dict(os.environ)
     pkg_parent = str(Path(__file__).resolve().parent.parent.parent)

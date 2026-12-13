@@ -133,8 +133,10 @@ def _write_trace_cache(trace: dict[str, Any]) -> None:
     """Mirror the trace to disk. Never fails the request for a cache miss."""
     path = trace_cache_path()
     try:
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(trace), encoding="utf-8")
+        # A new private file: a name others can guess could be a link to anything.
+        handle, tmp = tempfile.mkstemp(prefix="algoverse-", suffix=".part", dir=path.parent)
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(json.dumps(trace))
         os.replace(tmp, path)
     except OSError:
         pass
@@ -260,7 +262,9 @@ def push_trace(trace: dict[str, Any], port: int = DEFAULT_PORT) -> str:
     )
     with urllib.request.urlopen(req, timeout=5.0) as resp:
         payload = json.loads(resp.read().decode("utf-8"))
-    path = payload.get("url") or "/"
+    path = str(payload.get("url") or "/")
+    if not path.startswith("/") or path.startswith("//"):  # anything else could leave this machine
+        path = "/"
     return f"{viewer_base_url(port)}{path}"
 
 
@@ -270,12 +274,20 @@ def try_open_viewer(
     port: int = DEFAULT_PORT,
     open_browser: bool = True,
 ) -> bool:
-    """Ensure viewer, push trace, optionally open the default browser.
+    """Write the trace as one offline page and optionally open it in the browser.
+
+    No server is started: the page holds the recording, so nothing else can
+    read or replace it. ``port`` is accepted for compatibility.
 
     Returns True on success. Never raises for UX paths — prints a tip instead.
     """
     try:
-        url = push_trace(trace, port=port)
+        from ..standalone import export_standalone_html
+
+        page = Path(tempfile.mkdtemp(prefix="algoverse-view-")) / "trace.html"
+        page.write_text(export_standalone_html(json.dumps(trace), title=str(trace.get("algorithm") or "Algoverse"),
+                                               theme="dark"), encoding="utf-8")
+        url = page.as_uri()
         print("Launching AlgoVerse...", flush=True)
         print(f"[algoverse] Player available at:\n{url}", flush=True)
         if open_browser:
@@ -404,6 +416,10 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
             self._send_json(404, {"ok": False, "error": "not found"})
             return
         if self._forbid_untrusted():
+            return
+        origin = self.headers.get("Origin")
+        if origin and origin != f"http://{self.headers.get('Host', '')}":  # another local page
+            self._send_json(403, {"ok": False, "error": "origin not allowed"})
             return
         try:
             length = int(self.headers.get("Content-Length") or "0")

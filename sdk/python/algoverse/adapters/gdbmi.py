@@ -245,7 +245,7 @@ class _WindowsConsoleBridge:
             ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p,
         ]
         kernel.CreateNamedPipeW.restype = ctypes.c_void_p
-        handle = kernel.CreateNamedPipeW(self.name, 0x3, 0, 1, 65536, 65536, 0, None)
+        handle = kernel.CreateNamedPipeW(self.name, 0x3 | 0x00080000, 0x8, 1, 65536, 65536, 0, None)
         if not handle or handle == ctypes.c_void_p(-1).value:
             return None
         return handle
@@ -3777,4 +3777,6 @@ def _rust_hashmap_entries(evaluate, name: str) -> list[tuple[Any, Any]] | None:
 
 
 def _mi_quote(s: str) -> str:
+    if "\n" in s or "\r" in s:  # the debugger would read what follows as another command
+        raise ValueError("a path or argument with a line break cannot be given to the debugger")
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'

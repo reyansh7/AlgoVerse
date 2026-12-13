@@ -15,6 +15,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from ..runtime.paths import ensure_private_dir
+
 _MAX_ENTRIES = 40
 _LOCAL_INCLUDE = re.compile(r"""#\s*include\s*["]""")
 
@@ -22,8 +24,7 @@ _LOCAL_INCLUDE = re.compile(r"""#\s*include\s*["]""")
 def cache_dir() -> Path:
     root = Path(os.environ.get("ALGOVERSE_CACHE", Path.home() / ".algoverse" / "cache"))
     path = root / "cc"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    return ensure_private_dir(path)  # what is cached here is later run
 
 
 def compiler_version(cc: str) -> str:

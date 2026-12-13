@@ -168,6 +168,8 @@ class HubServer(ThreadingHTTPServer):
         self.last_activity = time.monotonic()
 
     def session(self, sid: str, create: bool = False) -> HubSession | None:
+        if not _SID.fullmatch(sid):  # the id becomes a file name
+            return None
         with self.lock:
             s = self.sessions.get(sid)
             if s is not None:
