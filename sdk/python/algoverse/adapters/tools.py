@@ -513,6 +513,48 @@ def gdb_can_start(gdb: str, binary: str, *, cache_key: str | None = None) -> boo
 _TOOLCHAIN: dict[tuple, str | None] = {}
 
 
+def _choice_file(names: tuple[str, ...], lang: str, gdbs: list[str]) -> Path | None:
+    """Where the choice for exactly this set of tools is remembered between runs."""
+    import hashlib
+
+    from .compile_cache import cache_dir
+
+    parts = [lang, *names, os.environ.get("PATH", ""), "|"]
+    for path in [p for name in names for p, _how in which_all(name)] + ["|"] + gdbs:
+        try:
+            parts.append(f"{path}@{os.stat(path).st_mtime_ns}")
+        except OSError:
+            parts.append(path)
+    digest = hashlib.sha256("\0".join(parts).encode("utf-8", "replace")).hexdigest()[:24]
+    try:
+        return cache_dir() / f"toolchain-{digest}.json"
+    except OSError:
+        return None  # an unwritable cache only costs time
+
+
+def _read_choice(stored: Path | None) -> str | None:
+    import json
+
+    if stored is None:
+        return None
+    try:
+        chosen = json.loads(stored.read_text(encoding="utf-8"))["compiler"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return chosen if isinstance(chosen, str) and os.path.isfile(chosen) else None
+
+
+def _write_choice(stored: Path | None, chosen: str) -> None:
+    import json
+
+    if stored is None:
+        return
+    try:
+        stored.write_text(json.dumps({"compiler": chosen}), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def compatible_compiler(names: tuple[str, ...], *, lang: str, env_var: str | None = None) -> str | None:
     """Newest compiler that can link the standard library and that the installed gdb can run.
 
@@ -528,8 +570,13 @@ def compatible_compiler(names: tuple[str, ...], *, lang: str, env_var: str | Non
     key = (lang, names, env_var or "")
     if key in _TOOLCHAIN:
         return _TOOLCHAIN[key]
-    ranked = _rank_compilers(names, env_var)
     gdbs = [p for p, _how in which_all("gdb", env_var="ALGOVERSE_GDB")]
+    stored = _choice_file(names, lang, gdbs)
+    remembered = _read_choice(stored)
+    if remembered is not None:
+        _TOOLCHAIN[key] = remembered
+        return remembered
+    ranked = _rank_compilers(names, env_var)
     chosen: str | None = None
     linked: list[str] = []
     for compiler in ranked:
@@ -544,6 +591,8 @@ def compatible_compiler(names: tuple[str, ...], *, lang: str, env_var: str | Non
                 break
         finally:
             shutil.rmtree(directory, ignore_errors=True)
+    if chosen is not None:  # only a pairing that worked is worth remembering
+        _write_choice(stored, chosen)
     if chosen is None and linked:
         chosen = linked[0]
     _TOOLCHAIN[key] = chosen
