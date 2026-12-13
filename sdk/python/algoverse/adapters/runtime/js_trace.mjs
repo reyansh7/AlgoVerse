@@ -19,10 +19,154 @@ const DEBUG = !!process.env.ALGOVERSE_JS_TRACE;
 function dbg(...a) { if (DEBUG) { process.stderr.write("[js_trace] " + a.join(" ") + "\n"); } }
 
 const STR_LEN = 200;
-const MAX_ITEMS = 32;
+const MAX_ITEMS = 1000;
+const MAX_OBJECTS = 2000;
 // Node wraps a CommonJS file as (exports, require, module, __filename, __dirname).
 // Those bindings are the runtime's, not assignments in the user's source.
 const WRAPPER_BINDINGS = new Set(["arguments", "this", "exports", "require", "module", "__filename", "__dirname"]);
+
+// Evaluated once in the traced process, before user code runs, so it holds the
+// original intrinsics. It reads own data properties only: no getter, proxy trap
+// or user iterator runs. Identity comes from a WeakMap, so lifetimes are unchanged.
+function installWalker(maxItems, maxObjects, strLen) {
+  const util = require("node:util").types;
+  const { EventEmitter } = require("node:events");
+  const ids = new WeakMap();
+  let next = 1;
+  const O = Object, ownKeys = Reflect.ownKeys, apply = Reflect.apply;
+  const describe = O.getOwnPropertyDescriptor, protoOf = O.getPrototypeOf, isArray = Array.isArray;
+  const isView = ArrayBuffer.isView, mapEntries = Map.prototype.entries, setValues = Set.prototype.values;
+  const mapStep = protoOf(new Map().entries()).next, setStep = protoOf(new Set().values()).next;
+  const plainProto = O.prototype;
+  // Modules a program binds to a name are the runtime's, not its data.
+  const builtins = new WeakSet([process, console, ...["assert", "crypto", "events", "fs", "fs/promises", "os",
+    "path", "readline", "readline/promises", "util"].map((name) => require(`node:${name}`))]);
+
+  const ioClasses = [require("node:stream"), require("node:readline").Interface,
+    require("node:readline/promises").Interface];
+
+  return function walk(...roots) {
+    const objs = [], unread = [], queue = [];
+    const seen = new Set();
+    const note = (name) => { if (!unread.includes(name)) unread.push(name); };
+    const className = (x) => {
+      let p = protoOf(x);
+      const c = p && describe(p, "constructor");
+      const n = c && typeof c.value === "function" && describe(c.value, "name");
+      return n && typeof n.value === "string" && n.value ? n.value : "Object";
+    };
+    const machinery = (x) => util.isPromise(x) || util.isGeneratorObject(x) || util.isRegExp(x)
+      || util.isMapIterator(x) || util.isSetIterator(x) || util.isModuleNamespaceObject(x)
+      || x === globalThis || builtins.has(x) || runtimeEmitter(x);
+    // Streams and line readers are I/O. Any other emitter is opaque only while
+    // it holds nothing but the emitter's own bookkeeping.
+    const emitterKey = (k) => typeof k !== "string" || k === "_events" || k === "_eventsCount"
+      || k === "_maxListeners";
+    const runtimeEmitter = (x) => x instanceof EventEmitter
+      && (ioClasses.some((c) => x instanceof c) || ownKeys(x).every(emitterKey));
+
+    function value(x) {
+      if (x === null) return { t: "none" };
+      switch (typeof x) {
+        case "undefined": return { t: "opaque", type: "undefined" };
+        case "boolean": return { t: "bool", v: x };
+        case "string":
+          return x.length > strLen ? { t: "str", v: x.slice(0, strLen), len: x.length, trunc: true }
+            : { t: "str", v: x, len: x.length };
+        case "number":
+          if (x !== x) return { t: "float", s: "nan" };
+          if (x === Infinity || x === -Infinity) return { t: "float", s: x > 0 ? "inf" : "-inf" };
+          return Number.isSafeInteger(x) ? { t: "int", v: x } : { t: "float", v: x };
+        case "bigint": return { t: "int", s: `${x}` };
+        case "function": return { t: "opaque", type: "Function" };
+        case "symbol": note("symbol"); return { t: "opaque", type: "symbol" };
+        default: return object(x);
+      }
+    }
+
+    function object(x) {
+      if (util.isProxy(x)) { note("Proxy"); return { t: "opaque", type: "Proxy" }; }
+      if (machinery(x)) return { t: "opaque", type: className(x) };
+      const proto = protoOf(x);
+      const container = isArray(x) || isView(x) && !util.isDataView(x) || util.isMap(x) || util.isSet(x);
+      if (!container) {
+        if (util.isDate(x) || util.isWeakMap(x) || util.isWeakSet(x) || util.isAnyArrayBuffer(x)
+            || util.isDataView(x) || util.isBoxedPrimitive(x) || util.isExternal(x)) {
+          const name = className(x);
+          note(name);
+          return { t: "opaque", type: name };
+        }
+        // An object of functions only is a library or namespace, not data.
+        const keys = ownKeys(x);
+        if (keys.length && proto === plainProto
+            && keys.every((k) => typeof describe(x, k).value === "function")) {
+          return { t: "opaque", type: "Object" };
+        }
+      }
+      let id = ids.get(x);
+      if (id === undefined) {
+        if (next > maxObjects) { note(`more than ${maxObjects} objects`); return { t: "opaque", type: className(x) }; }
+        id = next++;
+        ids.set(x, id);
+      }
+      if (!seen.has(id)) { seen.add(id); queue.push([id, x]); }
+      return { t: "ref", oid: id };
+    }
+
+    function property(x, key, out) {
+      const d = describe(x, key);
+      if (!d) return { t: "opaque", type: "undefined" };
+      if (!("value" in d)) { note(`accessor property of ${out}`); return { t: "opaque", type: "accessor" }; }
+      return value(d.value);
+    }
+
+    function cap(total, name) {
+      if (total <= maxItems) return false;
+      note(`items after the first ${maxItems} of a ${name}`);
+      return true;
+    }
+
+    function snapshot(id, x) {
+      const name = className(x);
+      if (isArray(x) || isView(x)) {
+        const len = x.length;
+        const items = [];
+        for (let i = 0; i < len && i < maxItems; i++) items.push(property(x, `${i}`, name));
+        if (isArray(x) && O.keys(x).some((k) => !(String(k >>> 0) === k && k >>> 0 < len))) {
+          note("named properties of an Array");
+        }
+        return { id, name, kind: "list", items, len, trunc: cap(len, name) };
+      }
+      if (util.isMap(x) || util.isSet(x)) {
+        const isMap = util.isMap(x);
+        const it = apply(isMap ? mapEntries : setValues, x, []);
+        const step = isMap ? mapStep : setStep;
+        const items = [];
+        let len = 0;
+        for (let r = apply(step, it, []); !r.done; r = apply(step, it, [])) {
+          if (len++ < maxItems) items.push(isMap ? [value(r.value[0]), value(r.value[1])] : value(r.value));
+        }
+        if (ownKeys(x).length) note(`properties of a ${name}`);
+        return { id, name, kind: isMap ? "dict" : "set", items, len, trunc: cap(len, name) };
+      }
+      // An Error's stack is formatted text behind an accessor, not program data.
+      const keys = util.isNativeError(x) ? ownKeys(x).filter((k) => k !== "stack")
+        : x instanceof EventEmitter ? ownKeys(x).filter((k) => !emitterKey(k)) : ownKeys(x);
+      const attrs = {};
+      let n = 0;
+      for (const k of keys) {
+        if (typeof k !== "string") { note(`symbol-keyed properties of ${name}`); continue; }
+        if (n++ >= maxItems) break;
+        O.defineProperty(attrs, k, { value: property(x, k, name), enumerable: true, writable: true, configurable: true });
+      }
+      return { id, name, kind: "object", attrs, len: keys.length, trunc: cap(keys.length, name) };
+    }
+
+    const out = roots.map(value);
+    for (let i = 0; i < queue.length; i++) objs.push(snapshot(queue[i][0], queue[i][1]));
+    return { roots: out, objs, unread };
+  };
+}
 
 function parseArgs(argv) {
   const out = { out: null, map: null, entry: null, script: null, scriptArgs: [], adapter: "algoverse-javascript", lang: "javascript" };
@@ -101,9 +245,15 @@ class Cdp {
         if (fn) fn(msg.params || {});
       }
     });
+    // A killed program closes the socket; nothing will answer what is pending.
+    this.ws.addEventListener("close", () => {
+      for (const { reject } of this.pending.values()) reject(new Error("the inspector closed"));
+      this.pending.clear();
+    });
   }
   on(method, fn) { this.handlers.set(method, fn); }
   send(method, params) {
+    if (this.ws.readyState > 1) return Promise.reject(new Error("the inspector closed"));
     const id = this.next++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
@@ -129,7 +279,7 @@ class Log {
   }
 }
 
-function encRemote(obj, oids) {
+function encRemote(obj) {
   if (!obj || obj.type === "undefined") return { t: "opaque", type: "undefined" };
   if (obj.type === "function") return { t: "opaque", type: obj.className || "Function" };
   if (obj.subtype === "null" || (obj.type === "object" && obj.value === null && !obj.objectId)) {
@@ -156,9 +306,6 @@ function encRemote(obj, oids) {
   if (obj.type === "bigint") {
     const s = String(obj.description || obj.value || "0").replace(/n$/, "");
     return { t: "int", s };
-  }
-  if (obj.subtype === "array" && oids && obj.objectId && oids.has(obj.objectId)) {
-    return { t: "ref", oid: oids.get(obj.objectId) };
   }
   if (obj.objectId) return { t: "opaque", type: obj.className || obj.subtype || "Object" };
   return { t: "opaque", type: obj.type || "unknown" };
@@ -307,24 +454,22 @@ async function main() {
     env,
   });
   let childErr = "";
-  child.stderr.on("data", (buf) => {
-    const s = buf.toString();
-    // Forward user stderr, but drop the inspector banner lines.
-    const filtered = s
-      .split(/\r?\n/)
-      .filter((line) => {
-        if (/^Debugger listening on /.test(line)) return false;
-        if (/^For help, see: /.test(line)) return false;
-        if (/^Debugger attached/.test(line)) return false;
-        if (/^Waiting for the debugger to disconnect/.test(line)) return false;
-        return true;
-      })
-      .join("\n");
-    // Keep a trailing newline if the original chunk ended with one and anything remains.
-    if (filtered.trim() !== "" || (filtered.includes("\n") && s.endsWith("\n") && filtered.length)) {
-      process.stderr.write(filtered.startsWith("\n") && !s.startsWith("\n") ? filtered.slice(1) : filtered);
-    }
+  const banner = /^(Debugger listening on |For help, see: |Debugger attached|Waiting for the debugger to disconnect|Debugger ending on )/;
+  let partial = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (s) => {
     childErr += s;
+    const lines = (partial + s).split("\n");
+    partial = lines.pop();
+    for (const line of lines) if (!banner.test(line)) process.stderr.write(`${line}\n`);
+    // A prompt without a newline must not wait, unless it may still become a banner.
+    if (partial && !"Debugger For help, Waiting for".includes(partial.slice(0, 8))) {
+      process.stderr.write(partial);
+      partial = "";
+    }
+  });
+  child.stderr.on("end", () => {
+    if (partial && !banner.test(partial)) process.stderr.write(partial);
   });
   let childExit = new Promise((resolve) => {
     child.on("exit", (code, signal) => resolve({ code, signal }));
@@ -350,7 +495,7 @@ async function main() {
 
   const scripts = new Map(); // scriptId -> { url, path }
   cdp.on("Debugger.scriptParsed", (p) => {
-    scripts.set(p.scriptId, { url: p.url || "", path: pathFromUrl(p.url || "") });
+    scripts.set(p.scriptId, { url: p.url || "", path: pathFromUrl(p.url || ""), endLine: p.endLine });
   });
 
   let pauseQueue = [];
@@ -362,15 +507,25 @@ async function main() {
       pauseQueue.push(p);
     }
   });
-  function nextPause(ms = 8000) {
+  // A program may legitimately stay quiet for a long time (slow input, a long
+  // builtin call), so a pause is awaited until the program finishes or the
+  // user's own --timeout expires, never for a fixed time.
+  let finish;
+  const finished = new Promise((resolve) => { finish = resolve; });
+  cdp.on("Runtime.executionContextDestroyed", () => finish(null));
+  childExit.then(() => finish(null));
+  let timedOut = false;
+  const budget = Number(process.env.ALGOVERSE_RUN_TIMEOUT);
+  if (budget > 0) {
+    setTimeout(() => {
+      timedOut = true;
+      finish(null);
+      try { child.kill(); } catch {}
+    }, budget * 1000).unref();
+  }
+  function nextPause() {
     if (pauseQueue.length) return Promise.resolve(pauseQueue.shift());
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pauseWait = null;
-        reject(new Error("timed out waiting for Debugger.paused"));
-      }, ms);
-      pauseWait = (p) => { clearTimeout(timer); resolve(p); };
-    });
+    return Promise.race([new Promise((resolve) => { pauseWait = resolve; }), finished]);
   }
 
   await cdp.send("Debugger.enable");
@@ -381,10 +536,6 @@ async function main() {
   await cdp.send("Runtime.runIfWaitingForDebugger");
   dbg("runIfWaitingForDebugger done");
 
-  const oids = new Map(); // objectId -> oid
-  const stableOids = new Map(); // frame+name -> oid
-  let nextOid = 1;
-  const arraySnap = new Map(); // oid -> primitive values[]
   let nextFr = 1;
   const frOf = new Map(); // key -> fr
   let stackKeys = [];
@@ -444,221 +595,148 @@ async function main() {
     }
   }
 
-  async function arrayValues(objectId) {
-    const ps = await props(objectId);
-    let len = 0;
-    const byIndex = [];
-    for (const p of ps) {
-      if (p.name === "length" && p.value?.type === "number") len = p.value.value;
-      else if (/^\d+$/.test(p.name)) byIndex[Number(p.name)] = encRemote(p.value, oids);
+  let walkerId = null;
+  const known = new Map(); // oid -> last snapshot
+  const reported = new Set();
+
+  function reportUnread(names) {
+    for (const name of names) {
+      if (reported.has(name)) continue;
+      reported.add(name);
+      log.add("gap", "observed", { reason: "unsupported", scope: "values", detail: `not recorded: ${name}` });
     }
-    const items = [];
-    const n = Math.min(len, MAX_ITEMS);
-    for (let i = 0; i < n; i++) items.push(byIndex[i] || { t: "opaque", type: "unknown" });
-    return { len, items, trunc: len > MAX_ITEMS };
   }
 
-  async function trackArray(objectId, loc, fr, stableKey) {
-    if (!objectId) return null;
-    if (stableKey && stableOids.has(stableKey)) {
-      oids.set(objectId, stableOids.get(stableKey));
-    }
-    if (!oids.has(objectId)) {
-      const oid = nextOid++;
-      oids.set(objectId, oid);
-      if (stableKey) stableOids.set(stableKey, oid);
-      const snap = await arrayValues(objectId);
-      log.add("obj.new", "reconstructed", {
-        lane: 0,
-        fr,
-        loc,
-        oid,
-        gen: 1,
-        type: { name: "Array", kind: "list" },
-        snap: { kind: "list", items: snap.items, len: snap.len, trunc: snap.trunc || undefined },
-      });
-      arraySnap.set(oid, snap);
-      return oid;
-    }
-    const oid = oids.get(objectId);
-    const prev = arraySnap.get(oid);
-    const snap = await arrayValues(objectId);
-    if (!prev) {
-      arraySnap.set(oid, snap);
-      return oid;
-    }
-    if (snap.len === prev.len + 1 && JSON.stringify(snap.items.slice(0, prev.len)) === JSON.stringify(prev.items)) {
-      log.add("obj.mut", "reconstructed", {
-        lane: 0, fr, loc, oid, op: "append", path: [prev.len], v: snap.items[prev.len] || { t: "none" },
-      });
+  function toSnapshot(o) {
+    const s = { kind: o.kind, len: o.len };
+    if (o.kind === "object") s.attrs = o.attrs;
+    else if (o.kind === "dict") s.entries = o.items;
+    else s.items = o.items;
+    if (o.kind === "set") s.unordered = true;
+    if (o.trunc) s.trunc = true;
+    return s;
+  }
+
+  function emitDiff(oid, prev, snap, loc, fr) {
+    const mut = (op, fields) => log.add("obj.mut", "reconstructed", { lane: 0, fr, loc, oid, op, ...fields });
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    if (snap.trunc || prev.trunc || prev.kind !== snap.kind) return mut("replace", { snap });
+    if (snap.kind === "object") {
+      for (const [k, v] of Object.entries(snap.attrs)) {
+        const had = Object.prototype.hasOwnProperty.call(prev.attrs, k);
+        if (had && same(prev.attrs[k], v)) continue;
+        mut("attr.set", { path: [{ t: "str", v: k }], v, ...(had ? { old: prev.attrs[k] } : {}) });
+      }
+      for (const [k, old] of Object.entries(prev.attrs)) {
+        if (!Object.prototype.hasOwnProperty.call(snap.attrs, k)) mut("attr.del", { path: [{ t: "str", v: k }], old });
+      }
+    } else if (snap.kind === "dict") {
+      const before = new Map(prev.entries.map(([k, v]) => [JSON.stringify(k), { k, v }]));
+      const after = new Set(snap.entries.map(([k]) => JSON.stringify(k)));
+      for (const [k, v] of snap.entries) {
+        const old = before.get(JSON.stringify(k));
+        if (!old || !same(old.v, v)) mut("set", { path: [k], v, ...(old ? { old: old.v } : {}) });
+      }
+      for (const [id, rec] of before) if (!after.has(id)) mut("delete", { path: [rec.k], old: rec.v });
+    } else if (snap.kind === "set") {
+      const before = new Set(prev.items.map((v) => JSON.stringify(v)));
+      const after = new Set(snap.items.map((v) => JSON.stringify(v)));
+      for (const v of snap.items) if (!before.has(JSON.stringify(v))) mut("insert", { v });
+      for (const v of prev.items) if (!after.has(JSON.stringify(v))) mut("delete", { old: v });
+    } else if (snap.len === prev.len + 1 && same(snap.items.slice(0, prev.len), prev.items)) {
+      mut("append", { path: [prev.len], v: snap.items[prev.len] });
     } else if (snap.len === prev.len) {
-      for (let i = 0; i < snap.items.length; i++) {
-        if (JSON.stringify(snap.items[i]) !== JSON.stringify(prev.items[i])) {
-          log.add("obj.mut", "reconstructed", {
-            lane: 0, fr, loc, oid, op: "set", path: [i], v: snap.items[i], old: prev.items[i],
-          });
-        }
-      }
+      snap.items.forEach((v, i) => {
+        if (!same(v, prev.items[i])) mut("set", { path: [i], v, old: prev.items[i] });
+      });
     } else {
-      log.add("obj.mut", "reconstructed", {
-        lane: 0, fr, loc, oid, op: "replace",
-        snap: { kind: "list", items: snap.items, len: snap.len, trunc: snap.trunc || undefined },
-      });
+      mut("replace", { snap });
     }
-    arraySnap.set(oid, snap);
-    return oid;
   }
 
-  function encJson(value) {
-    if (value === null) return { t: "none" };
-    if (typeof value === "boolean") return { t: "bool", v: value };
-    if (typeof value === "string") {
-      if (value.length > STR_LEN) return { t: "str", v: value.slice(0, STR_LEN), len: value.length, trunc: true };
-      return { t: "str", v: value, len: value.length };
+  // The IR values of the given remote objects, after recording what changed in
+  // everything reachable from them.
+  async function values(remotes, loc, fr) {
+    const at = remotes.map((r, i) => (r && r.type === "object" && r.objectId ? i : -1)).filter((i) => i >= 0);
+    const out = remotes.map((r) => encRemote(r));
+    if (!at.length) return out;
+    const reply = await cdp.send("Runtime.callFunctionOn", {
+      objectId: walkerId,
+      functionDeclaration: "function(...roots){return this(...roots)}",
+      arguments: at.map((i) => ({ objectId: remotes[i].objectId })),
+      returnByValue: true,
+      silent: true,
+    });
+    if (reply.exceptionDetails || !reply.result?.value) {
+      reportUnread(["values that could not be read"]);
+      return out;
     }
-    if (typeof value === "number") {
-      if (Number.isInteger(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER) return { t: "int", v: value };
-      if (Number.isFinite(value)) return { t: "float", v: value };
-      return { t: "opaque", type: "number" };
-    }
-    return { t: "opaque", type: typeof value };
-  }
-
-  // Built-in Map and Set only. A subclass can override iteration, so it stays opaque.
-  // The snapshot is the entries iteration produced, not the hash-table internals.
-  async function collectionValues(objectId, className) {
-    const source = className === "Map"
-      ? "function(){const entries=[];let i=0;for(const pair of this){if(i>=32)break;entries.push([pair[0],pair[1]]);i++;}return{size:this.size,entries};}"
-      : "function(){const items=[];let i=0;for(const value of this){if(i>=32)break;items.push(value);i++;}return{size:this.size,items};}";
-    try {
-      const remote = await cdp.send("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: source,
-        returnByValue: true,
-        silent: true,
-      });
-      if (remote.exceptionDetails) return null;
-      const value = remote.result?.value;
-      if (!value || typeof value.size !== "number") return null;
-      if (className === "Map") {
-        const entries = Array.isArray(value.entries) ? value.entries.map((pair) => [encJson(pair[0]), encJson(pair[1])]) : [];
-        return { kind: "dict", size: value.size, entries, trunc: value.size > entries.length };
+    const { roots, objs, unread } = reply.result.value;
+    // Referenced objects first, so a new object's references already exist.
+    for (let i = objs.length - 1; i >= 0; i--) {
+      const o = objs[i];
+      const snap = toSnapshot(o);
+      const prev = known.get(o.id);
+      if (!prev) {
+        const kind = o.kind;
+        log.add("obj.new", "reconstructed", {
+          lane: 0, fr, loc, oid: o.id, gen: 1, type: { name: o.name, kind }, snap,
+        });
+      } else if (JSON.stringify(prev) !== JSON.stringify(snap)) {
+        emitDiff(o.id, prev, snap, loc, fr);
       }
-      const items = Array.isArray(value.items) ? value.items.map(encJson) : [];
-      return { kind: "list", size: value.size, items, trunc: value.size > items.length };
-    } catch {
-      return null;
+      known.set(o.id, snap);
     }
+    reportUnread(unread);
+    at.forEach((i, n) => { out[i] = roots[n]; });
+    return out;
   }
 
-  function collectionSnap(snap) {
-    if (snap.kind === "dict") {
-      return { kind: "dict", entries: snap.entries, len: snap.size, trunc: snap.trunc || undefined };
-    }
-    return { kind: "list", items: snap.items, len: snap.size, trunc: snap.trunc || undefined, unordered: true };
-  }
-
-  function emitCollectionDiff(oid, loc, fr, prev, snap) {
-    if (snap.trunc || prev.trunc || prev.kind !== snap.kind) {
-      log.add("obj.mut", "reconstructed", { lane: 0, fr, loc, oid, op: "replace", snap: collectionSnap(snap) });
-      return;
-    }
-    if (snap.kind === "dict") {
-      const before = new Map(prev.entries.map(([key, val]) => [JSON.stringify(key), { key, val }]));
-      const after = new Map(snap.entries.map(([key, val]) => [JSON.stringify(key), { key, val }]));
-      for (const [id, rec] of after) {
-        const old = before.get(id);
-        if (!old) {
-          log.add("obj.mut", "reconstructed", { lane: 0, fr, loc, oid, op: "set", path: [rec.key], v: rec.val });
-        } else if (JSON.stringify(old.val) !== JSON.stringify(rec.val)) {
-          log.add("obj.mut", "reconstructed", {
-            lane: 0, fr, loc, oid, op: "set", path: [rec.key], v: rec.val, old: old.val,
-          });
-        }
-      }
-      for (const [id, rec] of before) {
-        if (!after.has(id)) {
-          log.add("obj.mut", "reconstructed", { lane: 0, fr, loc, oid, op: "delete", path: [rec.key], old: rec.val });
-        }
-      }
-      return;
-    }
-    const before = new Map(prev.items.map((item) => [JSON.stringify(item), item]));
-    const after = new Map(snap.items.map((item) => [JSON.stringify(item), item]));
-    for (const [id, item] of after) {
-      if (!before.has(id)) log.add("obj.mut", "reconstructed", { lane: 0, fr, loc, oid, op: "insert", v: item });
-    }
-    for (const [id, item] of before) {
-      if (!after.has(id)) log.add("obj.mut", "reconstructed", { lane: 0, fr, loc, oid, op: "delete", old: item });
-    }
-  }
-
-  async function trackCollection(objectId, className, loc, fr, stableKey) {
-    const snap = await collectionValues(objectId, className);
-    if (!snap) return null;
-    if (stableKey && stableOids.has(stableKey)) oids.set(objectId, stableOids.get(stableKey));
-    if (!oids.has(objectId)) {
-      const oid = nextOid++;
-      oids.set(objectId, oid);
-      if (stableKey) stableOids.set(stableKey, oid);
-      log.add("obj.new", "reconstructed", {
-        lane: 0, fr, loc, oid, gen: 1,
-        type: { name: className, kind: snap.kind },
-        snap: collectionSnap(snap),
-      });
-      arraySnap.set(oid, snap);
-      return oid;
-    }
-    const oid = oids.get(objectId);
-    const prev = arraySnap.get(oid);
-    if (prev && JSON.stringify(prev) !== JSON.stringify(snap)) emitCollectionDiff(oid, loc, fr, prev, snap);
-    arraySnap.set(oid, snap);
-    return oid;
-  }
+  const bound = new Map(); // fr -> name -> last recorded value
 
   async function emitScopes(frame, fr) {
     const loc = locOf(frame);
     if (!fr) return;
+    const names = [], remotes = [];
     for (const scope of frame.scopeChain || []) {
       if (scope.type === "global" || scope.type === "module") continue;
-      const scopeName = scope.type === "block" ? "local" : (scope.type === "closure" ? "nonlocal" : "local");
+      const scopeName = scope.type === "closure" ? "nonlocal" : "local";
       const ps = await props(scope.object?.objectId);
       for (const p of ps) {
         if (!p.value || p.configurable === false && p.name.startsWith("arguments")) continue;
         if (WRAPPER_BINDINGS.has(p.name)) continue;
-        if ((p.value.className === "Map" || p.value.className === "Set") && p.value.objectId) {
-          const oid = await trackCollection(p.value.objectId, p.value.className, loc, fr, `${fr}:${p.name}`);
-          log.add("var.set", "reconstructed", {
-            lane: 0, fr, loc, scope: scopeName, name: p.name, v: oid ? { t: "ref", oid } : encRemote(p.value, oids),
-          });
-        } else if (p.value.subtype === "array" && p.value.objectId) {
-          const oid = await trackArray(p.value.objectId, loc, fr, `${fr}:${p.name}`);
-          log.add("var.set", "reconstructed", {
-            lane: 0, fr, loc, scope: scopeName, name: p.name, v: oid ? { t: "ref", oid } : encRemote(p.value, oids),
-          });
-        } else {
-          log.add("var.set", "reconstructed", {
-            lane: 0, fr, loc, scope: scopeName, name: p.name, v: encRemote(p.value, oids),
-          });
-        }
+        names.push([scopeName, p.name]);
+        remotes.push(p.value);
       }
     }
+    const encoded = await values(remotes, loc, fr);
+    let last = bound.get(fr);
+    if (!last) bound.set(fr, (last = new Map()));
+    names.forEach(([scope, name], i) => {
+      const key = `${scope} ${name}`;
+      const text = JSON.stringify(encoded[i]);
+      if (last.get(key) === text) return;
+      last.set(key, text);
+      log.add("var.set", "reconstructed", { lane: 0, fr, loc, scope, name, v: encoded[i] });
+    });
   }
 
-  async function argList(frame) {
-    const args = [];
+  async function argList(frame, fr) {
+    const names = [], remotes = [];
     for (const scope of frame.scopeChain || []) {
       if (scope.type !== "local" && scope.type !== "closure") continue;
       const ps = await props(scope.object?.objectId);
       for (const p of ps) {
         if (!p.value) continue;
         if (WRAPPER_BINDINGS.has(p.name)) continue;
-        args.push({ name: p.name, v: encRemote(p.value, oids) });
-        if (args.length >= 16) return args;
+        names.push(p.name);
+        remotes.push(p.value);
+        if (names.length >= 16) break;
       }
-      if (args.length) break;
+      if (names.length) break;
     }
-    return args;
+    const encoded = await values(remotes, locOf(frame), fr);
+    return names.map((name, i) => ({ name, v: encoded[i] }));
   }
 
   // Drive the program.
@@ -667,8 +745,24 @@ async function main() {
     dbg("waiting first pause");
     let paused = await nextPause();
     dbg("first pause", paused && paused.reason, String((paused.callFrames||[]).length));
+    const installed = await cdp.send("Runtime.evaluate", {
+      expression: `(${installWalker})(${MAX_ITEMS}, ${MAX_OBJECTS}, ${STR_LEN})`,
+      includeCommandLineAPI: true,
+    });
+    if (installed.exceptionDetails) throw new Error("could not install the value reader");
+    walkerId = installed.result.objectId;
+    if (/(\bthis\.#|^\s*(static\s+)?#)[A-Za-z_$]/m.test(entrySrc)) reportUnread(["private class fields"]);
+    let armed = false;
+    let resumedReported = false;
     while (paused) {
       steps++;
+      if (armed && !resumedReported && /\b(await|yield)\b/.test(entrySrc) && (paused.callFrames || []).some(isUserFrame)) {
+        resumedReported = true;
+        log.add("gap", "observed", {
+          reason: "unsupported", from_seq: log.events.length ? log.events[log.events.length - 1].seq : 0,
+          dropped_events: 0, scope: "events", detail: "a resumed async function appears as a new call",
+        });
+      }
       if (steps > MAX_STEPS) {
         log.add("gap", "observed", {
           reason: "max_events", from_seq: log.events.length ? log.events[log.events.length - 1].seq : 0,
@@ -691,7 +785,10 @@ async function main() {
         return `${frame.location?.scriptId || ""}|${frame.functionName || "<module>"}|${loc.lineNumber ?? 0}`;
       }
       for (const f of paused.callFrames || []) {
-        if (f.returnValue) pendingReturn.set(stemOf(f), encRemote(f.returnValue, oids));
+        if (f.returnValue) {
+          const [v] = await values([f.returnValue], locOf(f), frOf.get(newKeys[0]) || 1);
+          pendingReturn.set(stemOf(f), v);
+        }
       }
 
       if (reason === "exception" || reason === "promiseRejection") {
@@ -718,7 +815,7 @@ async function main() {
           let how = "return";
           let v = { t: "none" };
           if (raw && raw.returnValue) {
-            v = encRemote(raw.returnValue, oids);
+            [v] = await values([raw.returnValue], locOf(raw), fr);
           } else if (pendingReturn.has(keyStem(key))) {
             v = pendingReturn.get(keyStem(key));
           } else if (uncaught && lastException) {
@@ -728,6 +825,7 @@ async function main() {
           if (fr) {
             log.add("frame.exit", "observed", { lane: 0, fr, how, v });
           }
+          frOf.delete(key); // the next call at this depth is a new frame
         }
       }
 
@@ -740,7 +838,7 @@ async function main() {
           frOf.set(key, fr);
           const parentKey = newKeys[i + 1];
           const parent = parentKey && frOf.has(parentKey) ? frOf.get(parentKey) : undefined;
-          const args = await argList(frame);
+          const args = await argList(frame, fr);
           const ev = { lane: 0, fr, fn: fnInfo(frame), args };
           if (parent) ev.parent = parent;
           ev.loc = locOf(frame);
@@ -774,19 +872,24 @@ async function main() {
         dbg("stepOut");
         await cdp.send("Debugger.stepOut");
       } else {
-        dbg("resume and leave");
+        // The script has returned, but timers, promises and event handlers may
+        // still run user code: stop on every line of it from here on.
+        if (!armed) {
+          armed = true;
+          for (const [scriptId, meta] of scripts) {
+            if (!isUserFrame({ location: { scriptId }, url: meta.url })) continue;
+            for (let line = 0; line <= meta.endLine; line++) {
+              await cdp.send("Debugger.setBreakpoint", { location: { scriptId, lineNumber: line } }).catch(() => {});
+            }
+          }
+        }
         await cdp.send("Debugger.resume");
-        break;
       }
 
-      try {
-        paused = await nextPause(15000);
-      } catch {
-        paused = null;
-      }
+      paused = await nextPause();
     }
   } catch (err) {
-    log.add("diag", "observed", {
+    if (!timedOut) log.add("diag", "observed", {
       level: "error",
       code: "tracer_error",
       message: String(err && err.message ? err.message : err),
@@ -798,10 +901,9 @@ async function main() {
   dbg("closing inspector, waiting for child");
   try { await cdp.send("Debugger.resume"); } catch {}
   try { ws.close(); } catch {}
-  const exited = await Promise.race([
-    childExit,
-    delay(8000).then(() => { try { child.kill(); } catch {} return { code: child.exitCode, signal: "timeout" }; }),
-  ]);
+  // Closing the socket lets a finished program exit. One that is still running
+  // is left to run, as it would untraced, up to the user's --timeout.
+  const exited = await childExit;
   dbg("child exited", JSON.stringify(exited));
   log.add("lane.end", "observed", { lane: 0 });
   const code = exited.code == null ? (exited.signal ? 1 : 0) : exited.code;
@@ -810,15 +912,23 @@ async function main() {
     outcome = "return";
   }
   if (uncaught) outcome = "exception";
+  if (timedOut) {
+    outcome = "timeout";
+    log.add("gap", "observed", {
+      reason: "timeout", from_seq: log.events.length ? log.events[log.events.length - 1].seq : 0,
+      dropped_events: 0, scope: "events", detail: `stopped the program after ${budget}s (--timeout)`,
+    });
+  }
   const hasGap = log.events.some((e) => e.k === "gap");
   log.add("session.end", "observed", {
     outcome,
     complete: !hasGap,
     events: log.events.length + 1,
     dropped: 0,
+    exit_code: timedOut ? 124 : code,
   });
   log.save(opts.out);
-  process.exit(code);
+  process.exit(timedOut ? 124 : code);
 }
 
 function cryptoRandom() {
