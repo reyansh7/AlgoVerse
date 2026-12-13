@@ -73,6 +73,9 @@ integers, dictionaries. Objects and other types are gaps.
   `Console.OpenStandardError()` is not separated from stdout.
 - **C and C++ on Windows:** with the bundled compiler an uncaught exception ends
   the program with "Illegal instruction" and no message, traced or not.
+- **JavaScript and TypeScript crash reports:** the stack Node prints for an
+  uncaught error can differ in the line numbers of Node's own loader frames,
+  because the traced program runs with the inspector attached.
 - **Speed:** median per program on the benchmark sets is about 0.14 s (Python),
   3.5 s (Java) and 11 s (C++). The target of 3 s is not met for Java or C++.
   Other languages have not been measured.

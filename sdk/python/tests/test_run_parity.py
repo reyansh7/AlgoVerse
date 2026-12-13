@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from algoverse.adapters import gdbmi
 from algoverse.adapters.cpp import find_cxx
 from algoverse.adapters.csharp import find_dotnet, find_netcoredbg
 from algoverse.adapters.go import find_dlv, find_go
@@ -180,3 +181,13 @@ def test_csharp_crash_status_matches_an_untraced_run(tmp_path, body, status):
     source = "class Program {\n  static void Main() {\n    %s\n  }\n}\n" % body
     code, _, _, _ = _run(tmp_path, "Program.cs", source)
     assert code & 0xFFFFFFFF == status
+
+
+def test_a_debugger_message_on_the_same_line_adds_nothing_to_the_output():
+    """Output with no newline shares its line with GDB's next record, CRLF and all."""
+    session = gdbmi.GdbSession.__new__(gdbmi.GdbSession)
+    blob = 'tail 3 ~"[Thread 1.0x1 (id 2) exited with code 0]\\n"\r\n=thread-exited,id="2",group-id="i1"\r\n'
+    leftover = session._split(blob)[1]
+    assert "".join(gdbmi.program_text(line) for line in leftover) == "tail 3 "
+    leftover = session._split("a whole line\r\nnext\r\n")[1]
+    assert "".join(gdbmi.program_text(line) for line in leftover) == "a whole line\r\nnext\r\n"

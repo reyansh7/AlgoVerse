@@ -960,7 +960,9 @@ class GdbSession:
                     else:
                         leftover.append(s + end)
                 else:
-                    leftover.append(s + end if position == len(segments) - 1 else s)
+                    # A line that ends in a debugger record ends with its CR too.
+                    record_last = any(m.end() == len(s) for m in _GLUED_STREAM.finditer(s))
+                    leftover.append(s + end if position == len(segments) - 1 and not record_last else s)
         return recs, leftover
 
     def _write_program(self, text: str) -> None:
