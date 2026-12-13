@@ -3,6 +3,8 @@
  * Launches the user program under the JDWP connector and emits JSONL IR events.
  * This is not a source-level fake.
  */
+import java.util.Arrays;
+import com.sun.jdi.InterfaceType;
 import com.sun.jdi.AbsentInformationException;
 import com.sun.jdi.ArrayReference;
 import com.sun.jdi.ArrayType;
@@ -88,6 +90,10 @@ public class JavaTrace {
     private record OpenFrame(String name, int fr) {}
     /** A reference to a user object: encoded as {t:ref}, never as its contents. */
     private record Ref(int oid, String type) {}
+    /** A machinery object (lambda, stream, iterator) that holds no program value. */
+    private record Handle(String type) {}
+    private final Set<String> unreadTypes = new HashSet<>();
+    private boolean handlesSkipped;
     private boolean objectsCapped = false;
     private boolean itemsCapped = false;
     private final Map<Long, UserObject> userObjects = new HashMap<>();
@@ -235,7 +241,7 @@ public class JavaTrace {
                 for (Event ev : set) {
                     if (ev instanceof VMDeathEvent || ev instanceof VMDisconnectEvent) {
                         disconnected = true;
-                        resume = false;
+                        resume = ev instanceof VMDeathEvent;
                         continue;
                     }
                     if (ev instanceof com.sun.jdi.event.ClassPrepareEvent cpe) {
@@ -291,7 +297,11 @@ public class JavaTrace {
                         }
                     }
                 }
-                if (resume && !disconnected) set.resume();
+                // The set holding VMDeath is resumed too: left suspended, the
+                // program's JVM sits for about two seconds before exiting.
+                if (resume) {
+                    try { set.resume(); } catch (com.sun.jdi.VMDisconnectedException ignored) {}
+                }
             }
         } catch (Exception ex) {
             addEvent("diag", "observed", mapOf(
@@ -308,6 +318,9 @@ public class JavaTrace {
                 if (timedOut && proc.isAlive()) {
                     proc.destroyForcibly();
                 }
+                // Disconnect before waiting: a finished JVM holds its exit for
+                // about two seconds while a debugger is still attached.
+                try { vm.dispose(); } catch (Exception ignored) {}
                 if (proc.isAlive()) {
                     proc.waitFor();
                 }
@@ -317,7 +330,6 @@ public class JavaTrace {
             }
             outT.join(2000);
             errT.join(2000);
-            try { vm.dispose(); } catch (Exception ignored) {}
         }
         String outcome = timedOut ? "timeout" : (raised && !handled && exit != 0) ? "exception" : "return";
         Map<String, Object> end = new LinkedHashMap<>();
@@ -575,7 +587,10 @@ public class JavaTrace {
             List<Value> values = new ArrayList<>();
             StackFrame fresh = thread.frame(index);
             for (LocalVariable lv : vars) values.add(fresh.getValue(lv));
-            for (int v = 0; v < vars.size(); v++) recordValue(fr, vars.get(v).name(), "local", values.get(v), loc);
+            for (int v = 0; v < vars.size(); v++) {
+                try { recordValue(fr, vars.get(v).name(), "local", values.get(v), loc); }
+                catch (Exception e) { unrecorded("the local " + vars.get(v).name()); }
+            }
         } catch (Exception ignored) {}
     }
 
@@ -583,7 +598,8 @@ public class JavaTrace {
         try {
             for (Field f : type.fields()) {
                 if (!f.isStatic() || f.isSynthetic()) continue;
-                recordValue(fr, f.name(), "global", type.getValue(f), loc);
+                try { recordValue(fr, f.name(), "global", type.getValue(f), loc); }
+                catch (Exception e) { unrecorded("the field " + f.name()); }
             }
         } catch (Exception ignored) {}
     }
@@ -604,8 +620,16 @@ public class JavaTrace {
             boolean wasBound = objects.remove(refKey) != null;
             wasBound |= objects.remove(varKey) != null;
             if (wasBound) bindVar(fr, name, scope, loc, null);
-        } else if ((val instanceof PrimitiveValue || val instanceof StringReference)
-                && (decoded instanceof Number || decoded instanceof String || decoded instanceof Boolean)) {
+        } else if (decoded instanceof Handle) {
+            objects.remove(refKey);
+            objects.remove(varKey);
+            if (!handlesSkipped) {
+                handlesSkipped = true;
+                addEvent("diag", "observed", mapOf("level", "info", "code", "capture_scope",
+                    "message", "Lambdas, iterators, streams, exceptions and I/O objects are not recorded as variables",
+                    "component", "adapter", "data", mapOf("category", "note")));
+            }
+        } else if (decoded != null) {
             objects.remove(refKey);
             if (!decoded.equals(objects.get(varKey))) {
                 objects.put(varKey, decoded);
@@ -702,6 +726,28 @@ public class JavaTrace {
         try { uid = obj.uniqueID(); } catch (Exception e) { return null; }
         if (!expanding.add(uid)) return null;
         try {
+            String type = obj.referenceType().name();
+            if (type.equals("java.util.Arrays$ArrayList") && obj.getValue(field(obj, "a")) instanceof ArrayReference a) {
+                Observed view = new Observed("list", arrayItems(a), null);
+                view.total = a.length();
+                return view;
+            }
+            if (type.equals("java.util.BitSet") && obj.getValue(field(obj, "words")) instanceof ArrayReference words) {
+                // The indices of the set bits, as for any other set.
+                List<Object> bits = new ArrayList<>();
+                int total = 0;
+                int used = ((IntegerValue) obj.getValue(field(obj, "wordsInUse"))).intValue();
+                List<Value> raw = used == 0 ? List.of() : words.getValues(0, used);
+                for (int w = 0; w < raw.size(); w++) {
+                    for (long rest = ((com.sun.jdi.LongValue) raw.get(w)).longValue(); rest != 0; rest &= rest - 1) {
+                        if (total++ < MAX_ITEMS) bits.add(w * 64 + Long.numberOfTrailingZeros(rest));
+                    }
+                }
+                noteSize(total);
+                Observed view = new Observed("list", bits, null);
+                view.total = total;
+                return view;
+            }
             Field map = field(obj, "map");
             if (map != null && jdkField(map) && field(obj, "elementData") == null && field(obj, "table") == null) {
                 Value inner = obj.getValue(map);
@@ -923,7 +969,7 @@ public class JavaTrace {
         int count = Math.min(n, Math.min(arr.length(), MAX_ITEMS));
         try {
             for (Value v : arr.getValues(0, count)) items.add(decodeValue(v));
-        } catch (Exception ignored) {}
+        } catch (Exception e) { unrecorded("the elements of a " + arr.referenceType().name()); }
         return items;
     }
 
@@ -958,7 +1004,7 @@ public class JavaTrace {
             noteSize(len);
             List<Value> values = arr.getValues(0, Math.min(len, MAX_ITEMS));
             for (Value v : values) items.add(decodeValue(v));
-        } catch (Exception ignored) {}
+        } catch (Exception e) { unrecorded("the elements of a " + arr.referenceType().name()); }
         return items;
     }
 
@@ -980,7 +1026,7 @@ public class JavaTrace {
                 if (val instanceof com.sun.jdi.BooleanValue b) return b.booleanValue();
                 if (val instanceof com.sun.jdi.ByteValue b) return (int) b.byteValue();
                 if (val instanceof com.sun.jdi.ShortValue s) return (int) s.shortValue();
-                if (val instanceof com.sun.jdi.CharValue c) return (int) c.charValue();
+                if (val instanceof com.sun.jdi.CharValue c) return String.valueOf(c.charValue());
                 if (val instanceof com.sun.jdi.LongValue l) {
                     long n = l.longValue();
                     if (n >= Integer.MIN_VALUE && n <= Integer.MAX_VALUE) return (int) n;
@@ -1008,8 +1054,82 @@ public class JavaTrace {
         if (collection != null && val instanceof ObjectReference obj) return refContainer(obj, collection);
         Object boxed = unbox(val);
         if (boxed != null) return boxed;
-        if (val instanceof ObjectReference user && isUserObject(user)) return refTo(user);
-        return val.type().name();
+        if (!(val instanceof ObjectReference user)) return unread(val.type().name());
+        if (isUserObject(user)) return refTo(user);
+        ReferenceType type = user.referenceType();
+        String name = type.name();
+        // A bare Object has no state, so its opaque reference leaves nothing out.
+        if (name.equals("java.lang.Object")) return new Ref(0, name);
+        if (type instanceof ClassType cls) {
+            Set<String> kinds = new HashSet<>();
+            for (InterfaceType i : cls.allInterfaces()) kinds.add(i.name());
+            String text = isEnum(cls) ? textField(user, "java.lang.Enum", "name") : builtText(user, cls);
+            if (text != null) return text;
+            if (kinds.contains("java.util.Map$Entry")) {
+                Field k = field(user, "key");
+                Field v = field(user, "value");
+                if (k != null && v != null) {
+                    return refContainer(user, new Observed("tuple",
+                        Arrays.asList(decodeValue(user.getValue(k)), decodeValue(user.getValue(v))), null));
+                }
+            }
+            if (name.contains("$$") || kinds.contains("java.util.Iterator") || isMachinery(cls)) return new Handle(name);
+        }
+        return unread(name);
+    }
+
+    private Ref unread(String type) {
+        unrecorded("a value of type " + type);
+        return new Ref(0, type);
+    }
+
+    /** Report once that something could not be read, so the trace is not called complete. */
+    private void unrecorded(String what) {
+        if (!unreadTypes.add(what)) return;
+        addEvent("gap", "observed", mapOf("lane", 0, "reason", "unsupported", "scope", "values",
+            "detail", what + " is not recorded"));
+        incomplete = true;
+    }
+
+    private boolean isEnum(ClassType cls) {
+        // A constant with its own body is an instance of a subclass of the enum.
+        return cls.isEnum() || cls.superclass() != null && cls.superclass().isEnum();
+    }
+
+    private boolean isMachinery(ClassType cls) {
+        for (ClassType c = cls; c != null; c = c.superclass()) {
+            String n = c.name();
+            if (n.startsWith("java.io.") || n.startsWith("java.nio.") || n.startsWith("java.util.stream.")
+                    || n.equals("java.util.Scanner") || n.equals("java.util.Random")
+                    || n.equals("java.lang.Throwable") || n.equals("java.lang.Thread")) return true;
+        }
+        return false;
+    }
+
+    private String textField(ObjectReference obj, String owner, String name) {
+        for (Field f : obj.referenceType().allFields()) {
+            if (name.equals(f.name()) && owner.equals(f.declaringType().name())
+                    && obj.getValue(f) instanceof StringReference s) return s.value();
+        }
+        return null;
+    }
+
+    /** The text of a StringBuilder or StringBuffer, read from its bytes. No method call. */
+    private String builtText(ObjectReference obj, ClassType cls) {
+        if (!cls.name().equals("java.lang.StringBuilder") && !cls.name().equals("java.lang.StringBuffer")) return null;
+        Field value = field(obj, "value");
+        Field coder = field(obj, "coder");
+        Field count = field(obj, "count");
+        if (value == null || coder == null || count == null) return null;
+        int wide = ((com.sun.jdi.ByteValue) obj.getValue(coder)).byteValue();
+        int chars = ((IntegerValue) obj.getValue(count)).intValue();
+        ArrayReference array = (ArrayReference) obj.getValue(value);
+        List<Value> raw = chars == 0 ? List.of() : array.getValues(0, chars << wide);
+        byte[] bytes = new byte[raw.size()];
+        for (int i = 0; i < bytes.length; i++) bytes[i] = ((com.sun.jdi.ByteValue) raw.get(i)).byteValue();
+        return new String(bytes, wide == 0 ? java.nio.charset.StandardCharsets.ISO_8859_1
+            : java.nio.ByteOrder.nativeOrder() == java.nio.ByteOrder.BIG_ENDIAN
+                ? java.nio.charset.StandardCharsets.UTF_16BE : java.nio.charset.StandardCharsets.UTF_16LE);
     }
 
     /** Read a java.lang boxed primitive's value field. No method call. */
@@ -1037,7 +1157,15 @@ public class JavaTrace {
         if (v instanceof Boolean b) { m.put("t", "bool"); m.put("v", b); return m; }
         if (v instanceof Integer i) { m.put("t", "int"); m.put("v", i); return m; }
         if (v instanceof Long l) { m.put("t", "int"); m.put("v", l); return m; }
-        if (v instanceof Number n) { m.put("t", "float"); m.put("v", n); return m; }
+        if (v instanceof Handle h) { m.put("t", "opaque"); m.put("type", h.type()); return m; }
+        if (v instanceof Number n) {
+            double d = n.doubleValue();
+            m.put("t", "float");
+            if (Double.isNaN(d)) m.put("s", "nan");
+            else if (Double.isInfinite(d)) m.put("s", d > 0 ? "inf" : "-inf");
+            else m.put("v", n);
+            return m;
+        }
         if (v instanceof String s) {
             m.put("t", "str");
             m.put("v", s.length() > 200 ? s.substring(0, 200) : s);

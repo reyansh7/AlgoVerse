@@ -161,14 +161,23 @@ def compile_java(javac: str, script: Path, out_dir: Path) -> tuple[str | None, l
 
 
 def compile_tracer(javac: str, src: Path, out_dir: Path) -> Path | None:
+    from .compile_cache import cached_classes
+
     if not src.is_file():
         return None
-    cmd = [javac, "--add-modules", "jdk.jdi", "-g", "-d", str(out_dir), str(src)]
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
-    if proc.returncode != 0 or not (out_dir / "JavaTrace.class").is_file():
+    errors: list[str] = []
+
+    def build(dest: Path) -> bool:
+        cmd = [javac, "--add-modules", "jdk.jdi", "-g", "-d", str(dest), str(src)]
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        errors.append(proc.stderr or "")
+        return proc.returncode == 0 and (dest / "JavaTrace.class").is_file()
+
+    ok, _hit = cached_classes(javac, src, out_dir, std="java-tracer", flags=("-g",), build=build)
+    if not ok:
         _stderr("ERROR could not compile the JDI tracer")
-        if proc.stderr:
-            _stderr(proc.stderr.strip().splitlines()[0][:300])
+        if errors and errors[-1].strip():
+            _stderr(errors[-1].strip().splitlines()[0][:300])
         return None
     return out_dir
 
