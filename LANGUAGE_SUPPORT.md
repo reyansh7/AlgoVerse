@@ -1,0 +1,78 @@
+# Language support
+
+One rule for every language: a value the tracer cannot read is named in a `gap`
+event and the recording says `complete: false`. It is never guessed.
+
+Checked on Windows only. Linux, macOS and CI have not been run for these changes.
+
+| Language | Level | What is checked |
+|---|---|---|
+| Python | Supported | Unit and gate tests, 20 truth programs, 95 benchmark programs |
+| Java | Supported | Unit tests, 20 truth programs, 78 benchmark programs |
+| C++ | Supported, with named gaps; slow | Unit tests, 20 truth programs, 77 benchmark programs (4 incomplete) |
+| JavaScript, TypeScript | Beta | Unit, conformance and value-capture tests. No truth or benchmark programs |
+| C | Beta | Unit, conformance and value-capture tests. No truth or benchmark programs |
+| Rust, Go, C# | Experimental | Conformance tests and one value-capture test each |
+
+## What is recorded
+
+**Python.** Numbers, strings, bytes, lists, tuples, dicts, sets, deques,
+`defaultdict`, `OrderedDict`, `Counter`, `array.array`, `bytearray`, named
+tuples, objects (including `__slots__`).
+Gaps: `complex`, `Decimal`, `Fraction`, `memoryview`, subclasses of containers,
+subclasses of scalars that carry their own attributes.
+
+**Java.** Primitives, boxed values, enums, strings, `StringBuilder`, arrays,
+collections, `BitSet`, map entries, objects and statics.
+Iterators, lambdas, streams and I/O objects are not values and are not recorded.
+
+**C++.** Scalars, arrays, strings, standard containers, objects held by value,
+reference or pointer, smart pointers, globals.
+Gaps: a class returned by value, `std::tuple`, pointers to scalars, a `vector`
+of a struct, a `vector<bool>` captured by a lambda.
+
+**JavaScript and TypeScript.** Primitives, `bigint`, arrays (nested), plain
+objects, class instances, `Map`, `Set`, typed arrays.
+Gaps: private fields, `Date`, `WeakMap`, `WeakSet`, `ArrayBuffer`, `Proxy`,
+accessor properties, symbols, more than 2000 objects or 1000 items.
+Functions, promises, generators, regular expressions and streams show only
+their type name; this does not mark the trace incomplete.
+
+**C.** Scalars, arrays, strings, structs reached through pointers.
+Gaps: unions, pointers to scalars.
+
+**Rust.** Integers, `bool`, `char`, floats, fixed arrays, `Vec` and slices of
+16-bit or wider numbers, some `HashMap`s. Everything else is a gap, including
+structs, enums, tuples, `String`, nested `Vec`, `Vec<bool>` and the other
+standard collections.
+
+**Go.** Numbers, `bool`, strings, flat slices, arrays and maps of those, nil
+pointers. Structs, non-nil pointers and nested slices are gaps.
+
+**C#.** Integers, floats, `bool`, simple strings, `null`, lists and arrays of
+integers, dictionaries. Objects and other types are gaps.
+
+## Known limits
+
+- **C and C++ memory:** memory that was allocated but not yet written is shown
+  as the bytes it holds. After `free` or `delete` on a line, that object keeps
+  its last recorded values. Memory released any other way (a destructor of a
+  smart pointer, a custom allocator) is not detected.
+- **C and C++ scalars:** a variable that no line has written yet is shown as
+  `null`, not as whatever is on the stack.
+- **C++ pairs inside containers** (`vector<pair<int,int>>`) of plain values are
+  recorded as the text `"first, second"`, which Studio reads as a weighted edge.
+- **Python:** the tracer keeps watched containers alive until the trace ends, so
+  a `__del__` on an object inside one can run later, which can reorder output.
+- **JavaScript and TypeScript:** a read of a `Proxy` is skipped, never performed.
+- **Go:** the program's output is shown after it ends, not live.
+- **Rust:** a panic is recorded as a normal return with exit status 101.
+- **JavaScript and TypeScript async code:** a resumed `async` function appears as
+  a new call, and the trace is marked incomplete.
+- **C#:** `Console.Error` is kept on stderr; text written through
+  `Console.OpenStandardError()` is not separated from stdout.
+- **C and C++ on Windows:** with the bundled compiler an uncaught exception ends
+  the program with "Illegal instruction" and no message, traced or not.
+- **Speed:** median per program on the benchmark sets is about 0.14 s (Python),
+  3.5 s (Java) and 11 s (C++). The target of 3 s is not met for Java or C++.
+  Other languages have not been measured.
