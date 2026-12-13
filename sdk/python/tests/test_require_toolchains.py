@@ -20,6 +20,8 @@ def _hide(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
 
 def test_missing_toolchain_aborts_when_required(monkeypatch):
     monkeypatch.setenv("ALGOVERSE_REQUIRE_TOOLCHAINS", "1")
+    for present in ("find_cxx", "find_gdb", "find_javac"):  # macOS runners have no gdb
+        monkeypatch.setattr(conftest, present, lambda: "found")
     _hide(monkeypatch, "find_node", "find_dotnet")
     with pytest.raises(pytest.UsageError, match=r"required toolchains not found: node, dotnet"):
         conftest.pytest_configure(None)  # type: ignore[arg-type]

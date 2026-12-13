@@ -112,16 +112,23 @@ def compile_c(cc: str, script: Path, out_dir: Path, *, std: str = C_STD) -> tupl
     exe = out_dir / (script.stem + (".exe" if os.name == "nt" else ""))
     errors: list[str] = []
 
+    # On Windows, put the runtime libraries inside the program: it then cannot load another
+    # toolchain's DLLs from PATH, and the debugger sees how an exception ends.
+    flags = ("-g", "-O0", "-static") if os.name == "nt" and "clang" not in Path(cc).name else ("-g", "-O0")
+
     def build(dest: Path) -> bool:
-        cmd = [cc, "-g", "-O0", f"-std={std}", "-o", str(dest), str(script)]
+        cmd = [cc, *flags, f"-std={std}", "-o", str(dest), str(script)]
         proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        if proc.returncode != 0 and "-static" in flags:  # a toolchain without static libraries
+            cmd.remove("-static")
+            proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
         if proc.returncode == 0 and dest.is_file():
             return True
         blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
         errors.extend(parse_compile_errors(script, blob))
         return False
 
-    ok, hit = cached_compile(cc, script, exe, std=std, build=build)
+    ok, hit = cached_compile(cc, script, exe, std=std, flags=flags, build=build)
     if ok and exe.is_file():
         return exe, [], hit
     return None, errors or ["ERROR compile error: compile failed"], False

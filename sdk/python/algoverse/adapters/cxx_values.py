@@ -224,7 +224,7 @@ def map_entries(evaluate: Callable[[str], "str | None"], expr: str, type_text: s
     if count is None or not 0 <= count <= limit or not header or (count and not node):
         return None
     key = args[0] if "const" in args[0] else f"{args[0]} const"
-    pair = f"std::pair<{key}, {args[1]} >"  # ``>>`` would parse as a shift
+    pair = f"std::pair<{key}, {args[1]}{' ' if args[1].endswith('>') else ''}>"  # ``>>`` would parse as a shift
 
     def link(at: int, side: str) -> int | None:
         return number(f"((std::_Rb_tree_node_base*){at:#x})->_M_{side}")

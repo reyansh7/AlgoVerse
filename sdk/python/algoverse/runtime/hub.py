@@ -32,6 +32,7 @@ import re
 import secrets
 import signal
 import sys
+import socketserver
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -153,6 +154,11 @@ class HubServer(ThreadingHTTPServer):
         self.allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
         if self.store is not None:
             self._evict()
+
+    def server_bind(self) -> None:
+        # HTTPServer also resolves the host's name, which can take tens of seconds on macOS.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[0], self.server_address[1]
 
     @property
     def port(self) -> int:

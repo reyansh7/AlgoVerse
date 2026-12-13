@@ -2416,7 +2416,8 @@ def trace_native(
                         # With no handler, the throw routine itself "catches" the
                         # exception on its way to std::terminate.
                         callers = list_frames()
-                        if len(callers) > 1 and _fn_stem(callers[1].get("func")) == "__cxa_throw":
+                        stems = [_fn_stem(caller.get("func")) for caller in callers]
+                        if stems[1:2] in (["__cxa_throw"], ["__cxa_rethrow"]) or "__terminate" in stems:
                             uncaught = True
                         elif not handled:
                             log.add("exc.handled", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, **user_site(), "exc": {"type": "exception"}})
@@ -2462,6 +2463,9 @@ def trace_native(
                 # Observed OS signal, not a language exception. Do not invent exc.raise
                 # for C; continue so a handler (if any) can run.
                 last_signal = str(results.get("signal-name") or "")
+                # GDB cannot name the fast-fail that the newer Windows runtime raises from abort().
+                if last_signal == "?" and str(_stop_frame(stop).get("func") or "").endswith("abort"):
+                    last_signal = "SIGABRT"
                 current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
                 steps += 1
                 continue
@@ -3237,7 +3241,7 @@ def _cxx_assoc(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | N
     if map_args and len(map_args) >= 2:
         kind = "map"
         key = map_args[0] if "const" in map_args[0] else f"{map_args[0]} const"
-        value_type = f"std::pair<{key}, {map_args[1]} >"  # ``>>`` would parse as a shift
+        value_type = f"std::pair<{key}, {map_args[1]}{' ' if map_args[1].endswith('>') else ''}>"  # ``>>`` would parse as a shift
     elif set_args:
         kind = "set"
         value_type = set_args[0]
@@ -3337,7 +3341,7 @@ def _cxx_hash(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | No
     if map_args and len(map_args) >= 2:
         kind = "map"
         key = map_args[0] if "const" in map_args[0] else f"{map_args[0]} const"
-        value_type = f"std::pair<{key}, {map_args[1]} >"  # ``>>`` would parse as a shift
+        value_type = f"std::pair<{key}, {map_args[1]}{' ' if map_args[1].endswith('>') else ''}>"  # ``>>`` would parse as a shift
     elif set_args:
         kind = "set"
         value_type = set_args[0]
@@ -3417,6 +3421,9 @@ def _cxx_container(evaluate, name: str, type_text: str = "") -> tuple[list[Any],
     if seq is not None:
         return seq, "vector"
     for inner in (f"({name}).c", f"({name}).__c_"):
+        if _ptr_int(evaluate(f"({inner})._M_impl._M_start._M_node")) is not None:  # a queue or stack
+            seq = _cxx_deque(evaluate, inner)
+            return (seq, "adapter") if seq is not None else None
         seq = _cxx_vector(evaluate, inner)
         if seq is not None:
             return seq, "adapter"
