@@ -1,16 +1,18 @@
 """Debugger processes, so that nothing they start outlives the run.
 
-A traced program runs under a debugger this process started. On Windows both
+A traced program runs under a debugger this process started. Elsewhere than
+Windows a small watcher stops the tree if this process dies. On Windows both
 go into a job object that the system empties when this process ends, however it
-ends; a process the traced program leaves running is stopped with it. Elsewhere
-the tree is walked when a run has to be stopped.
+ends; a process the traced program leaves running is stopped with it.
 """
 from __future__ import annotations
 
+import atexit
 import os
 import signal
 import subprocess
-from typing import Any
+import sys
+from typing import Any, Iterable
 
 if os.name == "nt":
     import ctypes
@@ -53,7 +55,29 @@ def spawn(command: list[str], **kwargs: Any) -> subprocess.Popen:
         # Failing to contain the tree is not a reason to refuse to run it.
         if job and _limit(job, _KILL_ON_JOB_CLOSE) and _kernel.AssignProcessToJobObject(job, int(proc._handle)):  # pyright: ignore[reportAttributeAccessIssue]
             proc.algoverse_job = job  # type: ignore[attr-defined]  # open until this process ends
+    else:
+        _watch_over(proc)
     return proc
+
+
+def _watch_over(proc: subprocess.Popen) -> None:
+    """Start the watcher for ``proc``. Its stdin closes, unsaid, if this process dies."""
+    watcher = subprocess.Popen(
+        [sys.executable, "-I", "-S", "-P", __file__, str(proc.pid)],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True,  # Ctrl-C goes to the terminal's group, not to the watcher
+    )
+
+    def stand_down() -> None:
+        # An exit that leaves the debugger running is not an end of the run.
+        if proc.poll() is not None and watcher.stdin is not None:
+            try:
+                watcher.stdin.write(b"ended")
+                watcher.stdin.close()
+            except OSError:
+                pass
+
+    atexit.register(stand_down)
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -62,12 +86,16 @@ def kill_tree(proc: subprocess.Popen) -> None:
     if job:
         _kernel.TerminateJobObject(job, 1)
     elif os.name != "nt":
-        for pid in reversed(_descendants(proc.pid)):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
+        _kill(reversed(_descendants(proc.pid)))
     proc.kill()
+
+
+def _kill(pids: Iterable[int]) -> None:
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 def _descendants(root: int) -> list[int]:
@@ -84,3 +112,9 @@ def _descendants(root: int) -> list[int]:
             found.append(child)
             queue.append(child)
     return found
+
+
+if __name__ == "__main__":  # the watcher
+    if not sys.stdin.buffer.read():
+        _root = int(sys.argv[1])
+        _kill([*reversed(_descendants(_root)), _root])
