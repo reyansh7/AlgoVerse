@@ -980,6 +980,12 @@ class MonitoringBackend:
         return s
 
     def _diff_obj(self, entry, fr, loc, seen: set) -> None:
+        children = self._diff_obj_one(entry, fr, loc, seen)
+        if children is not None:
+            self._diff_children(children, fr, loc, seen)
+
+    def _diff_obj_one(self, entry, fr, loc, seen: set):
+        """Diff one object; return the children still to visit, if any."""
         obj = entry[1]()
         if obj is None or id(obj) in seen:
             return
@@ -1006,29 +1012,37 @@ class MonitoringBackend:
                            path=[{"t": "str", "v": k}], old=enc(prev, 1))
             entry[2], entry[3] = nk, nv
             entry[4] = self._has_children(nv, list)
-        if entry[4]:
-            self._diff_children(entry[3], fr, loc, seen)
+        return entry[3] if entry[4] else None
 
     def _diff_children(self, seq, fr, loc, seen: set) -> None:
+        """Visit linked values depth first, however long the chain: no recursion."""
         reg = self.reg
         oreg = self.oreg
-        for x in seq:
+        stack = [iter(seq)]
+        while stack:
+            x = next(stack[-1], _MISSING)
+            if x is _MISSING:
+                stack.pop()
+                continue
             tx = type(x)
             if tx in _PLAIN:
                 continue
+            children = None
             if tx is list or id(tx) in _MAPS or tx is set or tx is _deque or id(tx) in _BUFFERS or tx is tuple or tx is frozenset:
                 ce = reg.get(id(x))
                 if ce is not None and ce[1] is x:
                     if id(x) not in seen:
-                        self._diff_tree(ce, fr, loc, seen)  # any depth, cycles stopped by `seen`
+                        children = self._diff_tree_one(ce, fr, loc, seen)  # any depth, cycles stopped by `seen`
                 else:
                     self.register(x, 1)  # new child container: first sighting
             else:
                 oe = oreg.get(id(x))
                 if oe is not None and oe[1]() is x:
-                    self._diff_obj(oe, fr, loc, seen)
+                    children = self._diff_obj_one(oe, fr, loc, seen)
                 elif _object_capturable(tx):
                     self.register_obj(x, 1)
+            if children is not None:
+                stack.append(iter(children))
 
     # ------------------------------------------------------------------ diffing
     def _record_swap(self, entry, fr, loc, i0, i1, n0, n1, o0, o1) -> None:
@@ -1226,13 +1240,20 @@ class MonitoringBackend:
                            path=[enc(k, 1)], old=enc(v, 1))
 
     def _diff_tree(self, entry, fr, loc, seen: set) -> None:
+        children = self._diff_tree_one(entry, fr, loc, seen)
+        if children is not None:
+            self._diff_children(children, fr, loc, seen)
+
+    def _diff_tree_one(self, entry, fr, loc, seen: set):
+        """Diff one container; return the children still to visit, if any."""
         if id(entry[1]) in seen:
-            return
+            return None
         seen.add(id(entry[1]))
         self._diff(entry, fr, loc)
-        if entry[3]:
-            base = entry[2]
-            self._diff_children(base[1] if id(type(entry[1])) in _MAPS else base, fr, loc, seen)
+        if not entry[3]:
+            return None
+        base = entry[2]
+        return base[1] if id(type(entry[1])) in _MAPS else base
 
     # ------------------------------------------------------------------ frames
     def _code_info(self, code) -> _Code:

@@ -267,12 +267,17 @@ def _flush_live_at_exit() -> None:
             _stderr(f"could not launch a browser; open {url}")
 
 
+# Deepest the recorder itself goes below the program's frame, with room to spare.
+_TRACER_FRAMES = 50
+
+
 class _Session:
     def __init__(self, name: str, options: dict) -> None:
         self.options = options
         self.rec = Recording(name, options)
         self.backend = None
         self.t_start = time.perf_counter()
+        self._limit: int | None = None
 
     def _header(self, backend_name: str, caps: list[str]) -> None:
         o = self.options
@@ -334,6 +339,11 @@ class _Session:
         except Exception as exc:  # noqa: BLE001
             self.backend._fail(exc)
             ok = False
+        if ok:
+            # The wrapper and the recorder's own frames count against the program's
+            # recursion limit; without room of their own it would fail sooner.
+            self._limit = sys.getrecursionlimit()
+            sys.setrecursionlimit(self._limit + _TRACER_FRAMES)
         return ok
 
     def check_recordable(self, fn: Callable) -> None:
@@ -358,7 +368,13 @@ class _Session:
                 b._fail(exc)
             if b.failed and b.error is not None and outcome == "return":
                 outcome = "tracer_error"
+        if self._limit is not None and sys.getrecursionlimit() == self._limit + _TRACER_FRAMES:
+            sys.setrecursionlimit(self._limit)  # unless the program chose its own
         log = rec._log
+        if b is not None and b.failed and b.error is not None \
+                and not any(g.get("reason") == "tracer_error" for g in log.of_kind("gap")):
+            log.add("gap", "observed", reason="tracer_error", scope="events",
+                    detail=f"{type(b.error).__name__}: tracing stopped after an internal error")
         if exc is not None and outcome == "exception" and not log.closed:
             from ..diagnostics import runtime_diag_fields
             log.add("diag", "observed", **runtime_diag_fields(exc))
