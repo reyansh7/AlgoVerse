@@ -85,6 +85,27 @@ def names_written(line: str) -> set[str]:
     return found
 
 
+_TYPED_NAME = (r"(?:(?:const|unsigned|signed|long|short|struct)\s+)*"
+               r"[A-Za-z_][\w:]*(?:\s*<[^;()]*>)?(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)\s*")
+_FOR_DECLARES = re.compile(r"\bfor\s*\(\s*" + _TYPED_NAME + r"[=:{]")
+_LINE_DECLARES = re.compile(
+    r"^\s*(?!(?:return|delete|else|case|goto|throw|static)\b)" + _TYPED_NAME + r"(?:;|=(?!=)|,|\{|\()")
+
+
+def unset_on_arrival(line: str, from_above: bool) -> set[str]:
+    """Names that ``line`` is about to declare, so they hold nothing yet.
+
+    A ``for`` header declares only when the loop is entered, which is when the
+    frame arrives from a line above it.
+    """
+    code = line.split("//", 1)[0]
+    declared = _LINE_DECLARES.match(code)
+    if declared:
+        return {declared[1], *names_written(code)}
+    loop = _FOR_DECLARES.search(code)
+    return {loop[1]} if loop and from_above else set()
+
+
 _LINE_IDENT = re.compile(r"\b[A-Za-z_]\w*\b")
 _LINE_SKIP = {
     "if", "for", "while", "return", "int", "auto", "const", "void", "struct", "class",
@@ -2597,6 +2618,9 @@ def trace_native(
                         written.setdefault(fr_id, set()).update(names_written(executed))
                         reread = line_idents(executed)
                         ran.setdefault(fr_id, set()).update(reread)
+                    if lang in {"c", "cpp"}:
+                        written.get(fr_id, set()).difference_update(
+                            unset_on_arrival(source_line(top_user), prev is None or prev < line_no))
                     last_line_at[fr_id] = line_no
                     pending_line[0] = loc
                 else:
