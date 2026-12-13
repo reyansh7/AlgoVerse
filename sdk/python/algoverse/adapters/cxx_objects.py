@@ -9,7 +9,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from .cxx_values import TypeBook, array_type, array_values, is_handle, scalar_value, template_parts
+from .cxx_values import TypeBook, array_type, array_values, is_handle, map_entries, scalar_value, template_parts
 
 MAX_NODES = 200  # objects expanded at one stop
 MAX_ELEMENTS = 64  # elements of a pointer array field
@@ -183,6 +183,24 @@ class ObjectGraph:
             self._members[type_name] = found or None
         return self._members[type_name]
 
+    def nested(self, type_text: str) -> bool:
+        """A container whose elements do not print as values: read element by element."""
+        text = type_text.strip().removeprefix("type = ").rstrip("&").strip().removeprefix("const ").removesuffix(" const")
+        if not text.startswith("std::") or text.endswith(("*", "]")):
+            return False
+        head, args = template_parts(text)
+        if head == "vector" and args:
+            element = args[0].removeprefix("struct ").removeprefix("class ")
+            if element.startswith("std::") or element.endswith("*"):
+                return False
+            # A struct of numbers and strings prints whole, and is recorded as
+            # that text; anything deeper is recorded as an object.
+            return any(
+                stars or dims or not (self._book.kind(kind) or template_parts(kind)[0] in {"basic_string", "string"})
+                for _, kind, stars, dims in self.members(element) or []
+            )
+        return head == "map" and len(args) >= 2 and template_parts(args[1])[0] == "vector"
+
     def _spelled(self, type_name: str) -> str:
         return f"struct {type_name}" if type_name in self._tags else type_name
 
@@ -200,6 +218,8 @@ class ObjectGraph:
             return value
         if "items" in snap:
             snap = {**snap, "items": [self._materialize((*key, i), v, where) for i, v in enumerate(snap["items"])]}
+        if "entries" in snap:
+            snap = {**snap, "entries": [[k, self._materialize((*key, "entry", i), v, where)] for i, (k, v) in enumerate(snap["entries"])]}
         kind = snap["kind"]
         known = self._containers.get(key)
         if known is None:
@@ -287,12 +307,27 @@ class ObjectGraph:
                 pointer = self._evaluate(f"*(({target} **) &({lvalue}))")
                 found = _ADDRESS.search(pointer or "")
                 return ref(target, found[0]) if found else None
+            head, args = template_parts(elem)
+            if elem.startswith("std::") and head == "vector" and args and args[0] != "bool":
+                size = self._evaluate(f"({lvalue})._M_impl._M_finish-({lvalue})._M_impl._M_start")
+                if size is None or not size.isdigit() or int(size) > MAX_NODES:
+                    return None
+                items = [read(f"({lvalue})._M_impl._M_start[{i}]", args[0]) for i in range(min(int(size), MAX_ELEMENTS))]
+                return None if any(item is None for item in items) else sequence("list", items, int(size))
+            if elem.startswith("std::") and head == "map":
+                pairs = map_entries(self._evaluate, lvalue, elem, MAX_ELEMENTS)
+                if pairs is None:
+                    return None
+                entries = [[read(f"{p}.first", args[0]), read(f"{p}.second", args[1])] for p in pairs]
+                if any(k is None or v is None for k, v in entries):
+                    return None
+                return {"snap": {"kind": "dict", "entries": entries, "len": len(entries)}}
             if elem.startswith("std::pair<"):
                 items = []
                 for part in ("first", "second"):
                     described = re.search(r"type = (.*)", self._describe(f"(({lvalue}).{part})"))
                     declared = described[1].strip() if described else ""
-                    if "basic_string" in declared:
+                    if template_parts(declared)[0] in {"basic_string", "string"}:
                         declared = "std::string"
                     item = read(f"({lvalue}).{part}", declared) if declared else None
                     if item is None:
@@ -316,7 +351,7 @@ class ObjectGraph:
                 held = held_by_value(type_text)
                 if held is None:
                     elem, _ = array_type(type_text.strip().rstrip("&"))
-                    wanted = (array_type(type_text)[1] and elem.endswith("*")) or elem.startswith("std::pair<") or _SMART_POINTER.match(elem) or (
+                    wanted = self.nested(type_text) or (array_type(type_text)[1] and elem.endswith("*")) or elem.startswith("std::pair<") or _SMART_POINTER.match(elem) or (
                         array_type(type_text)[1] and re.match(r"std::(__cxx11::)?(basic_string<|string\b)", elem)
                     )
                     if not wanted:
@@ -324,8 +359,12 @@ class ObjectGraph:
                 elif not self.members(held[0]):
                     continue
                 found = read(lvalue, type_text.strip().rstrip("&").strip())
+                key = (0 if scope == "global" else fr, name)
                 if found is None:
-                    continue  # reported at the end if the name is never bound
+                    if key in self._bound:  # what is recorded may be stale now
+                        self._unread[key] = f"the contents of {name} could not be read"
+                    continue  # otherwise reported at the end if the name is never bound
+                self._unread.pop(key, None)
                 value = self._materialize((0 if scope == "global" else fr, name), found, where)
             owner = 0 if scope == "global" else fr
             if self._bound.get((owner, name)) != value:

@@ -1870,6 +1870,8 @@ def trace_native(
                     ints[name] = parsed
                 elif isinstance(parsed, list) and all(isinstance(x, (int, float)) for x in parsed):
                     arrays.append((name, parsed, "array"))
+                elif lang == "cpp" and graph.nested(_type_text(name)):
+                    continue  # read element by element with the objects
                 elif lang == "cpp" and (raw.startswith("{") or any(k in raw for k in ("vector", "queue", "list", "unordered")) or raw in {"{...}", "..."}):
                     got = _cxx_container(evaluate, name, _type_text(name))
                     if got:
@@ -3218,7 +3220,7 @@ def _cxx_assoc(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | N
     if map_args and len(map_args) >= 2:
         kind = "map"
         key = map_args[0] if "const" in map_args[0] else f"{map_args[0]} const"
-        value_type = f"std::pair<{key}, {map_args[1]}>"
+        value_type = f"std::pair<{key}, {map_args[1]} >"  # ``>>`` would parse as a shift
     elif set_args:
         kind = "set"
         value_type = set_args[0]
@@ -3318,7 +3320,7 @@ def _cxx_hash(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | No
     if map_args and len(map_args) >= 2:
         kind = "map"
         key = map_args[0] if "const" in map_args[0] else f"{map_args[0]} const"
-        value_type = f"std::pair<{key}, {map_args[1]}>"
+        value_type = f"std::pair<{key}, {map_args[1]} >"  # ``>>`` would parse as a shift
     elif set_args:
         kind = "set"
         value_type = set_args[0]

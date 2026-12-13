@@ -972,3 +972,35 @@ def test_the_body_holding_a_line_is_found():
     assert gdbmi.body_start(source, 6) == 2
     assert gdbmi.body_start(source, 9) == 1
     assert gdbmi.body_start(["int f(int n)", "{", "    return n;", "}"], 3) == 2
+
+
+NESTED = """#include <map>
+#include <string>
+#include <vector>
+using namespace std;
+struct Book { string title; int year; vector<string> tags; };
+int main() {
+    vector<Book> books = {{"Dune", 1965, {"scifi"}}, {"Emma", 1815, {"classic", "romance"}}};
+    map<string, vector<string>> byTag;
+    for (auto& b : books)
+        for (auto& t : b.tags)
+            byTag[t].push_back(b.title);
+    for (auto& kv : byTag) {
+        kv.second.push_back("end");
+    }
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_vectors_of_structs_and_maps_of_vectors_are_recorded(tmp_path):
+    events, _ = _record(tmp_path, "main.cpp", NESTED)
+    replay, last = _replay(events)
+    books = [replay.attrs[v["oid"]] for v in replay.items[last["books"]["oid"]]]
+    assert [_typed(b["title"]) for b in books] == [("str", "Dune"), ("str", "Emma")]
+    assert [_typed(b["year"]) for b in books] == [("int", 1965), ("int", 1815)]
+    assert _items(replay, books[1]["tags"]) == ["classic", "romance"]
+    assert {k: _items(replay, v) for k, v in replay.maps[last["byTag"]["oid"]].items()} == {
+        "classic": ["Emma", "end"], "romance": ["Emma", "end"], "scifi": ["Dune", "end"]}
+    assert events[-1]["complete"] is True, _gaps(events)

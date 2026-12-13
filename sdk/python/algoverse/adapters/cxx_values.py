@@ -206,3 +206,39 @@ def typed_items(items: list[Any], type_text: str, book: TypeBook, pointer: Point
     if head in _MAPS and len(args) >= 2:
         return [(typed_value(k, args[0], book, pointer), typed_value(v, args[1], book, pointer)) for k, v in items]
     return [typed_value(v, args[0], book, pointer) for v in items]
+
+
+def map_entries(evaluate: Callable[[str], "str | None"], expr: str, type_text: str, limit: int) -> list[str] | None:
+    """Lvalues of a libstdc++ ``std::map``'s pairs in key order, by walking the tree. No inferior call."""
+    _, args = template_parts(type_text)
+    if len(args) < 2:
+        return None
+
+    def number(text: str) -> int | None:
+        hit = re.search(r"0x[0-9a-fA-F]+|^-?\d+", (evaluate(text) or "").strip())
+        return None if hit is None else int(hit[0], 0)
+
+    base = f"({expr})._M_t._M_impl"
+    count = number(f"{base}._M_node_count")
+    header, node = number(f"&({base}._M_header)"), number(f"{base}._M_header._M_left")
+    if count is None or not 0 <= count <= limit or not header or (count and not node):
+        return None
+    key = args[0] if "const" in args[0] else f"{args[0]} const"
+    pair = f"std::pair<{key}, {args[1]} >"  # ``>>`` would parse as a shift
+
+    def link(at: int, side: str) -> int | None:
+        return number(f"((std::_Rb_tree_node_base*){at:#x})->_M_{side}")
+
+    found: list[str] = []
+    while node and node != header and len(found) < count:
+        found.append(f"(*({pair}*)((std::_Rb_tree_node<{pair} >*){node:#x})->_M_storage._M_storage)")
+        if (right := link(node, "right")) and right != header:
+            node = right
+            while (left := link(node, "left")) and left != header:
+                node = left
+            continue
+        parent = link(node, "parent")
+        while parent and parent != header and link(parent, "right") == node:
+            node, parent = parent, link(parent, "parent")
+        node = parent
+    return found if len(found) == count else None
