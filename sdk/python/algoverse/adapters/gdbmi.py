@@ -924,13 +924,53 @@ class GdbSession:
         self._emit_inferior(recs, leftover)
         return recs
 
+    def resume(self, command: str, queries: list[str], timeout: float = 8.0) -> list[dict[str, Any]]:
+        """Run the program on, with the next stop's read-only queries queued behind.
+
+        GDB runs commands in order, so each query is answered at the new stop, as if
+        it had been sent after it. Sent apart, each would wait for the debugger's
+        next look at its input pipe (about 15 ms on Windows). Returns only the
+        records of ``command``; the answers wait in ``ready``.
+        """
+        self.ready.clear()
+        assert self.proc is not None and self.proc.stdin is not None
+        lines = []
+        for one in (command, *queries):
+            self._token += 1
+            lines.append(f"{self._token}{one}\n")
+        self.proc.stdin.write("".join(lines).encode("utf-8"))
+        self.proc.stdin.flush()
+        records: list[dict[str, Any]] = []
+        answers: list[dict[str, Any]] = []  # the result records, one per command
+        leftover: list[str] = []
+        silent = 0
+        while silent < 2:
+            stopped = last_stop(records) is not None or (answers and answers[0].get("cls") == "error")
+            if stopped and len(answers) > len(queries):
+                break
+            blob = self._wait_prompt(timeout=timeout)
+            silent = 0 if blob else silent + 1
+            recs, rest = self._split(blob)
+            leftover.extend(rest)
+            for record in recs:
+                if record.get("kind") == "^":
+                    answers.append(record)
+                    if len(answers) == 1:
+                        records.append(record)
+                else:
+                    records.append(record)
+        self._emit_inferior(records, leftover)
+        if len(answers) > len(queries):
+            self.ready = dict(zip(queries, answers[1:]))
+        return records
+
     def prefetch(self, commands: list[str], timeout: float = 8.0) -> None:
         """Send read-only MI commands in one write; the answers wait in ``ready``.
 
         Windows GDB sleeps a timer tick (15 ms) whenever it finds its input pipe
         empty, so a query sent alone costs about 100 times what it costs queued.
         """
-        self.ready.clear()
+        commands = [command for command in commands if command not in self.ready]
         if not commands:
             return
         assert self.proc is not None and self.proc.stdin is not None
@@ -948,7 +988,7 @@ class GdbSession:
             recs, leftover = self._split(blob)
             self._emit_inferior(recs, leftover)
             results += [r for r in recs if r.get("kind") == "^"]
-        self.ready = dict(zip(commands, results))
+        self.ready.update(zip(commands, results))
 
     def cli(self, command: str, *, running: bool = False, timeout: float = 8.0) -> list[dict[str, Any]]:
         """Send a GDB CLI command (needed on GDB 7.6, which lacks some MI catch commands)."""
@@ -1684,7 +1724,8 @@ def trace_native(
             return []
 
         def list_frames() -> list[dict[str, Any]]:
-            r = sess.cmd("-stack-list-frames")
+            known = sess.ready.get("-stack-list-frames")
+            r = [known] if known else sess.cmd("-stack-list-frames")
             for rec in r:
                 if rec.get("kind") == "^" and rec.get("cls") == "done":
                     return _unwrap_frames((rec.get("results") or {}).get("stack"))
@@ -1715,8 +1756,15 @@ def trace_native(
                 sess.cmd("-break-disable " + " ".join(recovery_points))
             return recs
 
+        def go(command: str) -> list[dict[str, Any]]:
+            """Resume, asking in the same write what the last stop in this function asked."""
+            expected = {**history.get(scope[0], {}), **asked}
+            queries = ["-stack-info-depth", "-stack-list-frames", listing, *list(expected)[:400]]
+            return sess.resume(command, list(dict.fromkeys(queries)), timeout=run_timeout)
+
         def stack_depth() -> str | None:
-            for rec in sess.cmd("-stack-info-depth"):
+            known = sess.ready.get("-stack-info-depth")
+            for rec in [known] if known else sess.cmd("-stack-info-depth"):
                 if rec.get("kind") == "^" and rec.get("cls") == "done":
                     return (rec.get("results") or {}).get("depth")
             return None
@@ -2783,7 +2831,9 @@ def trace_native(
                 if is_return and len(users) <= 1:
                     current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
                 elif is_return:
-                    current = sess.cmd("-exec-finish", running=True, timeout=run_timeout)
+                    current = go("-exec-finish")
+                elif lang in {"c", "cpp"}:
+                    current = go("-exec-step" if step_in else "-exec-next")
                 else:
                     command = "-exec-step" if step_in else "-exec-next"
                     current = sess.cmd(command, running=True, timeout=run_timeout)
