@@ -888,3 +888,49 @@ def test_a_stack_path_is_resolved_once_however_deep_the_recursion(monkeypatch, t
         assert gdbmi.is_user_frame(mine, {str(source)})
         assert not gdbmi.is_user_frame(theirs, {str(source)})
     assert len(calls) <= 2
+
+
+METHODS = """#include <vector>
+struct Vec2 {
+    double x, y;
+    Vec2(double a = 0, double b = 0) : x(a), y(b) {}
+    Vec2 operator+(const Vec2& o) const { return Vec2(x + o.x, y + o.y); }
+};
+struct Stack {
+    std::vector<int> d;
+    bool empty() const { return d.empty(); }
+    int pop() {
+        int top = d.back();
+        d.pop_back();
+        return top;
+    }
+};
+int main() {
+    Stack s;
+    s.d = {1, 2};
+    int total = 0;
+    while (!s.empty()) total += s.pop();
+    Vec2 a(1, 2), b(3, 4.5);
+    Vec2 c = a + b;
+    return total + (int)c.x - 7;
+}
+"""
+
+
+@needs_cxx
+def test_methods_named_like_library_ones_and_class_returns(tmp_path):
+    """``empty`` also names std::vector::empty, and ``operator+`` returns an object."""
+    events, _ = _record(tmp_path, "main.cpp", METHODS)
+    replay, _ = _replay(events)
+    names, returned = {}, {}
+    for event in events:
+        if event["k"] == "frame.enter":
+            names[event["fr"]] = event["fn"]["name"]
+        elif event["k"] == "frame.exit":
+            returned.setdefault(names[event["fr"]], []).append(event.get("v"))
+    assert [v and _typed(v) for v in returned["empty"]] == [("bool", False), ("bool", False), ("bool", True)]
+    [total] = returned["operator+"]
+    assert total is not None, _gaps(events)
+    fields = replay.attrs[total["oid"]]
+    assert _typed(fields["x"]) == ("float", 4.0) and _typed(fields["y"]) == ("float", 6.5)
+    assert events[-1]["complete"] is True, _gaps(events)

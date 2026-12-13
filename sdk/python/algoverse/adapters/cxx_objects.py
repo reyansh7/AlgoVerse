@@ -393,6 +393,44 @@ class ObjectGraph:
         self._queue.clear()
         self._seen.clear()
 
+    def returned_object(self, type_name: str, lvalue: str, fr: int, loc: dict[str, int]) -> dict[str, Any] | None:
+        """An object returned by value, or None unless every member of it can be read."""
+        members = self.members(type_name)
+        if not members or lvalue == "":
+            return None
+        fields: list[tuple[str, dict[str, Any]]] = []
+        for name, member_type, stars, dims in members:
+            base = member_type.removeprefix("struct ").removeprefix("class ")
+            if stars or dims:
+                return None
+            inner = f"({lvalue}).{name}"
+            kind = self._book.kind(base)
+            if kind:
+                raw = self._evaluate(inner)
+                found = None if raw is None else scalar_value(raw, kind)
+                value = None if found is None else self._encode(found)
+            elif re.match(r"std::(__cxx11::)?(string\b|basic_string<char\b)", base):
+                text = self._string_of(self._evaluate(inner) or "")
+                value = None if text is None else self._encode(text)
+            elif base.startswith("std::"):
+                value = None
+            else:
+                value = self.returned_object(base, inner, fr, loc)
+            if value is None:
+                return None
+            fields.append((name, value))
+        where = {"lane": 0, "fr": fr, "loc": loc}
+        oid = self._new_oid()
+        self._log.add("obj.new", "reconstructed", {
+            **where, "oid": oid, "gen": 1, "type": {"name": type_name, "kind": "object"},
+            "snap": {"kind": "object", "attrs": {}, "len": 0},
+        })
+        for name, value in fields:
+            self._log.add("obj.mut", "reconstructed", {
+                **where, "oid": oid, "op": "attr.set", "path": [{"t": "str", "v": name}], "v": value,
+            })
+        return {"t": "ref", "oid": oid}
+
     def pointer(self, type_name: str, raw: str, fr: int, loc: dict[str, int]) -> dict[str, Any] | None:
         """A reference for a pointer found in a container; None when it is not to a program object."""
         if type_name.startswith(("std::", "__")) or "*" in type_name or not self.members(type_name):

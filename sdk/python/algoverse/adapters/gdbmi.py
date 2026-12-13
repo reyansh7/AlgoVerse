@@ -1231,7 +1231,8 @@ def trace_native(
     # Names bound to lambdas or std::function: calling one runs user code.
     lambda_names = set(re.findall(r"(?:\bauto|\bfunction\s*<[^;=]*>)\s*&?\s*([A-Za-z_]\w*)\s*(?:=\s*\[|;)", src_text))
     user_fns |= lambda_names
-    cxx_callbacks = lang == "cpp" and re.search(r"\[[^\]\n]*\]\s*\(|\boperator\s*(?:\(\)|[<>=!]+)", src_text) is not None
+    # Any overloaded operator too: ``a + b`` calls user code and names no function.
+    cxx_callbacks = lang == "cpp" and re.search(r"\[[^\]\n]*\]\s*\(|\boperator\b", src_text) is not None
     # A destructor runs on a line that names no call, so every line is stepped
     # into and a return is never finished over.
     cxx_destructors = lang == "cpp" and re.search(r"~\w+\s*\(\s*\)[^;{=]*\{", src_text) is not None
@@ -1511,7 +1512,9 @@ def trace_native(
             if re.match(r"(std::)?(__cxx11::)?(string$|basic_string<char\b)", bare):
                 text = string_text(evaluate(expr) or "")
                 return None if text is None else {"t": "str", "v": text}
-            got = field_items(expr, bare, fr, loc) if bare.startswith("std::") else None
+            if not bare.startswith("std::"):
+                return graph.returned_object(bare.removeprefix("struct ").removeprefix("class "), expr, fr, loc)
+            got = field_items(expr, bare, fr, loc)
             if got is None:
                 return None
             value = graph._container_value(*got)
@@ -2447,7 +2450,10 @@ def trace_native(
             # a stop in the caller between them. The start of the new one shows it.
             hit = str(((stop or {}).get("results") or {}).get("bkptno") or "")
             again = user_stack(frames)
+            # A stop in library code is not a call, though a breakpoint on
+            # ``empty`` also lands in ``std::vector::empty``.
             if (hit in entry_breakpoints and again and last_user_stack
+                    and is_user_frame(frames[0], user_files)
                     and stack_keys(again)[0] == last_user_stack[0]
                     and re.search(r"\breturn\b|^\s*\}", previous_line[0])):
                 if return_candidate is not None and return_candidate[0] == last_user_stack[0]:
