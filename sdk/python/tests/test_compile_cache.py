@@ -276,3 +276,26 @@ def test_typescript_sibling_import_and_failure_are_not_reused(tmp_path: Path, mo
     assert js is None and js2 is None and hit is False and hit2 is False
     assert err and err2
     assert calls["n"] == before + 2
+
+
+def test_java_tracer_is_compiled_once(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("algoverse.adapters.compile_cache.compiler_version", lambda cc: "javac-test")
+    monkeypatch.setattr("algoverse.adapters.compile_cache.cache_dir", lambda: tmp_path / "cache")
+    from algoverse.adapters import java
+
+    source = tmp_path / "JavaTrace.java"
+    source.write_text("public class JavaTrace {}\n", encoding="utf-8")
+    calls = []
+
+    def fake_javac(cmd, **kwargs):
+        calls.append(cmd)
+        (Path(cmd[cmd.index("-d") + 1]) / "JavaTrace.class").write_bytes(b"class")
+        return java.subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(java.subprocess, "run", fake_javac)
+    for name in ("out1", "out2"):
+        out = tmp_path / name
+        out.mkdir()
+        assert java.compile_tracer("javac", source, out) == out
+        assert (out / "JavaTrace.class").read_bytes() == b"class"
+    assert len(calls) == 1

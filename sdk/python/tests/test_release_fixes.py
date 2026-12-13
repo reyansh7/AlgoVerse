@@ -56,7 +56,7 @@ def test_java_main_class(tmp_path: Path, source: str, expected: str):
 
 def test_cxx_struct_parsing():
     members = parse_members("type = struct Node {\n    int val;\n    Node *next;\n    Node *kid[2];\n    void f(int);\n}\n")
-    assert members == [("val", "int", 0, False), ("next", "Node", 1, False), ("kid", "Node", 1, True)]
+    assert members == [("val", "int", 0, ()), ("next", "Node", 1, ()), ("kid", "Node", 1, (2,))]  # last: array sizes
     assert split_fields('{val = 1, name = "a,b", next = 0x0, p = {x = 1, y = 2}}') == {
         "val": "1", "name": '"a,b"', "next": "0x0", "p": "{x = 1, y = 2}"}
 

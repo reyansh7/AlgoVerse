@@ -277,3 +277,38 @@ int main() {
     lines = [e["loc"]["l"] for e in events if e["k"] == "line"]
     assert lines == sorted(lines)
     assert not [e for e in events if e["k"] == "obj.mut"]  # built whole, never filled afterwards
+
+
+BY_VALUE = """struct Point { int x; int y; };
+struct Box { Point lo; int data[3]; char tag[8]; };
+void shift(Point& r) {
+    r.x = r.x + 10;
+}
+int main() {
+    Point p{1, 2};
+    shift(p);
+    Box box{{3, 4}, {7, 8, 9}, "hi"};
+    box.data[1] = 80;
+    box.lo.x = 30;
+    Point both[2] = {{5, 6}, {7, 8}};
+    both[1].x = 70;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_structs_held_by_value_are_recorded(tmp_path):
+    events, _ = _record(tmp_path, "main.cpp", BY_VALUE)
+    replay = oracle.Replay()
+    for e in events:
+        replay.apply(e)
+    assert replay.field("p.x") == 11 and replay.field("p.y") == 2
+    assert replay.bound["r"] == replay.bound["p"], "a reference is the caller's object"
+    box = replay.attrs[replay.bound["box"]]
+    assert [v["v"] for v in replay.items[box["data"]["oid"]]] == [7, 80, 9]
+    assert replay.attrs[box["lo"]["oid"]]["x"]["v"] == 30
+    assert box["tag"] == {"t": "str", "v": "hi"}
+    second = replay.items[replay.bound["both"]][1]["oid"]
+    assert replay.attrs[second]["x"]["v"] == 70
+    assert events[-1]["complete"] is True

@@ -1,9 +1,16 @@
 """ALGOVERSE_REQUIRE_TOOLCHAINS=1 must turn a missing toolchain into a failed run, not a skip."""
 from __future__ import annotations
 
+import importlib.util
+from pathlib import Path
+
 import pytest
 
-import conftest
+# Loaded by path: tests_gate has a conftest.py too, and ``import conftest`` returns whichever
+# pytest loaded last.
+_SPEC = importlib.util.spec_from_file_location("toolchain_hook", Path(__file__).with_name("conftest.py"))
+conftest = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(conftest)
 
 
 def _hide(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:

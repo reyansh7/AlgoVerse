@@ -6,7 +6,6 @@ controlling terminal (pty.fork), so ``stdin_is_console()`` is true and the inter
 from __future__ import annotations
 
 import os
-import pty
 import select
 import shutil
 import signal
@@ -35,6 +34,8 @@ JAVA = (
 
 def run_in_pty(args: list[str], typed: bytes, *, ready: bytes, timeout: float = 120.0) -> tuple[int | None, str]:
     """Run ``args`` on a pty, type ``typed`` once ``ready`` has been printed; return (exit code, screen)."""
+    import pty  # POSIX only: imported here so Windows can collect the file and skip it
+
     pid, master = pty.fork()
     if pid == 0:  # child: controlling terminal is the pty slave
         os.environ["ALGOVERSE_OPEN"] = "0"
