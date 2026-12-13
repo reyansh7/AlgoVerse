@@ -1725,6 +1725,12 @@ def trace_native(
                     ill_typed.add(probe)
             return None
 
+        def visible(name: str) -> bool:
+            """Whether the debugger sees ``name`` now. Asked afresh: at an inlined
+            call GDB can switch frames part-way through reading a stop."""
+            answer = sess.cmd(f"-data-evaluate-expression {_mi_quote(name)}")
+            return any(r.get("kind") == "^" and r.get("cls") == "done" for r in answer)
+
         type_cache: dict[tuple[str, str], str] = {}
         unknown_here: set[tuple[str, str, str]] = set()
         focus_line = [""]
@@ -1869,10 +1875,10 @@ def trace_native(
                     if got:
                         got = typed_items(got[0], _type_text(name), book, lambda t, v: graph.pointer(t, v, fr_id, loc)), got[1]
                         never_read.discard((fr_id, name))
-                    elif _STD_CONTAINER.match(_type_text(name)) and evaluate(name) is not None:
+                    elif _STD_CONTAINER.match(_type_text(name)) and visible(name):
                         # Also when an earlier stop read it: what is recorded may be stale.
-                        # A name the debugger cannot see from this address at all (loop
-                        # code outside every scope) is read at the next stop that can.
+                        # A name the debugger cannot see from here is read at the next
+                        # stop that can see it, not reported as unreadable.
                         never_read.add((fr_id, name))
                     if got:
                         items, storage = got
