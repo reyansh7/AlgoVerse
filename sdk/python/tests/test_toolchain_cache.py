@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -68,3 +69,18 @@ def test_a_damaged_cache_file_is_ignored(fake, tmp_path):
         stored.write_text("{not json", encoding="utf-8")
     assert _choose() == str(paths["g++"])
     assert len(probes) == 2
+
+
+def test_the_launch_check_accepts_a_working_compiler_and_debugger():
+    """Windows GDB rejects ``startup-with-shell``, which used to abort the whole check."""
+    from algoverse.adapters.c import find_gdb
+    from algoverse.adapters.cpp import find_cxx
+
+    compiler, debugger = find_cxx(), find_gdb()
+    if not compiler or not debugger:
+        pytest.skip("needs a C++ compiler and gdb")
+    exe, directory = tools._kept_probe(compiler, "cpp")
+    try:
+        assert tools.gdb_can_start(debugger, exe)
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)

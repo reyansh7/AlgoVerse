@@ -488,7 +488,9 @@ def gdb_can_start(gdb: str, binary: str, *, cache_key: str | None = None) -> boo
         key = (os.path.normcase(gdb), cache_key)
         if key in _GDB_OK:
             return _GDB_OK[key]
-    script = "set pagination off\nset confirm off\nset startup-with-shell off\nbreak main\nrun\nquit\n"
+    # Windows GDB has no startup-with-shell, and an unknown setting aborts the script.
+    shell = "" if _NT else "set startup-with-shell off\n"
+    script = f"set pagination off\nset confirm off\n{shell}break main\nrun\nquit\n"
     ok = False
     try:
         with tempfile.TemporaryDirectory(prefix="av-gdb-") as d:
