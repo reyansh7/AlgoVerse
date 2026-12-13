@@ -74,6 +74,33 @@ _RELEASES = re.compile(
     r"\bfree\s*\(\s*([A-Za-z_][\w.\->\[\]]*)\s*\)|\bdelete(?:\s*\[\s*\])?\s+([A-Za-z_][\w.\->\[\]]*)")
 
 
+# ``for (int i = a; i < b; i++) delete p[i];`` on one line: the debugger runs the
+# whole loop in one step, so every element is released before it starts.
+_COUNTED_RELEASE = re.compile(
+    r"\bfor\s*\(\s*(?:(?:unsigned|long|short|int|size_t|std::size_t|auto)\s+)+(\w+)\s*=\s*([\w.]+)\s*;"
+    r"\s*\1\s*<(=?)\s*([\w.]+(?:\(\))?)\s*;[^;()]*\)\s*\{?\s*"
+    r"(?:delete(?:\s*\[\s*\])?\s+|free\s*\(\s*)([A-Za-z_]\w*)\s*\[\s*\1\s*\]")
+_LOOP = re.compile(r"\b(?:for|while)\s*\(")
+
+
+def released_by(line: str, evaluate) -> list[str] | None:
+    """The expressions whose memory ``line`` releases, or None if they cannot be listed."""
+    if not _RELEASES.search(line):
+        return []
+    if not _LOOP.search(line):
+        return [found[1] or found[2] for found in _RELEASES.finditer(line)]
+    counted = _COUNTED_RELEASE.search(line)
+    if not counted:
+        return None
+    bounds = [_eval_int(evaluate, text) for text in (counted[2], counted[4])]
+    if None in bounds:
+        return None
+    start, end = bounds[0], bounds[1] + (1 if counted[3] else 0)
+    if not 0 <= end - start <= MAX_ITEMS:
+        return None
+    return [f"{counted[5]}[{index}]" for index in range(start, end)]
+
+
 def names_written(line: str) -> set[str]:
     """Names a C/C++ line assigns. Used so an unread local is not shown as a value."""
     code = line.split("//", 1)[0]
@@ -1513,6 +1540,7 @@ def trace_native(
         unwinding = [False]  # an exception was thrown and has not been caught
         user_finish = [False]  # the last resume was a ``finish`` of a user frame
         handles_skipped = [False]
+        untracked_release = [False]
         user_globals: list[tuple[str, str, str]] = []  # (name, type, expression)
         globals_listed = [False]
         listing = "-stack-list-variables --simple-values"
@@ -2795,8 +2823,16 @@ def trace_native(
                 if lang in {"c", "cpp"}:
                     if _ALLOCATES.search(text):
                         graph.allocating()
-                    for released in _RELEASES.finditer(text):
-                        address = _ptr_int(evaluate(released[1] or released[2]))
+                    released = released_by(text, evaluate)
+                    if released is None and not untracked_release[0]:
+                        untracked_release[0] = True
+                        log.add("gap", "observed", {
+                            "lane": 0, "reason": "unsupported", "scope": "objects",
+                            "detail": "memory released inside a one-line loop is not tracked; "
+                                      "values read from it afterwards are not the program's",
+                        })
+                    for expression in released or []:
+                        address = _ptr_int(evaluate(expression))
                         if address:
                             graph.release(address)
                 previous_line[0] = text
