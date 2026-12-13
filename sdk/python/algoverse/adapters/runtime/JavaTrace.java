@@ -109,8 +109,7 @@ public class JavaTrace {
     private final Map<String, Object> objects = new HashMap<>();
     private final Map<Long, Map<String, Object>> identities = new HashMap<>();
     private final Set<Long> expanding = new HashSet<>();
-    private boolean raised = false;
-    private boolean handled = false;
+    private boolean uncaught = false;  // an exception nothing in the main thread caught
     private int steps = 0;
     private boolean capped = false;
     private boolean incomplete = false;
@@ -275,7 +274,6 @@ public class JavaTrace {
                             erm.deleteEventRequests(new ArrayList<>(erm.stepRequests()));
                             erm.deleteEventRequests(new ArrayList<>(erm.methodEntryRequests()));
                             erm.deleteEventRequests(new ArrayList<>(erm.methodExitRequests()));
-                            erm.deleteEventRequests(new ArrayList<>(erm.exceptionRequests()));
                             continue;
                         }
                     }
@@ -331,7 +329,7 @@ public class JavaTrace {
             outT.join(2000);
             errT.join(2000);
         }
-        String outcome = timedOut ? "timeout" : (raised && !handled && exit != 0) ? "exception" : "return";
+        String outcome = timedOut ? "timeout" : (uncaught && exit != 0) ? "exception" : "return";
         Map<String, Object> end = new LinkedHashMap<>();
         end.put("outcome", outcome);
         end.put("complete", complete && !incomplete);
@@ -382,6 +380,12 @@ public class JavaTrace {
     }
 
     private void onException(ExceptionEvent ev) {
+        Location catchLoc = ev.catchLocation();
+        boolean thrownHere = isUserLocation(ev.location());
+        boolean caughtHere = catchLoc != null && isUserLocation(catchLoc);
+        if (catchLoc == null && ev.thread().name().equals("main")) uncaught = true;
+        // The JDK throws and catches its own exceptions; those are not the program's.
+        if (capped || (catchLoc != null && !thrownHere && !caughtHere)) return;
         String typeName = "Throwable";
         String msg = "exception";
         try {
@@ -396,28 +400,30 @@ public class JavaTrace {
                 } catch (Exception ignored) {}
             }
         } catch (Exception ignored) {}
-        Location catchLoc = ev.catchLocation();
         int fr = currentFr(ev.thread());
         Map<String, Object> exc = new LinkedHashMap<>();
         exc.put("type", typeName);
         exc.put("msg", msg);
-        if (!raised) {
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("lane", 0);
-            payload.put("fr", fr);
-            payload.put("loc", locOf(ev.location()));
-            payload.put("exc", exc);
-            addEvent("exc.raise", "observed", payload);
-            raised = true;
-        }
-        if (catchLoc != null && !handled) {
+        Map<String, Object> raise = new LinkedHashMap<>();
+        raise.put("lane", 0);
+        raise.put("fr", fr);
+        // Thrown inside a library: the program's line is the one that called it.
+        raise.put("loc", thrownHere ? locOf(ev.location()) : curLoc);
+        raise.put("exc", exc);
+        addEvent("exc.raise", "observed", raise);
+        if (caughtHere) {
+            int at = catchingFrame(ev.thread(), catchLoc.method());
+            if (at >= 0) {
+                for (int i = framesOpen.size() - 1; i > at; i--) emitUnwind(framesOpen.remove(i).fr());
+                fr = framesOpen.get(at).fr();
+                curFr = fr;
+            }
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("lane", 0);
             payload.put("fr", fr);
             payload.put("loc", locOf(catchLoc));
             payload.put("exc", exc);
             addEvent("exc.handled", "observed", payload);
-            handled = true;
         }
     }
 
@@ -433,6 +439,24 @@ public class JavaTrace {
         Object rv = "<init>".equals(name) || "<clinit>".equals(name) ? null : decodeValue(ev.returnValue());
         drainObjects();
         emitExit(top.fr(), rv);
+    }
+
+    /** The open frame that holds the handler, or -1 when the two stacks disagree. */
+    private int catchingFrame(ThreadReference thread, Method handler) {
+        int below = 0, at = -1;
+        try {
+            for (StackFrame frame : thread.frames()) {
+                Location loc = frame.location();
+                if (loc == null || !isUserLocation(loc)) continue;
+                if (at < 0 && loc.method().equals(handler)) at = 0;
+                else if (at >= 0) below++;
+            }
+        } catch (Exception ignored) { return -1; }
+        return at >= 0 && below < framesOpen.size() ? below : -1;
+    }
+
+    private void emitUnwind(int fr) {
+        addEvent("frame.exit", "observed", mapOf("lane", 0, "fr", fr, "how", "unwind"));
     }
 
     private void emitExit(int fr, Object returned) {
@@ -497,7 +521,7 @@ public class JavaTrace {
         }
         // Normal returns were closed by their exit event; these were unwound.
         for (int i = framesOpen.size() - 1; i >= common; i--) {
-            emitExit(framesOpen.remove(i).fr(), null);
+            emitUnwind(framesOpen.remove(i).fr());
         }
         for (int i = common; i < newRoot.size(); i++) {
             String name = newRoot.get(i);
@@ -1224,7 +1248,8 @@ public class JavaTrace {
 
     private void closeOpenFrames() {
         for (int i = framesOpen.size() - 1; i >= 0; i--) {
-            emitExit(framesOpen.remove(i).fr(), null);
+            if (uncaught) emitUnwind(framesOpen.remove(i).fr());
+            else emitExit(framesOpen.remove(i).fr(), null);
         }
     }
 
