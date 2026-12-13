@@ -76,6 +76,12 @@ integers, dictionaries. Objects and other types are gaps.
 - **JavaScript and TypeScript crash reports:** the stack Node prints for an
   uncaught error can differ in the line numbers of Node's own loader frames,
   because the traced program runs with the inspector attached.
+- **Processes the program starts:** on Windows, anything the program leaves
+  running is stopped when the run ends. Untraced, it would keep running.
+- **Ending a run:** timeout, Ctrl-C, terminate and killing `algoverse run` stop
+  the traced program. Verified on Windows for all nine languages (terminate is
+  Ctrl-Break there) and on Ubuntu for Python, C, C++ and Java only. Not run on
+  macOS.
 - **Speed:** median per program on the benchmark sets is about 0.14 s (Python),
   3.5 s (Java) and 11 s (C++). The target of 3 s is not met for Java or C++.
   Other languages have not been measured.

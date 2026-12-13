@@ -6,6 +6,7 @@ the run is over belongs to a process that was left behind.
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -35,12 +36,19 @@ MARKS = {"main.c": needs_cxx, "main.cpp": needs_cxx, "Main.java": needs_java, "m
 CASES = [pytest.param(name, marks=[MARKS[name]] if name in MARKS else [], id=name) for name in PROGRAMS]
 
 
-def _start(tmp_path: Path, name: str, *options: str) -> subprocess.Popen:
+def _start(tmp_path: Path, name: str, *options: str, **popen) -> subprocess.Popen:
     (tmp_path / name).write_text(PROGRAMS[name], encoding="utf-8", newline="\n")
     env = {**os.environ, "PYTHONPATH": str(SDK), "ALGOVERSE_OPEN": "0"}
     command = [sys.executable, "-m", "algoverse", "run", "--no-open", *options, name]
     return subprocess.Popen(command, cwd=tmp_path, env=env, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **popen)
+
+
+def _wait_for_beat(run: subprocess.Popen, beat: Path) -> None:
+    end = time.monotonic() + 90
+    while not beat.exists() and time.monotonic() < end and run.poll() is None:
+        time.sleep(0.1)
+    assert beat.exists(), "the program never started"
 
 
 def _assert_quiet(beat: Path) -> None:
@@ -61,10 +69,28 @@ def test_nothing_survives_a_timeout(tmp_path, name):
 def test_nothing_survives_a_killed_run(tmp_path, name):
     run = _start(tmp_path, name)
     beat = tmp_path / "beat"
-    end = time.monotonic() + 90
-    while not beat.exists() and time.monotonic() < end and run.poll() is None:
-        time.sleep(0.1)
-    assert beat.exists(), "the program never started"
+    _wait_for_beat(run, beat)
     run.kill()  # only the CLI itself, as an editor's stop button would
     run.wait(timeout=10)
+    _assert_quiet(beat)
+
+
+# What a terminal or a supervisor sends: Ctrl-C (Ctrl-Break to a process group on
+# Windows) and a polite request to stop.
+INTERRUPTS = ["CTRL_BREAK_EVENT"] if os.name == "nt" else ["SIGINT", "SIGTERM"]
+
+
+@pytest.mark.parametrize("sent", INTERRUPTS)
+@pytest.mark.parametrize("name", CASES)
+def test_nothing_survives_an_interrupted_run(tmp_path, name, sent):
+    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    run = _start(tmp_path, name, **group)
+    beat = tmp_path / "beat"
+    _wait_for_beat(run, beat)
+    number = getattr(signal, sent)
+    if sent == "SIGINT":
+        os.killpg(run.pid, number)  # the terminal signals the whole foreground group
+    else:
+        run.send_signal(number)
+    run.wait(timeout=30)
     _assert_quiet(beat)
