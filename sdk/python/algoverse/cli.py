@@ -134,7 +134,7 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
     if stdin_fh is not None:
         sys.stdin = stdin_fh
     try:
-        with trace(**options):
+        with trace(_script=True, **options):
             runpy.run_path(script, run_name="__main__")
         return 0
     except SystemExit as exc:
@@ -153,6 +153,15 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
         tb = exc.__traceback__
         while tb is not None and tb.tb_frame.f_code.co_filename != script:
             tb = tb.tb_next
+        if getattr(exc, "__algoverse_limit__", False) and tb is not None:
+            # Untraced, the call that was refused and the recorder are not on the stack.
+            entries = []
+            at = tb
+            while at is not None:
+                entries.append(at)
+                at = at.tb_next
+            if len(entries) > 2:
+                entries[-3].tb_next = None
         sys.excepthook(type(exc), exc.with_traceback(tb), tb)
         return 1
     finally:

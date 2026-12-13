@@ -30,7 +30,7 @@ _live_threads: list[threading.Thread] = []
 _open_at_exit: list = []          # recordings whose Studio opens after the process prints its result
 from .expect import UNSET as _UNSET  # noqa: E402
 
-_DEFAULTS = {"expect": _UNSET, "check": None, "open": "auto", "live": None, "detail": "auto", "scope": "function", "name": None,
+_DEFAULTS = {"_script": False, "expect": _UNSET, "check": None, "open": "auto", "live": None, "detail": "auto", "scope": "function", "name": None,
              "save": None, "max_events": 2_000_000, "max_bytes": 200_000_000, "timeout": None,
              "values": {"depth": 3, "items": 1000, "str_len": 200}}
 
@@ -344,6 +344,10 @@ class _Session:
             # recursion limit; without room of their own it would fail sooner.
             self._limit = sys.getrecursionlimit()
             sys.setrecursionlimit(self._limit + _TRACER_FRAMES)
+            if name == "sys.monitoring":
+                self.backend.headroom = _TRACER_FRAMES  # the program's own limit is still enforced
+                # Under the program: this recorder's callback, and a decorator's wrapper.
+                self.backend.overhead = None if o.get("_script") else 1 if attach_frame is not None else 2
         return ok
 
     def check_recordable(self, fn: Callable) -> None:

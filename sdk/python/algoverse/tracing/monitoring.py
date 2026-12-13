@@ -39,6 +39,7 @@ import dis
 import hashlib
 import operator
 import os
+import re
 import sys
 import sysconfig
 import threading
@@ -138,6 +139,29 @@ def _excluded_prefixes() -> tuple[str, ...]:
 
 _EXCLUDED = _excluded_prefixes()
 _SITE_MARKERS = (f"{os.sep}site-packages{os.sep}", f"{os.sep}dist-packages{os.sep}")
+
+
+def _too_deep(limit: int) -> bool:
+    """Whether the interpreter's own depth counter has reached ``limit``."""
+    current = sys.getrecursionlimit()
+    try:
+        sys.setrecursionlimit(limit)  # refused when the stack is already that deep
+    except RecursionError:
+        return True
+    sys.setrecursionlimit(current)
+    return False
+
+
+def _stack_depth() -> int:
+    """The interpreter's depth counter, as seen by the caller of this function."""
+    try:
+        current = sys.getrecursionlimit()
+        sys.setrecursionlimit(1)
+    except RecursionError as refused:
+        found = re.search(r"depth (\d+)", str(refused))
+        return int(found[1]) - 1 if found else 0
+    sys.setrecursionlimit(current)
+    return 0
 
 
 def is_user_file(filename: str) -> bool:
@@ -804,6 +828,10 @@ class MonitoringBackend:
         self.defaults = False  # a defaultdict has been seen
         self.finalizers = False  # the source defines __del__, so object lifetime shows
         self.released_unseen = False  # said once: a finaliser ran while recording paused
+        self.headroom = 0  # how far the recursion limit was raised for the recorder
+        # Stack entries under the program's frames that exist only because of tracing;
+        # None means the first frame entered is a script's module.
+        self.overhead: int | None = 1
         # id(dict) -> (dict, type name) of scalar subclass instances recorded by value
         self.scalar_states: dict[int, tuple] = {}
         self.next_fr = 1
@@ -1802,6 +1830,7 @@ class MonitoringBackend:
         backend = self
 
         def py_start(code, offset):
+            too_deep = False
             try:
                 info = codes.get(code)
                 if info is None:
@@ -1825,9 +1854,21 @@ class MonitoringBackend:
                         if cst is not None and cst.line is not None and caller.f_lineno != cst.line:
                             backend._flush(cst, caller)
                             cst.line = caller.f_lineno
-                    backend._enter(frame, info)
+                    # The raised limit is the recorder's room, not the program's.
+                    if backend.headroom:
+                        limit = sys.getrecursionlimit() - backend.headroom
+                        if backend.overhead is None:
+                            backend.overhead = _stack_depth() - 1
+                        elif len(frames) * 2 >= limit:
+                            too_deep = _too_deep(limit + backend.overhead + 2)  # +1: _too_deep itself
+                    if not too_deep:
+                        backend._enter(frame, info)
             except Exception as exc:  # noqa: BLE001 - fail open
                 backend._fail(exc)
+            if too_deep:
+                error = RecursionError("maximum recursion depth exceeded")
+                error.__algoverse_limit__ = True  # type: ignore[attr-defined]
+                raise error
             return None
 
         def line(code, ln):
