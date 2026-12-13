@@ -286,6 +286,16 @@ class _WindowsConsoleBridge:
         kernel.CloseHandle(handle)
 
 
+def _write_stderr(chunk: bytes) -> None:
+    out = getattr(sys.stderr, "buffer", None)
+    if out is None:
+        sys.stderr.write(chunk.decode("utf-8", "replace"))
+    else:
+        sys.stderr.flush()
+        out.write(chunk)
+    sys.stderr.flush()
+
+
 def _debugger_note(text: str) -> bool:
     """GDB/MI chatter that is not the program's own stdout."""
     s = text.strip()
@@ -820,6 +830,8 @@ class GdbSession:
     stderr_tail: bytes = field(default=b"", repr=False)  # the end of the program's stderr
     _err_thread: threading.Thread | None = field(default=None, init=False, repr=False)
     env: dict[str, str] | None = None
+    launched: bool = field(default=False, init=False)  # the program has been started
+    _startup_err: bytes = field(default=b"", init=False, repr=False)  # the debugger's own messages
     ready: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)  # see prefetch
 
     def start(self) -> None:
@@ -856,14 +868,12 @@ class GdbSession:
             chunk = self.proc.stderr.read(4096)
             if not chunk:
                 break
+            if not self.launched:
+                # Not the program's: a Python-enabled GDB warns while starting, for one.
+                self._startup_err = (self._startup_err + chunk)[-4096:]
+                continue
             self.stderr_tail = (self.stderr_tail + chunk)[-4096:]
-            out = getattr(sys.stderr, "buffer", None)
-            if out is None:
-                sys.stderr.write(chunk.decode("utf-8", "replace"))
-            else:
-                sys.stderr.flush()
-                out.write(chunk)
-            sys.stderr.flush()
+            _write_stderr(chunk)
 
     def _wait_prompt(self, timeout: float = 5.0) -> str:
         """Everything up to and including the next prompt; later output stays buffered."""
@@ -896,6 +906,8 @@ class GdbSession:
         if running:
             self.ready.clear()  # the program moves, so earlier answers are stale
         assert self.proc is not None and self.proc.stdin is not None
+        if command.startswith("-exec-run"):
+            self.launched = True
         self._token += 1
         token = str(self._token)
         line = f"{token}{command}\n"
@@ -940,6 +952,8 @@ class GdbSession:
 
     def cli(self, command: str, *, running: bool = False, timeout: float = 8.0) -> list[dict[str, Any]]:
         """Send a GDB CLI command (needed on GDB 7.6, which lacks some MI catch commands)."""
+        if command == "run" or command.startswith("run "):
+            self.launched = True
         if running:
             self.ready.clear()  # the program moves, so earlier answers are stale
         assert self.proc is not None and self.proc.stdin is not None
@@ -1027,6 +1041,9 @@ class GdbSession:
             pass
         if self._err_thread is not None:
             self._err_thread.join(2.0)  # the program's last stderr bytes
+        if not self.launched and self._startup_err:
+            _write_stderr(self._startup_err)  # it never ran: these explain why
+            self._startup_err = b""
 
 
 def _has_stop_or_error(recs: list[dict[str, Any]]) -> bool:

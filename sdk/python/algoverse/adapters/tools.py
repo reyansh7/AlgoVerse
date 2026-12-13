@@ -411,12 +411,14 @@ def describe(name: str, *, env_var: str | None = None) -> str:
 
 
 def _rank_compilers(names: tuple[str, ...], env_var: str | None) -> list[str]:
-    """Compiler paths, highest parsed version first. An explicit pin is a one-element list."""
+    """Compiler paths: GCC before Clang (GDB reads GCC's debug information best, and a
+    Clang release number is not comparable with GCC's), then highest version first.
+    An explicit pin is a one-element list."""
     import subprocess
     pin = _pinned(names[0], env_var)
     if pin:
         return [pin]
-    cands: list[tuple[tuple[int, ...], int, str]] = []
+    cands: list[tuple[bool, tuple[int, ...], int, str]] = []
     seen: set[str] = set()
     order = 0
     for nm in names:
@@ -432,10 +434,11 @@ def _rank_compilers(names: tuple[str, ...], env_var: str | None) -> list[str]:
             if r.returncode != 0:
                 continue
             text = (r.stdout or r.stderr or "").splitlines()
-            cands.append((exe_version_tuple(text[0] if text else ""), order, path))
+            first = text[0] if text else ""
+            cands.append(("clang" in first.lower(), exe_version_tuple(first), order, path))
             order += 1
-    cands.sort(key=lambda c: (tuple(-x for x in c[0]) or (0,), c[1]))
-    return [c[2] for c in cands]
+    cands.sort(key=lambda c: (c[0], tuple(-x for x in c[1]) or (0,), c[2]))
+    return [c[3] for c in cands]
 
 
 def _kept_probe(compiler: str, lang: str) -> tuple[str, str] | None:
