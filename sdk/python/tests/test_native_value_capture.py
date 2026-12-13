@@ -96,13 +96,13 @@ int main() {
 """
 
 HIDDEN = """#include <functional>
-#include <tuple>
+#include <variant>
 struct Hooks { std::function<int(int)> op; int (*fp)(int); int* slot; };
 int twice(int v) { return 2 * v; }
 int main() {
     int x = 3;
     Hooks h{twice, twice, &x};
-    std::tuple<int, double> pair{1, 2.5};
+    std::variant<int, double> pair{2.5};  // no decoder reads a variant
     x = h.op(x);
     return x - 6;
 }

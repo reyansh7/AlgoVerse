@@ -34,9 +34,13 @@ only when no GCC works, and tracing it is not verified. Set `ALGOVERSE_CXX` or
 it does not load another toolchain's DLLs from `PATH`.
 
 **C++.** Scalars, arrays, strings, standard containers, objects held by value,
-reference or pointer, smart pointers, globals.
-Gaps: a class returned by value, `std::tuple`, pointers to scalars, a `vector`
-of a struct, a `vector<bool>` captured by a lambda.
+reference or pointer, smart pointers, globals, `std::array`, `std::tuple`,
+`std::multiset`, `std::optional`, `std::bitset`.
+Gaps: a class returned by value, `std::variant`, `std::multimap`, pointers to
+scalars, a base-class pointer to a local object, a `vector` of a struct, a
+`vector<bool>` captured by a lambda, and a return value of a function whose whole
+body is on one line when the debugger cannot report it (several functions on one
+line, or a braced struct).
 
 **JavaScript and TypeScript.** Primitives, `bigint`, arrays (nested), plain
 objects, class instances, `Map`, `Set`, typed arrays.
@@ -55,6 +59,8 @@ standard collections.
 
 **Go.** Numbers, `bool`, strings, flat slices, arrays and maps of those, nil
 pointers. Structs, non-nil pointers and nested slices are gaps.
+**Known wrong value:** a slice changed by a library call such as `sort.Ints` can
+still show its earlier order, without a gap.
 
 **C#.** Integers, floats, `bool`, simple strings, `null`, lists and arrays of
 integers, dictionaries. Objects and other types are gaps.
@@ -69,8 +75,13 @@ integers, dictionaries. Objects and other types are gaps.
   `null`, not as whatever is on the stack.
 - **C++ pairs inside containers** (`vector<pair<int,int>>`) of plain values are
   recorded as the text `"first, second"`, which Studio reads as a weighted edge.
-- **Python:** the tracer keeps watched containers alive until the trace ends, so
-  a `__del__` on an object inside one can run later, which can reorder output.
+- **Python:** while tracing, the recursion limit is 50 higher to make room for
+  the tracer. A program that overflows the stack on purpose behaves as before,
+  but its recording stops there and is marked incomplete. A `__del__` that runs
+  while the tracer releases its object is not recorded and marks the trace
+  incomplete.
+- **Python speed on large linked structures:** every line re-reads everything
+  reachable, so a 3000-node list takes about 10 s.
 - **JavaScript and TypeScript:** a read of a `Proxy` is skipped, never performed.
 - **Go:** the program's output is shown after it ends, not live.
 - **Rust:** a panic is recorded as a normal return with exit status 101.

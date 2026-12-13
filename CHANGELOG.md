@@ -8,6 +8,16 @@ Versions before 0.2.0 were not published to PyPI.
 
 ### Fixed in release hardening
 
+- Python: linked structures thousands of nodes deep are recorded to the end. A program near
+  the recursion limit no longer fails only because it is traced, and a tracer failure is
+  never reported as a complete recording. `__del__` runs when it would untraced. A target
+  with no source file is marked incomplete.
+- Java: every exception is recorded, not only the first; the catch belongs to the catching
+  frame and the frames left by a throw are marked unwound.
+- C++: `std::array`, `std::tuple`, `std::multiset`, `std::optional` and `std::bitset` are read.
+- Studio: a tree stays on screen beside a walked graph.
+- Security: debugger and hub launch paths hardened after review.
+
 - Java: the program could run ahead of the debugger under load, leaving calls and exceptions
   out of the trace.
 - Locals of a calling function no longer lag behind while a callee runs (Python, C++, Java).
