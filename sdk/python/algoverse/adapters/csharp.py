@@ -1,6 +1,7 @@
 """C# IR v1 adapter: compile with the .NET SDK, then trace under netcoredbg (MI)."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -157,6 +158,64 @@ def compile_csharp_with_stdin(
     return None, parse_compile_errors(script, blob)
 
 
+_STDERR_HOOK = """using System;
+using System.IO;
+internal class StartupHook
+{
+    public static void Initialize()
+    {
+        var path = Environment.GetEnvironmentVariable("ALGOVERSE_CS_STDERR");
+        if (path == null) return;
+        var file = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+        Console.SetError(TextWriter.Synchronized(new StreamWriter(file) { AutoFlush = true }));
+    }
+}
+"""
+
+
+def stderr_hook(dotnet: str, exe: Path, work: Path) -> Path | None:
+    """A startup hook that keeps ``Console.Error`` apart from ``Console.Out``.
+
+    netcoredbg reports both streams as one. The hook writes standard error to a
+    file which the tracer copies to its own stderr. Returns None when the hook
+    cannot be built; the program then runs with the two streams merged.
+    """
+    from .compile_cache import cache_dir, cached_classes
+
+    config = exe.with_suffix(".runtimeconfig.json")
+    if not config.is_file():
+        return None
+    project = work / "hook-source"
+    project.mkdir(parents=True, exist_ok=True)
+    source = project / "StartupHook.cs"
+    source.write_text(_STDERR_HOOK, encoding="utf-8")
+    (project / "hook.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework>'
+        "<AssemblyName>AlgoverseHook</AssemblyName></PropertyGroup></Project>",
+        encoding="utf-8",
+    )
+
+    def build(dest: Path) -> bool:
+        proc = subprocess.run(
+            [dotnet, "build", str(project / "hook.csproj"), "-c", "Release", "-o", str(dest)],
+            check=False, capture_output=True, text=True, env=dotnet_env(),
+        )
+        return proc.returncode == 0 and (dest / "AlgoverseHook.dll").is_file()
+
+    # The project lives in a new directory each run, so the key is taken from a
+    # copy at a fixed place in the user's own cache, never in the shared temp.
+    keyed = cache_dir() / "csharp-stderr-hook.cs"
+    keyed.write_text(_STDERR_HOOK, encoding="utf-8")
+    ok, _hit = cached_classes(dotnet, keyed, work / "hook", std="csharp-hook", flags=("Release",), build=build)
+    if not ok:
+        return None
+    # A file-based build turns startup hooks off.
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    settings["runtimeOptions"].setdefault("configProperties", {})["System.StartupHookProvider.IsSupported"] = True
+    config.write_text(json.dumps(settings), encoding="utf-8")
+    return work / "hook" / "AlgoverseHook.dll"
+
+
 def compile_csharp(dotnet: str, script: Path, out_dir: Path) -> tuple[Path | None, list[str]]:
     """Compile one file-based C# program, reusing the output directory when it is unchanged.
 
@@ -238,6 +297,14 @@ def run_csharp(
         from .netcoredbg import trace_csharp
 
         env = dotnet_env()
+        errors_to = None
+        hook = stderr_hook(dotnet, exe, work)
+        if hook is None:
+            _stderr("WARNING the program's stderr is shown on stdout in this run (the .NET hook did not build)")
+        else:
+            errors_to = work / "stderr.txt"
+            errors_to.write_bytes(b"")
+            env = {**env, "DOTNET_STARTUP_HOOKS": str(hook), "ALGOVERSE_CS_STDERR": str(errors_to)}
         rc = trace_csharp(
             netcoredbg=ncb,
             binary=exe,
@@ -246,6 +313,7 @@ def run_csharp(
             out=out,
             runtime=_runtime_banner(dotnet),
             env=env,  # DOTNET_ROOT: the apphost must find the runtime the SDK came with
+            errors_to=errors_to,
         )
         if open_browser and out.is_file():
             try:

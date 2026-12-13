@@ -1,9 +1,14 @@
 """Trace a compiled .NET program under Samsung netcoredbg's GDB/MI interface."""
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
+import os
+import re
+import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -40,6 +45,9 @@ def _var_value(sess: GdbSession, expr: str) -> str | None:
             val = (rec.get("results") or {}).get("value")
             return None if val is None else str(val)
     return None
+
+
+_FAULT_STATUS = {"System.DivideByZeroException": 0xC0000094, "System.NullReferenceException": 0xC0000005}
 
 
 def _parse_int(raw: str | None) -> int | None:
@@ -225,6 +233,30 @@ def _csharp_dict(sess: GdbSession, name: str, raw: str) -> list[tuple[Any, Any]]
     return entries
 
 
+def _scalar_text(raw: str) -> tuple[bool, Any]:
+    """(True, value) when the debugger's text is the whole value; never a guess."""
+    if raw in ("true", "false"):
+        return True, raw == "true"
+    if raw == "null":
+        return True, None
+    if re.fullmatch(r"-?\d+", raw):
+        return True, int(raw)
+    if re.fullmatch(r"-?\d+\.\d+(E[+-]?\d+)?", raw):
+        return True, float(raw)
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"' and "\\" not in raw:
+        return True, raw[1:-1]
+    return False, None
+
+
+def _declared(src_lines: list[str], name: str, line: int) -> bool:
+    """False while every declaration of the name is at or below ``line``."""
+    if not re.fullmatch(r"\w+", name):
+        return True
+    pattern = re.compile(rf"(?<![\w.])(?!return\b|case\b|new\b)[A-Za-z_][\w<>\[\],.]*\s+{name}\b\s*(?:[=;,)]|in\b)")
+    found = next((i for i, text in enumerate(src_lines, 1) if pattern.search(text)), None)
+    return found is None or found < line
+
+
 def trace_csharp(
     *,
     netcoredbg: str,
@@ -234,6 +266,7 @@ def trace_csharp(
     out: Path,
     runtime: str,
     env: dict[str, str] | None = None,
+    errors_to: Path | None = None,
 ) -> int:
     src_text = source.read_text(encoding="utf-8", errors="replace")
     user_files = {_norm_path(str(source.resolve()))}
@@ -283,14 +316,45 @@ def trace_csharp(
     last_user_stack: list[str] = []
     last_line_at: dict[int, int] = {}
     objects: dict[str, Any] = {}
+    missed: set[str] = set()
     next_oid = 1
     next_fr = 1
     raised = False
     handled = False
+    budget = float(os.environ.get("ALGOVERSE_RUN_TIMEOUT") or 0)
+    deadline = time.monotonic() + budget if budget > 0 else None
+    timed_out = False
+    unhandled = False
+    crash_status = 0xE0434352  # what .NET exits with for an unhandled exception
+    copied = 0
+
+    def copy_errors() -> None:
+        nonlocal copied
+        if errors_to is None:
+            return
+        data = errors_to.read_bytes()[copied:]
+        if data:
+            copied += len(data)
+            sys.stderr.flush()
+            sys.stderr.buffer.write(data)
+            sys.stderr.flush()
+
+    def run(command: str) -> list[dict[str, Any]]:
+        """Resume the program. Only the user's --timeout limits how long it runs."""
+        nonlocal timed_out
+        left = 24 * 3600.0 if deadline is None else max(0.01, deadline - time.monotonic())
+        with contextlib.redirect_stdout(sys.stderr) if unhandled else contextlib.nullcontext():
+            recs = sess.cmd(command, running=True, timeout=left)
+        copy_errors()
+        if deadline is not None and time.monotonic() >= deadline and not last_stop(recs):
+            timed_out = True
+            raise TimeoutError
+        return recs
+
     try:
         sess.start()
         sess.cmd("-break-exception-insert throw *")
-        recs = sess.cmd("-exec-run", running=True, timeout=20)
+        recs = run("-exec-run")
         code = _exit_from(recs)
         if code is not None and _stop_reason(last_stop(recs)).startswith("exited"):
             exit_code = code
@@ -477,6 +541,9 @@ def trace_csharp(
         current = recs
         steps = 0
         while steps < MAX_STEPS:
+            if deadline is not None and time.monotonic() >= deadline:
+                timed_out = True
+                raise TimeoutError
             stop = last_stop(current)
             reason = _stop_reason(stop)
             results = (stop.get("results") or {}) if stop else {}
@@ -493,7 +560,7 @@ def trace_csharp(
             if last_error(current) and not stop:
                 msg = last_error(current) or ""
                 if "outermost" in msg.lower() or "0x80004005" in msg or "0x80070057" in msg:
-                    current = sess.cmd("-exec-continue", running=True, timeout=15)
+                    current = run("-exec-continue")
                     continue
                 log.add("diag", "observed", {
                     "level": "error", "code": "netcoredbg_error", "message": msg,
@@ -507,6 +574,15 @@ def trace_csharp(
                 name = str(results.get("exception-name") or "Exception")
                 msg = str(results.get("exception") or "")
                 frame = _stop_frame(stop)
+                if stage == "unhandled":
+                    # What the runtime prints from here on is its crash report,
+                    # and the debugger will report exit status 0 for the crash.
+                    unhandled = uncaught = True
+                if stage in {"throw", ""}:
+                    # A fault the processor raised keeps its own Windows status;
+                    # the same type thrown by a statement does not.
+                    thrown = source_line(frame) if is_user_frame(frame, user_files) else "throw"
+                    crash_status = 0xE0434352 if re.search(r"\bthrow\b", thrown) else _FAULT_STATUS.get(name, 0xE0434352)
                 if stage in {"throw", ""} and not raised:
                     log.add("exc.raise", "observed", {
                         "lane": 0,
@@ -539,20 +615,27 @@ def trace_csharp(
                 if line_no and last_line_at.get(fr_id) != line_no:
                     log.add("line", "observed", {"lane": 0, "fr": fr_id, "loc": loc})
                     last_line_at[fr_id] = line_no
-                variables = list_vars()
+                # netcoredbg lists a method's locals from its first line, holding
+                # zeroes until the declaration runs.
+                variables = [v for v in list_vars() if _declared(src_lines, str(v.get("name")), int(line_no or 0))]
                 snapshot_lists(fr_id, variables, loc)
                 for item in variables:
                     name = str(item.get("name") or "")
                     raw = str(item.get("value") or "")
-                    parsed = parse_gdb_value(raw)
-                    if name and isinstance(parsed, int):
+                    if not name or name.startswith(("_", "$")) or f"{fr_id}:{name}" in objects:
+                        continue
+                    ok, value = _scalar_text(raw)
+                    if ok:
+                        encoded_value = enc_value(value)
                         key = f"var:{fr_id}:{name}"
-                        if objects.get(key) != parsed:
-                            objects[key] = parsed
+                        if objects.get(key) != json.dumps(encoded_value):
+                            objects[key] = json.dumps(encoded_value)
                             log.add("var.set", "observed", {
                                 "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
-                                "name": name, "v": enc_value(parsed),
+                                "name": name, "v": encoded_value,
                             })
+                    else:
+                        missed.add(name)
 
             steps += 1
             if in_user and top_user:
@@ -561,16 +644,16 @@ def trace_csharp(
                 if is_return:
                     harvest_return(top_user)
                 if is_return and len(users) <= 1:
-                    current = sess.cmd("-exec-continue", running=True, timeout=15)
+                    current = run("-exec-continue")
                 elif is_return:
-                    current = sess.cmd("-exec-finish", running=True, timeout=15)
+                    current = run("-exec-finish")
                     # finish often has no return-value; keep harvested locals
                 else:
-                    current = sess.cmd("-exec-step", running=True, timeout=15)
+                    current = run("-exec-step")
             else:
-                current = sess.cmd("-exec-finish", running=True, timeout=15)
+                current = run("-exec-finish")
                 if last_error(current) and not last_stop(current):
-                    current = sess.cmd("-exec-continue", running=True, timeout=15)
+                    current = run("-exec-continue")
 
             # After a throw, if we land back in user code, the exception was handled.
             if raised and not handled:
@@ -588,6 +671,20 @@ def trace_csharp(
                 "lane": 0, "reason": "max_events", "scope": "events",
                 "detail": f"stopped after {MAX_STEPS} debugger steps",
             })
+            # Recording stops here; the program still runs to its own end.
+            current = run("-exec-continue")
+            while _stop_reason(last_stop(current)) == "exception-received":
+                if str(((last_stop(current) or {}).get("results") or {}).get("exception-stage")) == "unhandled":
+                    unhandled = uncaught = True
+                current = run("-exec-continue")
+            exit_code = _exit_from(current) or 0
+    except TimeoutError:
+        exit_code = 124
+        sys.stderr.write(f"algoverse: stopped the program after {budget:g}s (--timeout); the recording holds what ran until then\n")
+        log.add("gap", "observed", {
+            "lane": 0, "reason": "timeout", "scope": "events",
+            "detail": f"stopped the program after {budget:g}s (--timeout)",
+        })
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"algoverse: ERROR tracer stopped: {type(exc).__name__}: {exc}. The recording is incomplete.\n")
         log.add("diag", "observed", {
@@ -598,9 +695,15 @@ def trace_csharp(
         exit_code = exit_code or 1
     finally:
         try:
+            if timed_out and os.name == "nt" and sess.proc is not None:  # the debuggee is netcoredbg's child
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(sess.proc.pid)], capture_output=True, check=False)
             sess.close()
         except Exception:  # noqa: BLE001
             pass
+        copy_errors()
+    if unhandled and exit_code == 0 and not timed_out:
+        # The status .NET gives an unhandled exception.
+        exit_code = crash_status if os.name == "nt" else 134
 
     for name, fr_id in reversed(list(frames_open.items())):
         ret = pending_return.get(name)
@@ -609,11 +712,16 @@ def trace_csharp(
             payload["v"] = enc_value(ret)
         log.add("frame.exit", "observed", payload)
     log.add("lane.end", "observed", {"lane": 0})
-    if uncaught:
+    if timed_out:
+        outcome = "timeout"
+    elif uncaught:
         outcome = "exception"
-    complete = True
-    if any(e.get("k") == "gap" and e.get("reason") in {"max_events", "timeout"} for e in log.events):
-        complete = False
+    if missed:
+        log.add("gap", "observed", {
+            "lane": 0, "reason": "unsupported", "scope": "objects",
+            "detail": f"these locals are not recorded: {', '.join(sorted(missed))}",
+        })
+    complete = not any(e.get("k") == "gap" for e in log.events)
     log.add("session.end", "observed", {
         "outcome": outcome, "complete": complete,
         "events": len(log.events) + 1, "dropped": 0, "exit_code": exit_code,

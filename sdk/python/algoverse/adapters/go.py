@@ -187,38 +187,53 @@ def _parse_int(text: str | None) -> int | None:
         return None
 
 
+# reflect.Kind values Delve reports for values it prints exactly.
+_BOOL, _FLOATS, _PTR, _STRING = 1, (13, 14), 22, 24
+_INTS = range(2, 13)
+
+
+def _scalar(var: dict[str, Any]) -> tuple[bool, Any]:
+    """(True, value) when Delve's text is the whole value; never a guess."""
+    kind, raw = var.get("kind"), var.get("value")
+    if raw is None:
+        return False, None
+    text = str(raw)
+    if kind in _INTS:
+        parsed = _parse_int(text)
+        return parsed is not None, parsed
+    if kind == _BOOL:
+        return text in ("true", "false"), text == "true"
+    if kind in _FLOATS:
+        try:
+            return True, float(text)
+        except ValueError:
+            return False, None
+    if kind == _STRING:
+        try:
+            whole = int(var.get("len") or 0) <= len(text.encode("utf-8"))
+        except (TypeError, ValueError):
+            return False, None
+        return whole, text
+    return False, None
+
+
+def _nil_pointer(var: dict[str, Any]) -> bool:
+    children = var.get("children") or []
+    return var.get("kind") == _PTR and bool(children) and str(children[0].get("addr")) == "0"
+
+
 def _slice_items(var: dict[str, Any]) -> list[Any] | None:
     typ = str(var.get("type") or "")
-    if typ.startswith("[]") or typ.startswith("[") and typ.endswith("]"):
-        items: list[Any] = []
-        for child in var.get("children") or []:
-            if not isinstance(child, dict):
-                continue
-            raw = child.get("value")
-            n = _parse_int(raw) if raw is not None else None
-            items.append(n if n is not None else raw)
-        # length may exceed children if truncated
-        return items
-    return None
-
-
-_INT_TYPES = {
-    "int", "int8", "int16", "int32", "int64",
-    "uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
-    "byte", "rune",
-}
-
-
-def _map_cell(child: dict[str, Any]) -> Any:
-    raw = child.get("value")
-    typ = str(child.get("type") or "")
-    if typ in _INT_TYPES:
-        parsed = _parse_int(None if raw is None else str(raw))
-        if parsed is not None:
-            return parsed
-    if typ == "bool" and raw in ("true", "false"):
-        return raw == "true"
-    return raw
+    if not (typ.startswith("[]") or typ.startswith("[") and "]" in typ):
+        return None
+    cells = [_scalar(child) for child in var.get("children") or [] if isinstance(child, dict)]
+    try:
+        length = int(var.get("len") or len(cells))
+    except (TypeError, ValueError):
+        return None
+    if not all(ok for ok, _ in cells) or length != len(cells):
+        return None
+    return [value for _, value in cells]
 
 
 def _map_entries(var: dict[str, Any]) -> tuple[list[tuple[Any, Any]], int] | None:
@@ -230,7 +245,11 @@ def _map_entries(var: dict[str, Any]) -> tuple[list[tuple[Any, Any]], int] | Non
     children = [c for c in (var.get("children") or []) if isinstance(c, dict)]
     entries: list[tuple[Any, Any]] = []
     for index in range(0, len(children) - 1, 2):
-        entries.append((_map_cell(children[index]), _map_cell(children[index + 1])))
+        key_ok, key = _scalar(children[index])
+        value_ok, value = _scalar(children[index + 1])
+        if not (key_ok and value_ok):
+            return None
+        entries.append((key, value))
     try:
         declared = int(var.get("len") or len(entries))
     except (TypeError, ValueError):
@@ -369,6 +388,8 @@ def trace_go(
             line = 0
         return {"f": 1, "l": line} if line else {"f": 1}
 
+    missed: set[tuple[str, str]] = set()
+
     def list_vars() -> list[dict[str, Any]]:
         assert rpc is not None
         rec = rpc.call("RPCServer.ListLocalVars", [{"Scope": {"GoroutineID": -1, "Frame": 0}, "Cfg": _cfg()}])
@@ -397,9 +418,19 @@ def trace_go(
         except ValueError:
             return None
 
+    budget = float(os.environ.get("ALGOVERSE_RUN_TIMEOUT") or 0)
+    deadline = time.monotonic() + budget if budget > 0 else None
+    timed_out = False
+
     def command(name: str) -> dict[str, Any]:
         assert rpc is not None
-        return rpc.call("RPCServer.Command", [{"name": name}])
+        # The program runs for as long as this takes, so only the user's
+        # --timeout bounds it.
+        rpc.sock.settimeout(None if deadline is None else max(0.01, deadline - time.monotonic()))
+        try:
+            return rpc.call("RPCServer.Command", [{"name": name}])
+        finally:
+            rpc.sock.settimeout(10)
 
     def sync_frames(stack_names: list[str], th: dict[str, Any]) -> None:
         nonlocal next_fr
@@ -427,9 +458,11 @@ def trace_go(
                     n = str(a.get("name") or "")
                     if not n or n.startswith("~"):
                         continue
-                    raw = a.get("value")
-                    parsed = _parse_int(raw) if raw is not None else raw
-                    args_enc.append({"name": n, "v": enc_value(parsed)})
+                    ok, value = _scalar(a)
+                    if ok or _nil_pointer(a):
+                        args_enc.append({"name": n, "v": enc_value(value)})
+                    elif _slice_items(a) is None and _map_entries(a) is None:
+                        missed.add((n, str(a.get("type") or "unknown type")))
             log.add("frame.enter", "observed", {
                 "lane": 0,
                 "fr": fr_id,
@@ -483,16 +516,18 @@ def trace_go(
                     objects[key]["trunc"] = trunc
                 continue
             if items is None:
-                raw = var.get("value")
-                parsed = _parse_int(raw) if raw is not None else None
-                if parsed is not None:
+                ok, value = _scalar(var)
+                if ok or _nil_pointer(var):
+                    encoded_value = enc_value(value)
                     key = f"var:{fr_id}:{name}"
-                    if objects.get(key) != parsed:
-                        objects[key] = parsed
+                    if objects.get(key) != json.dumps(encoded_value):
+                        objects[key] = json.dumps(encoded_value)
                         log.add("var.set", "observed", {
                             "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
-                            "name": name, "v": enc_value(parsed),
+                            "name": name, "v": encoded_value,
                         })
+                else:
+                    missed.add((name, str(var.get("type") or "unknown type")))
                 continue
             key = f"{fr_id}:{name}"
             items_enc = [enc_value(x) for x in items[:MAX_ITEMS]]
@@ -504,6 +539,10 @@ def trace_go(
                     "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "gen": 1,
                     "type": {"name": str(var.get("type") or "slice"), "kind": "list"},
                     "snap": {"kind": "list", "items": items_enc, "len": len(items)},
+                })
+                log.add("var.set", "reconstructed", {
+                    "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                    "name": name, "v": {"t": "ref", "oid": oid},
                 })
             else:
                 old = objects[key]["items"]
@@ -558,6 +597,8 @@ def trace_go(
         result = command("continue")
         steps = 0
         while steps < MAX_STEPS:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError
             state, th = _state_thread(result)
             if state.get("exited"):
                 exit_code = int(state.get("exitStatus") or 0)
@@ -632,19 +673,32 @@ def trace_go(
                 "lane": 0, "reason": "max_events", "scope": "events",
                 "detail": f"stopped after {MAX_STEPS} debugger steps",
             })
-            result = command("halt")
+            # Recording stops here; the program still runs to its own end.
+            result = command("continue")
             state, _th = _state_thread(result)
             if state.get("exited"):
                 exit_code = int(state.get("exitStatus") or 0)
     except Exception as exc:  # noqa: BLE001
-        sys.stderr.write(f"algoverse: ERROR tracer stopped: {type(exc).__name__}: {exc}. The recording is incomplete.\n")
-        log.add("diag", "observed", {
-            "level": "error", "code": "tracer_error", "message": str(exc),
-            "component": "adapter",
-            "data": {"category": "runtime", "certainty": "confirmed"},
-        })
-        if exit_code == 0:
-            exit_code = 1
+        if isinstance(exc, TimeoutError) and deadline is not None and time.monotonic() >= deadline:
+            timed_out, exit_code = True, 124
+            sys.stderr.write(f"algoverse: stopped the program after {budget:g}s (--timeout); the recording holds what ran until then\n")
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "timeout", "scope": "events",
+                "detail": f"stopped the program after {budget:g}s (--timeout)",
+            })
+        else:
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "tracer_error", "scope": "events",
+                "detail": "the debugger stopped answering; the rest of the run is not recorded",
+            })
+            sys.stderr.write(f"algoverse: ERROR tracer stopped: {type(exc).__name__}: {exc}. The recording is incomplete.\n")
+            log.add("diag", "observed", {
+                "level": "error", "code": "tracer_error", "message": str(exc),
+                "component": "adapter",
+                "data": {"category": "runtime", "certainty": "confirmed"},
+            })
+            if exit_code == 0:
+                exit_code = 1
     finally:
         if rpc is not None:
             try:
@@ -656,6 +710,8 @@ def trace_go(
             except OSError:
                 pass
         try:
+            if timed_out and os.name == "nt":  # the debuggee is Delve's child
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
             proc.kill()
             proc.wait(timeout=3)
         except Exception:  # noqa: BLE001
@@ -670,6 +726,7 @@ def trace_go(
             pass
         try:
             err_b = stderr_f.read_bytes()
+            uncaught = exit_code == 2 and (err_b.startswith(b"panic: ") or b"\npanic: " in err_b)
             if err_b:
                 sys.stderr.buffer.write(err_b)
                 sys.stderr.buffer.flush()
@@ -688,11 +745,18 @@ def trace_go(
             payload["v"] = enc_value(ret)
         log.add("frame.exit", "observed", payload)
     log.add("lane.end", "observed", {"lane": 0})
-    if uncaught or (raised and not handled and exit_code != 0):
+    if timed_out:
+        outcome = "timeout"
+    elif uncaught or (raised and not handled and exit_code != 0):
         outcome = "exception"
     else:
         outcome = "return"
-    complete = not any(e.get("k") == "gap" and e.get("reason") in {"max_events", "timeout"} for e in log.events)
+    for name, type_text in sorted(missed):
+        log.add("gap", "observed", {
+            "lane": 0, "reason": "unsupported", "scope": "objects",
+            "detail": f"the local {name} ({type_text}) is not recorded",
+        })
+    complete = not any(e.get("k") == "gap" for e in log.events)
     log.add("session.end", "observed", {
         "outcome": outcome, "complete": complete,
         "events": len(log.events) + 1, "dropped": 0, "exit_code": exit_code,
