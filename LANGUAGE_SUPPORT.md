@@ -3,7 +3,9 @@
 One rule for every language: a value the tracer cannot read is named in a `gap`
 event and the recording says `complete: false`. It is never guessed.
 
-Checked on Windows only. Linux, macOS and CI have not been run for these changes.
+Checked on Windows with GCC and, with GCC 16, a Python-enabled GDB, and on
+Ubuntu (GCC 15, GDB 17) for Python, Java, C and C++. macOS has not been run for
+these changes, and C and C++ tracing is not available there (no usable GDB).
 
 | Language | Level | What is checked |
 |---|---|---|
@@ -25,6 +27,11 @@ subclasses of scalars that carry their own attributes.
 **Java.** Primitives, boxed values, enums, strings, `StringBuilder`, arrays,
 collections, `BitSet`, map entries, objects and statics.
 Iterators, lambdas, streams and I/O objects are not values and are not recorded.
+
+**Which C/C++ compiler is used.** GCC is preferred, newest first. Clang is used
+only when no GCC works, and tracing it is not verified. Set `ALGOVERSE_CXX` or
+`ALGOVERSE_CC` to choose. On Windows the traced program is linked statically, so
+it does not load another toolchain's DLLs from `PATH`.
 
 **C++.** Scalars, arrays, strings, standard containers, objects held by value,
 reference or pointer, smart pointers, globals.
