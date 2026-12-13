@@ -586,6 +586,30 @@ def function_start(src_lines: list[str], func: str, line: int) -> int:
 _CODE_NOISE = re.compile(r"""//.*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""")
 
 
+def body_start(src_lines: list[str], line: int) -> int:
+    """The line opening the function or lambda body that holds ``line``."""
+    opened: list[int | None] = []  # per open brace: its line if it opens a body
+    header = ""
+    for number, text in enumerate(src_lines[:line], 1):
+        for ch in text.split("//", 1)[0]:
+            if ch == "{":
+                block = re.match(r"\s*(?:else\s+)?(?:if|for|while|switch|catch)\b", header)
+                body = not block and re.search(
+                    r"(?:\)|\])\s*(?:(?:const|noexcept|override|final|mutable)\b\s*)*(?:->\s*[^{}();]+)?$", header)
+                opened.append(number if body else None)
+                header = ""
+            elif ch == "}":
+                if opened:
+                    opened.pop()
+                header = ""
+            elif ch == ";" and header.count("(") == header.count(")"):
+                header = ""
+            else:
+                header += ch
+        header += " "
+    return next((at for at in reversed(opened) if at is not None), line)
+
+
 def detour_to_end(src_lines: list[str], func: str, prev: int | None, line: int) -> bool:
     """True when a stop on ``func``'s closing brace cannot be the end of it.
 
@@ -1523,7 +1547,8 @@ def trace_native(
         def returns_a_value(line: int) -> bool:
             """Whether the function starting at ``line`` has a ``return`` with a value."""
             depth, opened = 0, False
-            for text in src_lines[max(line, 1) - 1:]:
+            # A lambda's frame starts at its first statement, not at its header.
+            for text in src_lines[body_start(src_lines, max(line, 1)) - 1:]:
                 code = text.split("//", 1)[0]
                 if re.search(r"\breturn\b\s*[^;\s]", code):
                     return True
@@ -1844,8 +1869,10 @@ def trace_native(
                     if got:
                         got = typed_items(got[0], _type_text(name), book, lambda t, v: graph.pointer(t, v, fr_id, loc)), got[1]
                         never_read.discard((fr_id, name))
-                    elif _STD_CONTAINER.match(_type_text(name)):
+                    elif _STD_CONTAINER.match(_type_text(name)) and evaluate(name) is not None:
                         # Also when an earlier stop read it: what is recorded may be stale.
+                        # A name the debugger cannot see from this address at all (loop
+                        # code outside every scope) is read at the next stop that can.
                         never_read.add((fr_id, name))
                     if got:
                         items, storage = got

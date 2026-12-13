@@ -934,3 +934,41 @@ def test_methods_named_like_library_ones_and_class_returns(tmp_path):
     fields = replay.attrs[total["oid"]]
     assert _typed(fields["x"]) == ("float", 4.0) and _typed(fields["y"]) == ("float", 6.5)
     assert events[-1]["complete"] is True, _gaps(events)
+
+
+CAPTURED = """#include <functional>
+#include <vector>
+int main() {
+    std::vector<std::vector<int>> next = {{1}, {2}, {}};
+    std::vector<bool> done(3, false);
+    std::function<void(int)> walk = [&](int at) {
+        done[at] = true;
+        for (int to : next[at])
+            if (!done[to])
+                walk(to);
+    };
+    walk(0);
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_name_out_of_scope_at_one_stop_is_not_an_unreadable_container(tmp_path):
+    """Between two passes of a loop the debugger sees no locals of the lambda."""
+    events, _ = _record(tmp_path, "main.cpp", CAPTURED)
+    replay, last = _replay(events)
+    assert _items(replay, last["done"]) == [True, True, True]
+    assert events[-1]["complete"] is True, _gaps(events)
+
+
+def test_the_body_holding_a_line_is_found():
+    source = [
+        "int main() {", "    std::function<void(int)> walk = [&](int at) {", "        done[at] = true;",
+        "        for (int to : next[at])", "            if (!done[to]) {", "                walk(to);",
+        "            }", "    };", "    return 0;", "}",
+    ]
+    assert gdbmi.body_start(source, 3) == 2
+    assert gdbmi.body_start(source, 6) == 2
+    assert gdbmi.body_start(source, 9) == 1
+    assert gdbmi.body_start(["int f(int n)", "{", "    return n;", "}"], 3) == 2
