@@ -14,6 +14,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 
+from algoverse.adapters import gdbmi
 from algoverse.adapters.c import find_gdb
 from algoverse.adapters.csharp import find_dotnet, find_netcoredbg
 from algoverse.adapters.go import find_dlv, find_go
@@ -872,3 +873,18 @@ def test_only_types_that_can_hold_elements_are_probed():
     for text in ("type = Graph", "type = std::vector<int, std::allocator<int> >", "type = char [10]",
                  "type = std::function<int (int)>", "type = int *"):
         assert may_hold_elements(text), text
+
+
+def test_a_stack_path_is_resolved_once_however_deep_the_recursion(monkeypatch, tmp_path):
+    """Every step asks about every frame: resolving each time made recursion quadratic."""
+    source = tmp_path / "deep.cpp"
+    source.write_text("int main() {}\n", encoding="utf-8")
+    calls = []
+    original = gdbmi.Path.resolve
+    monkeypatch.setattr(gdbmi.Path, "resolve", lambda self, *a, **k: calls.append(self) or original(self, *a, **k))
+    gdbmi._norm_path.cache_clear()
+    mine, theirs = {"fullname": str(source)}, {"fullname": str(tmp_path / "vector.tcc")}
+    for _ in range(200):
+        assert gdbmi.is_user_frame(mine, {str(source)})
+        assert not gdbmi.is_user_frame(theirs, {str(source)})
+    assert len(calls) <= 2

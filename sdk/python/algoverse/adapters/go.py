@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -155,14 +156,17 @@ def _fn_stem(func: str | None) -> str:
     return name or "<unknown>"
 
 
-def _is_user(file: str, user_files: set[str]) -> bool:
-    if not file:
-        return False
+@lru_cache(maxsize=4096)
+def _norm(file: str) -> str:
+    # Cached: every step asks about every frame, and resolving asks the filesystem.
     try:
-        norm = str(Path(file).resolve()).replace("\\", "/").lower()
+        return str(Path(file).resolve()).replace("\\", "/").lower()
     except (OSError, RuntimeError):
-        norm = file.replace("\\", "/").lower()
-    return norm in user_files
+        return file.replace("\\", "/").lower()
+
+
+def _is_user(file: str, user_files: set[str]) -> bool:
+    return bool(file) and _norm(file) in user_files
 
 
 def _cfg() -> dict[str, Any]:

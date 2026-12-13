@@ -21,6 +21,7 @@ import time
 import datetime
 import uuid
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -758,23 +759,14 @@ def _fn_stem(func: str | None) -> str:
 
 
 def is_user_frame(frame: dict[str, Any], user_files: set[str]) -> bool:
-    full = (frame.get("fullname") or frame.get("file") or "") or ""
-    if not full:
-        return False
-    full_n = str(Path(full).resolve()) if Path(full).exists() else full.replace("\\", "/")
-    for uf in user_files:
-        if full_n == uf or full.replace("\\", "/").endswith(Path(uf).name) and Path(uf).name in full.replace("\\", "/"):
-            # Compare resolved / normalized
-            if _norm_path(full) == _norm_path(uf) or _norm_path(full).endswith("/" + Path(uf).name):
-                # last clause is too loose for stdio.h vs file named similarly; require basename match AND
-                # the user file's parent in the path or exact.
-                if _norm_path(full) == _norm_path(uf):
-                    return True
-                # exact resolved
-    return _norm_path(full) in {_norm_path(u) for u in user_files}
+    full = frame.get("fullname") or frame.get("file") or ""
+    return bool(full) and _norm_path(full) in {_norm_path(u) for u in user_files}
 
 
+@lru_cache(maxsize=4096)
 def _norm_path(p: str) -> str:
+    # Cached: every step asks about every frame of the stack, and resolving a
+    # path asks the filesystem.
     try:
         return str(Path(p).resolve()).replace("\\", "/").lower()
     except (OSError, RuntimeError):
