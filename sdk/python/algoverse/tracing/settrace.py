@@ -234,6 +234,7 @@ class SettraceBackend(MonitoringBackend):
         if self.foreign_lane_seen:
             self._emit("gap", "observed", reason="unsupported", scope="lanes",
                        detail="in-scope code ran on another thread; only the calling thread is recorded")
+        self._report_late_state()
         self._emit("lane.end", "observed", lane=0)
 
     def _installed_force_off(self) -> None:

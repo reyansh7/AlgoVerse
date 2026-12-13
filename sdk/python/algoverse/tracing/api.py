@@ -465,8 +465,8 @@ def _report_failure(rec: "Recording", exc: BaseException) -> None:
     the exception's type name and ``BaseException.__str__`` for builtin exception
     types; user exception classes are named, never ``str()``-ed (no user dunders).
     """
-    if os.environ.get("ALGOVERSE_QUIET") == "1":
-        return
+    if os.environ.get("ALGOVERSE_QUIET") == "1" or isinstance(exc, SystemExit):
+        return  # sys.exit is the program choosing its status, not a failure
     from .failure import build_report
 
     live = rec._live
@@ -532,7 +532,8 @@ class _Tracer:
                     if deadline is not None:
                         deadline.cancel()
                     outcome = ("timeout" if isinstance(exc, TraceTimeout) and deadline is not None and deadline.fired
-                               else "cancelled" if isinstance(exc, KeyboardInterrupt) else "exception")
+                               else "cancelled" if isinstance(exc, KeyboardInterrupt)
+                               else "return" if isinstance(exc, SystemExit) else "exception")
                     try:
                         rec = sess.finish(outcome, exc=exc if outcome == "exception" else None)
                         if outcome != "cancelled":
@@ -582,7 +583,8 @@ class _Tracer:
             try:
                 outcome = ("return" if et is None
                            else "timeout" if et is TraceTimeout and deadline is not None and deadline.fired
-                           else "cancelled" if et is KeyboardInterrupt else "exception")
+                           else "cancelled" if et is KeyboardInterrupt
+                           else "return" if issubclass(et, SystemExit) else "exception")
                 try:
                     rec = self._session.finish(outcome, attach_frame=self._frame, exc=ev if outcome == "exception" else None)
                     if outcome == "exception" and ev is not None:
