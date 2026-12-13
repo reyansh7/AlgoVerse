@@ -1,65 +1,72 @@
 # Performance report
 
-Measured 2026-12-13 on Windows 11, on the uncommitted `release/goal-v1` tree,
-one program at a time. Linux and macOS have not been measured.
+Measured 2026-12-14 on Windows 11, on the committed `release/goal-v1` code, one
+program at a time.
 
-**The 3 s target is met for Python, roughly met for small Java programs, and not
-met for C++.** No speed was gained by recording less: traces compared before and
-after the C++ change are identical apart from timestamps and paths.
+**The 3 s target is met for Python, Java and, at the median, for C++ on Linux. It
+is not met for C++ on Windows.** No speed was gained by recording less.
 
-## Benchmark sets (traced wall time per program, seconds)
+## Windows benchmark sets (traced wall time per program, seconds)
 
-| Set | Programs | p50 | p95 | max | untraced p50 |
-|---|---|---|---|---|---|
-| Python | 62 | 0.13 | 0.14 | 0.20 | 0.06 |
-| Python, second set | 33 | 0.14 | 0.18 | 0.19 | 0.06 |
-| C++ | 44 | 10.4 | 17.6 | 122 | 0.54 |
-| C++, second set | 33 | 12.3 | 34.3 | 83 | 0.17 |
-| Java | 44 | 3.55 | 4.34 | 4.54 | 0.11 |
-| Java, second set | 34 | 3.42 | 4.18 | 4.27 | 0.10 |
-
-## Before and after (median, seconds)
-
-| Set | Before | After |
-|---|---|---|
-| C++ | 13.8 | 10.4 |
-| C++, second set | 13.6 | 12.3 |
-| Java | 4.04 | 3.55 |
-| Java, second set | 4.10 | 3.42 |
-
-## Cold and warm
-
-Cold is the first run with an empty compile cache; warm is the median of the
-next five. Peak memory is for the whole process tree.
-
-| Language | Program | Cold s | Warm s | Peak MB | Events | Trace KB |
+| Set | Programs | p50 | p95 | max | untraced p50 | at or under 3 s |
 |---|---|---|---|---|---|---|
-| Python | quick_sort | 0.15 | 0.14 | 21 | 191 | 23 |
-| Python | dijkstra | 0.14 | 0.14 | 21 | 183 | 24 |
-| C++ | quick_sort | 13.1 | 10.5 | 155 | 178 | 23 |
-| C++ | dijkstra | 11.8 | 11.9 | 166 | 131 | 18 |
-| Java | quick_sort | 4.19 | 2.86 | 273 | 190 | 24 |
-| Java | dijkstra | 4.42 | 3.10 | 280 | 213 | 30 |
+| Python | 62 | 0.21 | 0.24 | 0.27 | 0.08 | 62 |
+| Python, second set | 33 | 0.20 | 0.21 | 0.22 | 0.07 | 33 |
+| Java | 44 | 1.76 | 2.65 | 2.76 | 0.12 | 44 |
+| Java, second set | 34 | 1.86 | 2.73 | 3.76 | 0.13 | 33 |
+| C++ | 44 | 6.69 | 10.39 | 25.58 | 0.26 | 0 |
+| C++, second set | 33 | 5.53 | 12.54 | 41.31 | 0.26 | 0 |
 
-## Where the time goes
+C++ medians varied between about 5.5 and 6.7 s from run to run on this machine.
+Alternating old and new code on the same programs showed no difference beyond
+that noise.
 
-**Java.** A one-line program took about 3.6 s, so the cost was startup. The
-tracer's own source was recompiled on every run; it is now cached, which took
-about 1 s off. What remains is mostly two JVM launches. Lighter JIT and GC flags
-on the tracer's JVM made no measurable difference.
+## Linux benchmark sets
 
-**C++.** Almost all of it is round trips to GDB over its MI interface. Each
-command costs about 14 ms on Windows. The likely cause, not confirmed in GDB's
-source, is that GDB polls an idle input pipe with a sleep that Windows rounds up
-to a timer tick. A sample program needs several hundred commands. The change in
-this round stopped probing plain numbers and functions as if they were
-containers. The bundled GDB has no Python support, so the stepping cannot be
-moved inside the debugger.
+Ubuntu under WSL2 on the same laptop.
 
-## Ways to reach the target for C++
+| Set | Programs | p50 | max | at or under 3 s |
+|---|---|---|---|---|
+| Python | 62 / 33 | 0.06 / 0.07 | 0.09 | all |
+| Java | 44 / 34 | 1.28 / 1.29 | 3.45 | nearly all |
+| C++ | 44 | 1.54 | 11.67 | 36 |
+| C++, second set | 33 | 1.64 | 50.86 | 27 |
 
-Each needs a decision or a prototype; none has been built.
+macOS has not been measured.
 
-1. Bundle a GDB with Python support and step in-process. Changes the toolchain.
-2. Prototype another backend (for example LLDB) and benchmark it beside GDB.
-3. Batch more commands after each stop. Small gain, about 10% estimated.
+## Earlier measurements (median, seconds)
+
+| Set | Earlier in this release | Now |
+|---|---|---|
+| C++ | 13.8, then 10.4 | 6.69 |
+| C++, second set | 13.6, then 12.3 | 5.53 |
+| Java | 4.04, then 3.55 | 1.76 |
+| Java, second set | 4.10, then 3.42 | 1.86 |
+
+## Java first run and repeat run
+
+A recursive quicksort, five runs each. A first run uses a changed source file, so
+nothing compiled is reused: median 1.51 s (1.46 to 1.72). Repeat run: median
+0.89 s (0.89 to 1.10).
+
+## Cases that stay slow
+
+| Case | Time |
+|---|---|
+| C++ recursion 900 calls deep | about 84 s (was 148 s) |
+| Java recursion 900 calls deep | about 5 s |
+| Python, a linked list of 3000 nodes | about 10 s |
+
+The Python case is slow because every line re-reads everything reachable.
+
+## Why C++ is slow
+
+Nearly all of the time is GDB stepping. On Windows each resume costs about 19 ms
+and each separately sent command about 15 ms. Queries now travel with the step,
+the compiler check is cached and deep stacks are read from the top.
+
+A measurement with a Python-enabled GDB stepped and read locals at about 6 ms per
+step. That run covered only 73 steps and decoded no containers or objects, so it
+is a floor, not a forecast. A real in-process backend is a rewrite of the adapter,
+and the bundled GDB has no Python support, so it also means shipping another
+debugger. Nothing was built.

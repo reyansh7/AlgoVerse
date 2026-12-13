@@ -1,5 +1,7 @@
 # AlgoVerse 0.2.0: release audit (2026-12-11)
 
+> **Superseded** by `RELEASE_READINESS.md` (2026-12-14). This is the earlier audit, kept as history.
+
 ## Verdict
 
 **NO-GO** for a public "Python, C++ and Java" release today. **Python alone is close.**

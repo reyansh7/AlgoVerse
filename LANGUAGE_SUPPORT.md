@@ -11,7 +11,7 @@ these changes, and C and C++ tracing is not available there (no usable GDB).
 |---|---|---|
 | Python | Supported | Unit and gate tests, 20 truth programs, 95 benchmark programs |
 | Java | Supported | Unit tests, 20 truth programs, 78 benchmark programs |
-| C++ | Supported, with named gaps; slow | Unit tests, 20 truth programs, 77 benchmark programs (4 incomplete) |
+| C++ | Supported, with named gaps; slow on Windows | Unit tests, 20 truth programs, 77 benchmark programs (1 incomplete on Linux) |
 | JavaScript, TypeScript | Beta | Unit, conformance and value-capture tests. No truth or benchmark programs |
 | C | Beta | Unit, conformance and value-capture tests. No truth or benchmark programs |
 | Rust, Go, C# | Experimental | Conformance tests and one value-capture test each |
@@ -100,6 +100,6 @@ integers, dictionaries. Objects and other types are gaps.
   the traced program. Verified on Windows for all nine languages (terminate is
   Ctrl-Break there) and on Ubuntu for Python, C, C++ and Java only. Not run on
   macOS.
-- **Speed:** median per program on the benchmark sets is about 0.14 s (Python),
-  3.5 s (Java) and 11 s (C++). The target of 3 s is not met for Java or C++.
-  Other languages have not been measured.
+- **Speed:** median per program on the benchmark sets is about 0.2 s (Python),
+  1.8 s (Java), and for C++ 1.6 s on Linux and 5.5 to 6.7 s on Windows. The 3 s
+  target is not met for C++ on Windows. Other languages have not been measured.

@@ -85,3 +85,8 @@ Order of open work:
 5. Studio: draw graph and tree together (`packages/trace/src/ir1/structures.ts`).
 6. `algoverse doctor`, then Rust/Go/C# gaps with whatever toolchains can run.
 7. Security review findings. 8. One final battery with `set -o pipefail`. 9. Reports, GO/NO-GO.
+
+## Session 5 (2026-12-14): harden Python, C++, Java
+
+Rust, Go and C# set aside at the user's request (`stash@{0}`, unreviewed). Current results and
+release steps: `RELEASE_READINESS.md`.

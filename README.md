@@ -104,16 +104,16 @@ Each cell is first run / repeat run.
 
 | Program | Windows | Linux | Events |
 |---|---|---|---|
-| Python quick sort | 0.17 s / 0.15 s | 0.13 s / 0.06 s | 191 |
-| Python Dijkstra | 0.15 s / 0.14 s | 0.07 s / 0.06 s | 183 |
-| Java quick sort | 5.5 s / 4.4 s | 3.1 s / 2.2 s | 188 |
-| Java Dijkstra | 5.5 s / 5.0 s | 3.1 s / 2.4 s | 208 |
-| C++ quick sort | 14.6 s / 14.4 s | 3.6 s / 2.8 s | 154 |
-| C++ Dijkstra | 20.1 s / 19.2 s | 10.0 s / 8.9 s | 125 |
+| Python quick sort | 0.26 s / 0.22 s | 0.10 s / 0.07 s | 191 |
+| Python Dijkstra | 0.22 s / 0.23 s | 0.08 s / 0.08 s | 183 |
+| Java quick sort | 2.8 s / 1.1 s | 2.6 s / 0.7 s | 190 |
+| Java Dijkstra | 3.6 s / 1.5 s | 3.0 s / 1.0 s | 213 |
+| C++ quick sort | 8.9 s / 4.7 s | 2.2 s / 1.0 s | 178 |
+| C++ Dijkstra | 10.4 s / 7.0 s | 5.1 s / 3.5 s | 131 |
 
 Event counts are the Windows ones; compilers differ slightly.
 
-**C++ is slow, mostly on Windows**, where GDB answers each request after a pause. Use small inputs.
+**C++ is slow on Windows**, where GDB answers each request after a pause. Use small inputs.
 
 ## How it works
 
@@ -130,7 +130,8 @@ step limit, a debugger failure) the recording says so and is marked incomplete.
 
 ## Limitations
 
-- C++ takes seconds to tens of seconds even for small programs; container-heavy programs take minutes.
+- C++ on Windows takes several seconds even for small programs, and deep recursion takes minutes.
+  On Linux most small programs finish within 3 s.
 - Containers longer than 256 elements (C++, Java) are cut and the trace is marked incomplete.
 - C++ and Java need a `main`; there is no automatic LeetCode harness for them.
 - C++ and Java read piped input to the end before the program starts, so interactive
