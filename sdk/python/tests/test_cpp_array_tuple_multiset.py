@@ -7,7 +7,9 @@ from algoverse.adapters.cpp import find_cxx
 from test_native_value_capture import _record
 
 PROGRAM = """#include <array>
+#include <bitset>
 #include <iostream>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -18,6 +20,11 @@ int main() {
     std::get<0>(t) = 8;
     std::multiset<int> ms = {2, 1, 2};
     ms.insert(1);
+    std::bitset<6> bs;
+    bs.set(1);
+    bs.set(5);
+    std::optional<int> some = 4, none;
+    some = 5;
     std::cout << ar[0] << std::get<0>(t) << ms.size() << std::endl;
     return 0;
 }
@@ -46,4 +53,7 @@ def test_fixed_containers_show_their_elements(tmp_path):
     assert _final(events, "ar") == [9, 2, 3]
     assert _final(events, "t") == [8, "x", True]
     assert _final(events, "ms") == [1, 1, 2, 2]
+    assert _final(events, "bs") == [0, 1, 0, 0, 0, 1]  # index 0 first
+    assert _final(events, "some") == [5]
+    assert _final(events, "none") == []
     assert events[-1]["complete"] is True

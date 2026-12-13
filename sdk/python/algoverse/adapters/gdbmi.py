@@ -2060,6 +2060,7 @@ def trace_native(
                 type_name = {
                     "priority_queue": "priority_queue", "queue": "queue", "stack": "stack",
                     "vector": "vector", "deque": "deque", "list": "list", "multiset": "multiset", "tuple": "tuple",
+                    "optional": "optional", "bitset": "bitset",
                 }.get(storage, "array")
                 if key not in objects:
                     oid = next_oid
@@ -3535,11 +3536,11 @@ def _cxx_hash(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | No
 
 _STD_CONTAINER = re.compile(
     r"\s*type = (?:const )?std::(?:__cxx11::)?(?:vector|deque|list|map|set|multiset|unordered_map|unordered_set|"
-    r"queue|stack|priority_queue|array|tuple)<")
+    r"queue|stack|priority_queue|array|tuple|optional|bitset)<")
 _PLAIN_VECTOR = re.compile(r"\s*type = (?:const )?std::vector<")
 
 
-_ARRAY_OR_TUPLE = re.compile(r"\s*type = (?:const )?std::(?:array|tuple)<")
+_ARRAY_OR_TUPLE = re.compile(r"\s*type = (?:const )?std::(?:array|tuple|optional|bitset)<")
 _HEX_IN = re.compile(r"0x[0-9a-fA-F]+")
 
 
@@ -3583,6 +3584,38 @@ def _std_tuple(evaluate, expr: str, args: list[str]) -> tuple[list[Any], str] | 
     return items, "tuple"
 
 
+def _std_optional(evaluate, expr: str, element: str) -> tuple[list[Any], str] | None:
+    """A libstdc++ optional: nothing, or one value."""
+    engaged = evaluate(f"({expr})._M_payload._M_engaged")
+    if engaged == "false":
+        return [], "optional"
+    if engaged != "true":
+        return None
+    printed = evaluate(f"({expr})._M_payload._M_payload._M_value") or ""
+    item = printed == "true" if element.strip() == "bool" else _cxx_cell(parse_gdb_value(printed))
+    return ([item], "optional") if isinstance(item, (int, float, str)) else None
+
+
+def _std_bitset(evaluate, expr: str, size: str) -> tuple[list[Any], str] | None:
+    """The bits of a libstdc++ bitset, index 0 first."""
+    found = re.match(r"\s*(\d+)", size)
+    if not found:
+        return None
+    count = int(found[1])
+    if not count:
+        return [], "bitset"
+    words: list[int] = []
+    width = _eval_int(evaluate, f"sizeof(({expr})._M_w)")
+    if width is None:
+        return None
+    for i in range((_clip(count) + 31) // 32):
+        word = _eval_int(evaluate, f"((unsigned int *) &({expr}))[{i}]") if i * 4 < max(width, 4) else None
+        if word is None:
+            return None
+        words.append(word)
+    return [(words[i // 32] >> (i % 32)) & 1 for i in range(_clip(count))], "bitset"
+
+
 def _cxx_container(evaluate, name: str, type_text: str = "") -> tuple[list[Any], str] | None:
     """(items, storage) for a vector, deque, map, set, or an adapter's vector.
 
@@ -3593,6 +3626,12 @@ def _cxx_container(evaluate, name: str, type_text: str = "") -> tuple[list[Any],
         args = _tmpl_args(type_text, "array")
         if args:
             return _std_array(evaluate, name, args)
+        args = _tmpl_args(type_text, "optional")
+        if args:
+            return _std_optional(evaluate, name, args[0])
+        args = _tmpl_args(type_text, "bitset")
+        if args:
+            return _std_bitset(evaluate, name, args[0])
         return _std_tuple(evaluate, name, _tmpl_args(type_text, "tuple") or [])
     if _PLAIN_VECTOR.match(type_text):
         # The debugger already named the layout; skip probing the others.
