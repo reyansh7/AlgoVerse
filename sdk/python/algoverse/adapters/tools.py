@@ -518,15 +518,18 @@ def gdb_can_start(gdb: str, binary: str, *, cache_key: str | None = None) -> boo
             return _GDB_OK[key]
     # Windows GDB has no startup-with-shell, and an unknown setting aborts the script.
     shell = "" if _NT else "set startup-with-shell off\n"
-    script = f"set pagination off\nset confirm off\n{shell}break main\nrun\nquit\n"
+    program = Path(binary).as_posix()
+    script = f'set auto-load off\nset pagination off\nset confirm off\n{shell}file "{program}"\nbreak main\nrun\nquit\n'
     ok = False
     try:
         with tempfile.TemporaryDirectory(prefix="av-gdb-") as d:
             commands = Path(d) / "probe.gdb"
-            commands.write_text(script, encoding="utf-8")
+            # Windows GDB reads file names in the system code page.
+            commands.write_text(script, encoding="mbcs" if _NT else "utf-8", errors="replace")
+            # Run from the script's folder, so no argument holds a space (see GdbSession.start).
             r = subprocess.run(
-                [gdb, "--nx", "-iex", "set auto-load off", "--batch", "-x", str(commands), str(binary)],
-                capture_output=True, text=True, timeout=20, check=False,
+                [gdb, "--nx", "--batch", "-x", commands.name],
+                capture_output=True, text=True, timeout=20, check=False, cwd=d,
             )
         text = f"{r.stdout or ''}\n{r.stderr or ''}"
         bad = ("The program is not being run" in text or "not in executable format" in text

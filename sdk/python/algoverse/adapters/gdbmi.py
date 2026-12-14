@@ -31,6 +31,8 @@ from .cxx_values import TypeBook, array_type, array_values, bare_type, is_handle
 from .processes import kill_tree, spawn
 
 MAX_STEPS = 20000
+# What GDB expects a file name to be written in: the system code page on Windows.
+FILE_NAME_ENCODING = "mbcs" if sys.platform == "win32" else "utf-8"
 MAX_ITEMS = 256
 _clipped = False  # a container held more than MAX_ITEMS during this recording
 
@@ -906,14 +908,14 @@ class GdbSession:
     env: dict[str, str] | None = None
     launched: bool = field(default=False, init=False)  # the program has been started
     banner: str = field(default="", init=False, repr=False)  # what came before the first prompt
+    load_error: str = field(default="", init=False, repr=False)  # why the program was not loaded
     _startup_err: bytes = field(default=b"", init=False, repr=False)  # the debugger's own messages
     ready: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)  # see prefetch
 
     def start(self) -> None:
-        # No auto-load: a GDB built with Python would load the libstdc++ pretty
-        # printers and change the form of every value read, and it would run
-        # scripts found beside the binary.
-        argv = self.launch or [self.gdb, "--interpreter=mi", "--nx", "-q", "-iex", "set auto-load off", str(self.binary)]
+        # No argument with a space in it: MSYS2's gdb.exe is a launcher that
+        # passes its arguments on unquoted.
+        argv = self.launch or [self.gdb, "--interpreter=mi", "--nx", "-q"]
         self.proc = spawn(
             argv,
             stdin=subprocess.PIPE,
@@ -926,11 +928,20 @@ class GdbSession:
         self._err_thread = threading.Thread(target=self._forward_stderr, daemon=True)
         self._err_thread.start()
         self.banner = self._wait_prompt(timeout=8)
+        if not self.launch:
+            # No auto-load, set before the program is loaded: a GDB built with
+            # Python would load the libstdc++ pretty printers and change the form
+            # of every value read, and it would run scripts found beside the binary.
+            self.cmd("-gdb-set auto-load off")
+            loaded = self.cmd(f"-file-exec-and-symbols {_mi_quote(Path(self.binary).as_posix())}", timeout=60.0,
+                              encoding=FILE_NAME_ENCODING)
+            self.load_error = last_error(loaded) or ""
 
     def startup_complaints(self) -> str:
         """What GDB reported while starting: why it could not load the program, for one."""
         told = [json.loads(f'"{m}"') for m in re.findall(r'^&"((?:[^"\\]|\\.)*)"\s*$', self.banner, re.M)]
-        return (self._startup_err.decode("utf-8", errors="replace") + "".join(told)).strip()
+        said = self._startup_err.decode("utf-8", errors="replace") + "".join(told)
+        return f"{said.strip()}\n{self.load_error}".strip()
 
     def _reader(self) -> None:
         assert self.proc is not None and self.proc.stdout is not None
@@ -981,7 +992,8 @@ class GdbSession:
         del self._buf[:cut]
         return out
 
-    def cmd(self, command: str, *, running: bool = False, timeout: float = 8.0) -> list[dict[str, Any]]:
+    def cmd(self, command: str, *, running: bool = False, timeout: float = 8.0,
+            encoding: str = "utf-8") -> list[dict[str, Any]]:
         """Send an MI command. If ``running``, wait for *stopped or ^error after the prompt."""
         if running:
             self.ready.clear()  # the program moves, so earlier answers are stale
@@ -991,7 +1003,7 @@ class GdbSession:
         self._token += 1
         token = str(self._token)
         line = f"{token}{command}\n"
-        self.proc.stdin.write(line.encode("utf-8"))
+        self.proc.stdin.write(line.encode(encoding, "replace"))
         self.proc.stdin.flush()
         blob = self._wait_prompt(timeout=timeout)
         recs, leftover = self._split(blob)
@@ -2909,6 +2921,14 @@ def trace_native(
                     ) or (
                         text.startswith("}")
                         and closes_function(str(top_user.get("func") or ""), int(loc_of(top_user).get("l") or 0))
+                    )
+                if lang == "cpp" and not is_return and len(users) > 1:
+                    # An empty one-line constructor called from ``return T(...)``:
+                    # stepping out of it can run on through the caller, whose
+                    # value is then never read. Finish back into the caller.
+                    is_return = bool(
+                        re.fullmatch(r"[^;{}]*\)\s*(?::[^;{}]*)?\{\s*\}\s*;?", text)
+                        and re.search(r"\breturn\b[^;{}]*;\s*\}", source_line(users[1]))
                     )
                 if lang == "rust" and not is_return:
                     stem = frame_stem(top_user)

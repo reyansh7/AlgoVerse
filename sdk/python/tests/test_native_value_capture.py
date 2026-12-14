@@ -488,7 +488,7 @@ public class Main {
         BitSet bits = new BitSet();
         bits.set(2);
         bits.set(70);
-        Optional<Integer> maybe = Optional.of(3);
+        java.time.Duration maybe = java.time.Duration.ofSeconds(3);
         System.out.println(c);
     }
 }
@@ -514,8 +514,8 @@ def test_java_values_keep_their_types_or_are_reported(tmp_path):
     assert _items(replay, last["view"]) == [4, 5] and _items(replay, last["bits"]) == [2, 70]
     assert last["lock"] == {"t": "opaque", "type": "java.lang.Object"}
     # A value the tracer cannot read is named, and the trace says it is partial.
-    assert last["maybe"] == {"t": "opaque", "type": "java.util.Optional"}
-    assert _gaps(events) == "a value of type java.util.Optional is not recorded"
+    assert last["maybe"] == {"t": "opaque", "type": "java.time.Duration"}
+    assert _gaps(events) == "a value of type java.time.Duration is not recorded"
     assert events[-1]["complete"] is False
 
 
