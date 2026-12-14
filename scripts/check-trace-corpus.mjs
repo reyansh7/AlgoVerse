@@ -33,19 +33,19 @@ const CORPUS = join(ROOT, "packages/trace/conformance/corpus");
 
 /**
  * Committed fixtures only. Benchmark outputs (`benchmarks/results`), ad-hoc
- * demo traces, and gitignored generated traces (`public/traces/qa`) are
- * excluded — the corpus must mean the same thing on a fresh clone as it does
+ * demo traces, and gitignored generated traces (`legacy/web-app/public/traces/qa`)
+ * are excluded — the corpus must mean the same thing on a fresh clone as it does
  * locally.
  *
- * `public/traces/qa/*` holds the richest traces in the repo (heap 55 events,
+ * `legacy/web-app/public/traces/qa/*` holds the richest traces in the repo (heap 55 events,
  * bfs 53, quick 51, merge 48) but is gitignored as generated output. Promoting
  * those to tracked fixtures would deepen regression coverage considerably.
  */
 const SOURCE_DIRS = [
   "packages/trace/fixtures",
   "packages/trace/conformance/golden",
-  "public/samples",
-  "public/traces/e2e",
+  "legacy/web-app/public/samples",
+  "legacy/web-app/public/traces/e2e",
 ];
 
 const update = process.argv.includes("--update");

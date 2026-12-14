@@ -56,14 +56,9 @@ console.log("0) Ensure Python can import algoverse (PYTHONPATH=sdk/python)");
 console.log("1) @algoverse/trace unit tests");
 run("npm", ["run", "test", "-w", "@algoverse/trace"]);
 
-console.log("2) orchestrator + array identity + explain");
-run("npx", [
-  "tsx",
-  "--test",
-  "src/core/animation/orchestrator.test.ts",
-  "src/renderers/array/barIdentity.test.ts",
-  "src/engine/explain/explain.test.ts",
-]);
+// The orchestrator / array-identity / explain suites that used to run here
+// belong to the archived Next.js app (legacy/web-app). They need that app's own
+// dependencies, so they now run only through its `npm run test:src`.
 
 console.log("3) conformance golden bubble");
 run("node", ["packages/trace/conformance/check.mjs"]);

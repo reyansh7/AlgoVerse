@@ -1,5 +1,10 @@
 # Trace Player ↔ frontend
 
+> **Archived.** This describes the original Next.js Trace Player, which now lives
+> in `legacy/web-app/` and is unsupported (see its README). Paths below such as
+> `src/…` and `public/traces/` are relative to that directory. Studio
+> (`studio/`, opened with `algoverse open`) is the supported viewer.
+
 How `/trace` consumes Trace documents without renderer rewrites.
 
 ```text

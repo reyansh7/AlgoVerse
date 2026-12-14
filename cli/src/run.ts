@@ -51,8 +51,8 @@ Environment:
 Examples:
   algoverse run examples/bubble.py --no-open
   algoverse inspect examples/bubble.trace.json
-  algoverse verify public/traces/e2e/bubble.trace.json
-  algoverse play public/traces/e2e/bubble.trace.json
+  algoverse verify legacy/web-app/public/traces/e2e/bubble.trace.json
+  algoverse play legacy/web-app/public/traces/e2e/bubble.trace.json
 `);
 }
 

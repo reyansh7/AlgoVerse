@@ -9,7 +9,7 @@
  * event type, and explicit producer intent (`metadata.presentation`) only.
  * `MASTER_SPEC.md` invariant 1; `contracts/RENDERER_API.md`.
  *
- * Producers (sdk/python, sdk/cpp, sdk/java, src/problems, legacy Playground
+ * Producers (sdk/python, sdk/cpp, sdk/java, legacy/web-app/src/problems, legacy Playground
  * adapters) are NOT scanned — naming an algorithm is their job.
  *
  * Comments are stripped before matching so that prose forbidding the practice
@@ -18,7 +18,7 @@
  * Run via: npm run test:architecture
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -30,14 +30,17 @@ const SCANNED_DIRS = [
   "studio/src",
   "packages/core/src",
   "packages/scene/src",
-  "packages/player-embed/src",
-  "src/renderers",
-  "src/engine/state",
-  "src/engine/explain",
-  "src/engine/animation",
-  "src/core/trace",
-  "src/core/animation",
-  "src/panels",
+  // (packages/player-embed/src was listed here but that package was retired in M6
+  // and no longer exists; the existence check below would now flag it.)
+  // The archived Next.js app (see legacy/web-app/README.md) stays gated so the
+  // archive cannot quietly regress the architecture rule while it exists.
+  "legacy/web-app/src/renderers",
+  "legacy/web-app/src/engine/state",
+  "legacy/web-app/src/engine/explain",
+  "legacy/web-app/src/engine/animation",
+  "legacy/web-app/src/core/trace",
+  "legacy/web-app/src/core/animation",
+  "legacy/web-app/src/panels",
 ];
 
 const EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs"];
@@ -266,6 +269,12 @@ let allowed = 0;
 const scannedFiles = new Set();
 
 for (const dir of SCANNED_DIRS) {
+  // walk() ignores unreadable directories; a renamed or moved layer must fail
+  // the gate instead of silently shrinking what it checks.
+  if (!existsSync(join(ROOT, dir))) {
+    violations.push({ rel: dir, line: 0, text: "", why: "scanned layer does not exist (moved or renamed?)" });
+    continue;
+  }
   for (const abs of walk(join(ROOT, dir))) {
     const rel = relative(ROOT, abs).split(sep).join("/");
     if (isExcluded(rel)) continue;

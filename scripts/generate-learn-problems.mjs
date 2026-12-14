@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const root = path.resolve("src/problems");
+const root = path.resolve("legacy/web-app/src/problems");
 
 function write(rel, content) {
   const full = path.join(root, rel);

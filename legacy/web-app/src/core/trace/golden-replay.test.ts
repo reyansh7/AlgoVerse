@@ -13,7 +13,8 @@ import { frameToExecutionState } from "@/engine/state";
 import { diffStates } from "@/core/animation/diff";
 import { planAnimation } from "@/core/animation/orchestrator";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "../../../");
+// legacy/web-app/src/core/trace -> repository root (the app was archived two levels deeper)
+const root = join(dirname(fileURLToPath(import.meta.url)), "../../../../../");
 const fixturesDir = join(root, "packages/trace/fixtures");
 const goldensDir = join(root, "packages/trace/conformance/goldens/replay");
 

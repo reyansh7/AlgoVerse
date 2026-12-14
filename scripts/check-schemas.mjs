@@ -32,8 +32,8 @@ const FIXTURE_DIRS = [
   // Recorded from real instrumented Python. This is the cross-language gate:
   // the TS validator must accept what the Python SDK actually emits.
   "packages/trace/conformance/python",
-  "public/samples",
-  join("public", "traces", "e2e"),
+  "legacy/web-app/public/samples",
+  join("legacy", "web-app", "public", "traces", "e2e"),
 ];
 const OPTIONAL_FILES = [
   "sdk/cpp/examples/bubble_cpp.trace.json",

@@ -1,8 +1,11 @@
 /**
- * Open the Next.js Trace Player with the generated document.
+ * Open the archived Next.js Trace Player with the generated document.
  *
- * Writes validated JSON under public/traces/ and opens
+ * The player now lives in legacy/web-app (archived, unsupported; see its
+ * README). Writes validated JSON under legacy/web-app/public/traces/ and opens
  * http://localhost:PORT/trace?src=/traces/<name>
+ *
+ * The supported viewer is `algoverse open` (Studio) from the Python package.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -46,7 +49,7 @@ export async function openTracePlayer(opts: {
   port: number;
   json: string;
 }): Promise<void> {
-  const publicDir = join(REPO_ROOT, "public", "traces");
+  const publicDir = join(REPO_ROOT, "legacy", "web-app", "public", "traces");
   mkdirSync(publicDir, { recursive: true });
 
   const name = basename(opts.tracePath).replace(/\.json$/i, "") + ".json";
@@ -65,7 +68,9 @@ export async function openTracePlayer(opts: {
     const up = await probePlayer(opts.port);
     if (!up) {
       console.log(
-        `[algoverse] tip: Trace Player does not appear to be running on :${opts.port}. Start it with: npm run dev`,
+        `[algoverse] tip: the archived Trace Player is not running on :${opts.port}. ` +
+          `It is unsupported and has known vulnerable dependencies (see legacy/web-app/README.md); ` +
+          `prefer \`algoverse open <trace>\` (Studio) from the Python package.`,
       );
     }
   }

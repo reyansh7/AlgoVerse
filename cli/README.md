@@ -7,8 +7,13 @@ Trace Player.
 Python SDK  →  .trace.json  →  parseTrace  →  browser /trace
 ```
 
-Does **not** modify the frontend. It only writes a file under `public/traces/`
-and opens a URL.
+> **Legacy.** This npm CLI feeds the original v0 `.trace.json` pipeline and the
+> Next.js Trace Player, which is now archived in `legacy/web-app/` (unsupported,
+> with known vulnerable dependencies; see its README). The supported tools are
+> the Python package's `algoverse run` / `algoverse open` and Studio.
+
+It does **not** modify the frontend. It only writes a file under
+`legacy/web-app/public/traces/` and opens a URL.
 
 ---
 
@@ -17,7 +22,9 @@ and opens a URL.
 - Node.js (repo `npm install` completed)
 - Python 3 on `PATH` (`python` on Windows, `python3` elsewhere)
 - Editable SDK: `pip install -e sdk/python`
-- For browser playback: `npm run dev` (Next.js on port 3000 by default)
+- For browser playback you must install and start the archived app yourself
+  (`cd legacy/web-app && npm install && npm run dev`, port 3000). It is not
+  maintained; use `--no-open` unless you accept that.
 
 ---
 
@@ -51,8 +58,8 @@ npx algoverse run examples/bubble.py
 3. Spawn Python on the script.  
 4. Discover the written `.trace.json`.  
 5. Validate with `@algoverse/trace` `parseTrace` (requires `metadata.initial.array`).  
-6. Unless `--no-open`, copy JSON to `public/traces/` and open the player URL.  
-7. If the player port does not respond, print a tip to run `npm run dev`.
+6. Unless `--no-open`, copy JSON to `legacy/web-app/public/traces/` and open the player URL.  
+7. If the player port does not respond, print a tip pointing at the archive's README.
 
 ---
 
@@ -85,5 +92,5 @@ npx algoverse run examples/bubble.py
 | `algoverse` not recognized | Use `npm run algoverse -- run …` from repo root |
 | `No module named 'algoverse'` | `pip install -e sdk/python` |
 | Validation error on `metadata.initial.array` | Pass `metadata={"initial": {"array": […]}}` to `Trace(...)` |
-| Browser blank / tip about `npm run dev` | Start the Next app; confirm file under `public/traces/` |
+| Browser blank / tip about the archived player | The Next app is archived and not started by default; see `legacy/web-app/README.md`, or use `--no-open` |
 | Stale trace in browser | CLI cache-busts with `&t=`; hard-refresh if needed |

@@ -1,6 +1,6 @@
 """Generate deterministic Trace IR v0.2 fixtures for visual/e2e testing.
 
-Writes stack/queue/trie/table/map traces into public/traces/e2e/. Each trace
+Writes stack/queue/trie/table/map traces into legacy/web-app/public/traces/e2e/. Each trace
 is hand-narrated with generic events only (struct / node / focus / assign) so
 the fixtures exercise renderer routing by structure presence, not algorithms.
 
@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "sdk" / "python"))
 
 from algoverse import Trace  # noqa: E402
 
-OUT = ROOT / "public" / "traces" / "e2e"
+OUT = ROOT / "legacy" / "web-app" / "public" / "traces" / "e2e"
 
 
 def save(tr: Trace, name: str) -> None:
