@@ -191,3 +191,13 @@ def test_a_debugger_message_on_the_same_line_adds_nothing_to_the_output():
     assert "".join(gdbmi.program_text(line) for line in leftover) == "tail 3 "
     leftover = session._split("a whole line\r\nnext\r\n")[1]
     assert "".join(gdbmi.program_text(line) for line in leftover) == "a whole line\r\nnext\r\n"
+
+
+@needs_cxx
+@pytest.mark.skipif(os.name != "nt", reason="a Windows fast-fail")
+def test_cxx_fast_fail_keeps_the_status_the_program_dies_with(tmp_path):
+    source = ('#include <intrin.h>\n#include <iostream>\n'
+              'int main() { std::cout << "before" << std::endl; __fastfail(7); }\n')
+    code, out, _, events = _run(tmp_path, "main.cpp", source)
+    assert (code & 0xFFFFFFFF, out) == (0xC0000409, b"before\n")
+    assert events[-1]["outcome"] == "exception"

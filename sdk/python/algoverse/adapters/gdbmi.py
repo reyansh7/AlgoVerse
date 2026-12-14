@@ -2501,7 +2501,13 @@ def trace_native(
                     uncaught = True
                 if last_signal and (uncaught or exit_code):
                     uncaught = True
-                    exit_code = _signal_status(last_signal)
+                    status = exit_code & 0xFFFFFFFF
+                    if os.name == "nt" and status >= 0xC0000000:
+                        # GDB reports the NTSTATUS the process died with, which
+                        # beats a guess from the signal: a fast-fail is signal "?".
+                        exit_code = status - (1 << 32)
+                    else:
+                        exit_code = _signal_status(last_signal)
                 break
             if last_error(current) and not stop:
                 # finish in the outermost frame. Recover once; a second error
