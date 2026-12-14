@@ -8,6 +8,18 @@ Versions before 0.2.0 were not published to PyPI.
 
 ### Fixed in release hardening
 
+- Java: `Optional`, `OptionalInt`, `OptionalLong` and `OptionalDouble` are recorded.
+- C++: GDB now loads programs under paths with spaces or non-ASCII characters on Windows;
+  operator return values are recorded on Linux; a Windows fast-fail keeps its exit status.
+- A debugger that cannot run fails the run with its reason instead of reporting success.
+- TypeScript and JavaScript reached through a symlink or junction record their calls.
+- Waiting for the end of piped input is announced instead of looking like a hang.
+- Studio: the playback controls no longer overflow their panel on phones.
+- Security: the hub proves it holds the token before a client sends it, the browser is
+  launched with a one-time code, another local program cannot share the hub's port or pose
+  as the old viewer, batch tools are not handed arguments `cmd.exe` would run, and the PyPI
+  publish action is pinned to a commit.
+
 - Python: linked structures thousands of nodes deep are recorded to the end. A program near
   the recursion limit no longer fails only because it is traced, and a tracer failure is
   never reported as a complete recording. `__del__` runs when it would untraced. A target

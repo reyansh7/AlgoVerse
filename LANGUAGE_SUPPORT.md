@@ -25,9 +25,10 @@ Gaps: `complex`, `Decimal`, `Fraction`, `memoryview`, subclasses of containers,
 subclasses of scalars that carry their own attributes.
 
 **Java.** Primitives, boxed values, enums, strings, `StringBuilder`, arrays,
-collections, `BitSet`, map entries, objects and statics.
+collections, `BitSet`, map entries, `Optional` and its primitive forms (as a list
+of zero or one items), objects and statics.
 Iterators, lambdas, streams and I/O objects are not values and are not recorded.
-Gap: `Optional`.
+Collections and arrays past 256 elements are reported as a gap.
 
 **Which C/C++ compiler is used.** GCC is preferred, newest first. Clang is used
 only when no GCC works, and tracing it is not verified. Set `ALGOVERSE_CXX` or
@@ -103,6 +104,13 @@ integers, dictionaries. Objects and other types are gaps.
   the traced program. Verified on Windows for all nine languages (terminate is
   Ctrl-Break there) and on Ubuntu for Python, C, C++ and Java only. Not run on
   macOS.
+- **Redirected input:** for JavaScript, TypeScript, C, C++, Rust, Go, Java and
+  C#, input piped to `algoverse run` is read to its end before the program
+  starts. A pipe that is never closed keeps the run waiting, with a notice on
+  stderr. Use `--input FILE` or redirect from the null device.
+- **Windows batch tools:** when a tool is a `.cmd` or `.bat` file (npm's `tsc`),
+  a path containing `%` or `"`, or `& | < > ^` without a space, is refused
+  because `cmd.exe` would not pass it on unchanged.
 - **Speed:** median per program on the benchmark sets is about 0.2 s (Python),
   1.8 s (Java), and for C++ 1.6 s on Linux and 5.5 to 6.7 s on Windows. The 3 s
   target is not met for C++ on Windows. Other languages have not been measured.

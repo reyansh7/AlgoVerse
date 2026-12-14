@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 import sys
 from pathlib import Path
 
@@ -47,6 +48,32 @@ def test_python_exit_status_adds_nothing_to_stderr(tmp_path):
     assert (code, out, err) == (3, b"", b"e\n")
 
 
+def _what_gdb_reports(program, native_status) -> str:
+    """For a failing status assertion: GDB's own account of how the program ended."""
+
+    script = "".join((
+        "-exec-run\n",
+        "-data-evaluate-expression \"(unsigned)$_siginfo.ExceptionCode\"\n",
+        "-stack-list-frames 0 3\n",
+        "-exec-continue\n",
+        "-data-evaluate-expression $_exitcode\n",
+        "-list-thread-groups\n",
+        "-gdb-exit\n"))
+    proc = subprocess.Popen([find_gdb(), "--interpreter=mi", "--nx", "-q", program.name], cwd=program.parent,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    seen = []
+    try:
+        for line in script.splitlines(keepends=True):
+            proc.stdin.write(line.encode())
+            proc.stdin.flush()
+            time.sleep(3)
+        seen.append(proc.communicate(timeout=30)[0].decode("utf-8", "replace"))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        proc.kill()
+        seen.append(repr(exc))
+    return f"native={native_status}\n" + "".join(seen)
+
+
 @needs_cxx
 def test_cxx_uncaught_exception_ends_as_it_does_untraced_and_is_not_caught(tmp_path):
     source = ('#include <iostream>\n#include <stdexcept>\n'
@@ -55,7 +82,8 @@ def test_cxx_uncaught_exception_ends_as_it_does_untraced_and_is_not_caught(tmp_p
     # What the message and status are depends on the compiler's runtime library.
     subprocess.run([find_cxx(), "-std=c++17", "main.cpp", "-o", "native.exe"], cwd=tmp_path, check=True)
     native = subprocess.run([str(tmp_path / "native.exe")], cwd=tmp_path, capture_output=True, timeout=60)
-    assert (code & 0xFFFFFFFF, out) == (native.returncode & 0xFFFFFFFF, b"before\n"), err
+    assert (code & 0xFFFFFFFF, out) == (native.returncode & 0xFFFFFFFF, b"before\n"), (
+        err, _what_gdb_reports(tmp_path / "native.exe", native.returncode))
     assert native.stderr.replace(b"\r", b"") in err
     kinds = [e["k"] for e in events]
     assert "exc.raise" in kinds and "exc.handled" not in kinds
