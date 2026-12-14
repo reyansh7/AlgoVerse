@@ -238,15 +238,28 @@ def run_java(script: Path, argv: list[str], *, save: str | None, open_browser: b
         cmd.extend(["--", *argv])
         # A terminal stays attached so prompts and answers are live. A file or
         # pipe is captured and printed after the debuggee exits.
-        proc = spawn(cmd, stdout=None if interactive else subprocess.PIPE)
+        proc = spawn(cmd, stdout=None if interactive else subprocess.PIPE, stderr=None if interactive else subprocess.PIPE)
         try:
-            output = proc.communicate()[0]
+            output, errput = proc.communicate()
         finally:
             if proc.poll() is None:  # interrupted
                 kill_tree(proc)
+        from ..ir.output import OutputCapture, splice_into_file
+
+        captured = OutputCapture()
         if output:
             sys.stdout.buffer.write(output)
             sys.stdout.buffer.flush()
+            captured.feed("stdout", output)
+        if errput:
+            sys.stderr.flush()
+            sys.stderr.buffer.write(errput)
+            sys.stderr.buffer.flush()
+            captured.feed("stderr", errput)
+        if out.is_file():
+            # A run on a live terminal writes straight to it, so there is no copy to keep; say so.
+            note = ("output_not_captured", "The program ran on an interactive terminal, so its output was not copied into the recording.") if interactive else None
+            splice_into_file(out, captured, note=note)
         if open_browser and out.is_file():
             try:
                 from algoverse.cli import cmd_open

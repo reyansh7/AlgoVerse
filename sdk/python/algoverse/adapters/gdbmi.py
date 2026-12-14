@@ -30,8 +30,19 @@ from .cxx_callables import find_callables, lambda_name
 from .cxx_objects import ObjectGraph
 from .cxx_values import TypeBook, array_type, array_values, bare_type, is_handle, scalar_value, typed_items
 from .processes import kill_tree, spawn
+from ..ir.output import OutputCapture
 
 MAX_STEPS = 20000
+# A copy of the program's own stdout and stderr, kept for the recording while `trace_native` runs.
+_CAPTURE: OutputCapture | None = None
+
+
+def _note_output(stream: str, data: bytes | str) -> None:
+    """Keep a copy of bytes the program wrote and that are now passed on to the terminal."""
+    cap = _CAPTURE
+    if cap is not None:
+        cap.feed(stream, data)
+
 # What GDB expects a file name to be written in: the system code page on Windows.
 FILE_NAME_ENCODING = "mbcs" if sys.platform == "win32" else "utf-8"
 MAX_ITEMS = 256
@@ -222,6 +233,7 @@ def _emit_tty_stdout(path: Path, prefix: bytes) -> None:
     if extra:
         sys.stdout.buffer.write(extra)
         sys.stdout.buffer.flush()
+        _note_output("stdout", extra)
 
 
 class _SecurityAttributes(ctypes.Structure):
@@ -315,6 +327,7 @@ class _WindowsConsoleBridge:
             try:
                 sys.stdout.buffer.write(buf.raw[: got.value])
                 sys.stdout.buffer.flush()
+                _note_output("stdout", buf.raw[: got.value])
             except OSError:
                 return
 
@@ -986,6 +999,7 @@ class GdbSession:
                 continue
             self.stderr_tail = (self.stderr_tail + chunk)[-4096:]
             _write_stderr(chunk)
+            _note_output("stderr", chunk)
 
     def _wait_prompt(self, timeout: float = 5.0) -> str:
         """Everything up to and including the next prompt; later output stays buffered."""
@@ -1195,6 +1209,7 @@ class GdbSession:
         else:
             out.write(data)
         sys.stdout.flush()
+        _note_output("stdout", data)
 
     def _write_program(self, text: str) -> None:
         """The program's output, unchanged: as bytes, so no newline is translated."""
@@ -1206,6 +1221,7 @@ class GdbSession:
             out.write(text.encode("utf-8"))
         sys.stdout.flush()
         self.inferior_out.append(text)
+        _note_output("stdout", text)
 
     def _emit_inferior(self, recs: list[dict[str, Any]], leftover: list[str]) -> None:
         if self.relayed:
@@ -1514,6 +1530,8 @@ def trace_native(
     cxx_destructors = lang == "cpp" and re.search(r"~\w+\s*\(\s*\)[^;{=]*\{", src_text) is not None
     rust_ends = rust_fn_end_lines(src_text) if lang == "rust" else {}
     callables = find_callables(src_text) if lang == "cpp" else []
+    global _CAPTURE
+    _CAPTURE = OutputCapture()
     sess = GdbSession(gdb=gdb, binary=binary, args=argv)
     outcome = "return"
     exit_code = 0
@@ -3223,6 +3241,9 @@ def trace_native(
             "lane": 0, "reason": "tracer_error", "scope": "events",
             "detail": "no line of the program was observed",
         })
+    captured, _CAPTURE = _CAPTURE, None
+    if captured is not None and captured.any():
+        captured.write_to(lambda k, p, f: log.add(k, p, f))
     outcome, complete = session_result(outcome, exit_code, log.events)
     log.add("session.end", "observed", {
         "outcome": outcome,

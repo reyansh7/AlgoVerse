@@ -8,7 +8,7 @@ import { Replay } from "@ir1/replay";
 import { analyse, engineOf, type Analysis } from "@ir1/semantics";
 import { loadLegacyV0, type LegacyLoad } from "@ir1/legacyV0";
 import type { IrEvent } from "@ir1/types";
-import type { DiagView, FromWorker, ToWorker } from "./protocol";
+import type { DiagView, FromWorker, OutputView, ToWorker } from "./protocol";
 import { framesForInspector } from "./inspectorFrames";
 
 const LIVE_PREFIX = 60_000;
@@ -61,6 +61,23 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
     return out;
   }
 
+  function outputOf(events: IrEvent[]): OutputView[] {
+    const out: OutputView[] = [];
+    for (const e of events) {
+      if (e.k !== "x-io") continue;
+      const f = e as unknown as Record<string, unknown>;
+      if ((f.stream !== "stdout" && f.stream !== "stderr") || typeof f.text !== "string") continue;
+      out.push({
+        stream: f.stream,
+        text: f.text,
+        bytes: typeof f.bytes === "number" ? f.bytes : f.text.length,
+        truncated: f.truncated === true ? true : undefined,
+        lossy: f.lossy === true ? true : undefined,
+      });
+    }
+    return out;
+  }
+
   function snapshot() {
     timer = null;
     const n = stream.events.length;
@@ -91,6 +108,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
         corrupt: stream.corrupt,
         problems: stream.problems.slice(0, 20),
         diags: diagsOf(stream.events),
+        output: outputOf(stream.events),
       },
     });
   }

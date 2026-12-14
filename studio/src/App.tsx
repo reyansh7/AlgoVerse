@@ -18,6 +18,7 @@ import { nextBreak, toggleBreak } from "./breakpoints";
 import { currentLine, functionSpan } from "./functionSpan";
 import { Icon } from "./icons";
 import { GenericStage } from "./GenericStage";
+import { OutputPanel } from "./OutputPanel";
 import workerUrl from "./worker.ts?worker&url";
 
 type Theme = "dark" | "light";
@@ -81,7 +82,7 @@ export function App() {
   const [status, setStatus] = useState<LinkStatus>("idle");
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [inspector, setInspector] = useState(false);
-  const [tab, setTab] = useState<"diag" | "vars" | "step" | "stack" | "events">("vars");
+  const [tab, setTab] = useState<"diag" | "vars" | "step" | "stack" | "events" | "output">("vars");
   const [help, setHelp] = useState(false);
   const [bps, setBps] = useState<ReadonlySet<number>>(() => new Set());
   const [dragging, setDragging] = useState(false);
@@ -651,14 +652,15 @@ export function App() {
           {inspector && (
             <div className="drawer-body">
               <div className="tabs" role="tablist">
-                {(["diag", "vars", "step", "stack", "events"] as const).map((k) => (
+                {(["diag", "output", "vars", "step", "stack", "events"] as const).map((k) => (
                   <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)} data-testid={`tab-${k}`}>
-                    {k === "diag" ? "Diagnostics" : k === "vars" ? "Variables" : k === "step" ? "Evidence" : k === "stack" ? "Call stack" : "Raw events"}
+                    {k === "diag" ? "Diagnostics" : k === "output" ? "Output" : k === "vars" ? "Variables" : k === "step" ? "Evidence" : k === "stack" ? "Call stack" : "Raw events"}
                   </button>
                 ))}
               </div>
               <div className="tab-body">
                 {tab === "diag" && snap && <Diagnostics snap={snap} fault={fault} />}
+                {tab === "output" && <OutputPanel output={snap?.output} complete={!!snap?.complete} />}
                 {tab === "vars" && <Vars view={stateView} />}
                 {tab === "step" && step && <Evidence step={step} events={stateView?.evidence ?? []} />}
                 {tab === "stack" && <Stack view={stateView} />}

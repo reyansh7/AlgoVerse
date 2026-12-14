@@ -513,3 +513,12 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .sr-dot { fill: var(--k, var(--active)); stroke: var(--bg); stroke-width: 2; filter: drop-shadow(0 0 6px var(--k, var(--active))); }
 .sr-range { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--faint); }
 :root { --c0: var(--active); --c1: var(--idle); --c2: #e8a23c; --c3: #e06c9f; }
+
+/* Program output (stdout / stderr) */
+.io { display: flex; flex-direction: column; gap: 12px; }
+.io-note, .io-none, .io-empty { margin: 0; color: var(--muted); font-size: 12px; }
+.io-stream h4 { margin: 0 0 4px; display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; font-weight: 600; color: var(--text); }
+.io-bytes { color: var(--faint); font-weight: 400; }
+.io-stream pre { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; font: inherit; }
+.io-stream.stderr pre { border-color: color-mix(in srgb, var(--node-path) 55%, var(--line)); color: var(--node-path); }
+.io-warn { margin: 4px 0 0; color: var(--node-path); font-size: 12px; }

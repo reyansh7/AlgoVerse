@@ -21,6 +21,15 @@ export interface DiagView {
   certainty?: string;
 }
 
+/** What the program wrote to one stream, as recorded in an `x-io` event. */
+export interface OutputView {
+  stream: "stdout" | "stderr";
+  text: string;
+  bytes: number;
+  truncated?: boolean;
+  lossy?: boolean;
+}
+
 export interface Snapshot {
   /** increments per analysis; engine scenes are only valid for the version they were drawn from */
   ver: number;
@@ -32,6 +41,7 @@ export interface Snapshot {
   corrupt: boolean;
   problems: string[];
   diags?: DiagView[];
+  output?: OutputView[];
 }
 
 export interface StateView {

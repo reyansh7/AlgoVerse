@@ -282,6 +282,8 @@ class _Session:
         self.backend = None
         self.t_start = time.perf_counter()
         self._limit: int | None = None
+        self._output = None  # OutputCapture while the program runs
+        self._tee = None
 
     def _header(self, backend_name: str, caps: list[str]) -> None:
         o = self.options
@@ -344,6 +346,11 @@ class _Session:
             self.backend._fail(exc)
             ok = False
         if ok:
+            # A copy of what the program prints goes into the recording; the terminal sees the same bytes.
+            from ..ir import output as _output
+
+            self._output = _output.OutputCapture()
+            self._tee = _output.install(self._output)
             # The wrapper and the recorder's own frames count against the program's
             # recursion limit; without room of their own it would fail sooner.
             self._limit = sys.getrecursionlimit()
@@ -369,6 +376,11 @@ class _Session:
     def finish(self, outcome: str, attach_frame=None, exc: BaseException | None = None) -> Recording:
         rec = self.rec
         b = self.backend
+        if self._tee is not None:
+            from ..ir import output as _output
+
+            _output.uninstall(self._tee)
+            self._tee = None
         if b is not None:
             try:
                 b.stop(attach_frame=attach_frame)
@@ -390,6 +402,8 @@ class _Session:
             extra = {k: d[k] for k in ("hint", "component", "data") if k in d}
             log.add("diag", "observed", level=d["level"], code=d["code"], message=d["message"], **extra)
         rec._side_diags.clear()
+        if self._output is not None and self._output.any():
+            self._output.write_to(lambda k, p, f: log.add(k, p, **f))
         gaps = log.of_kind("gap")
         dropped = sum(int(e.get("dropped_events") or 0) for e in gaps)
         log.add("session.end", "observed", outcome=outcome, complete=not gaps, events=len(log.events) + 1,
