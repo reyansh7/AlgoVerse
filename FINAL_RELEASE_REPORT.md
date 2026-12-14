@@ -52,7 +52,7 @@ CI test counts (tests passed / skipped):
 
 **Skips** are tests whose toolchain or platform is absent: C and C++ on macOS (no usable GDB), the
 experimental languages where their tools are not installed, Windows-only cases elsewhere and the
-reverse, and on 3.11 the features that need `sys.monitoring`. The **6 expected failures** are async
+reverse, and on 3.11 the tests that compare the two Python tracing backends. The **6 expected failures** are async
 bodies and worker threads, which are documented as not traced.
 
 Not run: the README quick start on Linux or macOS by hand; macOS benchmarks; Studio rendering speed.
@@ -66,7 +66,7 @@ Median per program: Python 0.17 s (Windows) and 0.06 s (Linux); Java 1.51 s and 
 ## Found and fixed in this pass
 
 - **C, C++ and Rust lost every command-line argument when input was redirected or piped.** This is
-  the most serious defect found; no earlier test passed arguments and input together.
+  the most serious defect found, and the earlier test runs had not caught it.
 - The Windows console pipe could be read by other users.
 - A timed-out run was left running on systems without `ps`.
 - `algoverse serve --open` never opened the browser.
@@ -75,7 +75,9 @@ Median per program: Python 0.17 s (Windows) and 0.06 s (Linux); Java 1.51 s and 
 - A terminal test raced on macOS and failed on the merged `main`.
 - The package did not carry the licence notices of the libraries in Studio.
 
-Each code fix has a regression test, except the licence notices.
+The fixes for arguments, the pipe, cleanup, `serve --open`, the viewer, the terminal race and the
+copy of `--input` have regression tests. The other two temporary files and the licence notices do not
+(the notices were checked in the built wheel).
 
 ## Security assessment
 
