@@ -289,6 +289,7 @@ def try_open_viewer(
     *,
     port: int = DEFAULT_PORT,
     open_browser: bool = True,
+    opened: list[str] | None = None,
 ) -> bool:
     """Write the trace as one offline page and optionally open it in the browser.
 
@@ -304,6 +305,8 @@ def try_open_viewer(
         page.write_text(export_standalone_html(json.dumps(trace), title=str(trace.get("algorithm") or "Algoverse"),
                                                theme="dark"), encoding="utf-8")
         url = page.as_uri()
+        if opened is not None:
+            opened.append(url)
         print("Launching AlgoVerse...", flush=True)
         print(f"[algoverse] Player available at:\n{url}", flush=True)
         if open_browser:

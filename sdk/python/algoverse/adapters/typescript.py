@@ -11,6 +11,7 @@ from pathlib import Path
 from algoverse.diagnostics import format_location
 
 from .javascript import run_javascript
+from .processes import check_batch_arguments
 from .tools import which
 
 _TSC_ERR = re.compile(
@@ -65,6 +66,10 @@ def compile_report(script: Path, blob: str) -> list[str]:
 
 def emit_js(tsc: str, script: Path, outdir: Path) -> tuple[int, str]:
     cmd = [tsc, *_TSC_FLAGS, "--outDir", str(outdir), str(script)]
+    try:
+        check_batch_arguments(cmd)  # tsc is tsc.cmd when npm installed it
+    except OSError as exc:
+        return 2, str(exc)
     proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
     if proc.returncode and "TS5112" in (proc.stdout or ""):
         # TypeScript 6+ refuses file arguments below a tsconfig.json without this.

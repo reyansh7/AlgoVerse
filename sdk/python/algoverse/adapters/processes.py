@@ -47,7 +47,7 @@ if os.name == "nt":
         return bool(_kernel.SetInformationJobObject(job, _EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)))
 
 
-def _check_batch_arguments(command: list[str]) -> None:
+def check_batch_arguments(command: list[str]) -> None:
     """Windows runs ``.cmd`` and ``.bat`` through cmd.exe, which re-reads the arguments.
 
     ``subprocess`` quotes only what has a space, so ``& | < > ^`` in an
@@ -64,7 +64,7 @@ def _check_batch_arguments(command: list[str]) -> None:
 
 def spawn(command: list[str], **kwargs: Any) -> subprocess.Popen:
     """``subprocess.Popen`` for a debugger whose children must not be left behind."""
-    _check_batch_arguments(command)
+    check_batch_arguments(command)
     proc = subprocess.Popen(command, **kwargs)
     if os.name == "nt":
         job = _kernel.CreateJobObjectW(None, None)

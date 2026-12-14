@@ -71,3 +71,29 @@ def test_the_hub_port_cannot_be_shared():
     finally:
         other.close()
         server.server_close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe runs batch files only on Windows")
+def test_tsc_cmd_refuses_a_path_cmd_would_run(tmp_path):
+    from algoverse.adapters import typescript
+
+    tool = tmp_path / "tsc.cmd"
+    tool.write_text("@echo off\necho ran>ran.txt\n", encoding="ascii")
+    code, log = typescript.emit_js(str(tool), tmp_path / "R&D.ts", tmp_path / "out")
+    assert code != 0 and "cmd.exe" in log
+    assert not (tmp_path / "ran.txt").exists()
+
+
+def test_the_player_url_is_the_page_that_was_written(monkeypatch):
+    from algoverse import visualize
+
+    monkeypatch.setenv("ALGOVERSE_NO_PLAYER", "")
+    monkeypatch.setenv("ALGOVERSE_OPEN_PLAYER", "")
+    monkeypatch.setattr(service.webbrowser, "open", lambda *a, **k: True)
+
+    @visualize(write=False, open_player=True)
+    def run(arr):
+        return arr
+
+    run([1])
+    assert run.last_player_url.startswith("file:") and run.last_player_url.endswith("trace.html")
