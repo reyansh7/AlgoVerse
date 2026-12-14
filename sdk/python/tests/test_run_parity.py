@@ -55,7 +55,7 @@ def test_cxx_uncaught_exception_ends_as_it_does_untraced_and_is_not_caught(tmp_p
     # What the message and status are depends on the compiler's runtime library.
     subprocess.run([find_cxx(), "-std=c++17", "main.cpp", "-o", "native.exe"], cwd=tmp_path, check=True)
     native = subprocess.run([str(tmp_path / "native.exe")], cwd=tmp_path, capture_output=True, timeout=60)
-    assert (code & 0xFFFFFFFF, out) == (native.returncode & 0xFFFFFFFF, b"before\n")
+    assert (code & 0xFFFFFFFF, out) == (native.returncode & 0xFFFFFFFF, b"before\n"), err
     assert native.stderr.replace(b"\r", b"") in err
     kinds = [e["k"] for e in events]
     assert "exc.raise" in kinds and "exc.handled" not in kinds

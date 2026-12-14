@@ -1248,6 +1248,28 @@ def _signal_status(name: str) -> int:
     return -int(number) if number is not None else 1
 
 
+def _exception_code(sess: "GdbSession") -> int | None:
+    records = sess.cmd('-data-evaluate-expression "(unsigned)$_siginfo.ExceptionCode"')
+    for record in records:
+        value = str((record.get("results") or {}).get("value") or "")
+        if value.isdigit():
+            return int(value)
+    return None
+
+
+def _fatal_status(name: str, fault: int | None, exit_code: int) -> int:
+    """The status of a run that the fault ``name`` ended.
+
+    On Windows that is the exception's NTSTATUS. Some GDBs give it when the
+    process exits and others only at the fault, as ``fault``.
+    """
+    if os.name == "nt":
+        for status in (fault, exit_code & 0xFFFFFFFF):
+            if status is not None and status >= 0xC0000000:
+                return status - (1 << 32)
+    return _signal_status(name)
+
+
 def _exit_from(recs: list[dict[str, Any]]) -> int | None:
     # thread-group-exited has exit-code; *stopped reason=exited-normally / exited
     for r in recs:
@@ -2472,6 +2494,7 @@ def trace_native(
         recovered = False
         cached_frames: list[dict[str, Any]] = []
         last_signal = ""
+        last_fault: int | None = None  # Windows: the exception code at that signal
         last_fn = ""
         last_depth: str | None = None
         # Opt-in wall-clock budget (algoverse run --timeout): checked between debugger steps.
@@ -2501,13 +2524,7 @@ def trace_native(
                     uncaught = True
                 if last_signal and (uncaught or exit_code):
                     uncaught = True
-                    status = exit_code & 0xFFFFFFFF
-                    if os.name == "nt" and status >= 0xC0000000:
-                        # GDB reports the NTSTATUS the process died with, which
-                        # beats a guess from the signal: a fast-fail is signal "?".
-                        exit_code = status - (1 << 32)
-                    else:
-                        exit_code = _signal_status(last_signal)
+                    exit_code = _fatal_status(last_signal, last_fault, exit_code)
                 break
             if last_error(current) and not stop:
                 # finish in the outermost frame. Recover once; a second error
@@ -2625,6 +2642,8 @@ def trace_native(
                 # GDB cannot name the fast-fail that the newer Windows runtime raises from abort().
                 if last_signal == "?" and str(_stop_frame(stop).get("func") or "").endswith("abort"):
                     last_signal = "SIGABRT"
+                if os.name == "nt":
+                    last_fault = _exception_code(sess)
                 current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
                 steps += 1
                 continue
