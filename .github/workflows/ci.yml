@@ -265,6 +265,12 @@ jobs:
         run: |
           npm ci
           npm run build
+      # Some specs record a C++ program, and some replay a recorded fixture.
+      - name: Install g++ and gdb
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+      - name: Record the fixtures
+        working-directory: studio
+        run: npm run fixtures
       - name: Install Chromium
         working-directory: studio
         run: npx playwright install chromium --with-deps
@@ -274,6 +280,13 @@ jobs:
           # Prefer the setup-python interpreter over a missing repo-local .venv.
           ALGOVERSE_PYTHON: python
         run: npx playwright test
+      - name: Keep what failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-results
+          path: studio/test-results
+          retention-days: 3
 
   pack:
     name: Wheel and sdist (Studio bundled)
