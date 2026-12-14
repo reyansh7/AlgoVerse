@@ -230,3 +230,29 @@ def test_cxx_fast_fail_keeps_the_status_the_program_dies_with(tmp_path):
     code, out, _, events = _run(tmp_path, "main.cpp", source)
     assert (code & 0xFFFFFFFF, out) == (0xC0000409, b"before\n")
     assert events[-1]["outcome"] == "exception"
+
+
+@needs_cxx
+@pytest.mark.skipif(os.name != "nt", reason="libgcc's Windows exception code")
+def test_cxx_gcc_exception_left_to_the_runtime_filter_continues_as_untraced(tmp_path):
+    # The C runtime's filter resumes this code. Windows does not call that filter
+    # under a debugger, so the tracer has to resume it: an uncaught throw on some
+    # toolchains reaches std::terminate only this way.
+    source = ('#include <windows.h>\n#include <cstdio>\n'
+              'int main() { RaiseException(0x20474343, 0, 0, nullptr);\n'
+              '    std::puts("continued");\n    return 7; }\n')
+    code, out, _, events = _run(tmp_path, "main.cpp", source)
+    subprocess.run([find_cxx(), "-std=c++17", "main.cpp", "-o", "native.exe"], cwd=tmp_path, check=True)
+    native = subprocess.run([str(tmp_path / "native.exe")], cwd=tmp_path, capture_output=True, timeout=60)
+    assert (native.returncode, native.stdout.replace(b"\r", b"")) == (7, b"continued\n")
+    assert (code, out) == (7, b"continued\n")
+    assert events[-1]["outcome"] == "return"
+
+
+@needs_cxx
+def test_cxx_terminate_handler_runs_as_it_does_untraced(tmp_path):
+    source = ('#include <cstdio>\n#include <cstdlib>\n#include <exception>\n#include <stdexcept>\n'
+              'int main() { std::set_terminate([] { std::fputs("handled", stderr); std::_Exit(7); });\n'
+              '    throw std::runtime_error("x"); }\n')
+    code, _, err, _ = _run(tmp_path, "main.cpp", source)
+    assert code == 7 and b"handled" in err

@@ -19,3 +19,16 @@ FAST_FAIL = 0xC0000409
 def test_fault_status(monkeypatch, signal_name, fault, exit_code, expected):
     monkeypatch.setattr(gdbmi.os, "name", "nt")
     assert gdbmi._fatal_status(signal_name, fault, exit_code) & 0xFFFFFFFF == expected
+
+
+@pytest.mark.parametrize("code,flags,resumed", [
+    (0x20474343, 0, True),    # a libgcc throw nothing caught
+    (0x21474343, 0, True),    # libgcc's unwind variant of the same code
+    (0x20474343, 1, False),   # not continuable
+    (FAST_FAIL, 1, False),
+    (0xC0000005, 0, False),
+    (None, 0, False),
+    (0x20474343, None, False),
+])
+def test_only_what_the_runtime_filter_continues_is_resumed(code, flags, resumed):
+    assert gdbmi._runtime_would_resume(code, flags) is resumed

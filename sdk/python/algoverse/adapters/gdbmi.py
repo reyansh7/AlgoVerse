@@ -1248,8 +1248,18 @@ def _signal_status(name: str) -> int:
     return -int(number) if number is not None else 1
 
 
-def _exception_code(sess: "GdbSession") -> int | None:
-    records = sess.cmd('-data-evaluate-expression "(unsigned)$_siginfo.ExceptionCode"')
+def _runtime_would_resume(code: int | None, flags: int | None) -> bool:
+    """Whether the program's own C runtime would have resumed this exception.
+
+    MinGW's top-level filter continues any continuable libgcc exception, after
+    which an uncaught C++ throw goes on to std::terminate. Windows does not call
+    that filter under a debugger (mingw-w64 ``crt_handler.c``).
+    """
+    return code is not None and flags is not None and code & 0x20FFFFFF == 0x20474343 and not flags & 1
+
+
+def _exception_field(sess: "GdbSession", field: str) -> int | None:
+    records = sess.cmd(f'-data-evaluate-expression "(unsigned)$_siginfo.{field}"')
     for record in records:
         value = str((record.get("results") or {}).get("value") or "")
         if value.isdigit():
@@ -2638,12 +2648,16 @@ def trace_native(
             if reason == "signal-received":
                 # Observed OS signal, not a language exception. Do not invent exc.raise
                 # for C; continue so a handler (if any) can run.
+                fault = _exception_field(sess, "ExceptionCode") if os.name == "nt" else None
+                if fault is not None and _runtime_would_resume(fault, _exception_field(sess, "ExceptionFlags")):
+                    current = sess.cmd('-interpreter-exec console "signal 0"', running=True, timeout=run_timeout)
+                    steps += 1
+                    continue
                 last_signal = str(results.get("signal-name") or "")
                 # GDB cannot name the fast-fail that the newer Windows runtime raises from abort().
                 if last_signal == "?" and str(_stop_frame(stop).get("func") or "").endswith("abort"):
                     last_signal = "SIGABRT"
-                if os.name == "nt":
-                    last_fault = _exception_code(sess)
+                last_fault = fault
                 current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
                 steps += 1
                 continue
