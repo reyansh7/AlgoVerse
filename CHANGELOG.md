@@ -25,6 +25,10 @@ Versions before 0.2.0 were not published to PyPI.
 - JavaScript, TypeScript, C, Rust, Go and C# are labelled experimental, and `algoverse run` says so at a terminal.
 - The wheel carries the licence notices of the libraries in Studio.
 - New documentation: SDK and CLI reference, architecture, troubleshooting, quick-start examples.
+- C and C++ (and Rust, which shares the code): the debugger's start-up settings, every entry
+  breakpoint and the recovery breakpoints are sent in one write instead of one at a time. On Windows
+  each command sent alone waits about 15 ms. A C++ quicksort trace went from 4.45 s to 4.0 s and the
+  recording is identical, event for event.
 
 ### Fixed in release hardening
 
@@ -151,7 +155,7 @@ Versions before 0.2.0 were not published to PyPI.
   `docs/architecture/licenses.md` document the verified language
   matrix and optional user-level toolchains.
 
-## 0.2.0 — 2026-12-02 (prepare, not published)
+## Earlier 0.2.0 preparation notes — 2026-12-02 (never published; superseded by 0.2.0 above)
 
 Prepare-not-publish milestone (M7). This tag is built and verified locally;
 it is **not** uploaded to PyPI without a later, explicit approval.

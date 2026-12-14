@@ -86,3 +86,65 @@ Nearly all of the time is GDB stepping: each resume costs about 19 ms and each s
 command about 15 ms. Queries travel with the step, the compiler check is cached and deep stacks are
 read from the top. A faster design needs an in-process GDB backend, which the bundled debugger cannot
 host. Nothing was built.
+
+## Update: what was measured and changed after 0.2.0 was frozen (commit `cb56982`)
+
+Windows 11, GCC 16.2, GDB 18.1, one program at a time, same laptop. Every number below is from a
+single controlled program, not from the benchmark medians (those were run two at a time next to a
+browser and are not comparable with the table above).
+
+**Where a C++ trace spends its time** (quicksort, 46 lines, 178 events, warm compile cache):
+
+| Part | Seconds |
+|---|---|
+| GDB resumes with their queued queries (76, 16 ms each; 5 of them 67 ms for deep reads) | 1.58 |
+| Queries sent alone: `-data-evaluate-expression`, 45 times, 15.5 ms each | 0.70 |
+| `-break-insert`, 29 times, 15.3 ms each | 0.44 |
+| `-gdb-set`, 8 times | 0.12 |
+| Other commands (loading symbols 0.19, stack reads, finish) | 0.54 |
+| Python-side analysis, process start, tool discovery | about 1.1 |
+
+Every command sent alone costs about 15 ms whatever it does, because Windows GDB looks at its input
+pipe once per timer tick. Python's own work is small (cProfile: about 0.14 s parsing GDB's output).
+
+**Change.** The 7 start-up settings, every entry breakpoint and the per-line recovery breakpoints are
+independent, so they are now sent in one write (`GdbSession.cmd_many`). GDB wait time fell from 3.38 s
+to about 2.4 s. The recording is identical event for event (178 events, compared after removing
+timestamps and ids).
+
+| Program | Before | After |
+|---|---|---|
+| C++ quicksort, warm | 4.45 s | 4.0 to 4.05 s (three runs; one 4.6 s outlier) |
+| C++ 6-line program, warm | 1.22 to 1.27 s | 1.1 to 1.3 s |
+| C++ 6-line program, new source (compiles) | about 1.5 s | about 1.5 s |
+
+**The 3 s target is still not met on Windows for a C++ program of about 100 steps or more.** Three
+programs that are in neither benchmark set, warm, median of four runs:
+
+| Program (unseen) | Language | Lines | Events | Warm median |
+|---|---|---|---|---|
+| KMP prefix function and search | Python | 29 | 317 | 0.18 s |
+| Longest increasing subsequence (patience sorting) | Java | 35 | 277 | 1.20 s |
+| Kruskal with union-find | C++ | 43 | 395 | **5.22 s** |
+
+For C++ the floor is one GDB resume per source line at about 15 ms: Kruskal makes 175 resumes
+(2.6 s) plus 29 first-time reads and start-up, 3.6 s of GDB waits in all. Getting under 3 s would
+mean not stopping at every line, which loses lines and values; that was not done. A 6-line program
+traces in 1.1 to 1.3 s. The queries the tracer cannot know in advance (29 to 45 first-time reads per
+run) and the 15 ms per resume both need a different debugger interface. No backend was replaced.
+
+Tool discovery (compiler, debugger, standard) is about 0.4 s of the remainder. It is not cached across
+runs on purpose: a cached path to a removed or upgraded toolchain would be a worse failure than 0.4 s.
+
+**One-off cold start.** The first C++ run after the machine had been idle took 6.1 s for a six-line
+program; the next run with new source took 1.5 s. The difference is the operating system and
+antivirus reading the compiler and debugger from disk, not compilation (g++ itself takes 0.15 s).
+
+## Update: Studio checks of this pass (Chromium, 1440 x 900 and 390 x 844)
+
+- Kruskal in C++ (152 steps): moving forward through every step and then backward through every
+  step gave the same screen for all 152, and 8 random jumps matched.
+- Keyboard: Home, End, left, right and the shortcuts list work with real key presses.
+- The 390-pixel layout stacks the panels with no horizontal scroll.
+- The exported HTML makes no request beyond itself (one HTML file of 551 KB).
+- Studio frame speed was not measured again.

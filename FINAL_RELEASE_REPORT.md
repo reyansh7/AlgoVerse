@@ -15,6 +15,9 @@ publishing, and create the two GitHub environments (see [Release commands](#rele
 | C++ | GO, but slow | GO | **not supported** |
 | JavaScript, TypeScript, C, Rust, Go, C# | experimental | experimental | experimental |
 
+**Scope of this pass:** Python, C++ and Java only. JavaScript, TypeScript, C, Rust, Go and C# were
+not improved; their tests stay green and their behaviour is unchanged. They stay experimental.
+
 ## What it is
 
 A CLI and Python SDK that trace a program into one recording format (IR v1), and a local web viewer
@@ -24,14 +27,15 @@ GDB; Java through JDI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 
 ## Verified commit
 
-Code commit **`83d939a`**. Commits after it change documentation only.
+Code commit **`cb56982`** (batched GDB commands). Commits after it change documentation only.
+The previous code commit was `83d939a`.
 
 | Check | Result |
 |---|---|
-| GitHub CI on `83d939a` | 27 of 27 jobs passed |
-| Trace conformance on `83d939a` | passed |
-| Full suite, Ubuntu (WSL2, local) | 766 passed, 83 skipped, 6 expected failures, 0 failed |
-| Full suite, Windows (local, on `721960d`) | 822 passed, 2 failed; both fixed in `83d939a`, and the affected files then passed (65 of 65) |
+| GitHub CI on `cb56982` | see [CI status](#ci-status) |
+| Trace conformance on `cb56982` | passed |
+| Full suite, Windows (local, on `cb56982`) | 840 passed, 8 skipped, 6 expected failures, 0 failed |
+| Full suite, Ubuntu (WSL2, local, on `83d939a`, before the batching change) | 766 passed, 83 skipped, 6 expected failures, 0 failed. Not re-run locally on `cb56982`; CI covers Ubuntu. |
 | Recorded-values check (`benchmarks/oracle`) | 60 of 60 on Windows, Linux and CI |
 | 150-program and 100-program sets | 250 of 250 on Windows and on Linux |
 | Studio engine tests (CI) | 86 of 86 |
@@ -42,7 +46,8 @@ Code commit **`83d939a`**. Commits after it change documentation only.
 | README quick start, fresh clone and fresh virtual environment, Windows | passed |
 | Exported HTML | no external references found |
 
-CI test counts (tests passed / skipped):
+CI test counts (tests passed / skipped), measured on `83d939a`. The batching change adds 4 tests
+and removes none:
 
 | | 3.11 | 3.12 | 3.13 | 3.14 |
 |---|---|---|---|---|
@@ -59,9 +64,27 @@ Not run: the README quick start on Linux or macOS by hand; macOS benchmarks; Stu
 
 ## Performance
 
-Median per program: Python 0.17 s (Windows) and 0.06 s (Linux); Java 1.51 s and 1.1 s; C++ 4.4 to
-4.9 s and 1.45 s. The 3 s target is **missed for C++ on Windows**. Details, memory and method:
-[PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md).
+Median per program over the 150-program set: Python 0.17 s (Windows) and 0.06 s (Linux); Java
+1.51 s and 1.1 s; C++ 4.4 to 4.9 s and 1.45 s before this pass.
+
+This pass sent the GDB start-up and breakpoint commands in one batch (each command sent alone costs
+about 15 ms on Windows). The recording of the test program was the same before and after, and the full suite, the 250
+benchmark programs and the 60 recorded-value checks pass. Three programs that are in neither
+benchmark set, warm, median of four runs: Python KMP 0.18 s, Java longest increasing subsequence
+1.20 s, C++ Kruskal (43 lines, 395 events) **5.22 s**.
+
+The 3 s target is **met for Python and Java and for small C++ programs (6 lines: 1.1 to 1.3 s),
+and missed for C++ on Windows from about 100 steps up**. The remaining cost is one debugger resume
+per source line at about 15 ms each; avoiding it would mean skipping lines, which was not done.
+Details, memory and method: [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md).
+
+## Checked by hand in this pass
+
+Unseen programs (Python KMP, Java longest increasing subsequence, C++ Kruskal) were traced, and the
+recorded values were compared with the program's own results, including every state of the C++
+union-find array step by step. Studio was driven in a real browser: scrubber and keyboard moves
+forward and back give the same state, a narrow (mobile) window lays out correctly, and an exported
+HTML file opens with no network access. Screenshots were reviewed by eye, not only asserted.
 
 ## Found and fixed in this pass
 
@@ -117,6 +140,22 @@ The full list is in [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md). The ones most li
 - C++ and Java need a `main`, and read piped input to the end before starting.
 - An old GDB (MinGW.org 7.6) records less, and says so.
 - Go can record a wrong value after `sort.Ints`; one-line C# methods record no values, without a gap.
+- C++ on Windows is slow for programs of about 100 steps or more (5 s for 175 steps); see Performance.
+- Studio's final "Finished" step can show a stale line pointer and answer text; Studio does not show
+  the program's own output; the Java chart scales bars to the whole run.
+- A run killed hard (not by `--timeout`) can leave its temporary directory behind.
+- macOS is covered by tests only, not by benchmarks, and C++ is not supported there.
+
+## CI status
+
+`cb56982` (CI run 49370502287): all four Windows jobs, which hold the changed GDB code, passed, and
+so did Trace conformance. One job, "Unseen programs java 1/2", failed at its
+`actions/download-artifact` step with `ECONNRESET` (a GitHub network error) before any Algoverse code
+ran, and the "All 150 programs accounted for" job failed because that shard was missing. Only the
+failed jobs were re-run, with no change to code or tests. Result of the re-run: **27 of 27 jobs passed**.
+
+The release dry run (`publish.yml`, target `dry-run`, uploads nothing) is run on the documentation
+commit that follows; its result is in the hand-off message, not in this file.
 
 ## Release artifacts
 
