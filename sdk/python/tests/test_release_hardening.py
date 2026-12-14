@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import io
 import os
 import subprocess
 import sys
@@ -117,3 +118,56 @@ def test_the_legacy_viewer_refuses_a_public_address() -> None:
 def test_a_double_quote_is_refused_rather_than_changed() -> None:
     with pytest.raises(ValueError, match="double quote"):
         gdbmi._run_arguments(['say "hi"'])
+
+DEBUGGER_LOOKALIKES = (
+    "#include <cstdio>\n#include <iostream>\nint main() {\n"
+    '  const char* lines[] = {"=thread-exited,x", "=== result ===", "*** stars ***", "*stopped", "^done", "~\\"q\\"",\n'
+    '    "&log", "@at", "(gdb)", "(gdb) ", "1^done", "+plus", "", "  indented", "tab\\there", "back\\\\slash"};\n'
+    "  for (const char* line : lines) std::cout << line << std::endl;\n"
+    '  std::printf("\\xff\\xfe no newline");\n  return 0;\n}\n'
+)
+
+
+@pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs g++ and gdb")
+@pytest.mark.parametrize("fed", [b"", b"x\n"], ids=["null-input", "piped-input"])
+def test_output_that_looks_like_debugger_messages_is_the_programs(tmp_path: Path, fed: bytes) -> None:
+    source = tmp_path / "look.cpp"
+    source.write_text(DEBUGGER_LOOKALIKES, encoding="utf-8")
+    expected = [b"=thread-exited,x", b"=== result ===", b"*** stars ***", b"*stopped", b"^done", b'~"q"', b"&log",
+                b"@at", b"(gdb)", b"(gdb) ", b"1^done", b"+plus", b"", b"  indented", b"tab\there", b"back\\slash",
+                b"\xff\xfe no newline"]
+
+    done = subprocess.run(
+        [sys.executable, "-m", "algoverse", "run", "--no-open", str(source)], input=fed,
+        capture_output=True, timeout=300, check=False, cwd=tmp_path, env={**os.environ, "ALGOVERSE_OPEN": "0"},
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.replace(b"\r\n", b"\n").split(b"\n") == expected
+
+
+@pytest.mark.skipif(os.name != "nt" or not (find_cxx() and find_gdb()), reason="Windows GDB argument limit")
+def test_a_refused_argument_is_reported_without_a_crash(tmp_path: Path) -> None:
+    source = tmp_path / "a.cpp"
+    source.write_text("int main() { return 0; }\n", encoding="utf-8")
+
+    done = subprocess.run(
+        [sys.executable, "-m", "algoverse", "run", "--no-open", "--save", "t.avtrace", str(source), 'say "hi"'],
+        input=b"x\n", capture_output=True, timeout=300, check=False, cwd=tmp_path,
+        env={**os.environ, "ALGOVERSE_OPEN": "0"},
+    )
+
+    assert done.returncode != 0
+    assert b"double quote" in done.stderr and b"Traceback" not in done.stderr, done.stderr
+    saved = tmp_path / "t.avtrace"
+    assert not saved.exists() or '"complete":true' not in saved.read_text(encoding="utf-8").replace(" ", "")
+
+
+def test_expected_output_survives_a_character_split_between_two_writes() -> None:
+    from algoverse.cli import _Tee
+
+    tee = _Tee(io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
+    tee.buffer.write(b"caf\xc3")
+    tee.buffer.write(b"\xa9\n")
+
+    assert "".join(tee.parts) == "caf\u00e9\n"

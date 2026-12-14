@@ -1,11 +1,13 @@
 # Language support
 
 One rule for every language: a value the tracer cannot read is named in a `gap`
-event and the recording says `complete: false`. It is never guessed.
+event and the recording says `complete: false`. It is never guessed. Python may also
+shorten a very large value and mark it `trunc` (see below); that alone does not make a recording
+incomplete.
 
 Checked on Windows with GCC and, with GCC 16, a Python-enabled GDB, and on
-Ubuntu (GCC 15, GDB 17) for Python, Java, C and C++. macOS has not been run for
-these changes, and C and C++ tracing is not available there (no usable GDB).
+Ubuntu (GCC 15, GDB 17) for Python, Java, C and C++. On macOS the Python and Java
+tests run in CI; C and C++ tracing is not available there (no usable GDB).
 
 | Language | Level | What is checked |
 |---|---|---|
@@ -25,7 +27,9 @@ guessed) has not been verified for them.
 tuples, objects (including `__slots__`).
 Of a container with more than 1,000 items, only the first 1,000 are in its first
 record, marked `trunc`; later changes anywhere in it are recorded, and the
-recording is still `complete: true`.
+recording is still `complete: true`. Studio shows such a container with "+ more".
+Strings over 200 characters and structures nested more than three deep are
+shortened the same way.
 Gaps: `complex`, `Decimal`, `Fraction`, `memoryview`, subclasses of containers,
 subclasses of scalars that carry their own attributes.
 
@@ -124,8 +128,8 @@ its calls but no values, without a gap; method arguments are recorded as locals,
 - **Windows batch tools:** when a tool is a `.cmd` or `.bat` file (npm's `tsc`),
   a path containing `%` or `"`, or `& | < > ^` without a space, is refused
   because `cmd.exe` would not pass it on unchanged.
-- **Arguments with a double quote (C, C++, Rust on Windows):** when input is redirected, GDB on
-  Windows cannot pass such an argument faithfully, so the run is refused.
+- **Arguments with a double quote (C, C++, Rust on Windows):** when input is not typed at
+  a terminal, GDB on Windows cannot pass such an argument faithfully, so the run is refused.
 - **`--timeout` with a debugger:** the limit is checked between debugger steps, so a single long
   step can overrun it by up to 15 s.
 - **Speed:** median per program on the benchmark sets is under 0.2 s (Python),

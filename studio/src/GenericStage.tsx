@@ -1,6 +1,6 @@
 ﻿import type { StateView } from "./protocol";
 import type { ObjState } from "@ir1/replay";
-import { display, valueKey } from "@ir1/replay";
+import { display, hiddenLabel, valueKey } from "@ir1/replay";
 import type { IrEvent, Value } from "@ir1/types";
 import type { NumSeries } from "@ir1/semantics";
 import { SeriesStrip } from "./SeriesStrip";
@@ -82,7 +82,7 @@ function Header({ name, o, hot, op }: { name: string; o: ObjState; hot: boolean;
   return (
     <div className="gx-head">
       <span className="gx-name">{name}</span>
-      <span className="gx-type">{o.kind === "object" ? `${o.type?.name ?? "object"} object` : `${o.type?.name ?? o.kind} · ${n}`}</span>
+      <span className="gx-type">{o.kind === "object" ? `${o.type?.name ?? "object"} object` : `${o.type?.name ?? o.kind} · ${n}${o.trunc ? "+" : ""}`}</span>
       {hot && op && <span className="gx-op">{opLabel(op)}</span>}
     </div>
   );
@@ -108,7 +108,7 @@ function Sequence({ name, o, objs, mut, curAt }: { name: string; o: ObjState; ob
             {curAt.get(q)?.map((c) => <span key={c} className="gx-cur" data-cursor={c}>▲ {c}</span>)}
           </div>
         ))}
-        {o.items.length > shown.length && <span className="gx-more">+{o.items.length - shown.length}</span>}
+        {(o.trunc || o.items.length > shown.length) && <span className="gx-more">{hiddenLabel(o, o.items.length, shown.length)}</span>}
         {o.items.length === 0 && <span className="gx-empty">empty</span>}
       </div>
     </section>
@@ -165,6 +165,7 @@ function Mapping({ name, o, objs, mut }: { name: string; o: ObjState; objs: Map<
           );
         })}
         {o.entries.length === 0 && <span className="gx-empty">empty</span>}
+        {(o.trunc || o.entries.length > 24) && <span className="gx-more">{hiddenLabel(o, o.entries.length, 24)}</span>}
       </div>
     </section>
   );
@@ -195,7 +196,7 @@ function Nested({ o, objs, mut }: { o: ObjState; objs: Map<number, ObjState>; mu
             <span key={valueKey(v)} className="gx-nv">{short(v, objs, 1)}</span>
           </span>
         ))}
-        {o.entries.length > 12 && <span className="gx-more">+{o.entries.length - 12}</span>}
+        {(o.trunc || o.entries.length > 12) && <span className="gx-more">{hiddenLabel(o, o.entries.length, 12)}</span>}
         {o.entries.length === 0 && <span className="gx-empty">empty {tname}</span>}
         {mut && <span className="gx-op">{opLabel(mut.op)}</span>}
       </div>
@@ -212,7 +213,7 @@ function Nested({ o, objs, mut }: { o: ObjState; objs: Map<number, ObjState>; mu
           {ordered && <span className="gx-idx">{q}</span>}
         </div>
       ))}
-      {o.items.length > shown.length && <span className="gx-more">+{o.items.length - shown.length}</span>}
+      {(o.trunc || o.items.length > shown.length) && <span className="gx-more">{hiddenLabel(o, o.items.length, shown.length)}</span>}
       {o.items.length === 0 && <span className="gx-empty">empty {tname}</span>}
       {mut && <span className="gx-op">{opLabel(mut.op)}</span>}
     </div>
@@ -225,11 +226,11 @@ function short(v: Value, objs: Map<number, ObjState>, depth = 0): string {
   if (!o) return "…";
   if (o.kind === "object") {
     if (depth > 0) return `${o.type?.name ?? "object"}(…)`;
-    return `${o.type?.name ?? "object"}(${o.entries.slice(0, 3).map(([k, x]) => `${k.t === "str" ? k.v : "?"}=${short(x, objs, 1)}`).join(", ")}${o.entries.length > 3 ? ", …" : ""})`;
+    return `${o.type?.name ?? "object"}(${o.entries.slice(0, 3).map(([k, x]) => `${k.t === "str" ? k.v : "?"}=${short(x, objs, 1)}`).join(", ")}${o.trunc || o.entries.length > 3 ? ", …" : ""})`;
   }
   if (depth > 0) return o.kind === "dict" ? "{…}" : o.type?.name === "tuple" ? "(…)" : "[…]";
-  if (o.kind === "dict") return `{${o.entries.slice(0, 3).map(([k, x]) => `${short(k, objs, 1)}: ${short(x, objs, 1)}`).join(", ")}${o.entries.length > 3 ? ", …" : ""}}`;
+  if (o.kind === "dict") return `{${o.entries.slice(0, 3).map(([k, x]) => `${short(k, objs, 1)}: ${short(x, objs, 1)}`).join(", ")}${o.trunc || o.entries.length > 3 ? ", …" : ""}}`;
   const inner = o.items.slice(0, 4).map((x) => short(x, objs, 1)).join(", ");
-  return o.type?.name === "tuple" ? `(${inner})` : `[${inner}${o.items.length > 4 ? ", …" : ""}]`;
+  return o.type?.name === "tuple" ? `(${inner})` : `[${inner}${o.trunc || o.items.length > 4 ? ", …" : ""}]`;
 }
 

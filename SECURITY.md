@@ -40,5 +40,6 @@ a debugger and a subprocess do not contain it. Only trace code you would run any
 
 ## Trust in a recording
 
-A traced C or C++ program writes to the same stream the debugger reports on. A program written to
-imitate debugger messages could put values into its own recording that it never had.
+A traced program runs with your permissions, so a hostile one can interfere with its own tracer.
+Treat the recording of code you do not trust as untrusted too. With a very old GDB (before 8), a C
+or C++ program also shares the debugger's output stream and could imitate its messages.

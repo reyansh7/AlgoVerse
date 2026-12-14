@@ -1025,13 +1025,13 @@ function fmt(v: Value | undefined, objs: Map<number, StateView["objects"][number
     if (depth > 1) return o.kind === "dict" ? "{…}" : "[…]";
     if (o.kind === "dict") {
       const body = o.entries.slice(0, 12).map(([k, x]) => `${fmt(k, objs, depth + 1)}: ${fmt(x, objs, depth + 1)}`).join(", ");
-      return `{${body}${o.entries.length > 12 ? ", …" : ""}}`;
+      return `{${body}${o.trunc || o.entries.length > 12 ? ", …" : ""}}`;
     }
     const body = o.items.slice(0, 24).map((x) => fmt(x, objs, depth + 1)).join(", ");
     const tn = o.type?.name ?? o.kind;
     const open = tn === "tuple" ? "(" : tn === "set" ? "{" : "[";
     const close = tn === "tuple" ? ")" : tn === "set" ? "}" : "]";
-    return `${tn === "deque" ? "deque(" : ""}${open}${body}${o.items.length > 24 ? ", …" : ""}${close}${tn === "deque" ? ")" : ""}`;
+    return `${tn === "deque" ? "deque(" : ""}${open}${body}${o.trunc || o.items.length > 24 ? ", …" : ""}${close}${tn === "deque" ? ")" : ""}`;
   }
   return display(v);
 }

@@ -92,7 +92,7 @@ subprocesses and temporary files. It found no release blocker in the supported p
 
 Accepted risks, described in [SECURITY.md](SECURITY.md): the one-time code is tied to a user on Linux
 only; the experimental JavaScript, TypeScript and Go tracers open unauthenticated local ports; a
-program can imitate debugger messages in its own C or C++ recording; the legacy viewer takes
+program can interfere with its own tracer; the legacy viewer takes
 recordings from any local process.
 
 Smaller items left open: each traced run keeps a small watcher process until the parent exits (Linux

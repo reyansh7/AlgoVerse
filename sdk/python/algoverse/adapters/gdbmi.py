@@ -922,6 +922,8 @@ class GdbSession:
     _buf: bytearray = field(default_factory=bytearray, repr=False)  # read, not yet consumed
     _token: int = 0
     inferior_out: list[str] = field(default_factory=list)
+    # The program writes to its own file, so nothing on GDB's pipe is its output.
+    relayed: bool = field(default=False, init=False)
     stderr_tail: bytes = field(default=b"", repr=False)  # the end of the program's stderr
     _err_thread: threading.Thread | None = field(default=None, init=False, repr=False)
     env: dict[str, str] | None = None
@@ -1147,6 +1149,15 @@ class GdbSession:
                     leftover.append(s + end if position == len(segments) - 1 and not record_last else s)
         return recs, leftover
 
+    def _write_program_bytes(self, data: bytes) -> None:
+        sys.stdout.flush()
+        out = getattr(sys.stdout, "buffer", None)
+        if out is None:
+            sys.stdout.write(data.decode("utf-8", "replace"))
+        else:
+            out.write(data)
+        sys.stdout.flush()
+
     def _write_program(self, text: str) -> None:
         """The program's output, unchanged: as bytes, so no newline is translated."""
         sys.stdout.flush()
@@ -1159,6 +1170,8 @@ class GdbSession:
         self.inferior_out.append(text)
 
     def _emit_inferior(self, recs: list[dict[str, Any]], leftover: list[str]) -> None:
+        if self.relayed:
+            return
         for rec in recs:
             if rec.get("kind") == "@" and rec.get("text"):
                 self._write_program(str(rec["text"]))
@@ -1481,6 +1494,9 @@ def trace_native(
     tty_copy: Path | None = None
     tty_prefix = b""
     bridge: _WindowsConsoleBridge | None = None
+    relay: _OutputRelay | None = None
+    timed_out = False  # read after the run, however early it stopped
+    refused = ""  # likewise
     try:
         sess.start()
         sess.cmd("-gdb-set confirm off")
@@ -1591,11 +1607,17 @@ def trace_native(
             quoted = f'"{device}"' if " " in device else device
             sess.cli(f"set inferior-tty {quoted}")
             recs = sess.cmd("-exec-run", running=True, timeout=run_timeout)
-        elif stdin_path is not None:
-            redirected = re.sub(r"([$`])", r"\\\1", str(stdin_path.resolve()).replace("\\", "/").replace('"', ""))
+        elif not tty_file and (stdin_path is not None or not (sys.platform == "win32" and _gdb_major(gdb) < 8)):
+            # Stdout goes to a file of its own: on GDB's pipe it cannot be told
+            # apart from the debugger's messages.
+            relay = _OutputRelay(sess)
+            redirects = f'> {_redirect_path(relay.path)}'
+            if stdin_path is not None:
+                redirects = f'< {_redirect_path(stdin_path)} {redirects}'
             sess.cli("set startup-with-shell on")
+            sess.relayed = True
             # ``run`` replaces the argument list, so the arguments go with it.
-            recs = sess.cli(f'run {_run_arguments(argv)}< "{redirected}"', running=True, timeout=run_timeout)
+            recs = sess.cli(f"run {_run_arguments(argv)}{redirects}", running=True, timeout=run_timeout)
         else:
             recs = sess.cmd("-exec-run", running=True, timeout=run_timeout)
         code = _exit_from(recs)
@@ -3115,6 +3137,8 @@ def trace_native(
             sess.close()
         except Exception:  # noqa: BLE001
             pass
+        if relay is not None:
+            relay.close()  # after the program has gone, so that all of it is read
         if tty_copy is not None:
             _emit_tty_stdout(tty_copy, tty_prefix)
             try:
@@ -3964,6 +3988,45 @@ def _rust_hashmap_entries(evaluate, name: str) -> list[tuple[Any, Any]] | None:
     return entries
 
 
+def _redirect_path(path: Path) -> str:
+    """``path`` as written after ``<`` or ``>``."""
+    text = str(path.resolve()).replace("\\", "/").replace('"', "")
+    return '"' + re.sub(r"([$`])", r"\\\1", text) + '"'
+
+
+class _OutputRelay:
+    """Pass what the program writes to its stdout file on to ours, byte for byte, as it grows."""
+
+    def __init__(self, session: GdbSession) -> None:
+        handle, name = tempfile.mkstemp(prefix="algoverse-stdout-", suffix=".txt")
+        os.close(handle)
+        self.path = Path(name)
+        self._session = session
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        with self.path.open("rb") as written:
+            while True:
+                last = self._done.is_set()  # asked before the read, so nothing is left behind
+                chunk = written.read(65536)
+                if chunk:
+                    self._session._write_program_bytes(chunk)
+                elif last:
+                    return
+                else:
+                    self._done.wait(0.02)
+
+    def close(self) -> None:
+        self._done.set()
+        self._thread.join(timeout=30)
+        try:
+            self.path.unlink()
+        except OSError:
+            pass
+
+
 def _run_arguments(argv: list[str]) -> str:
     """``argv`` as typed after ``run`` next to a redirection, each followed by a space.
 
@@ -3980,7 +4043,7 @@ def _run_arguments(argv: list[str]) -> str:
         if '"' in argument:
             raise ValueError(
                 f"GDB on Windows cannot pass the argument {argument!r} to a program whose input "
-                "is redirected; type the input at a terminal or remove the double quote"
+                "or output is redirected; type the input at a terminal or remove the double quote"
             )
         core = argument.rstrip("\\")
         words.append(f'"{core}"' + argument[len(core):])

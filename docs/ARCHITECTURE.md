@@ -23,7 +23,7 @@ program ──> tracer ──> IR v1 events (.avtrace) ──> engine ──> St
 ## Rules the code holds to
 
 1. **A trace never invents a value.** Over a cap or for an unreadable type, the value is `opaque`
-   and a `gap` event says why.
+   and a `gap` event says why. Python instead shortens very large values and marks them `trunc`.
 2. **A recording that missed something is not complete.** Any `gap` means `complete: false`, apart
    from C's note that the language has no exceptions.
 3. **The program behaves as without the tracer:** stdout, stderr and exit status.

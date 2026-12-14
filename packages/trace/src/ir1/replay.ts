@@ -112,6 +112,13 @@ export function display(v: Value | undefined): string {
   }
 }
 
+/** What to write after the first `cap` of `count` recorded items. A container cut
+ * at the recording limit has an unknown size, so no number is given for it. */
+export function hiddenLabel(o: ObjState, count: number, cap: number): string {
+  if (o.trunc) return "+ more";
+  return count > cap ? `+${count - cap}` : "";
+}
+
 function objFromSnap(oid: number, type: TypeRef, snap: Snapshot): ObjState {
   return {
     oid,

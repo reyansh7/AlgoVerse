@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import os
 import runpy
 import sys
@@ -52,10 +53,12 @@ class _BufTee:
     def __init__(self, real, parts: list[str]):
         self.real = real
         self.parts = parts
+        # Writes end anywhere, so a character may arrive in two of them.
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
 
     def write(self, data):
         if isinstance(data, bytes):
-            self.parts.append(data.decode("utf-8", "replace"))
+            self.parts.append(self.decoder.decode(data))
         else:
             self.parts.append(str(data))
         return self.real.write(data)

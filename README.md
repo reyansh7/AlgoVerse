@@ -20,6 +20,7 @@ call stack, and the structures you built. No animation code, no account, no API 
   from the shape of the recorded data, not from function or variable names.
 - **It says what it does not know.** A value the tracer cannot read is recorded as a `gap`, and the
   recording is marked incomplete (Python, C++ and Java; see [Language support](LANGUAGE_SUPPORT.md)).
+  Very large values are shown cut short and marked as such.
 - **Same behaviour as without it.** stdin, stdout, stderr and exit status are kept; Algoverse's own
   messages go to stderr, prefixed `algoverse:`.
 - **Offline.** The viewer is inside the package. A recording can be exported as one HTML file.
@@ -38,7 +39,8 @@ C++ tracing is **not available on macOS** (no usable GDB), and it is slow on Win
 ## Quick start
 
 Algoverse is not on PyPI yet, so build the wheel from this repository. You need Git, Python 3.11+
-and Node 22+ (Node is only needed to build the viewer, not to use the package).
+and Node 22+ (Node is only needed to build the viewer, not to use the package). On Windows write
+`python`; on Linux and macOS it may be `python3`.
 
 ```bash
 git clone https://github.com/reyansh7/AlgoVerse.git
@@ -47,8 +49,10 @@ cd studio
 npm ci
 npm run build
 cd ..
-pip wheel ./sdk/python --no-deps -w dist
-pip install dist/algoverse-0.2.0-py3-none-any.whl
+python -m venv .venv
+source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip wheel ./sdk/python --no-deps -w dist
+python -m pip install dist/algoverse-0.2.0-py3-none-any.whl
 ```
 
 Then:
