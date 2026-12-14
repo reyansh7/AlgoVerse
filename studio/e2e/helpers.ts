@@ -75,7 +75,7 @@ export function stopHub(run: Run) {
 export async function openRun(page: Page, script: string): Promise<Run> {
   const run = start(script);
   const url = await waitFor(() => existsSync(run.urlFile) && readFileSync(run.urlFile, "utf8"));
-  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#session=[0-9a-f-]+&token=[A-Za-z0-9_-]{22,}$/);
+  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#session=[0-9a-f-]+&code=[A-Za-z0-9_-]{32}$/);
   await page.goto(url + "", { waitUntil: "domcontentloaded" });
   return run;
 }

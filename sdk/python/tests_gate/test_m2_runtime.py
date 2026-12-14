@@ -93,9 +93,11 @@ def test_browser_is_requested_through_webbrowser_before_the_function_returns(mon
         assert state["opened_before_return"] is True
         url, new, at = calls[0]
         assert at < state["returned_at"] and new == 2
-        assert re.fullmatch(r"http://127\.0\.0\.1:\d+/#session=[0-9a-f-]+&token=[A-Za-z0-9_-]{22,}", url)
+        # The browser's command line gets a one-time code, never the token.
+        assert re.fullmatch(r"http://127\.0\.0\.1:\d+/#session=[0-9a-f-]+&code=[A-Za-z0-9_-]{32}", url)
         rec = trace.last
-        assert rec.url == url
+        session, token = rec.url.split("&token=")
+        assert url.startswith(session + "&") and token not in url
         assert rec.timings["browser_launch_request_s"] < rec.timings.get("hub_ready_s", 0) + 1.0
         assert rec.wait_live(10)
     finally:

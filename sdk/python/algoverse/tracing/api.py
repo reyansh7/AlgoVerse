@@ -240,7 +240,9 @@ class _LiveLink:
         self.rec.timings["browser_launch_request_s"] = time.perf_counter() - self.t_start
         try:
             import webbrowser
-            ok = webbrowser.open(url, new=2)
+
+            from ..runtime import hub_client
+            ok = webbrowser.open(hub_client.launch_url(url), new=2)
         except Exception:  # noqa: BLE001
             ok = False
         if not ok:
@@ -261,7 +263,9 @@ def _flush_live_at_exit() -> None:
             _stderr("Opening Studio...")
         try:
             import webbrowser
-            if not webbrowser.open(url, new=2):
+
+            from ..runtime import hub_client
+            if not webbrowser.open(hub_client.launch_url(url), new=2):
                 _stderr(f"could not launch a browser; open {url}")
         except Exception:  # noqa: BLE001
             _stderr(f"could not launch a browser; open {url}")

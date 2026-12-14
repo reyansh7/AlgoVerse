@@ -295,7 +295,8 @@ def cmd_open(trace: str, *, out: str | None, open_browser: bool, theme: str, pri
     if open_browser:
         import webbrowser
         try:
-            ok = webbrowser.open(uri, new=2)
+            from .runtime import hub_client
+            ok = webbrowser.open(hub_client.launch_url(uri), new=2)
         except Exception as exc:  # noqa: BLE001
             _stderr(f"WARNING could not open a browser: {exc}")
             return 0
@@ -404,7 +405,8 @@ def cmd_serve(*, port: int, idle: float, open_browser: bool) -> int:
     if open_browser:
         import webbrowser
         try:
-            webbrowser.open(url, new=2)
+            from .runtime import hub_client
+            webbrowser.open(hub_client.launch_url(url), new=2)
         except Exception as exc:  # noqa: BLE001
             _stderr(f"WARNING could not open a browser: {exc}")
     import threading

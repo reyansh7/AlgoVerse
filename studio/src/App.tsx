@@ -6,7 +6,7 @@ import { display } from "@ir1/replay";
 import type { IrEvent, Value } from "@ir1/types";
 import type { FromWorker, Snapshot, StateView, ToWorker } from "./protocol";
 import { classifyTrace } from "@ir1/classify";
-import { follow, latestSession, readFileText, readParams, type LinkStatus } from "./source";
+import { follow, latestSession, readFileText, readParams, redeemCode, type LinkStatus } from "./source";
 import { exportStandaloneHtml, downloadText } from "./exportHtml";
 import { usePlayback, SPEEDS } from "./playback";
 import { createSession } from "./session";
@@ -93,6 +93,7 @@ export function App() {
   const rawRef = useRef("");
   const reduced = useReducedMotion();
   const params = useMemo(readParams, []);
+  const redeemed = useRef<Promise<string | null> | null>(null);
   const reqId = useRef(0);
   const pending = useRef(new Map<number, (m: FromWorker) => void>());
 
@@ -223,15 +224,23 @@ export function App() {
   // hub connection — wait for the worker so the first SSE batch is not dropped
   useEffect(() => {
     if (!workerReady) return;
-    if (!params.token) return;
+    if (!params.token && !params.code) return;
     const ctl = new AbortController();
     (async () => {
-      const sid = params.session ?? (await latestSession(params.token!).catch(() => null));
+      // One redemption per page, however often this effect runs.
+      redeemed.current ??= params.code ? redeemCode(params.code, params.token) : Promise.resolve(params.token);
+      const token = await redeemed.current;
+      if (ctl.signal.aborted) return;
+      if (!token) {
+        setStatus("denied");
+        return;
+      }
+      const sid = params.session ?? (await latestSession(token).catch(() => null));
       if (!sid) {
         setStatus("offline");
         return;
       }
-      await follow(sid, params.token!, onLines, setStatus, ctl.signal);
+      await follow(sid, token, onLines, setStatus, ctl.signal);
     })();
     return () => ctl.abort();
   }, [params, onLines, workerReady]);
@@ -503,7 +512,7 @@ export function App() {
       </header>
 
       {!a || !timeline || !n ? (
-        <>{loadError && <p className="load-error" data-testid="load-error" role="alert">{loadError}</p>}<Empty status={status} hasToken={!!params.token} dragging={dragging} onOpen={() => fileRef.current?.click()} /></>
+        <>{loadError && <p className="load-error" data-testid="load-error" role="alert">{loadError}</p>}<Empty status={status} hasToken={!!(params.token || params.code)} dragging={dragging} onOpen={() => fileRef.current?.click()} /></>
       ) : (
         <main className="body" style={{ ["--code-w" as string]: `${codeW}px` }}>
           <section className="panel code-panel" aria-label="Algorithm">
