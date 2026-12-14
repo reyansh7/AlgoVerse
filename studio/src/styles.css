@@ -255,6 +255,11 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
   .legend { display: none; }
   .status { margin-right: 0; }
 }
+@media (max-width: 520px) {
+  .controls { grid-template-columns: auto 1fr; }
+  .ctl-mid { justify-self: end; }
+  .ctl-right { grid-column: 1 / -1; justify-self: end; }
+}
 
 .skip {
   position: absolute;

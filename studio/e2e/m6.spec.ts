@@ -167,7 +167,7 @@ test("visual evidence: light/dark × desktop/mobile", async ({ page }) => {
     // Best-effort pixel baseline: generated on first run, compared afterwards.
     const snapDir = join(here, "m6.spec.ts-snapshots");
     mkdirSync(snapDir, { recursive: true });
-    await expect(page).toHaveScreenshot(`${s.name}.png`, {
+    await expect.soft(page).toHaveScreenshot(`${s.name}.png`, {
       maxDiffPixelRatio: 0.03,
       animations: "disabled",
     });
@@ -197,5 +197,18 @@ test("axe: no serious or critical violations when a trace is loaded", async ({ p
     const serious = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(serious, serious.map((v) => `${v.id}: ${v.help}`).join("\n")).toEqual([]);
     writeFileSync(join(M6, "axe.json"), JSON.stringify(results.violations, null, 2));
+  }
+});
+
+test("the playback controls stay inside their panel on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openStudio(page);
+  await openFile(page, V0);
+  await ready(page, /Bubble sort/);
+  const panel = (await page.locator(".stage-panel").boundingBox())!;
+  for (const part of [".ctl-left", ".ctl-mid", ".ctl-right"]) {
+    const box = (await page.locator(part).boundingBox())!;
+    expect(box.x, part).toBeGreaterThanOrEqual(panel.x);
+    expect(box.x + box.width, part).toBeLessThanOrEqual(panel.x + panel.width);
   }
 });
