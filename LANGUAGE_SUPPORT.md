@@ -12,9 +12,11 @@ these changes, and C and C++ tracing is not available there (no usable GDB).
 | Python | Supported | Unit and gate tests, 20 truth programs, 95 benchmark programs |
 | Java | Supported | Unit tests, 20 truth programs, 78 benchmark programs |
 | C++ | Supported, with named gaps; slow on Windows | Unit tests, 20 truth programs, 77 benchmark programs (1 incomplete on Linux) |
-| JavaScript, TypeScript | Beta | Unit, conformance and value-capture tests. No truth or benchmark programs |
-| C | Beta | Unit, conformance and value-capture tests. No truth or benchmark programs |
+| JavaScript, TypeScript, C | Experimental | Unit, conformance and value-capture tests. No truth or benchmark programs |
 | Rust, Go, C# | Experimental | Conformance tests and one value-capture test each |
+
+`algoverse run` prints a notice for an experimental language. The rule above (a value is never
+guessed) has not been verified for them.
 
 ## What is recorded
 
@@ -65,7 +67,8 @@ pointers. Structs, non-nil pointers and nested slices are gaps.
 still show its earlier order, without a gap.
 
 **C#.** Integers, floats, `bool`, simple strings, `null`, lists and arrays of
-integers, dictionaries. Objects and other types are gaps.
+integers, dictionaries. Objects and other types are gaps. A method written on a single line records
+its calls but no values, without a gap; method arguments are recorded as locals, not as arguments.
 
 ## Known limits
 
@@ -118,6 +121,11 @@ integers, dictionaries. Objects and other types are gaps.
 - **Windows batch tools:** when a tool is a `.cmd` or `.bat` file (npm's `tsc`),
   a path containing `%` or `"`, or `& | < > ^` without a space, is refused
   because `cmd.exe` would not pass it on unchanged.
-- **Speed:** median per program on the benchmark sets is about 0.2 s (Python),
-  1.8 s (Java), and for C++ 1.6 s on Linux and 5.5 to 6.7 s on Windows. The 3 s
-  target is not met for C++ on Windows. Other languages have not been measured.
+- **Arguments with a double quote (C, C++, Rust on Windows):** when input is redirected, GDB on
+  Windows cannot pass such an argument faithfully, so the run is refused.
+- **`--timeout` with a debugger:** the limit is checked between debugger steps, so a single long
+  step can overrun it by up to 15 s.
+- **Speed:** median per program on the benchmark sets is 0.2 to 0.3 s (Python),
+  about 1.9 s (Java), and for C++ 1.5 to 1.9 s on Linux and 5.2 to 6.5 s on
+  Windows. The 3 s target is not met for C++ on Windows. Other languages have not
+  been measured.

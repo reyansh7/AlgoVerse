@@ -12,6 +12,7 @@ import json
 import os
 import queue
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -223,6 +224,10 @@ def _emit_tty_stdout(path: Path, prefix: bytes) -> None:
         sys.stdout.buffer.flush()
 
 
+class _SecurityAttributes(ctypes.Structure):
+    _fields_ = [("length", ctypes.c_uint32), ("descriptor", ctypes.c_void_p), ("inherit", ctypes.c_int)]
+
+
 class _WindowsConsoleBridge:
     """Connect a Windows inferior to the terminal GDB itself cannot open.
 
@@ -247,7 +252,21 @@ class _WindowsConsoleBridge:
             ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p,
         ]
         kernel.CreateNamedPipeW.restype = ctypes.c_void_p
-        handle = kernel.CreateNamedPipeW(self.name, 0x3 | 0x00080000, 0x8, 1, 65536, 65536, 0, None)
+        # The default permissions let everyone read the pipe, and with it what is typed.
+        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        convert = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+        convert.argtypes = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+        kernel.LocalFree.argtypes = [ctypes.c_void_p]
+        descriptor = ctypes.c_void_p()
+        if not convert("D:P(A;;GA;;;OW)", 1, ctypes.byref(descriptor), None):
+            return None
+        attributes = _SecurityAttributes(ctypes.sizeof(_SecurityAttributes), descriptor, False)
+        try:
+            handle = kernel.CreateNamedPipeW(
+                self.name, 0x3 | 0x00080000, 0x8, 1, 65536, 65536, 0, ctypes.byref(attributes)
+            )
+        finally:
+            kernel.LocalFree(descriptor)
         if not handle or handle == ctypes.c_void_p(-1).value:
             return None
         return handle
@@ -1253,7 +1272,8 @@ def _runtime_would_resume(code: int | None, flags: int | None) -> bool:
 
     MinGW's top-level filter continues any continuable libgcc exception, after
     which an uncaught C++ throw goes on to std::terminate. Windows does not call
-    that filter under a debugger (mingw-w64 ``crt_handler.c``).
+    that filter under a debugger (mingw-w64 ``crtexe.c``,
+    ``cpp_unhandled_exception_filter``).
     """
     return code is not None and flags is not None and code & 0x20FFFFFF == 0x20474343 and not flags & 1
 
@@ -1574,7 +1594,8 @@ def trace_native(
         elif stdin_path is not None:
             redirected = re.sub(r"([$`])", r"\\\1", str(stdin_path.resolve()).replace("\\", "/").replace('"', ""))
             sess.cli("set startup-with-shell on")
-            recs = sess.cli(f'run < "{redirected}"', running=True, timeout=run_timeout)
+            # ``run`` replaces the argument list, so the arguments go with it.
+            recs = sess.cli(f'run {_run_arguments(argv)}< "{redirected}"', running=True, timeout=run_timeout)
         else:
             recs = sess.cmd("-exec-run", running=True, timeout=run_timeout)
         code = _exit_from(recs)
@@ -3941,6 +3962,29 @@ def _rust_hashmap_entries(evaluate, name: str) -> list[tuple[Any, Any]] | None:
         seen.add(ident)
         entries.append((key, val))
     return entries
+
+
+def _run_arguments(argv: list[str]) -> str:
+    """``argv`` as typed after ``run`` next to a redirection, each followed by a space.
+
+    POSIX GDB hands the line to ``/bin/sh``. Windows GDB splits it itself: it
+    keeps quoted text as it is, needs trailing backslashes outside the quotes,
+    and has no dependable way to write a double quote, so that one is refused.
+    """
+    words = []
+    for argument in argv:
+        _mi_quote(argument)  # no line breaks
+        if os.name != "nt":
+            words.append(shlex.quote(argument))
+            continue
+        if '"' in argument:
+            raise ValueError(
+                f"GDB on Windows cannot pass the argument {argument!r} to a program whose input "
+                "is redirected; type the input at a terminal or remove the double quote"
+            )
+        core = argument.rstrip("\\")
+        words.append(f'"{core}"' + argument[len(core):])
+    return "".join(word + " " for word in words)
 
 
 def _mi_quote(s: str) -> str:

@@ -402,14 +402,19 @@ def cmd_serve(*, port: int, idle: float, open_browser: bool) -> int:
         _stderr(f"Studio {url}")
     else:
         _stderr(f"token written to {home / 'hub.json'}")
-    if open_browser:
+    import threading
+
+    def browse() -> None:
         import webbrowser
         try:
             from .runtime import hub_client
             webbrowser.open(hub_client.launch_url(url), new=2)
         except Exception as exc:  # noqa: BLE001
             _stderr(f"WARNING could not open a browser: {exc}")
-    import threading
+
+    # The launch code is asked of this hub, so it must be serving by then.
+    if open_browser:
+        threading.Thread(target=browse, daemon=True).start()
     watcher = threading.Thread(target=srv.idle_watch, daemon=True)
     watcher.start()
     try:
@@ -492,7 +497,10 @@ def cmd_test(script: str, cases: str, *, timeout: float, open_browser: bool) -> 
         fd, name = tempfile.mkstemp(prefix="algoverse-case-", suffix=".txt")
         os_write(fd, first["input"])
         _stderr("tracing the first wrong answer")
-        cmd_run(script, [], open_browser=True, save=None, stdin_path=name)
+        try:
+            cmd_run(script, [], open_browser=True, save=None, stdin_path=name)
+        finally:
+            Path(name).unlink(missing_ok=True)
     return 1 if failed else 0
 
 
@@ -583,7 +591,10 @@ def _trace_call(script: Path, case: dict) -> None:
     import os
     os.write(fd, (body + trailer).encode("utf-8"))
     os.close(fd)
-    cmd_run(name, [], open_browser=True, save=None)
+    try:
+        cmd_run(name, [], open_browser=True, save=None)
+    finally:
+        Path(name).unlink(missing_ok=True)
 
 
 def normalize_preview(text: str) -> str:
@@ -705,6 +716,8 @@ def _run_and_compare(args) -> int:
     finally:
         if tee is not None:
             sys.stdout = tee.real
+        if stdin_path is not None and stdin_path != args.input:
+            Path(stdin_path).unlink(missing_ok=True)  # the copy without the byte order mark
     if expected is None:
         return code
     from .judge import compare_output

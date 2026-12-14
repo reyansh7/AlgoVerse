@@ -4,7 +4,23 @@ All notable changes to the Algoverse product (Python SDK + Studio) are
 documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.2.0 were not published to PyPI.
 
-## Unreleased
+## 0.2.0 (2026-12-14)
+
+### Security and correctness
+
+- C, C++ and Rust: command-line arguments were lost whenever input was redirected or piped. They now
+  reach the program unchanged.
+- The Windows console pipe used for interactive C and C++ input is readable by its owner only.
+- A timed-out run is cleaned up on systems without `ps`.
+- `algoverse serve --open` opens the browser.
+- Temporary copies of inputs are deleted.
+- The legacy viewer refuses to listen on a non-loopback address.
+
+### Changed
+
+- JavaScript, TypeScript, C, Rust, Go and C# are labelled experimental, and `algoverse run` says so.
+- The wheel carries the licence notices of the libraries in Studio.
+- New documentation: SDK and CLI reference, architecture, troubleshooting, quick-start examples.
 
 ### Fixed in release hardening
 

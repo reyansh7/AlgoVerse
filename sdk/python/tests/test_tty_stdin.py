@@ -57,7 +57,11 @@ def run_in_pty(args: list[str], typed: bytes, *, ready: bytes, timeout: float = 
             time.sleep(0.5)
             os.write(master, typed)
             sent = True
+    # The terminal can close a moment before the exit is reported: wait, within the same limit.
     done, status = os.waitpid(pid, os.WNOHANG)
+    while done == 0 and time.time() < deadline:
+        time.sleep(0.05)
+        done, status = os.waitpid(pid, os.WNOHANG)
     if done == 0:
         os.kill(pid, signal.SIGKILL)
         os.waitpid(pid, 0)
@@ -69,6 +73,13 @@ def _trace(tmp_path: Path, name: str, source: str, ready: bytes) -> tuple[int | 
     src = tmp_path / name
     src.write_text(source, encoding="utf-8")
     return run_in_pty([sys.executable, "-m", "algoverse", "run", "--no-open", str(src)], b"21\n", ready=ready)
+
+
+def test_the_harness_waits_for_a_child_that_closed_the_terminal_first():
+    """EOF on the terminal can arrive before the exit does; that is not a hang."""
+    script = "import os,time; print('done', flush=True); [os.close(f) for f in (0,1,2)]; time.sleep(1.0); os._exit(7)"
+    code, screen = run_in_pty([sys.executable, "-c", script], b"", ready=b"never printed", timeout=30.0)
+    assert code == 7 and "done" in screen, (code, screen)
 
 
 def test_python_reads_from_a_real_terminal(tmp_path):

@@ -18,6 +18,8 @@ def runtime_js_trace() -> Path:
     return Path(__file__).resolve().parent / "runtime" / "js_trace.mjs"
 
 
+# Checked by the release gates. Python is traced elsewhere and is not dispatched here.
+_RELEASED_LANGUAGES = {"cpp", "java"}
 _STDIN_LANGUAGES = {"javascript", "typescript", "c", "cpp", "rust", "go", "java", "csharp"}
 
 
@@ -93,6 +95,11 @@ def run_language(lang: str, script: Path, argv: list[str], *, save: str | None, 
                 "Traced stdin is supported for every shipped language.\n"
             )
             return 2
+        if lang not in _RELEASED_LANGUAGES:
+            sys.stderr.write(
+                f"algoverse: {lang} tracing is experimental; "
+                "the recording may be wrong or incomplete\n"
+            )
         if lang == "javascript":
             from .javascript import run_javascript
             return run_javascript(script, argv, save=save, open_browser=open_browser, stdin_path=stdin_path)

@@ -1,5 +1,8 @@
 # Public Python API specification
 
+> **Design proposal, kept as history.** It describes more than was built. For what exists, see
+> [`docs/SDK.md`](../SDK.md).
+
 **Status:** Proposed (ADR-0014). Sections are marked **[existing]** (works in
 `algoverse 0.2.0` today) or **[proposed]** (specified, not implemented).
 `from algoverse import trace` currently raises `ImportError`.

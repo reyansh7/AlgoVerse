@@ -5,7 +5,10 @@ Algoverse traces a program into IR v1 and replays that recording in Studio. A ch
 ## Setup
 
 ```bash
-cd studio && npm ci && npm run build
+cd studio
+npm ci
+npm run build
+cd ..
 pip install -e "./sdk/python[dev]"
 algoverse doctor
 ```
@@ -14,10 +17,14 @@ algoverse doctor
 
 ## Checks
 
+Run each from the repository root.
+
 ```bash
-cd studio && npm test
-pytest sdk/python/tests
-algoverse run examples/m5/insertion_shift.py --no-open
+cd sdk/python && python -m pytest -q tests tests_gate   # about 10 minutes
+cd packages/trace && npm test
+cd studio && npx tsc --noEmit -p . && npm test && npx playwright test
+node scripts/check-no-algorithm-branching.mjs
+python benchmarks/unseen/run.py                         # needs jsonschema and the toolchains
 ```
 
 ## Where a change goes

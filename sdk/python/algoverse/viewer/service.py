@@ -489,6 +489,8 @@ class ViewerServer(ThreadingHTTPServer):
 
 
 def serve_forever(*, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> None:
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError("the viewer has no authentication for loading traces; only a loopback address is allowed")
     dist = viewer_dist_dir()
     if not dist.is_dir():
         raise RuntimeError(f"Viewer dist missing: {dist}")

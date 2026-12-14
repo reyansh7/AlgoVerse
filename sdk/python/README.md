@@ -1,37 +1,22 @@
-# Algoverse Python SDK
+# Algoverse
 
-Trace a running Python program into language-independent IR v1 and inspect
-it in Studio. This package is a *producer* (ADR-0015). Structure and
-animation are inferred from evidence, not from the function name.
+**See your code run.** Algoverse executes your real Python, C++ or Java program under a tracer or
+debugger, records what it actually did, and replays it step by step in a local viewer. No animation
+code, no account, no cloud. Zero Python dependencies.
 
-Requires Python ≥ 3.11. Zero runtime
-dependencies. Node is not required to *install or run* a built wheel.
-
-## Install
-
-From a wheel (no Node, no checkout):
+![Dijkstra in Python: the graph, the distance list and the heap](https://raw.githubusercontent.com/reyansh7/AlgoVerse/main/docs/images/studio-dijkstra-python.png)
 
 ```bash
-pip install algoverse-0.2.0-py3-none-any.whl
+pip install algoverse
 ```
-
-From this repository, after `cd studio && npm run build` so
-`algoverse/_studio` exists:
-
-```bash
-pip install -e sdk/python
-```
-
-## Quick start
 
 ```python
 from algoverse import trace
 
 @trace
 def bubble_sort(arr):
-    n = len(arr)
-    for i in range(n - 1):
-        for j in range(n - i - 1):
+    for i in range(len(arr) - 1):
+        for j in range(len(arr) - i - 1):
             if arr[j] > arr[j + 1]:
                 arr[j], arr[j + 1] = arr[j + 1], arr[j]
     return arr
@@ -42,29 +27,24 @@ bubble_sort([5, 4, 3, 2])
 Or from the shell:
 
 ```bash
-algoverse run script.py --save out.avtrace
-algoverse inspect out.avtrace
-algoverse open out.avtrace
+algoverse run script.py
+algoverse run solution.cpp
+algoverse run Main.java
 algoverse doctor
 ```
 
-`@visualize` still exists for one minor release: it maps onto `@trace`,
-emits `DeprecationWarning`, and uses the transparent tracer.
+C++ needs `g++` with `gdb`, and Java needs a JDK, on `PATH` or under `ALGOVERSE_TOOLCHAIN_DIR`.
+The tools are not inside the package. Both need a program with a `main`.
 
-Headless: `ALGOVERSE_OPEN=0` or `@trace(open=False)`. Quiet stderr:
-`ALGOVERSE_QUIET=1`.
+| Language | Level |
+|---|---|
+| Python 3.11+, Java | Supported |
+| C++ | Supported on Windows and Linux, with named gaps; slow on Windows; not on macOS |
+| JavaScript, TypeScript, C, Rust, Go, C# | Experimental: may be wrong or incomplete |
 
-## CLI
+**Algoverse is not a sandbox.** Traced code runs with your permissions.
 
-See `docs/architecture/m7.md` and `docs/architecture/api.md` §8.
-
-## C++ and Java
-
-`algoverse run solution.cpp` and `algoverse run Main.java` trace programs that have a `main`.
-They need `g++` with `gdb`, or a JDK, on `PATH` or under `ALGOVERSE_TOOLCHAIN_DIR`;
-`algoverse doctor` shows what was found. The tools are not inside the wheel. C++ tracing is
-slow (tens of seconds for small programs), and containers over 256 elements are cut, which
-marks the recording incomplete.
-
-Adapters for JavaScript, TypeScript, C, Rust, Go and C# are included and experimental.
-See the repository `README.md` for what has been verified.
+- [Full documentation](https://github.com/reyansh7/AlgoVerse#readme)
+- [SDK and CLI reference](https://github.com/reyansh7/AlgoVerse/blob/main/docs/SDK.md)
+- [Language support and limitations](https://github.com/reyansh7/AlgoVerse/blob/main/LANGUAGE_SUPPORT.md)
+- [Troubleshooting](https://github.com/reyansh7/AlgoVerse/blob/main/docs/TROUBLESHOOTING.md)

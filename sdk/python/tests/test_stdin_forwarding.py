@@ -14,7 +14,7 @@ from algoverse.adapters.cpp import find_cxx
 from algoverse.adapters.gdbmi import names_written
 
 REPO = Path(__file__).resolve().parents[3]
-LEGACY = REPO / "legacy.cpp"
+LEGACY = Path(__file__).with_name("fixtures") / "legacy.cpp"
 INPUT = "5 5 1\n2 1 2 4 3\n1 2 5 2\n3 5 3 4 1\n1 1 3 1\n2 3 4 5 2\n"
 EXPECTED = "0 3 1 3 2"
 

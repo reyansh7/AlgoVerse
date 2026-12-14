@@ -12,6 +12,7 @@ import os
 import signal
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Iterable
 
 if os.name == "nt":
@@ -106,6 +107,23 @@ def kill_tree(proc: subprocess.Popen) -> None:
     proc.kill()
 
 
+def _process_table() -> str:
+    """``pid ppid`` lines. A slim container has no ``ps``; Linux still has /proc."""
+    try:
+        return subprocess.run(["ps", "-A", "-o", "pid=,ppid="], check=False, capture_output=True, text=True).stdout
+    except OSError:
+        pass
+    lines = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            # The name, in parentheses, may hold spaces: the parent is the second field after it.
+            parent = stat.read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()[1]
+        except (OSError, IndexError):
+            continue
+        lines.append(f"{stat.parent.name} {parent}")
+    return "\n".join(lines)
+
+
 def _kill(pids: Iterable[int]) -> None:
     for pid in pids:
         try:
@@ -115,7 +133,7 @@ def _kill(pids: Iterable[int]) -> None:
 
 
 def _descendants(root: int) -> list[int]:
-    listing = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], check=False, capture_output=True, text=True).stdout
+    listing = _process_table()
     children: dict[int, list[int]] = {}
     for line in listing.split("\n"):
         fields = line.split()

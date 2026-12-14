@@ -6,7 +6,7 @@
 
 Sprint 2 does **not** add algorithms, data structures, languages, decorators, or Learn→Trace migration (those are later sprints).
 
-Source of truth: [`docs/MIGRATION.md`](./MIGRATION.md), [`docs/TRACE.md`](./TRACE.md), [`REPORT.md`](../REPORT.md).
+Source of truth: [`docs/MIGRATION.md`](./MIGRATION.md), [`docs/TRACE.md`](./TRACE.md), [`REPORT.md`](history/REPORT.md).
 
 ---
 
@@ -149,7 +149,7 @@ Source of truth: [`docs/MIGRATION.md`](./MIGRATION.md), [`docs/TRACE.md`](./TRAC
 |-------|--------|
 | **Goal** | Remove confirmed-unused aliases/shims/deps without touching Learn pipelines. |
 | **Why** | Dead code confuses contributors and implies unfinished migrations. |
-| **Files** | Per [`REPORT.md`](../REPORT.md) Delete list: unused renderer aliases, deprecated re-exports, unused npm deps (verify first) |
+| **Files** | Per [`REPORT.md`](history/REPORT.md) Delete list: unused renderer aliases, deprecated re-exports, unused npm deps (verify first) |
 | **Outcome** | Smaller, clearer tree. |
 | **Acceptance** | `npm run build` and `npm run test:trace` pass; Learn routes still load. |
 | **Difficulty** | Medium (careful verification) |
