@@ -1103,6 +1103,44 @@ class GdbSession:
             results += [r for r in recs if r.get("kind") == "^"]
         self.ready.update(zip(commands, results))
 
+    def cmd_many(self, commands: list[str], *, timeout: float = 8.0) -> list[list[dict[str, Any]]]:
+        """Send independent non-running MI commands in one write.
+
+        Each is answered exactly as ``cmd`` would answer it, in order: the list
+        holds, per command, the records up to and including its result. Sent one
+        by one, each waits for Windows GDB's next look at its input pipe (about
+        15 ms), which is most of the start-up time of a small program.
+        """
+        if not commands:
+            return []
+        assert self.proc is not None and self.proc.stdin is not None
+        lines = []
+        for command in commands:
+            self._token += 1
+            lines.append(f"{self._token}{command}\n")
+        self.proc.stdin.write("".join(lines).encode("utf-8", "replace"))
+        self.proc.stdin.flush()
+        groups: list[list[dict[str, Any]]] = []
+        current: list[dict[str, Any]] = []
+        while len(groups) < len(commands):
+            blob = self._wait_prompt(timeout=timeout)
+            if not blob:
+                break  # the debugger stopped answering; the next command reports it
+            recs, leftover = self._split(blob)
+            self._emit_inferior(recs, leftover)
+            for record in recs:
+                if record.get("kind") == "prompt":
+                    continue  # the prompt between two answers belongs to neither
+                current.append(record)
+                if record.get("kind") == "^":
+                    groups.append(current)
+                    current = []
+        if current and len(groups) < len(commands):
+            groups.append(current)
+        while len(groups) < len(commands):
+            groups.append([])
+        return groups
+
     def cli(self, command: str, *, running: bool = False, timeout: float = 8.0) -> list[dict[str, Any]]:
         """Send a GDB CLI command (needed on GDB 7.6, which lacks some MI catch commands)."""
         if command == "run" or command.startswith("run "):
@@ -1499,16 +1537,19 @@ def trace_native(
     refused = ""  # likewise
     try:
         sess.start()
-        sess.cmd("-gdb-set confirm off")
-        sess.cmd("-gdb-set pagination off")
-        sess.cmd("-gdb-set style enabled off")  # no ANSI codes in errors or values
-        # A shell wrapper (the Windows default) can exit before the inferior
-        # exists; the next step then fails with "The program is not being run."
-        sess.cmd("-gdb-set startup-with-shell off")
-        sess.cmd("-gdb-set new-console off")
-        # Older GDB ignores unknown set commands with an error; that is fine.
-        sess.cmd(f"-gdb-set print elements {MAX_ITEMS}")
-        sess.cmd("-gdb-set print repeats 0")
+        # Sent in one write (each alone waits about 15 ms on Windows). Older GDB
+        # ignores unknown set commands with an error; that is fine.
+        sess.cmd_many([
+            "-gdb-set confirm off",
+            "-gdb-set pagination off",
+            "-gdb-set style enabled off",  # no ANSI codes in errors or values
+            # A shell wrapper (the Windows default) can exit before the inferior
+            # exists; the next step then fails with "The program is not being run."
+            "-gdb-set startup-with-shell off",
+            "-gdb-set new-console off",
+            f"-gdb-set print elements {MAX_ITEMS}",
+            "-gdb-set print repeats 0",
+        ])
         if env:
             for k, v in env.items():
                 sess.cli(f"set environment {k}={v}")
@@ -1547,33 +1588,37 @@ def trace_native(
                 if isinstance(bkpt, dict) and bkpt.get("number"):
                     entry_breakpoints.add(str(bkpt["number"]))
 
-        if lang == "cpp":
-            for body in callables:
-                records = sess.cmd(f"-break-insert {_mi_quote(f'{source.name}:{body.first}')}")
-                mark_entry(records)
-                if not body.is_lambda:
-                    continue
-                # A lambda's line also belongs to the function around it, and
-                # that location can sit on a caller's resume address, where it
-                # stops ``finish`` before the returned value is reported.
-                for rec in records:
-                    bkpt = (rec.get("results") or {}).get("bkpt")
-                    places = bkpt.get("locations") if isinstance(bkpt, dict) else None
-                    for place in places or []:
-                        if not re.search(r"lambda|operator\s*\(\)", str(place.get("func") or "")):
-                            sess.cmd(f"-break-disable {place.get('number')}")
+        # Every entry breakpoint is independent of the others, so they are sent
+        # in one write, in this order: callable lines, function entries, program entry.
+        callable_bodies = list(callables) if lang == "cpp" else []
+        entry_fns = sorted(user_fns - lambda_names - {"main"}) if lang in {"c", "cpp"} else []
+        inserts = [f"-break-insert {_mi_quote(f'{source.name}:{body.first}')}" for body in callable_bodies]
+        inserts += [f"-break-insert --source {_mi_quote(source.name)} --function {fn}" for fn in entry_fns]
+        inserts.append(f"-break-insert {_mi_quote(entry)}")
+        answered = sess.cmd_many(inserts)
+        for body, records in zip(callable_bodies, answered):
+            mark_entry(records)
+            if not body.is_lambda:
+                continue
+            # A lambda's line also belongs to the function around it, and
+            # that location can sit on a caller's resume address, where it
+            # stops ``finish`` before the returned value is reported.
+            for rec in records:
+                bkpt = (rec.get("results") or {}).get("bkpt")
+                places = bkpt.get("locations") if isinstance(bkpt, dict) else None
+                for place in places or []:
+                    if not re.search(r"lambda|operator\s*\(\)", str(place.get("func") or "")):
+                        sess.cmd(f"-break-disable {place.get('number')}")
         # Do not step into the C++ standard library. Those frames are not the
         # algorithm, and printing them on every line dominates the trace.
         for pat in ("^std::", "^__gnu_cxx::", "^__cxxabiv1::"):
             sess.cli(f"skip -rfunction {pat}")
         entry_points: set[str] = set()
-        if lang in {"c", "cpp"}:
-            for fn_name in sorted(user_fns - lambda_names - {"main"}):
-                inserted = sess.cmd(f"-break-insert --source {_mi_quote(source.name)} --function {fn_name}")
-                if any(r.get("kind") == "^" and r.get("cls") == "done" for r in inserted):
-                    entry_points.add(fn_name)
-                    mark_entry(inserted)
-        recs = sess.cmd(f"-break-insert {_mi_quote(entry)}")
+        for fn_name, inserted in zip(entry_fns, answered[len(callable_bodies):]):
+            if any(r.get("kind") == "^" and r.get("cls") == "done" for r in inserted):
+                entry_points.add(fn_name)
+                mark_entry(inserted)
+        recs = answered[-1]
         if last_error(recs):
             # Fall back to an unquoted insert or the C ABI main.
             recs = sess.cmd(f"-break-insert {entry}")
@@ -1914,11 +1959,14 @@ def trace_native(
             from the recording.
             """
             if not recovery_points:
+                lines_to_mark = []
                 for number, text in enumerate(src_lines, 1):
                     code_text = text.strip()
                     if not code_text or code_text.startswith(("//", "/*", "*", "#", "}")):
                         continue
-                    for rec in sess.cmd(f"-break-insert {_mi_quote(f'{source.name}:{number}')}"):
+                    lines_to_mark.append(f"-break-insert {_mi_quote(f'{source.name}:{number}')}")
+                for answered_lines in sess.cmd_many(lines_to_mark):  # one write, not one per line
+                    for rec in answered_lines:
                         bkpt = (rec.get("results") or {}).get("bkpt")
                         if isinstance(bkpt, dict) and bkpt.get("number"):
                             recovery_points.append(str(bkpt["number"]))
