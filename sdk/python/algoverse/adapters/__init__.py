@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 ADAPTERS = ("python", "javascript", "typescript", "c", "cpp", "go", "java", "rust", "csharp")
@@ -41,6 +42,9 @@ def stdin_is_console(stream=None) -> bool:
         return False
 
 
+STDIN_NOTICE_SECONDS = 3.0
+
+
 def spool_piped_stdin(stdin_path: Path | None) -> Path | None:
     """Turn a redirected pipe into a file. A terminal is left alone so the program can read it live.
 
@@ -52,10 +56,23 @@ def spool_piped_stdin(stdin_path: Path | None) -> Path | None:
     stream = sys.stdin
     if stream is None or stdin_is_console(stream):
         return None
+    done = threading.Event()
+
+    def announce() -> None:
+        if not done.wait(STDIN_NOTICE_SECONDS):
+            sys.stderr.write("algoverse: waiting for the end of input on stdin; "
+                             "close it, redirect from the null device, or use --input FILE\n")
+            sys.stderr.flush()
+
+    notice = threading.Thread(target=announce, daemon=True)
+    notice.start()
     try:
         data = stream.buffer.read()
     except Exception:  # noqa: BLE001
         return None
+    finally:
+        done.set()
+        notice.join()
     # Empty input still becomes a file: the program must see end of file, not
     # inherit the debugger's own command pipe.
     fd, name = tempfile.mkstemp(prefix="algoverse-stdin-", suffix=".txt")
