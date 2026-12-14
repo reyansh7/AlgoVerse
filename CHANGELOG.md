@@ -8,6 +8,10 @@ Versions before 0.2.0 were not published to PyPI.
 
 ### Security and correctness
 
+- C, C++ and Rust: output lines that look like debugger messages (starting with `=`, `***`, `^`, `~`,
+  `&`, `@`, or `(gdb)`) were lost. The program's output now goes to its own file.
+- Studio drew a container cut at the recording limit as if it were the whole list.
+
 - C, C++ and Rust: command-line arguments were lost whenever input was redirected or piped. They now
   reach the program unchanged.
 - The Windows console pipe used for interactive C and C++ input is readable by its owner only.

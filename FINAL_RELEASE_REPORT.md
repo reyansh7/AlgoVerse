@@ -67,6 +67,12 @@ Median per program: Python 0.17 s (Windows) and 0.06 s (Linux); Java 1.51 s and 
 
 - **C, C++ and Rust lost every command-line argument when input was redirected or piped.** This is
   the most serious defect found, and the earlier test runs had not caught it.
+- **C, C++ and Rust lost output lines that looked like debugger messages** (`=== result ===`,
+  `*** stars ***`), on Windows and Linux. The recording was marked incomplete, the output was wrong.
+- Studio drew a list cut at 1,000 items as a chart of the whole list, and counted its hidden items
+  wrongly.
+- A refused argument on Windows ended in a Python traceback.
+- `--expected` could reject correct C++ output when a character arrived in two pieces.
 - The Windows console pipe could be read by other users.
 - A timed-out run was left running on systems without `ps`.
 - `algoverse serve --open` never opened the browser.
