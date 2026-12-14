@@ -4,7 +4,9 @@ The first beta. Algoverse runs your real program under a tracer or debugger and 
 values, comparisons, writes, the call stack and the structures you built. It works offline and needs
 no animation code.
 
-This is a **pre-release**. `pip` does not choose it unless you ask:
+This is a **pre-release**. Once a stable release exists, `pip` will skip betas unless you ask. While
+`0.2.0b1` is the only version on the index, a plain `pip install algoverse` also picks it (PEP 440:
+a pre-release is used when nothing else matches), so say what you mean:
 
 ```bash
 pip install --pre algoverse          # or: pip install algoverse==0.2.0b1

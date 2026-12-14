@@ -48,9 +48,10 @@ Algoverse is not on PyPI yet, so build the wheel from this repository. You need 
 and Node 22+ (Node is only needed to build the viewer, not to use the package). On Windows write
 `python`; on Linux and macOS it may be `python3`.
 
-The version is a PEP 440 pre-release (`0.2.0b1`). When it is uploaded, `pip` will not pick it by
-default: you will need `pip install --pre algoverse` or an exact `algoverse==0.2.0b1`. The Python
-package has no runtime dependencies.
+The version is a PEP 440 pre-release (`0.2.0b1`). When it is uploaded, use `pip install --pre
+algoverse` or an exact `algoverse==0.2.0b1`. (While it is the only version on the index a plain
+`pip install algoverse` also installs it; once a stable release exists, plain `pip install` will skip
+betas.) The Python package has no runtime dependencies.
 
 ```bash
 git clone https://github.com/reyansh7/AlgoVerse.git
