@@ -1,12 +1,13 @@
-# Final release report: Algoverse 0.2.0
+# Final release report: Algoverse 0.2.0b1 (first beta)
 
-Date: 2026-12-14. Branch `release/v0.2.0-finalize`, on top of `main` at `ecb785a` (the merge of PR 2).
+Date: 2026-12-15. Branch `release/v0.2.0-finalize`, on top of `main` at `ecb785a`. Supersedes the
+report for the unreleased `0.2.0` (see Git history); that version was never uploaded and is folded
+into `0.2.0b1`.
 
 ## Verdict
 
-**GO** to publish 0.2.0 as a beta, supporting Python, Java and C++, with the limitations below.
-Three things must happen first, each needing the owner: merge this branch, set up PyPI trusted
-publishing, and create the two GitHub environments (see [Release commands](#release-commands)).
+**GO for a beta release of Python, C++ and Java, after the owner-side steps below. No code blocker
+is open.** Nothing has been merged, tagged or published.
 
 | | Windows | Linux | macOS |
 |---|---|---|---|
@@ -15,208 +16,189 @@ publishing, and create the two GitHub environments (see [Release commands](#rele
 | C++ | GO, but slow | GO | **not supported** |
 | JavaScript, TypeScript, C, Rust, Go, C# | experimental | experimental | experimental |
 
-**Scope of this pass:** Python, C++ and Java only. JavaScript, TypeScript, C, Rust, Go and C# were
-not improved; their tests stay green and their behaviour is unchanged. They stay experimental.
+**Blockers that only the owner can clear** (none is a code change):
 
-## What it is
+1. Create the trusted publishers on TestPyPI and PyPI (exact values in
+   [docs/RELEASING.md](docs/RELEASING.md) and [below](#trusted-publisher-configuration)).
+2. Create the GitHub environments `testpypi` and `pypi` (checked 2026-12-15: there are none).
+3. Enable private vulnerability reporting (disabled today; [SECURITY.md](SECURITY.md) tells
+   reporters to use it) and Dependabot alerts (disabled today).
+4. **Merge to `main` before the real PyPI upload.** The PyPI page links to `docs/SDK.md` and
+   `docs/TROUBLESHOOTING.md` on `main`; both return 404 there until the merge. (The TestPyPI rehearsal
+   does not need the merge.)
 
-A CLI and Python SDK that trace a program into one recording format (IR v1), and a local web viewer
-(Studio) that replays it. Python is traced in process with `sys.monitoring`; C, C++ and Rust through
-GDB; Java through JDI. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
-[LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md).
+**Scope.** Python, C++ and Java only. The other six languages were not changed in behaviour; their
+tests are in the same run and pass.
 
-## Verified commit
+## What changed in this pass
 
-Code commit **`cb56982`** (batched GDB commands). Commits after it change documentation only.
-The previous code commit was `83d939a`.
+Each item below was requested, and each has a commit.
+
+| # | Request | Commit | Evidence |
+|---|---|---|---|
+| 1 | Stale source-line pointer at the Finished step | `d38108c` | Engine fix with a unit test (`finished.pointer.test.ts`) and a browser test (`studio/e2e/m4.spec.ts`). |
+| 2 | stdout and stderr in Studio and offline HTML | `8402227` | Recording format: one `x-io` event per stream that produced output, at most 256 KiB each; above the cap the recording carries a `max_bytes` gap and is marked incomplete. Python, C++ and Java adapters; Studio output panel; HTML export. Tests: `test_output_capture*.py`, `OutputPanel.test.ts`, `studio/e2e/output.spec.ts`. |
+| 3 | Isolate the vulnerable Next.js app | `6df9bfb` | Moved to `legacy/web-app/` with its lockfile removed on purpose and a README that says why. Root `npm audit`: 20 vulnerabilities before (2 critical, 9 high, 7 moderate, 2 low), **0 after**. Studio audit: 0. The architecture gate still scans the same layers (104 files, 11 layers) and now fails if a scanned layer is missing. |
+| 4 | Keep full C++ fidelity | (no code change for speed) | See [C++ fidelity](#c-fidelity). No step is skipped. |
+| 5 | PyPI name and beta versioning | `78d4ee3` | `algoverse` returns 404 on pypi.org and test.pypi.org (JSON and simple index), re-checked 2026-12-15 03:44. Version `0.2.0b1` (PEP 440); `test_version_consistency.py` fails if `pyproject.toml`, `__version__` or any adapter's `adapter_version` disagree. |
+| 6 | Documentation | `5767fa1`, `12c1e76` | README, [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md), [SECURITY.md](SECURITY.md), CHANGELOG, release notes, SDK docs, IR docs, PyPI page. |
+| 9 | Rehearsal and publisher setup | this commit | [docs/RELEASING.md](docs/RELEASING.md). Nothing was uploaded. |
+
+One documentation claim was **wrong and has been corrected** (`12c1e76`): the README, release notes and
+PyPI page said `pip` would not pick the beta by default. While `0.2.0b1` is the only version on the
+index, a plain `pip install algoverse` does install it (PEP 440; observed in a clean venv). Once a
+stable release exists, pip skips betas.
+
+## Evidence
+
+All numbers were measured in this pass unless marked otherwise.
 
 | Check | Result |
 |---|---|
-| GitHub CI on `cb56982` | see [CI status](#ci-status) |
-| Trace conformance on `cb56982` | passed |
-| Full suite, Windows (local, on `cb56982`) | 840 passed, 8 skipped, 6 expected failures, 0 failed |
-| Full suite, Ubuntu (WSL2, local, on `83d939a`, before the batching change) | 766 passed, 83 skipped, 6 expected failures, 0 failed. Not re-run locally on `cb56982`; CI covers Ubuntu. |
-| Recorded-values check (`benchmarks/oracle`) | 60 of 60 on Windows, Linux and CI |
-| 150-program and 100-program sets | 250 of 250 on Windows and on Linux |
-| Studio engine tests (CI) | 86 of 86 |
-| Studio Playwright end-to-end (CI) | 43 of 43 |
-| Performance gate | import 17.7 ms (limit 30) |
-| Wheel and sdist in a clean environment (`scripts/verify_wheel.py`) | passed on Windows and in CI |
-| `twine check --strict` | passed |
-| README quick start, fresh clone and fresh virtual environment, Windows | passed |
-| Exported HTML | no external references found |
+| Full Python suite, Windows, local (`tests` and `tests_gate`) | 862 passed, 8 skipped, 6 expected failures, 135 subtests passed, 0 failed (834 s) |
+| Same suite in CI on `5767fa1` | Ubuntu 837 / 800 passed (3.12 to 3.14 / 3.11), Windows 835 / 798, macOS 739 / 702; 0 failed in all 12 cells |
+| Engine (`packages/trace`) | 339 of 339 |
+| Scene 7 of 7, CLI 2 of 2, schemas 36 of 36, trace corpus 21 of 21 | passed (root `npm run test:*`) |
+| Studio unit tests | 93 of 93 (`npm test`, local); `studio/src/*.test.ts` 21 of 21 |
+| Studio type check | clean |
+| Studio Playwright end-to-end | **46 of 46**, locally and in CI |
+| Architecture gate | 104 files clean across 11 layers, 2 documented allowlist entries |
+| `benchmarks/unseen` | 150 of 150 (Python 62, C++ 44, Java 44) |
+| `benchmarks/fresh` | 100 of 100 (Python 33, C++ 33, Java 34) |
+| `benchmarks/oracle` | 60 of 60 recorded values match ground truth |
+| `npm audit` | root 0, Studio 0 |
+| GitHub CI on `5767fa1` | **27 of 27 jobs passed**; Trace conformance passed |
+| Secret and PII scan of the 5 pushed commits (38,357 added lines) | no keys, tokens, private keys, JWTs or personal paths; 4 hits were fictional sample e-mails in a test program |
 
-CI test counts (tests passed / skipped), measured on `83d939a`. The batching change adds 4 tests
-and removes none:
+Notes on those numbers:
 
-| | 3.11 | 3.12 | 3.13 | 3.14 |
-|---|---|---|---|---|
-| Ubuntu | 771 / 78 | 808 / 41 | 808 / 41 | 808 / 41 |
-| Windows | 768 / 72 | 805 / 35 | 805 / 35 | 805 / 35 |
-| macOS | 676 / 173 | 713 / 136 | 713 / 136 | 713 / 136 |
+- The local Windows count is higher than CI's Windows count (862 against 835): CI skips 27 more tests
+  than this machine, which has every language toolchain installed. The skips were not itemised per
+  test for CI.
+- **Skips (8 locally), by the reason pytest prints:** four need a POSIX terminal, one is the opt-in
+  10-minute soak, one needs shell-script fakes, one is about Windows job objects and one about POSIX
+  signal exit status. The **6 expected failures** are async bodies and worker threads, documented as
+  not traced. The single warning is a `dateutil` deprecation inside a dependency of the tests.
+- The first local e2e run reported 15 failures. All 15 were `ffmpeg` missing from this shell's
+  Playwright cache (a tool problem, not a product one). With the user-level cache they pass:
+  **46 of 46**. Nothing was weakened or skipped.
+- CI after `5767fa1` has not been run for the later commits (`12c1e76` and the documentation commit that
+  carries this report). They change Markdown only, except that `sdk/python/README.md` is the PyPI page
+  and is therefore inside the sdist. Their CI result is in the hand-off message.
 
-**Skips** are tests whose toolchain or platform is absent: C and C++ on macOS (no usable GDB), the
-experimental languages where their tools are not installed, Windows-only cases elsewhere and the
-reverse, and on 3.11 the tests that compare the two Python tracing backends. The **6 expected failures** are async
-bodies and worker threads, which are documented as not traced.
+### Wheel and sdist, clean environments
 
-Not run: the README quick start on Linux or macOS by hand; macOS benchmarks; Studio rendering speed.
+`python scripts/verify_wheel.py --outside <temp>` builds both files, strips Node from `PATH`, installs
+into a new venv outside the checkout with `--no-index`, and runs `doctor`, `run --save`, `inspect`,
+`export --html` and `open --no-browser`. It passed (`VERIFY OK`, `doctor exit 0`) on the final sources,
+with `PYTHONPATH` unset (a first run of a side test was invalid for that reason, and was redone).
 
-## Performance
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `algoverse-0.2.0b1-py3-none-any.whl` | 535,785 | `30093f71e7a2e51793fbab1ca90c36aef5eff297ca0dd67f7f67b5e6c32f387d` |
+| `algoverse-0.2.0b1.tar.gz` | 588,345 | `e52d375d17743553d10ce3f25d8972be77b0c0c37f14dc3ec2105033da53846c` |
 
-Median per program over the 150-program set: Python 0.17 s (Windows) and 0.06 s (Linux); Java
-1.51 s and 1.1 s; C++ 4.4 to 4.9 s and 1.45 s before this pass.
+These hashes are for the local build of `12c1e76`; CI builds its own files (sdists are not
+byte-reproducible across machines, and the upload uses CI's files, not these).
 
-This pass sent the GDB start-up and breakpoint commands in one batch (each command sent alone costs
-about 15 ms on Windows). The recording of the test program was the same before and after, and the full suite, the 250
-benchmark programs and the 60 recorded-value checks pass. Three programs that are in neither
-benchmark set, warm, median of four runs: Python KMP 0.18 s, Java longest increasing subsequence
-1.20 s, C++ Kruskal (43 lines, 395 events) **5.22 s**.
+- `twine check --strict`: passed for both.
+- Metadata: version `0.2.0b1`, `Development Status :: 4 - Beta`, Python 3.11 or newer, MIT, **no
+  runtime dependencies** (only a `dev` extra).
+- Contents: 87 files in the wheel including the bundled Studio (`index.html` and 5 assets) and
+  `runtime/JavaTrace.java`. No `legacy`, `node_modules`, tests or `.env`. A scan of every file in both
+  archives found no secret patterns and no personal paths.
+- The sdist also installs into its own clean venv: `algoverse --version` prints `0.2.0b1`, `doctor`
+  reports the packaged Studio, Python is `verified`.
+- The Studio bundle built from source has the same file names (`index-CQaK-JB-.js`, `index-BQgnx7Uh.css`)
+  in this working tree and in a clean export, which is a reproducibility signal.
 
-The 3 s target is **met for Python and Java and for small C++ programs (6 lines: 1.1 to 1.3 s),
-and missed for C++ on Windows from about 100 steps up**. The remaining cost is one debugger resume
-per source line at about 15 ms each; avoiding it would mean skipping lines, which was not done.
-Details, memory and method: [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md).
+### C++ fidelity
 
-## Checked by hand in this pass
+The question was whether capturing output costs C++ any steps. Five programs were traced with the code
+before and after the change (`gdbmi.py` differs by 21 added lines, all for capture):
 
-Unseen programs (Python KMP, Java longest increasing subsequence, C++ Kruskal) were traced, and the
-recorded values were compared with the program's own results, including every state of the C++
-union-find array step by step. Studio was driven in a real browser: scrubber and keyboard moves
-forward and back give the same state, a narrow (mobile) window lays out correctly, and an exported
-HTML file opens with no network access. Screenshots were reviewed by eye, not only asserted.
+- Kruskal (394 events), matrix spiral (63) and backtracking permutations (1,721) are **identical event
+  for event** once the per-run timestamps and session ids are removed. Each recording gains one `x-io`
+  event (stdout; these programs print nothing to stderr) and its event count rises by one. Line events are unchanged in all five (for example 171 / 171
+  and 865 / 865).
+- The other two differ only in **uninitialised memory**, which also differs between two runs of the old
+  code: a never-written `int` reads 32758 or 32759 across runs of either build, and a heap value read
+  9862848 in one old run and 11960000 in another. The tracer records what is in memory.
 
-## Found and fixed in this pass
-
-- **C, C++ and Rust lost every command-line argument when input was redirected or piped.** This is
-  the most serious defect found, and the earlier test runs had not caught it.
-- **C, C++ and Rust lost output lines that looked like debugger messages** (`=== result ===`,
-  `*** stars ***`), on Windows and Linux. The recording was marked incomplete, the output was wrong.
-- Studio drew a list cut at 1,000 items as a chart of the whole list, and counted its hidden items
-  wrongly.
-- A refused argument on Windows ended in a Python traceback.
-- `--expected` could reject correct C++ output when a character arrived in two pieces.
-- The Windows console pipe could be read by other users.
-- A timed-out run was left running on systems without `ps`.
-- `algoverse serve --open` never opened the browser.
-- Temporary copies of inputs were left behind.
-- The legacy viewer would listen on a public address.
-- A terminal test raced on macOS and failed on the merged `main`.
-- The package did not carry the licence notices of the libraries in Studio.
-
-The fixes for arguments, the pipe, cleanup, `serve --open`, the viewer, the terminal race and the
-copy of `--input` have regression tests. The other two temporary files and the licence notices do not
-(the notices were checked in the built wheel).
+C++ on Windows is as slow as before (about 5 s for 394 events, about 36 s for 1,721). It was not sped up
+by skipping steps. Details: [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md).
 
 ## Security assessment
 
-A read-only review covered the hub, the one-time browser code, Studio, the HTML export, GDB control,
-subprocesses and temporary files. It found no release blocker in the supported parts. Algoverse is
-**not a sandbox** and does not claim to be.
+[SECURITY.md](SECURITY.md) is current. Algoverse is **not a sandbox** and says so: it runs the program
+you give it with your privileges.
 
-- `npm audit` for Studio: 0 vulnerabilities. The Python package has no runtime dependencies.
-- **The old Next.js web app at the repository root has 20 known vulnerable dependencies (2 critical,
-  9 high).** It is not in the package. Do not deploy it; upgrade or remove it.
-- A pattern scan of the whole Git history found no keys or tokens. GitHub secret scanning is on.
-
-Accepted risks, described in [SECURITY.md](SECURITY.md): the one-time code is tied to a user on Linux
-only; the experimental JavaScript, TypeScript and Go tracers open unauthenticated local ports; a
-program can interfere with its own tracer; the legacy viewer takes
-recordings from any local process.
-
-Smaller items left open: each traced run keeps a small watcher process until the parent exits (Linux
-and macOS); `--timeout` can overrun by up to 15 s under a debugger.
+- Python package: no runtime dependencies. Studio and root `npm audit`: 0 vulnerabilities.
+- The vulnerable Next.js application is archived in `legacy/web-app/`, outside the package and outside
+  Studio. It still contains the old vulnerable dependency versions in its manifest, its lockfile is
+  removed, and its README says not to deploy it. It is not published and nothing builds it.
+- GitHub secret scanning and push protection are enabled. A pattern scan of every pushed commit in this
+  pass found nothing.
+- Accepted risks stay as documented: the one-time browser code is tied to a user on Linux only; the
+  experimental JavaScript, TypeScript and Go tracers open local ports; a program can interfere with its
+  own tracer; output capture means a traced program's output is stored in the recording and in exported
+  HTML (do not share recordings of programs that print secrets).
 
 ## Known limitations
 
-The full list is in [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md). The ones most likely to matter:
+Full list: [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md). The ones most likely to matter:
 
-- C++ named gaps: `std::variant`, `std::multimap`, a class returned by value, pointers to scalars,
-  a vector of structs and others. These are reported in the recording.
-- Python containers past 1,000 items: the first record holds the first 1,000, marked `trunc`, and the
-  recording still says complete. C++ and Java stop at 256 and say incomplete.
-- A long-running program can use about 840 MB of memory before the recording limit stops it.
-- C, C++ and Rust on Windows refuse an argument with a double quote when input is redirected.
-- C++ and Java need a `main`, and read piped input to the end before starting.
-- An old GDB (MinGW.org 7.6) records less, and says so.
-- Go can record a wrong value after `sort.Ints`; one-line C# methods record no values, without a gap.
-- C++ on Windows is slow for programs of about 100 steps or more (5 s for 175 steps); see Performance.
-- Studio's final "Finished" step can show a stale line pointer and answer text; Studio does not show
-  the program's own output; the Java chart scales bars to the whole run.
-- A run killed hard (not by `--timeout`) can leave its temporary directory behind.
-- macOS is covered by tests only, not by benchmarks, and C++ is not supported there.
+- C++ on Windows is slow from about 100 steps up. macOS C++ is not supported.
+- C++ named gaps (`std::variant`, `std::multimap`, a class returned by value, pointers to scalars, a
+  vector of structs, others) are reported in the recording.
+- Python containers past 1,000 items are cut at the first 1,000 and marked `trunc`; C++ and Java stop at
+  256 and say incomplete.
+- A long-running program can use most of a gigabyte before the recording limit stops it.
+- Output over 256 KiB per stream is cut and the recording is marked incomplete.
+- Windows C, C++ and Rust refuse a command-line argument containing a double quote when input is
+  redirected.
+- The archived web app has 78 tests, of which 2 golden-file tests fail; they were not regenerated.
+- macOS is covered by tests only, not by benchmarks.
+- One Studio item remains from the earlier report: the Java chart scales bars to the whole run.
+  (The stale Finished-step pointer and the missing program output are fixed in this pass.)
 
-## CI status
+## Other findings (not blocking)
 
-`cb56982` (CI run 49370502287): all four Windows jobs, which hold the changed GDB code, passed, and
-so did Trace conformance. One job, "Unseen programs java 1/2", failed at its
-`actions/download-artifact` step with `ECONNRESET` (a GitHub network error) before any Algoverse code
-ran, and the "All 150 programs accounted for" job failed because that shard was missing. Only the
-failed jobs were re-run, with no change to code or tests. Result of the re-run: **27 of 27 jobs passed**.
-
-The release dry run (`publish.yml`, target `dry-run`, uploads nothing) is run on the documentation
-commit that follows; its result is in the hand-off message, not in this file.
-
-## Release artifacts
-
-`algoverse-0.2.0-py3-none-any.whl` and `algoverse-0.2.0.tar.gz`, built and verified by
-`.github/workflows/publish.yml`. The name `algoverse` was free on PyPI and TestPyPI on 2026-12-14.
-Release notes: [docs/RELEASE_NOTES_0.2.0.md](docs/RELEASE_NOTES_0.2.0.md).
-
-## Release commands
-
-None of these has been run.
-
-1. On [PyPI](https://pypi.org/manage/account/publishing/) and
-   [TestPyPI](https://test.pypi.org/manage/account/publishing/), add a pending trusted publisher:
-   project `algoverse`, owner `reyansh7`, repository `AlgoVerse`, workflow `publish.yml`,
-   environment `pypi` (on TestPyPI: `testpypi`).
-2. In the repository's Settings, create the environments `pypi` (with yourself as required reviewer)
-   and `testpypi`. Under Security, turn on private vulnerability reporting.
-3. Merge:
-
-```powershell
-gh pr create --base main --head release/v0.2.0-finalize --title "Release 0.2.0" --body-file docs/RELEASE_NOTES_0.2.0.md
-```
-
-```powershell
-gh pr merge release/v0.2.0-finalize --merge
-```
-
-4. Rehearse on TestPyPI, and wait for it to pass:
-
-```powershell
-gh workflow run publish.yml --ref main -f target=testpypi
-```
-
-5. Publish. Pushing the tag runs CI and then uploads to PyPI:
-
-```powershell
-git switch main; git pull
-```
-
-```powershell
-git tag -a v0.2.0 -m "Algoverse 0.2.0"
-```
-
-```powershell
-git push origin v0.2.0
-```
-
-6. Create the GitHub release:
-
-```powershell
-gh release create v0.2.0 --verify-tag --title "Algoverse 0.2.0" --notes-file docs/RELEASE_NOTES_0.2.0.md
-```
-
-7. After the upload, change the README quick start to `pip install algoverse`.
-
-## Remaining improvements (not blocking)
-
-- Faster C++ tracing on Windows.
-- Upgrade or remove the old web app, and remove the legacy viewer.
-- Lower memory use for long recordings.
-- Harnesses for `Solution`-only C++ and Java files.
-- Fix or withdraw the experimental languages' known wrong values.
+- CI does not run the 21 `studio/src/*.test.ts` tests (they pass locally).
+- Root scripts `build:packages`, `copy:embed` and `check:embed-drift` refer to the retired
+  `packages/player-embed`. They were stale before this pass and were left alone.
 - Personal file paths appear in some tracked evidence files and in `CLAUDE.md`.
-- Unreviewed Rust, Go and C# work remains in a local Git stash.
+- The Playwright suite rewrites tracked images in `docs/architecture/m6-evidence/` every time it runs, and
+  the benchmarks rewrite `benchmarks/unseen/results.json`. These are left as working-tree changes
+  and were not committed.
+- A TestPyPI file name can be uploaded once. Changing anything after the rehearsal means either
+  accepting that or moving to `0.2.0b2` everywhere.
+
+## Trusted publisher configuration
+
+For the owner to complete by hand. Both are pending publishers (the project does not exist yet).
+
+| Field | TestPyPI ([form](https://test.pypi.org/manage/account/publishing/)) | PyPI ([form](https://pypi.org/manage/account/publishing/)) |
+|---|---|---|
+| PyPI Project Name | `algoverse` | `algoverse` |
+| Owner | `reyansh7` | `reyansh7` |
+| Repository name | `AlgoVerse` | `AlgoVerse` |
+| Workflow name | `publish.yml` | `publish.yml` |
+| Environment name | `testpypi` | `pypi` |
+
+GitHub (Settings, Environments): `testpypi` with no rules; `pypi` with the owner as required reviewer
+and a deployment-tag rule `v*`. Settings, Code security: private vulnerability reporting on, Dependabot
+alerts on.
+
+## Release sequence (every step waits for its own approval)
+
+1. Owner: the manual setup above.
+2. Rehearsal, from the branch, no merge needed:
+   `gh workflow run publish.yml --ref release/v0.2.0-finalize -f target=testpypi`, then
+   `pip install --index-url https://test.pypi.org/simple/ algoverse==0.2.0b1` in a clean venv.
+3. Merge `release/v0.2.0-finalize` into `main`.
+4. Tag the merge commit `v0.2.0b1` and push the tag (CI, then the `pypi` reviewer approves, then upload).
+5. `gh release create v0.2.0b1 --verify-tag --prerelease ...`
+
+The exact commands are in [docs/RELEASING.md](docs/RELEASING.md). A `dry-run` dispatch builds and
+verifies the files and uploads nothing.

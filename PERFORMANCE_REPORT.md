@@ -148,3 +148,36 @@ antivirus reading the compiler and debugger from disk, not compilation (g++ itse
 - The 390-pixel layout stacks the panels with no horizontal scroll.
 - The exported HTML makes no request beyond itself (one HTML file of 551 KB).
 - Studio frame speed was not measured again.
+
+## Update: 0.2.0b1 pass (output capture, archived web app)
+
+Measured 2026-12-15 on the same laptop (Windows 11, GCC 16.2, GDB 18.1, JDK 26, CPython 3.13.11), at
+the commit before the report was rewritten. These runs were **not** done on a quiet machine (the
+Studio checks and a CI-style build ran just before), so compare them with the earlier tables only
+roughly: earlier runs on this laptop moved by up to 40%.
+
+**What changed that could cost time.** Every recording now also keeps the program's stdout and stderr
+(one `x-io` event per stream that produced output, at most 256 KiB each). The `gdbmi.py` diff is 21
+added lines, all for capture, and the traced event sequence is unchanged (table below). No step is
+skipped.
+
+| Check | Result |
+|---|---|
+| C++ fidelity, 5 programs traced with the code before and after the change | Kruskal (394 events), matrix spiral (63) and backtracking permutations (1,721) are identical event for event after removing the per-run timestamps and session ids. Each recording gains one `x-io` event and its `events` count rises by one. Line events are unchanged in all 5 (e.g. 171 / 171, 865 / 865). |
+| The two that differ | Both differ in **uninitialised program memory**, which also differs between two runs of the *old* code: a never-written `int` reads 32758 or 32759 across runs of either build (before: 32758, 32758, 32759, 32758, 32758; after: 32759, 32758, 32758, 32758, 32758), and a heap value reads 9862848 in one old run and 11960000 in another. |
+| `benchmarks/unseen/run.py` | Python 62 / 62 (median 0.17 s, max 0.84 s); C++ 44 / 44 (median 5.02 s, max 24.18 s); Java 44 / 44 (median 2.04 s, max 3.43 s) |
+| `benchmarks/fresh/run.py` | Python 33 / 33 (median 0.14 s, max 0.17 s); C++ 33 / 33 (median 4.25 s, max 36.20 s); Java 34 / 34 (median 1.53 s, max 2.27 s) |
+| `benchmarks/oracle/oracle.py` | 60 / 60 recorded values match ground truth |
+
+For C++ the medians (5.02 s and 4.25 s) are in the same range as the earlier table (4.90 s and
+4.36 s); the 3 s target is still **not** met for C++ on Windows from about 100 steps up, and the
+reason is unchanged (one debugger resume per source line). The Java unseen median is 2.04 s against
+1.51 s before; the same programs, same code path, a busier machine. It was not re-measured on a quiet
+machine, so this report cannot say how much of the difference is noise.
+
+**Studio bundle.** Built from the committed source on 2026-12-15: 152,789 bytes compressed
+(script 145,514 + style 7,275), as before. The wheel is 535,785 bytes and the sdist 588,345 bytes.
+`import algoverse` was not re-measured in this pass; CI's gate (limit 30 ms) passed on the pushed commit.
+
+**Studio end-to-end.** 46 / 46 Playwright tests pass locally and in CI, including the new output
+panel tests and the Finished-step pointer check.
