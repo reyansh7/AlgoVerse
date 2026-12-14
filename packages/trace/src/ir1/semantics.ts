@@ -965,6 +965,8 @@ export function analyseGeneric(stream: IrStream): GenericStep[] {
   steps.push({ i: 0, scene: "generic", tone: "start", p: "inferred" as StepProvenance, confidence: 1, evidence: [], seq: 0, sentence: "Start" });
   for (const e of stream.events) {
     const exiting = e.k === "frame.exit" ? state.frames[state.frames.length - 1]?.locals : undefined;
+    // A return happens on the line the frame was on. Once the frame is popped there is none to read.
+    const leavingAt = e.k === "frame.exit" ? currentLine(state, e.fr) : undefined;
     apply(state, e);
     let sentence: string | null = null;
     let label = "Step";
@@ -996,7 +998,7 @@ export function analyseGeneric(stream: IrStream): GenericStep[] {
     if (sentence) {
       const fr = (e as { fr?: number }).fr;
       steps.push({ i: steps.length, scene: "generic", tone: "note", label, p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, fr,
-        ...(e.loc ? { fid: e.loc.f, line: e.loc.l } : currentLine(state, fr)), sentence });
+        ...(e.loc ? { fid: e.loc.f, line: e.loc.l } : leavingAt && leavingAt.line !== undefined ? leavingAt : currentLine(state, fr)), sentence });
     }
     if (steps.length > 50_000) break;
   }

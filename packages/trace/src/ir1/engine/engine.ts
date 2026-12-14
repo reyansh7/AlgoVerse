@@ -827,22 +827,41 @@ export class Engine {
     return text.split("\n")[line - 1];
   }
 
-  /** The last user-function return still on the recording. The finished step keeps it, and stays on that function's file. */
+  /**
+   * What the finished step says and where it points.
+   *
+   * The pointer is always where execution really ended: the last recorded `line` event. The text is
+   * the last user-function return that carried a value. When the frame that returned it is also the
+   * frame that ended the program, it is the program's result and reads "f returns v". When the
+   * program kept running in another frame afterwards (for example `main` printing after a helper
+   * returned), that value is only the last call's return, and the text says so instead of passing
+   * it off as the result.
+   */
   private finishedAnswer(state: State): { text: string; fid?: number; line?: number } {
     const names = new Map<number, { name: string; fid?: number; line?: number }>();
     const at = new Map<number, { f: number; l: number }>();
-    let hit: { text: string; fid?: number; line?: number } = { text: "" };
+    let end: { fr: number; seq: number; loc: { f: number; l: number } } | undefined;
+    let hit: { text: string; fr?: number; fid?: number; line?: number } = { text: "" };
     for (const e of this.stream.events) {
       if (e.k === "line") at.set(e.fr, e.loc);
+      const here = (e as { loc?: { f: number; l: number } }).loc;
+      if (here && typeof (e as { fr?: number }).fr === "number") end = { fr: (e as { fr: number }).fr, seq: e.seq, loc: here };
       if (e.k === "frame.enter") names.set(e.fr, { name: e.fn.name, fid: e.fn.fid, line: e.fn.line });
       if (e.k !== "frame.exit" || e.how !== "return" || !e.v || e.v.t === "none") continue;
       const fn = names.get(e.fr);
       const label = fn?.name;
       if (!fn || !label || label.startsWith("<")) continue;
       const loc = at.get(e.fr);
-      hit = { text: `${fn.name} returns ${short(state, e.v, 24)}`, fid: loc?.f ?? fn.fid, line: loc?.l ?? fn.line };
+      hit = { text: `${fn.name} returns ${short(state, e.v, 24)}`, fr: e.fr, fid: loc?.f ?? fn.fid, line: loc?.l ?? fn.line };
     }
-    return hit;
+    // Where execution ended: the later of the last step already shown and the last located event.
+    const shown = this.steps[this.steps.length - 1];
+    const stepLater = shown && shown.line !== undefined && shown.fid !== undefined && (!end || shown.seq >= end.seq);
+    const fid = stepLater ? shown.fid : end?.loc.f ?? hit.fid;
+    const line = stepLater ? shown.line : end?.loc.l ?? hit.line;
+    const endFr = end?.fr;
+    if (hit.text && endFr !== undefined && hit.fr !== endFr) hit.text = `last call ${hit.text.replace(" returns ", " returned ")}`;
+    return { text: hit.text, fid, line };
   }
 
   setPinned(ids: string[]): void {

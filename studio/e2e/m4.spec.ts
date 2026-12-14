@@ -65,7 +65,7 @@ for (const wl of WORKLOADS) {
       expect(total).toBeGreaterThan(4);
       await page.getByTestId("play").click();
       await page.keyboard.press("End");
-      await expect(page.getByTestId("sentence")).toHaveText(/^Finished( · \w+ returns .+)?$/);
+      await expect(page.getByTestId("sentence")).toHaveText(/^Finished( · (\w+ returns .+|last call \w+ returned .+))?$/);
       await expect(page.locator(".engine-wrap")).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
       const panels = (await page.locator(".engine-wrap").getAttribute("data-panels")) ?? "";
       for (const k of wl.panels.split(",")) expect(panels.split(",")).toContain(k);
