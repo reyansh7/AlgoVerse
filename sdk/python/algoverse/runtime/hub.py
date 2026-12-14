@@ -156,11 +156,6 @@ class HubServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
 
-    def server_bind(self) -> None:
-        if sys.platform == "win32":  # else another program may bind the same port and share its clients
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
-
     def __init__(self, addr=("127.0.0.1", 0), *, token: str | None = None, idle_timeout: float = 600.0,
                  home: Path | None = None, studio_dir: Path | None = None, persist: bool = True) -> None:
         if addr[0] not in ("127.0.0.1", "::1", "localhost"):
@@ -184,6 +179,8 @@ class HubServer(ThreadingHTTPServer):
 
     def server_bind(self) -> None:
         # HTTPServer also resolves the host's name, which can take tens of seconds on macOS.
+        if sys.platform == "win32":  # else another program may bind the same port and share its clients
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = self.server_address[0], self.server_address[1]
 
