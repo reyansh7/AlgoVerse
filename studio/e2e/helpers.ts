@@ -4,7 +4,7 @@
  * Screenshots: <workload>-<start|middle|end>-<dark|light>.png in EVIDENCE_DIR.
  */
 import { expect, type Page } from "@playwright/test";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -75,7 +75,7 @@ export function stopHub(run: Run) {
 export async function openRun(page: Page, script: string): Promise<Run> {
   const run = start(script);
   const url = await waitFor(() => existsSync(run.urlFile) && readFileSync(run.urlFile, "utf8"));
-  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#session=[0-9a-f-]+&token=[A-Za-z0-9_-]{22,}$/);
+  expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#session=[0-9a-f-]+&code=[A-Za-z0-9_-]{32}$/);
   await page.goto(url + "", { waitUntil: "domcontentloaded" });
   return run;
 }
@@ -130,4 +130,16 @@ function statSyncSafe(file: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Trace one program of any language with the shipped CLI and return the recording's path. */
+export function record(file: string, out: string, extra: string[] = []): string {
+  const r = spawnSync(python(), ["-m", "algoverse", "run", "--no-open", "--save", out, ...extra, file], {
+    cwd: root,
+    env: { ...process.env, ALGOVERSE_OPEN: "0", PYTHONPATH: join(root, "sdk", "python"), PYTHONUTF8: "1" },
+    input: "",
+    timeout: 300_000,
+  });
+  if (!existsSync(out)) throw new Error(`no recording for ${file}: ${String(r.stderr)}`);
+  return out;
 }

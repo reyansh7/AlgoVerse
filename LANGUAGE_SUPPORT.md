@@ -1,0 +1,123 @@
+# Language support
+
+One rule for every language: a value the tracer cannot read is named in a `gap`
+event and the recording says `complete: false`. It is never guessed.
+
+Checked on Windows with GCC and, with GCC 16, a Python-enabled GDB, and on
+Ubuntu (GCC 15, GDB 17) for Python, Java, C and C++. macOS has not been run for
+these changes, and C and C++ tracing is not available there (no usable GDB).
+
+| Language | Level | What is checked |
+|---|---|---|
+| Python | Supported | Unit and gate tests, 20 truth programs, 95 benchmark programs |
+| Java | Supported | Unit tests, 20 truth programs, 78 benchmark programs |
+| C++ | Supported, with named gaps; slow on Windows | Unit tests, 20 truth programs, 77 benchmark programs (1 incomplete on Linux) |
+| JavaScript, TypeScript | Beta | Unit, conformance and value-capture tests. No truth or benchmark programs |
+| C | Beta | Unit, conformance and value-capture tests. No truth or benchmark programs |
+| Rust, Go, C# | Experimental | Conformance tests and one value-capture test each |
+
+## What is recorded
+
+**Python.** Numbers, strings, bytes, lists, tuples, dicts, sets, deques,
+`defaultdict`, `OrderedDict`, `Counter`, `array.array`, `bytearray`, named
+tuples, objects (including `__slots__`).
+Gaps: `complex`, `Decimal`, `Fraction`, `memoryview`, subclasses of containers,
+subclasses of scalars that carry their own attributes.
+
+**Java.** Primitives, boxed values, enums, strings, `StringBuilder`, arrays,
+collections, `BitSet`, map entries, `Optional` and its primitive forms (as a list
+of zero or one items), objects and statics.
+Iterators, lambdas, streams and I/O objects are not values and are not recorded.
+Collections and arrays past 256 elements are reported as a gap.
+
+**Which C/C++ compiler is used.** GCC is preferred, newest first. Clang is used
+only when no GCC works, and tracing it is not verified. Set `ALGOVERSE_CXX` or
+`ALGOVERSE_CC` to choose. On Windows the traced program is linked statically, so
+it does not load another toolchain's DLLs from `PATH`.
+
+**C++.** Scalars, arrays, strings, standard containers, objects held by value,
+reference or pointer, smart pointers, globals, `std::array`, `std::tuple`,
+`std::multiset`, `std::optional`, `std::bitset`.
+Gaps: a class returned by value, `std::variant`, `std::multimap`, pointers to
+scalars, a base-class pointer to a local object, a `vector` of a struct, a
+`vector<bool>` captured by a lambda, and a return value of a function whose whole
+body is on one line when the debugger cannot report it (several functions on one
+line, or a braced struct).
+
+**JavaScript and TypeScript.** Primitives, `bigint`, arrays (nested), plain
+objects, class instances, `Map`, `Set`, typed arrays.
+Gaps: private fields, `Date`, `WeakMap`, `WeakSet`, `ArrayBuffer`, `Proxy`,
+accessor properties, symbols, more than 2000 objects or 1000 items.
+Functions, promises, generators, regular expressions and streams show only
+their type name; this does not mark the trace incomplete.
+
+**C.** Scalars, arrays, strings, structs reached through pointers.
+Gaps: unions, pointers to scalars.
+
+**Rust.** Integers, `bool`, `char`, floats, fixed arrays, `Vec` and slices of
+16-bit or wider numbers, some `HashMap`s. Everything else is a gap, including
+structs, enums, tuples, `String`, nested `Vec`, `Vec<bool>` and the other
+standard collections.
+
+**Go.** Numbers, `bool`, strings, flat slices, arrays and maps of those, nil
+pointers. Structs, non-nil pointers and nested slices are gaps.
+**Known wrong value:** a slice changed by a library call such as `sort.Ints` can
+still show its earlier order, without a gap.
+
+**C#.** Integers, floats, `bool`, simple strings, `null`, lists and arrays of
+integers, dictionaries. Objects and other types are gaps.
+
+## Known limits
+
+- **C and C++ memory:** memory that was allocated but not yet written is shown
+  as the bytes it holds. After `free` or `delete` on a line, that object keeps
+  its last recorded values. Memory released any other way (a destructor of a
+  smart pointer, a custom allocator) is not detected.
+- **C and C++ scalars:** a variable that no line has written yet is shown as
+  `null`, not as whatever is on the stack.
+- **C++ pairs inside containers** (`vector<pair<int,int>>`) of plain values are
+  recorded as the text `"first, second"`, which Studio reads as a weighted edge.
+- **Python recursion:** the program reaches the same depth and fails the same way
+  as untraced. Inside it, `sys.getrecursionlimit()` reads 50 higher, the room the
+  tracer uses. On CPython 3.11 the limit is not enforced exactly: a program can
+  recurse up to about 50 calls deeper than untraced.
+- **Python lifetime:** a `__del__` that runs
+  while the tracer releases its object is not recorded and marks the trace
+  incomplete.
+- **Python speed on large linked structures:** every line re-reads everything
+  reachable, so a 3000-node list takes about 10 s.
+- **JavaScript and TypeScript:** a read of a `Proxy` is skipped, never performed.
+- **Go:** the program's output is shown after it ends, not live.
+- **Rust:** a panic is recorded as a normal return with exit status 101.
+- **JavaScript and TypeScript async code:** a resumed `async` function appears as
+  a new call, and the trace is marked incomplete.
+- **C#:** `Console.Error` is kept on stderr; text written through
+  `Console.OpenStandardError()` is not separated from stdout.
+- **C and C++ on Windows:** with the bundled compiler an uncaught exception ends
+  the program with "Illegal instruction" and no message, traced or not.
+- **JavaScript and TypeScript crash reports:** the stack Node prints for an
+  uncaught error can differ in the line numbers of Node's own loader frames,
+  because the traced program runs with the inspector attached.
+- **Processes the program starts:** on Windows, anything the program leaves
+  running is stopped when the run ends. Untraced, it would keep running.
+- **Ending a run:** timeout, Ctrl-C, terminate and killing `algoverse run` stop
+  the traced program. Verified on Windows for all nine languages (terminate is
+  Ctrl-Break there) and on Ubuntu for Python, C, C++ and Java only. Not run on
+  macOS.
+- **Redirected input:** for JavaScript, TypeScript, C, C++, Rust, Go, Java and
+  C#, input piped to `algoverse run` is read to its end before the program
+  starts. A pipe that is never closed keeps the run waiting, with a notice on
+  stderr. Use `--input FILE` or redirect from the null device.
+- **C and C++ linking on Windows:** the traced program is linked statically. Your
+  own dynamically linked build of the same source can end differently: on MSYS2
+  an uncaught exception exits 3 when static and 0xC0000409 when dynamic.
+- **C++ exceptions on Windows:** Windows skips a program's unhandled-exception
+  filter under a debugger, so the tracer resumes an uncaught libgcc throw as the
+  MinGW runtime's own filter does. A program that installs its own filter is
+  treated as if it used the runtime's.
+- **Windows batch tools:** when a tool is a `.cmd` or `.bat` file (npm's `tsc`),
+  a path containing `%` or `"`, or `& | < > ^` without a space, is refused
+  because `cmd.exe` would not pass it on unchanged.
+- **Speed:** median per program on the benchmark sets is about 0.2 s (Python),
+  1.8 s (Java), and for C++ 1.6 s on Linux and 5.5 to 6.7 s on Windows. The 3 s
+  target is not met for C++ on Windows. Other languages have not been measured.

@@ -220,6 +220,32 @@ def _candidates_in(root: Path, name: str) -> list[Path]:
     return [root / n for n in names if (root / n).is_file()]
 
 
+def _named_in_path(folder: Path) -> bool:
+    wanted = os.path.normcase(os.path.realpath(folder))
+    if wanted != os.path.normcase(os.path.realpath(os.getcwd())):
+        return True
+    return any(os.path.normcase(os.path.realpath(entry)) == wanted
+               for entry in os.environ.get("PATH", "").split(os.pathsep) if entry not in ("", "."))
+
+
+# Local system, administrators, TrustedInstaller.
+_SYSTEM_OWNERS = {"S-1-5-18", "S-1-5-32-544",
+                  "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"}
+
+
+def _trusted_location(path: Path) -> bool:
+    """Whether a program in a well-known folder was put there by this user or the system.
+
+    Any user may create ``C:\\mingw64`` on Windows, and every match found is run.
+    """
+    if not _NT:
+        return True
+    from .win_owner import current_user_sid, owner_sid
+
+    mine = _SYSTEM_OWNERS | {current_user_sid()}
+    return all(owner_sid(str(item)) in mine for item in (path, path.parent))
+
+
 def _pinned(name: str, env_var: str | None) -> str | None:
     if env_var:
         pinned = os.environ.get(env_var)
@@ -252,7 +278,8 @@ def which_all(name: str, *, env_var: str | None = None, extra: list[Path] | None
     if pin:
         add(pin, "env/config")
     on_path = shutil.which(name)
-    if on_path:
+    # Windows searches the current directory first, which may hold anything.
+    if on_path and (not _NT or _named_in_path(Path(on_path).parent)):
         add(on_path, "PATH")
     for root in extra or []:
         for c in _candidates_in(root, name):
@@ -263,7 +290,8 @@ def which_all(name: str, *, env_var: str | None = None, extra: list[Path] | None
                 add(c, f"toolchain dir {base}")
     for root in standard_roots(name):
         for c in _candidates_in(root, name):
-            add(c, f"standard location {root}")
+            if _trusted_location(c):
+                add(c, f"standard location {root}")
     return found
 
 
@@ -411,12 +439,14 @@ def describe(name: str, *, env_var: str | None = None) -> str:
 
 
 def _rank_compilers(names: tuple[str, ...], env_var: str | None) -> list[str]:
-    """Compiler paths, highest parsed version first. An explicit pin is a one-element list."""
+    """Compiler paths: GCC before Clang (GDB reads GCC's debug information best, and a
+    Clang release number is not comparable with GCC's), then highest version first.
+    An explicit pin is a one-element list."""
     import subprocess
     pin = _pinned(names[0], env_var)
     if pin:
         return [pin]
-    cands: list[tuple[tuple[int, ...], int, str]] = []
+    cands: list[tuple[bool, tuple[int, ...], int, str]] = []
     seen: set[str] = set()
     order = 0
     for nm in names:
@@ -432,10 +462,11 @@ def _rank_compilers(names: tuple[str, ...], env_var: str | None) -> list[str]:
             if r.returncode != 0:
                 continue
             text = (r.stdout or r.stderr or "").splitlines()
-            cands.append((exe_version_tuple(text[0] if text else ""), order, path))
+            first = text[0] if text else ""
+            cands.append(("clang" in first.lower(), exe_version_tuple(first), order, path))
             order += 1
-    cands.sort(key=lambda c: (tuple(-x for x in c[0]) or (0,), c[1]))
-    return [c[2] for c in cands]
+    cands.sort(key=lambda c: (c[0], tuple(-x for x in c[1]) or (0,), c[2]))
+    return [c[3] for c in cands]
 
 
 def _kept_probe(compiler: str, lang: str) -> tuple[str, str] | None:
@@ -485,15 +516,20 @@ def gdb_can_start(gdb: str, binary: str, *, cache_key: str | None = None) -> boo
         key = (os.path.normcase(gdb), cache_key)
         if key in _GDB_OK:
             return _GDB_OK[key]
-    script = "set pagination off\nset confirm off\nset startup-with-shell off\nbreak main\nrun\nquit\n"
+    # Windows GDB has no startup-with-shell, and an unknown setting aborts the script.
+    shell = "" if _NT else "set startup-with-shell off\n"
+    program = Path(binary).as_posix()
+    script = f'set auto-load off\nset pagination off\nset confirm off\n{shell}file "{program}"\nbreak main\nrun\nquit\n'
     ok = False
     try:
         with tempfile.TemporaryDirectory(prefix="av-gdb-") as d:
             commands = Path(d) / "probe.gdb"
-            commands.write_text(script, encoding="utf-8")
+            # Windows GDB reads file names in the system code page.
+            commands.write_text(script, encoding="mbcs" if _NT else "utf-8", errors="replace")
+            # Run from the script's folder, so no argument holds a space (see GdbSession.start).
             r = subprocess.run(
-                [gdb, "--nx", "--batch", "-x", str(commands), str(binary)],
-                capture_output=True, text=True, timeout=20, check=False,
+                [gdb, "--nx", "--batch", "-x", commands.name],
+                capture_output=True, text=True, timeout=20, check=False, cwd=d,
             )
         text = f"{r.stdout or ''}\n{r.stderr or ''}"
         bad = ("The program is not being run" in text or "not in executable format" in text
@@ -508,6 +544,48 @@ def gdb_can_start(gdb: str, binary: str, *, cache_key: str | None = None) -> boo
 
 
 _TOOLCHAIN: dict[tuple, str | None] = {}
+
+
+def _choice_file(names: tuple[str, ...], lang: str, gdbs: list[str]) -> Path | None:
+    """Where the choice for exactly this set of tools is remembered between runs."""
+    import hashlib
+
+    from .compile_cache import cache_dir
+
+    parts = [lang, *names, os.environ.get("PATH", ""), "|"]
+    for path in [p for name in names for p, _how in which_all(name)] + ["|"] + gdbs:
+        try:
+            parts.append(f"{path}@{os.stat(path).st_mtime_ns}")
+        except OSError:
+            parts.append(path)
+    digest = hashlib.sha256("\0".join(parts).encode("utf-8", "replace")).hexdigest()[:24]
+    try:
+        return cache_dir() / f"toolchain-{digest}.json"
+    except OSError:
+        return None  # an unwritable cache only costs time
+
+
+def _read_choice(stored: Path | None) -> str | None:
+    import json
+
+    if stored is None:
+        return None
+    try:
+        chosen = json.loads(stored.read_text(encoding="utf-8"))["compiler"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return chosen if isinstance(chosen, str) and os.path.isfile(chosen) else None
+
+
+def _write_choice(stored: Path | None, chosen: str) -> None:
+    import json
+
+    if stored is None:
+        return
+    try:
+        stored.write_text(json.dumps({"compiler": chosen}), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def compatible_compiler(names: tuple[str, ...], *, lang: str, env_var: str | None = None) -> str | None:
@@ -525,8 +603,13 @@ def compatible_compiler(names: tuple[str, ...], *, lang: str, env_var: str | Non
     key = (lang, names, env_var or "")
     if key in _TOOLCHAIN:
         return _TOOLCHAIN[key]
-    ranked = _rank_compilers(names, env_var)
     gdbs = [p for p, _how in which_all("gdb", env_var="ALGOVERSE_GDB")]
+    stored = _choice_file(names, lang, gdbs)
+    remembered = _read_choice(stored)
+    if remembered is not None:
+        _TOOLCHAIN[key] = remembered
+        return remembered
+    ranked = _rank_compilers(names, env_var)
     chosen: str | None = None
     linked: list[str] = []
     for compiler in ranked:
@@ -541,6 +624,8 @@ def compatible_compiler(names: tuple[str, ...], *, lang: str, env_var: str | Non
                 break
         finally:
             shutil.rmtree(directory, ignore_errors=True)
+    if chosen is not None:  # only a pairing that worked is worth remembering
+        _write_choice(stored, chosen)
     if chosen is None and linked:
         chosen = linked[0]
     _TOOLCHAIN[key] = chosen

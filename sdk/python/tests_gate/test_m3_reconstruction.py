@@ -215,8 +215,10 @@ def _norm(x):
     if t is tuple and len(x) == 2 and x[0] == "opaque":
         return x
     if t.__module__ not in ("builtins",) and not isinstance(x, (list, tuple, dict, set, frozenset)):
-        if hasattr(x, "__dict__") and not hasattr(t, "__slots__"):
-            return ("obj", t.__qualname__, {k: _norm(v) for k, v in vars(x).items()})
+        slots = [n for c in t.__mro__ for n in vars(c).get("__slots__", ())]
+        if hasattr(x, "__dict__") or slots:
+            held = {n: getattr(x, n) for n in slots if hasattr(x, n)} | getattr(x, "__dict__", {})
+            return ("obj", t.__qualname__, {k: _norm(v) for k, v in held.items()})
         return ("opaque", f"{t.__module__}.{t.__qualname__}")
     if isinstance(x, (list, tuple)):
         return [_norm(v) for v in x]

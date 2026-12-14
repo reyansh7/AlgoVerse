@@ -1,0 +1,1202 @@
+[
+ {
+  "lang": "py",
+  "name": "bubble",
+  "fail": [],
+  "native_s": 0.16080110000075365,
+  "traced_s": 0.3382237999994686,
+  "events": 120
+ },
+ {
+  "lang": "py",
+  "name": "insertion",
+  "fail": [],
+  "native_s": 0.16169869999976072,
+  "traced_s": 0.32056270000066434,
+  "events": 145
+ },
+ {
+  "lang": "py",
+  "name": "selection",
+  "fail": [],
+  "native_s": 0.16377560000000813,
+  "traced_s": 0.33316459999878134,
+  "events": 168
+ },
+ {
+  "lang": "py",
+  "name": "merge_sort",
+  "fail": [],
+  "native_s": 0.16022290000000794,
+  "traced_s": 0.3214434999990772,
+  "events": 270
+ },
+ {
+  "lang": "py",
+  "name": "quick_sort",
+  "fail": [],
+  "native_s": 0.09271269999953802,
+  "traced_s": 0.2384784000005311,
+  "events": 191
+ },
+ {
+  "lang": "py",
+  "name": "heap_sort",
+  "fail": [],
+  "native_s": 0.09859929999947781,
+  "traced_s": 0.2403593999988516,
+  "events": 351
+ },
+ {
+  "lang": "py",
+  "name": "counting_sort",
+  "fail": [],
+  "native_s": 0.09971729999961099,
+  "traced_s": 0.2386038999993616,
+  "events": 132
+ },
+ {
+  "lang": "py",
+  "name": "radix_sort",
+  "fail": [],
+  "native_s": 0.09824400000070455,
+  "traced_s": 0.2396389999994426,
+  "events": 230
+ },
+ {
+  "lang": "py",
+  "name": "binary_search",
+  "fail": [],
+  "native_s": 0.21109940000133065,
+  "traced_s": 0.27109869999912917,
+  "events": 80
+ },
+ {
+  "lang": "py",
+  "name": "two_sum",
+  "fail": [],
+  "native_s": 0.10913210000035178,
+  "traced_s": 0.27041970000027504,
+  "events": 77
+ },
+ {
+  "lang": "py",
+  "name": "window_max",
+  "fail": [],
+  "native_s": 0.10636429999976826,
+  "traced_s": 0.2711398999999801,
+  "events": 215
+ },
+ {
+  "lang": "py",
+  "name": "kadane",
+  "fail": [],
+  "native_s": 0.1059731000004831,
+  "traced_s": 0.2709413000011409,
+  "events": 113
+ },
+ {
+  "lang": "py",
+  "name": "prefix_sums",
+  "fail": [],
+  "native_s": 0.16737210000064806,
+  "traced_s": 0.22453420000056212,
+  "events": 80
+ },
+ {
+  "lang": "py",
+  "name": "fib_memo",
+  "fail": [],
+  "native_s": 0.15373809999982768,
+  "traced_s": 0.22863759999927424,
+  "events": 218
+ },
+ {
+  "lang": "py",
+  "name": "coin_change",
+  "fail": [],
+  "native_s": 0.15625509999881615,
+  "traced_s": 0.23249670000041078,
+  "events": 122
+ },
+ {
+  "lang": "py",
+  "name": "lcs",
+  "fail": [],
+  "native_s": 0.16226070000084292,
+  "traced_s": 0.22545669999999518,
+  "events": 261
+ },
+ {
+  "lang": "py",
+  "name": "edit_distance",
+  "fail": [],
+  "native_s": 0.10892710000007355,
+  "traced_s": 0.4173129999999219,
+  "events": 169
+ },
+ {
+  "lang": "py",
+  "name": "knapsack",
+  "fail": [],
+  "native_s": 0.10640500000044995,
+  "traced_s": 0.417171099999905,
+  "events": 158
+ },
+ {
+  "lang": "py",
+  "name": "lis",
+  "fail": [],
+  "native_s": 0.10629350000090199,
+  "traced_s": 0.4173616000007314,
+  "events": 217
+ },
+ {
+  "lang": "py",
+  "name": "grid_paths",
+  "fail": [],
+  "native_s": 0.10704900000018824,
+  "traced_s": 0.4131376999994245,
+  "events": 237
+ },
+ {
+  "lang": "py",
+  "name": "bfs_grid",
+  "fail": [],
+  "native_s": 0.11599289999867324,
+  "traced_s": 0.2950918000005913,
+  "events": 269
+ },
+ {
+  "lang": "py",
+  "name": "dfs_graph",
+  "fail": [],
+  "native_s": 0.11790730000029725,
+  "traced_s": 0.29222370000024966,
+  "events": 128
+ },
+ {
+  "lang": "py",
+  "name": "topo_sort",
+  "fail": [],
+  "native_s": 0.11495560000003024,
+  "traced_s": 0.2946618000005401,
+  "events": 225
+ },
+ {
+  "lang": "py",
+  "name": "dijkstra",
+  "fail": [],
+  "native_s": 0.11499530000037339,
+  "traced_s": 0.29471710000143503,
+  "events": 183
+ },
+ {
+  "lang": "py",
+  "name": "union_find",
+  "fail": [],
+  "native_s": 0.09970619999876362,
+  "traced_s": 0.24536470000020927,
+  "events": 271
+ },
+ {
+  "lang": "py",
+  "name": "kruskal",
+  "fail": [],
+  "native_s": 0.10134440000001632,
+  "traced_s": 0.24061169999913545,
+  "events": 198
+ },
+ {
+  "lang": "py",
+  "name": "floyd",
+  "fail": [],
+  "native_s": 0.09987400000136404,
+  "traced_s": 0.24592719999964174,
+  "events": 401
+ },
+ {
+  "lang": "py",
+  "name": "bellman_ford",
+  "fail": [],
+  "native_s": 0.09836750000067696,
+  "traced_s": 0.2419473999998445,
+  "events": 158
+ },
+ {
+  "lang": "py",
+  "name": "permutations",
+  "fail": [],
+  "native_s": 0.17490799999904993,
+  "traced_s": 0.21812689999933355,
+  "events": 282
+ },
+ {
+  "lang": "py",
+  "name": "subsets",
+  "fail": [],
+  "native_s": 0.09825199999977485,
+  "traced_s": 0.2233323999989807,
+  "events": 214
+ },
+ {
+  "lang": "py",
+  "name": "n_queens",
+  "fail": [],
+  "native_s": 0.09874339999987569,
+  "traced_s": 0.23110790000100678,
+  "events": 986
+ },
+ {
+  "lang": "py",
+  "name": "gen_parens",
+  "fail": [],
+  "native_s": 0.09640980000040145,
+  "traced_s": 0.22275100000115344,
+  "events": 286
+ },
+ {
+  "lang": "py",
+  "name": "valid_parens",
+  "fail": [],
+  "native_s": 0.5641024000015022,
+  "traced_s": 0.4577172999997856,
+  "events": 162
+ },
+ {
+  "lang": "py",
+  "name": "next_greater",
+  "fail": [],
+  "native_s": 0.34601760000077775,
+  "traced_s": 0.3668233999997028,
+  "events": 132
+ },
+ {
+  "lang": "py",
+  "name": "queue_sim",
+  "fail": [],
+  "native_s": 0.318426100000579,
+  "traced_s": 0.3460856000001513,
+  "events": 196
+ },
+ {
+  "lang": "py",
+  "name": "linked_reverse",
+  "fail": [],
+  "native_s": 0.1092490999999427,
+  "traced_s": 0.5124228000004223,
+  "events": 161
+ },
+ {
+  "lang": "py",
+  "name": "bst_inorder",
+  "fail": [],
+  "native_s": 0.22020490000068094,
+  "traced_s": 0.20856479999929434,
+  "events": 266
+ },
+ {
+  "lang": "py",
+  "name": "tree_height",
+  "fail": [],
+  "native_s": 0.10702579999997397,
+  "traced_s": 0.3651965000008204,
+  "events": 105
+ },
+ {
+  "lang": "py",
+  "name": "trie",
+  "fail": [],
+  "native_s": 0.08993700000064564,
+  "traced_s": 0.3013565999990533,
+  "events": 217
+ },
+ {
+  "lang": "py",
+  "name": "segment_tree",
+  "fail": [],
+  "native_s": 0.08786049999980605,
+  "traced_s": 0.3954379000006156,
+  "events": 153
+ },
+ {
+  "lang": "py",
+  "name": "fenwick",
+  "fail": [],
+  "native_s": 0.10433580000062648,
+  "traced_s": 0.3036363999999594,
+  "events": 258
+ },
+ {
+  "lang": "py",
+  "name": "sieve",
+  "fail": [],
+  "native_s": 0.10431690000041272,
+  "traced_s": 0.3057286000002932,
+  "events": 395
+ },
+ {
+  "lang": "py",
+  "name": "gcd",
+  "fail": [],
+  "native_s": 0.1027669999984937,
+  "traced_s": 0.306689600000027,
+  "events": 147
+ },
+ {
+  "lang": "py",
+  "name": "fast_pow",
+  "fail": [],
+  "native_s": 0.10485960000005434,
+  "traced_s": 0.3044855000007374,
+  "events": 112
+ },
+ {
+  "lang": "py",
+  "name": "matrix_mul",
+  "fail": [],
+  "native_s": 0.16731129999971017,
+  "traced_s": 0.5962782999995397,
+  "events": 106
+ },
+ {
+  "lang": "py",
+  "name": "palindrome",
+  "fail": [],
+  "native_s": 0.17980870000064897,
+  "traced_s": 0.6307362000006833,
+  "events": 121
+ },
+ {
+  "lang": "py",
+  "name": "anagram_groups",
+  "fail": [],
+  "native_s": 0.15386600000056205,
+  "traced_s": 0.540684899999178,
+  "events": 107
+ },
+ {
+  "lang": "py",
+  "name": "dedupe_set",
+  "fail": [],
+  "native_s": 0.15686209999876155,
+  "traced_s": 0.531492199999775,
+  "events": 98
+ },
+ {
+  "lang": "py",
+  "name": "class_solution",
+  "fail": [],
+  "native_s": 0.12961989999894286,
+  "traced_s": 0.27972520000002987,
+  "events": 73
+ },
+ {
+  "lang": "py",
+  "name": "generator_closure",
+  "fail": [],
+  "native_s": 0.11914120000074035,
+  "traced_s": 0.270834000000832,
+  "events": 108
+ },
+ {
+  "lang": "py",
+  "name": "exceptions",
+  "fail": [],
+  "native_s": 0.11627260000022943,
+  "traced_s": 0.2809218000002147,
+  "events": 90
+ },
+ {
+  "lang": "py",
+  "name": "empty_input",
+  "fail": [],
+  "native_s": 0.11576720000084606,
+  "traced_s": 0.27973370000108844,
+  "events": 42
+ },
+ {
+  "lang": "py",
+  "name": "large_array",
+  "fail": [],
+  "native_s": 0.14389809999920544,
+  "traced_s": 0.29304099999899336,
+  "events": 669
+ },
+ {
+  "lang": "py",
+  "name": "deep_recursion",
+  "fail": [],
+  "native_s": 0.14290710000022955,
+  "traced_s": 0.440749200000937,
+  "events": 2841
+ },
+ {
+  "lang": "py",
+  "name": "uncaught",
+  "fail": [],
+  "native_s": 0.16895219999969413,
+  "traced_s": 0.28871319999962,
+  "events": 40
+ },
+ {
+  "lang": "py",
+  "name": "exit_code",
+  "fail": [],
+  "native_s": 0.1525461000001087,
+  "traced_s": 0.2814183000009507,
+  "events": 42
+ },
+ {
+  "lang": "py",
+  "name": "flood_fill",
+  "fail": [],
+  "native_s": 0.7472142999995413,
+  "traced_s": 0.823959700001069,
+  "events": 398
+ },
+ {
+  "lang": "py",
+  "name": "dataclass_heap",
+  "fail": [],
+  "native_s": 0.8418852999984665,
+  "traced_s": 0.7300021999999444,
+  "events": 110
+ },
+ {
+  "lang": "py",
+  "name": "slice_ops",
+  "fail": [],
+  "native_s": 0.7192589000005682,
+  "traced_s": 0.7936829000009311,
+  "events": 69
+ },
+ {
+  "lang": "py",
+  "name": "large_stdin",
+  "fail": [],
+  "native_s": 0.7997196999986045,
+  "traced_s": 0.5501168999999209,
+  "events": 130
+ },
+ {
+  "lang": "py",
+  "name": "async_gather",
+  "fail": [],
+  "native_s": 0.675088500000129,
+  "traced_s": 0.335193300001265,
+  "events": 101
+ },
+ {
+  "lang": "py",
+  "name": "property_class",
+  "fail": [],
+  "native_s": 0.3472352000007959,
+  "traced_s": 0.4758378000005905,
+  "events": 100
+ },
+ {
+  "lang": "cpp",
+  "name": "bubble",
+  "fail": [],
+  "native_s": 0.22791700000016135,
+  "traced_s": 15.25548610000078,
+  "events": 90
+ },
+ {
+  "lang": "cpp",
+  "name": "insertion_raw_array",
+  "fail": [],
+  "native_s": 0.22330030000011902,
+  "traced_s": 15.257235800001581,
+  "events": 111
+ },
+ {
+  "lang": "cpp",
+  "name": "quick_sort",
+  "fail": [],
+  "native_s": 0.21864690000074916,
+  "traced_s": 17.789824800000133,
+  "events": 168
+ },
+ {
+  "lang": "cpp",
+  "name": "merge_sort",
+  "fail": [],
+  "native_s": 0.22482899999886286,
+  "traced_s": 25.27069510000001,
+  "events": 319
+ },
+ {
+  "lang": "cpp",
+  "name": "binary_search_stdin",
+  "fail": [],
+  "native_s": 0.324675699999716,
+  "traced_s": 13.242768500000238,
+  "events": 48
+ },
+ {
+  "lang": "cpp",
+  "name": "two_sum_solution",
+  "fail": [],
+  "native_s": 0.3303310999999667,
+  "traced_s": 16.29242880000129,
+  "events": 44
+ },
+ {
+  "lang": "cpp",
+  "name": "coin_change",
+  "fail": [],
+  "native_s": 0.23442180000165536,
+  "traced_s": 14.71981869999945,
+  "events": 93
+ },
+ {
+  "lang": "cpp",
+  "name": "lcs_table",
+  "fail": [],
+  "native_s": 0.2713366000007227,
+  "traced_s": 21.107086800000616,
+  "events": 238
+ },
+ {
+  "lang": "cpp",
+  "name": "fib_memo",
+  "fail": [],
+  "native_s": 0.2531230999993568,
+  "traced_s": 18.139029399999345,
+  "events": 167
+ },
+ {
+  "lang": "cpp",
+  "name": "bfs_graph",
+  "fail": [],
+  "native_s": 0.26558010000007926,
+  "traced_s": 21.320732100000896,
+  "events": 117
+ },
+ {
+  "lang": "cpp",
+  "name": "dfs_lambda",
+  "fail": [],
+  "native_s": 0.27708309999979974,
+  "traced_s": 18.906538000001092,
+  "events": 152
+ },
+ {
+  "lang": "cpp",
+  "name": "dijkstra",
+  "fail": [],
+  "native_s": 0.32844289999957255,
+  "traced_s": 21.58163330000025,
+  "events": 129
+ },
+ {
+  "lang": "cpp",
+  "name": "union_find",
+  "fail": [],
+  "native_s": 0.27648930000032124,
+  "traced_s": 20.655270700000983,
+  "events": 258
+ },
+ {
+  "lang": "cpp",
+  "name": "next_greater",
+  "fail": [],
+  "native_s": 0.3244463999999425,
+  "traced_s": 16.551848100001735,
+  "events": 87
+ },
+ {
+  "lang": "cpp",
+  "name": "window_deque",
+  "fail": [],
+  "native_s": 0.2729361000001518,
+  "traced_s": 19.64347649999945,
+  "events": 126
+ },
+ {
+  "lang": "cpp",
+  "name": "linked_reverse",
+  "fail": [],
+  "native_s": 0.22126489999936894,
+  "traced_s": 15.09800400000131,
+  "events": 117
+ },
+ {
+  "lang": "cpp",
+  "name": "bst_inorder",
+  "fail": [],
+  "native_s": 0.21892819999993662,
+  "traced_s": 22.713187299999845,
+  "events": 271
+ },
+ {
+  "lang": "cpp",
+  "name": "unique_ptr_list",
+  "fail": [],
+  "native_s": 0.2254124999999476,
+  "traced_s": 15.189596500000334,
+  "events": 75
+ },
+ {
+  "lang": "cpp",
+  "name": "n_queens",
+  "fail": [],
+  "native_s": 0.2462405000005674,
+  "traced_s": 63.12010869999904,
+  "events": 1044
+ },
+ {
+  "lang": "cpp",
+  "name": "permutations",
+  "fail": [],
+  "native_s": 0.2584647000003315,
+  "traced_s": 20.728912299999138,
+  "events": 247
+ },
+ {
+  "lang": "cpp",
+  "name": "templates_overload",
+  "fail": [],
+  "native_s": 0.22140399999989313,
+  "traced_s": 11.858997600000293,
+  "events": 47
+ },
+ {
+  "lang": "cpp",
+  "name": "operator_set",
+  "fail": [],
+  "native_s": 0.23493260000032024,
+  "traced_s": 13.457296399999905,
+  "events": 69
+ },
+ {
+  "lang": "cpp",
+  "name": "sort_comparator",
+  "fail": [],
+  "native_s": 0.22789490000104706,
+  "traced_s": 13.117343800000526,
+  "events": 51
+ },
+ {
+  "lang": "cpp",
+  "name": "multiple_cases",
+  "fail": [],
+  "native_s": 0.6499559000003501,
+  "traced_s": 13.249178299998675,
+  "events": 101
+ },
+ {
+  "lang": "cpp",
+  "name": "empty_input",
+  "fail": [],
+  "native_s": 0.24486910000086937,
+  "traced_s": 10.701294100001178,
+  "events": 32
+ },
+ {
+  "lang": "cpp",
+  "name": "exceptions",
+  "fail": [],
+  "native_s": 0.2493462999991607,
+  "traced_s": 13.356420100000832,
+  "events": 56
+ },
+ {
+  "lang": "cpp",
+  "name": "exit_status",
+  "fail": [],
+  "native_s": 0.23875200000111363,
+  "traced_s": 9.436700899999778,
+  "events": 21
+ },
+ {
+  "lang": "cpp",
+  "name": "segment_tree",
+  "fail": [],
+  "native_s": 0.23851380000087374,
+  "traced_s": 15.14116919999833,
+  "events": 174
+ },
+ {
+  "lang": "cpp",
+  "name": "trie",
+  "fail": [],
+  "native_s": 0.28363919999901555,
+  "traced_s": 20.466216999999233,
+  "events": 175
+ },
+ {
+  "lang": "cpp",
+  "name": "large_array",
+  "fail": [],
+  "native_s": 0.2418928999995842,
+  "traced_s": 9.558686800000942,
+  "events": 37
+ },
+ {
+  "lang": "cpp",
+  "name": "deep_recursion",
+  "fail": [],
+  "native_s": 0.24950370000078692,
+  "traced_s": 208.18695859999934,
+  "events": 771
+ },
+ {
+  "lang": "cpp",
+  "name": "heap_sort",
+  "fail": [],
+  "native_s": 0.2638710000010178,
+  "traced_s": 19.99514199999976,
+  "events": 305
+ },
+ {
+  "lang": "cpp",
+  "name": "kmp",
+  "fail": [],
+  "native_s": 0.2599967000005563,
+  "traced_s": 12.196340899999996,
+  "events": 83
+ },
+ {
+  "lang": "cpp",
+  "name": "floyd",
+  "fail": [],
+  "native_s": 0.1701842000002216,
+  "traced_s": 18.46967549999863,
+  "events": 178
+ },
+ {
+  "lang": "cpp",
+  "name": "knapsack_array",
+  "fail": [],
+  "native_s": 0.29872700000123587,
+  "traced_s": 14.312310799999977,
+  "events": 121
+ },
+ {
+  "lang": "cpp",
+  "name": "mutual_recursion",
+  "fail": [],
+  "native_s": 0.2775489000014204,
+  "traced_s": 10.920045400000163,
+  "events": 36
+ },
+ {
+  "lang": "cpp",
+  "name": "class_stack",
+  "fail": [],
+  "native_s": 0.2662835000010091,
+  "traced_s": 15.707528200000525,
+  "events": 97
+ },
+ {
+  "lang": "cpp",
+  "name": "matrix_rotate",
+  "fail": [],
+  "native_s": 0.3045739000008325,
+  "traced_s": 13.481776900000114,
+  "events": 90
+ },
+ {
+  "lang": "cpp",
+  "name": "fixed_global_array",
+  "fail": [],
+  "native_s": 0.25817470000038156,
+  "traced_s": 15.550519099999292,
+  "events": 110
+ },
+ {
+  "lang": "cpp",
+  "name": "stderr_interleaved",
+  "fail": [],
+  "native_s": 0.27874920000067505,
+  "traced_s": 11.860446300001058,
+  "events": 42
+ },
+ {
+  "lang": "cpp",
+  "name": "lis",
+  "fail": [],
+  "native_s": 0.2891433999993751,
+  "traced_s": 14.284378899999865,
+  "events": 73
+ },
+ {
+  "lang": "cpp",
+  "name": "edit_distance",
+  "fail": [],
+  "native_s": 0.2514232000012271,
+  "traced_s": 22.63573229999929,
+  "events": 181
+ },
+ {
+  "lang": "cpp",
+  "name": "topo_sort",
+  "fail": [],
+  "native_s": 0.7395097999997233,
+  "traced_s": 29.959177000000636,
+  "events": 176
+ },
+ {
+  "lang": "cpp",
+  "name": "sieve",
+  "fail": [],
+  "native_s": 0.27576369999951567,
+  "traced_s": 29.505399800000305,
+  "events": 356
+ },
+ {
+  "lang": "java",
+  "name": "bubble",
+  "fail": [],
+  "native_s": 0.3485958999990544,
+  "traced_s": 3.962585499999477,
+  "events": 110
+ },
+ {
+  "lang": "java",
+  "name": "quick_sort",
+  "fail": [],
+  "native_s": 0.15374760000122478,
+  "traced_s": 6.393512399999963,
+  "events": 188
+ },
+ {
+  "lang": "java",
+  "name": "merge_sort",
+  "fail": [],
+  "native_s": 0.15044470000066212,
+  "traced_s": 6.31223669999963,
+  "events": 241
+ },
+ {
+  "lang": "java",
+  "name": "binary_search_stdin",
+  "fail": [],
+  "native_s": 0.186817499999961,
+  "traced_s": 7.941149099999166,
+  "events": 66
+ },
+ {
+  "lang": "java",
+  "name": "two_sum_solution",
+  "fail": [],
+  "native_s": 0.17082859999936773,
+  "traced_s": 6.940712800000256,
+  "events": 58
+ },
+ {
+  "lang": "java",
+  "name": "coin_change",
+  "fail": [],
+  "native_s": 0.19281279999995604,
+  "traced_s": 6.72634570000082,
+  "events": 109
+ },
+ {
+  "lang": "java",
+  "name": "lcs_table",
+  "fail": [],
+  "native_s": 0.15473209999981918,
+  "traced_s": 6.231130399999529,
+  "events": 219
+ },
+ {
+  "lang": "java",
+  "name": "fib_memo",
+  "fail": [],
+  "native_s": 0.19029760000012175,
+  "traced_s": 9.84684659999948,
+  "events": 194
+ },
+ {
+  "lang": "java",
+  "name": "bfs_graph",
+  "fail": [],
+  "native_s": 0.17471450000084587,
+  "traced_s": 9.754252800001268,
+  "events": 138
+ },
+ {
+  "lang": "java",
+  "name": "dfs_lambda",
+  "fail": [],
+  "native_s": 0.2295042999994621,
+  "traced_s": 6.447816399999283,
+  "events": 141
+ },
+ {
+  "lang": "java",
+  "name": "dijkstra",
+  "fail": [],
+  "native_s": 0.3008396000004723,
+  "traced_s": 9.922988700000133,
+  "events": 211
+ },
+ {
+  "lang": "java",
+  "name": "union_find",
+  "fail": [],
+  "native_s": 0.2849189999997179,
+  "traced_s": 9.627290500000527,
+  "events": 243
+ },
+ {
+  "lang": "java",
+  "name": "next_greater",
+  "fail": [],
+  "native_s": 0.32317220000004454,
+  "traced_s": 9.678601600000547,
+  "events": 94
+ },
+ {
+  "lang": "java",
+  "name": "window_deque",
+  "fail": [],
+  "native_s": 0.14656530000138446,
+  "traced_s": 7.086612999999488,
+  "events": 131
+ },
+ {
+  "lang": "java",
+  "name": "linked_reverse",
+  "fail": [],
+  "native_s": 0.23379620000014256,
+  "traced_s": 7.057701699999598,
+  "events": 148
+ },
+ {
+  "lang": "java",
+  "name": "bst_inorder",
+  "fail": [],
+  "native_s": 0.1888371000004554,
+  "traced_s": 7.3400908000003255,
+  "events": 272
+ },
+ {
+  "lang": "java",
+  "name": "n_queens",
+  "fail": [],
+  "native_s": 0.14006440000048315,
+  "traced_s": 7.577397500001098,
+  "events": 1037
+ },
+ {
+  "lang": "java",
+  "name": "permutations",
+  "fail": [],
+  "native_s": 0.4556579000000056,
+  "traced_s": 6.596656600000642,
+  "events": 230
+ },
+ {
+  "lang": "java",
+  "name": "generic_method",
+  "fail": [],
+  "native_s": 0.2825001000001066,
+  "traced_s": 7.2128032999989955,
+  "events": 56
+ },
+ {
+  "lang": "java",
+  "name": "interface_lambda",
+  "fail": [],
+  "native_s": 0.21762329999910435,
+  "traced_s": 6.832488600000943,
+  "events": 74
+ },
+ {
+  "lang": "java",
+  "name": "multiple_cases",
+  "fail": [],
+  "native_s": 0.24190509999971255,
+  "traced_s": 8.399827999999616,
+  "events": 121
+ },
+ {
+  "lang": "java",
+  "name": "empty_input",
+  "fail": [],
+  "native_s": 0.2534247999992658,
+  "traced_s": 8.3422929999997,
+  "events": 39
+ },
+ {
+  "lang": "java",
+  "name": "exceptions",
+  "fail": [],
+  "native_s": 0.2518575000012788,
+  "traced_s": 3.731397700001253,
+  "events": 69
+ },
+ {
+  "lang": "java",
+  "name": "exit_status",
+  "fail": [],
+  "native_s": 0.15767769999911252,
+  "traced_s": 6.1579547000001185,
+  "events": 31
+ },
+ {
+  "lang": "java",
+  "name": "segment_tree",
+  "fail": [],
+  "native_s": 0.14754339999853983,
+  "traced_s": 6.301522300000215,
+  "events": 216
+ },
+ {
+  "lang": "java",
+  "name": "trie",
+  "fail": [],
+  "native_s": 0.16967379999914556,
+  "traced_s": 7.469567899999674,
+  "events": 247
+ },
+ {
+  "lang": "java",
+  "name": "large_array",
+  "fail": [],
+  "native_s": 0.14649029999964114,
+  "traced_s": 5.4063007999993715,
+  "events": 253
+ },
+ {
+  "lang": "java",
+  "name": "deep_recursion",
+  "fail": [],
+  "native_s": 0.39952959999936866,
+  "traced_s": 4.166014200000063,
+  "events": 932
+ },
+ {
+  "lang": "java",
+  "name": "heap_sort",
+  "fail": [],
+  "native_s": 0.14193770000019867,
+  "traced_s": 5.973244599999816,
+  "events": 350
+ },
+ {
+  "lang": "java",
+  "name": "kmp",
+  "fail": [],
+  "native_s": 0.13144130000000587,
+  "traced_s": 5.944744500000525,
+  "events": 86
+ },
+ {
+  "lang": "java",
+  "name": "floyd",
+  "fail": [],
+  "native_s": 0.13183759999992617,
+  "traced_s": 6.08607099999972,
+  "events": 166
+ },
+ {
+  "lang": "java",
+  "name": "mutual_recursion",
+  "fail": [],
+  "native_s": 0.14000920000034967,
+  "traced_s": 5.809470599999258,
+  "events": 58
+ },
+ {
+  "lang": "java",
+  "name": "class_stack",
+  "fail": [],
+  "native_s": 0.3764712000011059,
+  "traced_s": 6.624063899998873,
+  "events": 101
+ },
+ {
+  "lang": "java",
+  "name": "matrix_rotate",
+  "fail": [],
+  "native_s": 0.38719750000018394,
+  "traced_s": 6.8220235999997385,
+  "events": 107
+ },
+ {
+  "lang": "java",
+  "name": "static_memo",
+  "fail": [],
+  "native_s": 0.15924989999984973,
+  "traced_s": 5.980630000000019,
+  "events": 144
+ },
+ {
+  "lang": "java",
+  "name": "stderr_interleaved",
+  "fail": [],
+  "native_s": 0.1514852999989671,
+  "traced_s": 6.3743531000000075,
+  "events": 55
+ },
+ {
+  "lang": "java",
+  "name": "uncaught",
+  "fail": [],
+  "native_s": 0.4143411000004562,
+  "traced_s": 5.809176799999477,
+  "events": 32
+ },
+ {
+  "lang": "java",
+  "name": "counting_sort",
+  "fail": [],
+  "native_s": 0.25941039999997884,
+  "traced_s": 7.164213399999426,
+  "events": 109
+ },
+ {
+  "lang": "java",
+  "name": "flood_fill",
+  "fail": [],
+  "native_s": 0.21060209999996005,
+  "traced_s": 7.928281599999536,
+  "events": 321
+ },
+ {
+  "lang": "java",
+  "name": "records",
+  "fail": [],
+  "native_s": 0.4244079000000056,
+  "traced_s": 8.848111600000266,
+  "events": 82
+ },
+ {
+  "lang": "java",
+  "name": "lis",
+  "fail": [],
+  "native_s": 0.19505709999975807,
+  "traced_s": 9.010863199999221,
+  "events": 131
+ },
+ {
+  "lang": "java",
+  "name": "edit_distance",
+  "fail": [],
+  "native_s": 0.26140830000076676,
+  "traced_s": 10.052393300000404,
+  "events": 204
+ },
+ {
+  "lang": "java",
+  "name": "topo_sort",
+  "fail": [],
+  "native_s": 0.2537436999991769,
+  "traced_s": 9.954102199999397,
+  "events": 213
+ },
+ {
+  "lang": "java",
+  "name": "sieve",
+  "fail": [],
+  "native_s": 0.2852755999992951,
+  "traced_s": 10.348089799999798,
+  "events": 357
+ }
+]

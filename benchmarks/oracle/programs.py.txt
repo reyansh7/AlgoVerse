@@ -1,0 +1,537 @@
+import sys
+
+
+def S(name, v):
+    print("#s", name, ",".join(str(int(x)) for x in v), file=sys.stderr)
+
+
+def C(fn, *a):
+    print("#c", fn, ",".join(map(str, a)), file=sys.stderr)
+
+
+def R(fn, v):
+    print("#r", fn, int(v), file=sys.stderr)
+    return v
+
+
+=== dsu
+def find(parent, x):
+    C("find", x)
+    if parent[x] != x:
+        parent[x] = find(parent, parent[x])
+        S("parent", parent)
+    return R("find", parent[x])
+
+
+def main():
+    n, q = map(int, input().split())
+    parent = list(range(n))
+    S("parent", parent)
+    for _ in range(q):
+        a, b = map(int, input().split())
+        ra = find(parent, a)
+        rb = find(parent, b)
+        if ra != rb:
+            parent[ra] = rb
+            S("parent", parent)
+    print(parent)
+
+
+main()
+--- input
+6 5
+0 1
+1 2
+3 4
+0 3
+5 0
+=== segtree
+def update(tree, node, lo, hi, pos, val):
+    C("update", node, lo, hi, pos, val)
+    if lo == hi:
+        tree[node] = val
+        S("tree", tree)
+        return
+    mid = (lo + hi) // 2
+    if pos <= mid:
+        update(tree, 2 * node, lo, mid, pos, val)
+    else:
+        update(tree, 2 * node + 1, mid + 1, hi, pos, val)
+    tree[node] = tree[2 * node] + tree[2 * node + 1]
+    S("tree", tree)
+
+
+def query(tree, node, lo, hi, a, b):
+    C("query", node, lo, hi, a, b)
+    if a <= lo and hi <= b:
+        return R("query", tree[node])
+    if b < lo or hi < a:
+        return R("query", 0)
+    mid = (lo + hi) // 2
+    left = query(tree, 2 * node, lo, mid, a, b)
+    right = query(tree, 2 * node + 1, mid + 1, hi, a, b)
+    return R("query", left + right)
+
+
+def main():
+    n = int(input())
+    values = list(map(int, input().split()))
+    tree = [0] * (4 * n)
+    S("tree", tree)
+    for i, v in enumerate(values):
+        update(tree, 1, 0, n - 1, i, v)
+    print(query(tree, 1, 0, n - 1, 1, n - 2))
+
+
+main()
+--- input
+5
+5 2 7 1 3
+=== dijkstra
+from heapq import heappop, heappush
+
+
+def solve(n, adj):
+    dist = [999] * n
+    S("dist", dist)
+    dist[0] = 0
+    S("dist", dist)
+    heap = [(0, 0)]
+    while heap:
+        d, u = heappop(heap)
+        if d > dist[u]:
+            continue
+        for v, w in adj[u]:
+            if d + w < dist[v]:
+                dist[v] = d + w
+                S("dist", dist)
+                heappush(heap, (dist[v], v))
+    return R("solve", dist[n - 1])
+
+
+def main():
+    for _ in range(int(input())):
+        n, m = map(int, input().split())
+        adj = [[] for _ in range(n)]
+        for _ in range(m):
+            a, b, w = map(int, input().split())
+            adj[a].append((b, w))
+        print(solve(n, adj))
+
+
+main()
+--- input
+2
+4 5
+0 1 4
+0 2 1
+2 1 2
+1 3 1
+2 3 5
+3 2
+0 1 7
+1 2 2
+=== kmp
+def build(p):
+    pi = [0] * len(p)
+    S("pi", pi)
+    k = 0
+    for i in range(1, len(p)):
+        while k and p[i] != p[k]:
+            k = pi[k - 1]
+        if p[i] == p[k]:
+            k += 1
+        pi[i] = k
+        S("pi", pi)
+    return R("build", k)
+
+
+def main():
+    for _ in range(int(input())):
+        print(build(input()))
+
+
+main()
+--- input
+2
+aabaabaaa
+abcabcab
+=== tsp
+def main():
+    n = int(input())
+    d = [list(map(int, input().split())) for _ in range(n)]
+    dp = [999] * (n << n)
+    S("dp", dp)
+    dp[1 * n] = 0
+    S("dp", dp)
+    for mask in range(1, 1 << n):
+        for u in range(n):
+            if not mask >> u & 1:
+                continue
+            for v in range(n):
+                if mask >> v & 1:
+                    continue
+                cand = dp[mask * n + u] + d[u][v]
+                if cand < dp[(mask | 1 << v) * n + v]:
+                    dp[(mask | 1 << v) * n + v] = cand
+                    S("dp", dp)
+    print(min(dp[((1 << n) - 1) * n + u] + d[u][0] for u in range(1, n)))
+
+
+main()
+--- input
+3
+0 4 9
+4 0 3
+9 3 0
+=== permute
+def go(cur, used, n):
+    C("go", n)
+    if len(cur) == n:
+        return R("go", 1)
+    total = 0
+    for i in range(n):
+        if used[i]:
+            continue
+        used[i] = 1
+        S("used", used)
+        cur.append(i)
+        S("cur", cur)
+        total += go(cur, used, n)
+        cur.pop()
+        S("cur", cur)
+        used[i] = 0
+        S("used", used)
+    return R("go", total)
+
+
+def main():
+    n = int(input())
+    path = []
+    cur = path
+    print("#alias path cur", file=sys.stderr)
+    used = [0] * n
+    S("used", used)
+    S("cur", cur)
+    print(go(cur, used, n))
+
+
+main()
+--- input
+3
+=== coins
+def main():
+    coins = list(map(int, input().split()))
+    amount = int(input())
+    best = [99] * (amount + 1)
+    S("best", best)
+    best[0] = 0
+    S("best", best)
+    for a in range(1, amount + 1):
+        for c in coins:
+            if c <= a and best[a - c] + 1 < best[a]:
+                best[a] = best[a - c] + 1
+                S("best", best)
+    print(best[amount])
+
+
+main()
+--- input
+1 5 7
+11
+=== window
+from collections import deque
+
+
+def main():
+    values = list(map(int, input().split()))
+    k = int(input())
+    q = deque()
+    S("q", q)
+    out = []
+    for i, v in enumerate(values):
+        while q and values[q[-1]] <= v:
+            q.pop()
+            S("q", q)
+        q.append(i)
+        S("q", q)
+        if q[0] <= i - k:
+            q.popleft()
+            S("q", q)
+        if i >= k - 1:
+            out.append(values[q[0]])
+            S("out", out)
+    print(out)
+
+
+main()
+--- input
+1 3 -1 -3 5 3 6 7
+3
+=== reverse
+class Node:
+    def __init__(self, val, next=None):
+        self.val = val
+        self.next = next
+
+
+def reverse(head):
+    prev = None
+    while head:
+        after = head.next
+        head.next = prev
+        prev = head
+        head = after
+    return prev
+
+
+def main():
+    head = None
+    for v in map(int, input().split()):
+        head = Node(v, head)
+    result = reverse(head)
+    print("#walk result", "1,2,3,4,5", file=sys.stderr)
+    print(result.val)
+
+
+main()
+--- input
+1 2 3 4 5
+=== calls
+def gcd(a, b):
+    C("gcd", a, b)
+    if b == 0:
+        return R("gcd", a)
+    return R("gcd", gcd(b, a % b))
+
+
+def main():
+    xs = [(48, 18), (17, 5), (100, 75)]
+    for a, b in xs: print(gcd(a, b))
+    n = 40
+    while n > 1: n = gcd(n, n // 2); print(n)
+
+
+main()
+--- input
+=== prefix
+def main():
+    a = [3, -1, 4, 1, 5]
+    S("a", a)
+    for i in range(1, len(a)):
+        a[i] = a[i] + a[i - 1]
+        S("a", a)
+    print(a)
+
+
+main()
+--- input
+=== insertion
+def main():
+    a = list(map(int, input().split()))
+    S("a", a)
+    for i in range(1, len(a)):
+        key = a[i]
+        j = i - 1
+        while j >= 0 and a[j] > key:
+            a[j + 1] = a[j]
+            S("a", a)
+            j -= 1
+        a[j + 1] = key
+        S("a", a)
+    print(a)
+
+
+main()
+--- input
+5 2 4 6 1 3
+=== flip
+def main():
+    a = [1, 2, 3, 4, 5, 6]
+    S("a", a)
+    i, j = 0, len(a) - 1
+    while i < j:
+        t = a[i]
+        a[i] = a[j]
+        S("a", a)
+        a[j] = t
+        S("a", a)
+        i += 1
+        j -= 1
+    print(a)
+
+
+main()
+--- input
+=== bst
+class Node:
+    def __init__(self, val):
+        self.val = val
+        self.left = None
+        self.right = None
+
+
+def shape(node, out):
+    if node is None:
+        out.append("#")
+        return out
+    out.append(str(node.val))
+    shape(node.left, out)
+    return shape(node.right, out)
+
+
+def main():
+    root = Node(5)
+    for v in [3, 8, 1, 4]:
+        cur = root
+        while True:
+            if v < cur.val:
+                if cur.left is None:
+                    cur.left = Node(v)
+                    break
+                cur = cur.left
+            else:
+                if cur.right is None:
+                    cur.right = Node(v)
+                    break
+                cur = cur.right
+    print("#t root", ",".join(shape(root, [])), file=sys.stderr)
+    print(root.val)
+
+
+main()
+--- input
+=== heap
+from heapq import heappop, heappush
+
+
+def main():
+    h = []
+    heappush(h, 5)
+    print("#q h 5", file=sys.stderr)
+    heappush(h, 2)
+    print("#q h 2,5", file=sys.stderr)
+    heappush(h, 8)
+    print("#q h 2,5,8", file=sys.stderr)
+    heappush(h, 1)
+    print("#q h 1,2,5,8", file=sys.stderr)
+    heappop(h)
+    print("#q h 2,5,8", file=sys.stderr)
+    heappop(h)
+    print("#q h 5,8", file=sys.stderr)
+    print(h[0])
+
+
+main()
+--- input
+=== frequency
+def M(name, m):
+    print("#m", name, ",".join(f"{k}={v}" for k, v in sorted(m.items())), file=sys.stderr)
+
+
+def main():
+    freq = {}
+    for w in input().split():
+        freq[w] = freq.get(w, 0) + 1
+        M("freq", freq)
+    print(sorted(freq.items()))
+
+
+main()
+--- input
+b a b c a b
+=== rle
+def main():
+    s = input()
+    out = ""
+    i = 0
+    while i < len(s):
+        j = i
+        while j < len(s) and s[j] == s[i]:
+            j += 1
+        out = out + s[i]
+        print("#v out", out, file=sys.stderr)
+        out = out + str(j - i)
+        print("#v out", out, file=sys.stderr)
+        i = j
+    print(out)
+
+
+main()
+--- input
+aaabccd
+=== account
+class Account:
+    def __init__(self):
+        self.total = 0
+        self.count = 0
+
+    def deposit(self, x):
+        C("deposit", x)
+        self.total = self.total + x
+        self.count = self.count + 1
+        return R("deposit", self.total)
+
+
+def main():
+    acc = Account()
+    for x in [5, 7, -2]:
+        acc.deposit(x)
+        print("#f acc.total", acc.total, file=sys.stderr)
+        print("#f acc.count", acc.count, file=sys.stderr)
+    print(acc.total, acc.count)
+
+
+main()
+--- input
+=== inventory
+def M(name, m):
+    print("#m", name, ",".join(f"{k}={v}" for k, v in sorted(m.items())), file=sys.stderr)
+
+
+def main():
+    stack = []
+    counts = {}
+    order = []
+    for x in [4, 2, 4, 9]:
+        stack.append(x)
+        S("stack", stack)
+        counts[x] = counts.get(x, 0) + 1
+        M("counts", counts)
+    while stack:
+        top = stack.pop()
+        S("stack", stack)
+        order.append(top)
+        S("order", order)
+    print(order, counts)
+
+
+main()
+--- input
+=== gears
+class Gear:
+    def __init__(self, teeth):
+        self.teeth = teeth
+        self.turns = 0
+        self.mesh = None
+
+
+def main():
+    drive = Gear(12)
+    idler = Gear(8)
+    wheel = Gear(24)
+    drive.mesh = idler
+    idler.mesh = wheel
+    wheel.mesh = drive
+    for step in range(1, 4):
+        drive.turns = step * 2
+        print("#f drive.turns", drive.turns, file=sys.stderr)
+        idler.turns = step * 3
+        print("#f idler.turns", idler.turns, file=sys.stderr)
+        wheel.turns = step
+        print("#f wheel.turns", wheel.turns, file=sys.stderr)
+    print(drive.turns, idler.turns, wheel.turns)
+
+
+main()
+--- input

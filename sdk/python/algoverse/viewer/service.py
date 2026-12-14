@@ -10,6 +10,8 @@ Endpoints:
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -25,6 +27,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
+
+from ..runtime.paths import data_dir, write_private_file
 
 DEFAULT_PORT = 3210
 _HEALTH_PATH = "/health"
@@ -133,8 +137,10 @@ def _write_trace_cache(trace: dict[str, Any]) -> None:
     """Mirror the trace to disk. Never fails the request for a cache miss."""
     path = trace_cache_path()
     try:
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(trace), encoding="utf-8")
+        # A new private file: a name others can guess could be a link to anything.
+        handle, tmp = tempfile.mkstemp(prefix="algoverse-", suffix=".part", dir=path.parent)
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(json.dumps(trace))
         os.replace(tmp, path)
     except OSError:
         pass
@@ -194,14 +200,26 @@ def _health_url(port: int) -> str:
     return f"{viewer_base_url(port)}{_HEALTH_PATH}"
 
 
+def _secret_file(port: int) -> Path:
+    return data_dir() / f"viewer-{port}.secret"
+
+
+def _proof(secret: str, nonce: str) -> str:
+    return hmac.new(secret.encode(), nonce.encode("utf-8", "replace"), hashlib.sha256).hexdigest()
+
+
 def is_viewer_alive(port: int = DEFAULT_PORT, *, timeout: float = 0.4) -> bool:
+    """Whether our viewer serves ``port``: any local program can listen on a fixed one."""
     try:
-        with urllib.request.urlopen(_health_url(port), timeout=timeout) as resp:
+        secret = _secret_file(port).read_text(encoding="ascii")
+        nonce = secrets.token_urlsafe(24)
+        with urllib.request.urlopen(f"{_health_url(port)}?nonce={nonce}", timeout=timeout) as resp:
             if resp.status != 200:
                 return False
             data = json.loads(resp.read().decode("utf-8"))
-            return bool(data.get("ok"))
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+            return bool(data.get("ok")) and hmac.compare_digest(
+                str(data.get("proof")).encode(), _proof(secret, nonce).encode())
+    except (urllib.error.URLError, TimeoutError, ValueError, AttributeError, OSError):
         return False
 
 
@@ -260,7 +278,9 @@ def push_trace(trace: dict[str, Any], port: int = DEFAULT_PORT) -> str:
     )
     with urllib.request.urlopen(req, timeout=5.0) as resp:
         payload = json.loads(resp.read().decode("utf-8"))
-    path = payload.get("url") or "/"
+    path = str(payload.get("url") or "/")
+    if not path.startswith("/") or path.startswith("//"):  # anything else could leave this machine
+        path = "/"
     return f"{viewer_base_url(port)}{path}"
 
 
@@ -269,13 +289,24 @@ def try_open_viewer(
     *,
     port: int = DEFAULT_PORT,
     open_browser: bool = True,
+    opened: list[str] | None = None,
 ) -> bool:
-    """Ensure viewer, push trace, optionally open the default browser.
+    """Write the trace as one offline page and optionally open it in the browser.
+
+    No server is started: the page holds the recording, so nothing else can
+    read or replace it. ``port`` is accepted for compatibility.
 
     Returns True on success. Never raises for UX paths — prints a tip instead.
     """
     try:
-        url = push_trace(trace, port=port)
+        from ..standalone import export_standalone_html
+
+        page = Path(tempfile.mkdtemp(prefix="algoverse-view-")) / "trace.html"
+        page.write_text(export_standalone_html(json.dumps(trace), title=str(trace.get("algorithm") or "Algoverse"),
+                                               theme="dark"), encoding="utf-8")
+        url = page.as_uri()
+        if opened is not None:
+            opened.append(url)
         print("Launching AlgoVerse...", flush=True)
         print(f"[algoverse] Player available at:\n{url}", flush=True)
         if open_browser:
@@ -377,7 +408,9 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
         if path == _HEALTH_PATH:
             if self._forbid_untrusted():
                 return
-            self._send_json(200, {"ok": True, "service": "algoverse-viewer"})
+            nonce = parse_qs(urlparse(self.path).query).get("nonce", [""])[0][:128]
+            self._send_json(200, {"ok": True, "service": "algoverse-viewer",
+                                  "proof": _proof(_session_token, nonce)})
             return
         if path == _TRACE_PATH:
             if self._forbid_untrusted(require_token=True):
@@ -404,6 +437,10 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
             self._send_json(404, {"ok": False, "error": "not found"})
             return
         if self._forbid_untrusted():
+            return
+        origin = self.headers.get("Origin")
+        if origin and origin != f"http://{self.headers.get('Host', '')}":  # another local page
+            self._send_json(403, {"ok": False, "error": "origin not allowed"})
             return
         try:
             length = int(self.headers.get("Content-Length") or "0")
@@ -457,6 +494,8 @@ def serve_forever(*, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> None:
         raise RuntimeError(f"Viewer dist missing: {dist}")
 
     httpd = ViewerServer((host, port), _ViewerHandler)
+    # Written once the port is ours, readable by this user only.
+    write_private_file(_secret_file(httpd.server_address[1]), _session_token.encode("ascii", "replace"))
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

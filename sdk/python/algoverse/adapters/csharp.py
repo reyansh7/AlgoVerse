@@ -1,6 +1,7 @@
 """C# IR v1 adapter: compile with the .NET SDK, then trace under netcoredbg (MI)."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -157,18 +158,104 @@ def compile_csharp_with_stdin(
     return None, parse_compile_errors(script, blob)
 
 
+_STDERR_HOOK = """using System;
+using System.IO;
+internal class StartupHook
+{
+    public static void Initialize()
+    {
+        var path = Environment.GetEnvironmentVariable("ALGOVERSE_CS_STDERR");
+        if (path == null) return;
+        var file = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+        Console.SetError(TextWriter.Synchronized(new StreamWriter(file) { AutoFlush = true }));
+    }
+}
+"""
+
+
+def stderr_hook(dotnet: str, exe: Path, work: Path) -> Path | None:
+    """A startup hook that keeps ``Console.Error`` apart from ``Console.Out``.
+
+    netcoredbg reports both streams as one. The hook writes standard error to a
+    file which the tracer copies to its own stderr. Returns None when the hook
+    cannot be built; the program then runs with the two streams merged.
+    """
+    from .compile_cache import cache_dir, cached_classes
+
+    config = exe.with_suffix(".runtimeconfig.json")
+    if not config.is_file():
+        return None
+    project = work / "hook-source"
+    project.mkdir(parents=True, exist_ok=True)
+    source = project / "StartupHook.cs"
+    source.write_text(_STDERR_HOOK, encoding="utf-8")
+    (project / "hook.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework>'
+        "<AssemblyName>AlgoverseHook</AssemblyName></PropertyGroup></Project>",
+        encoding="utf-8",
+    )
+
+    def build(dest: Path) -> bool:
+        proc = subprocess.run(
+            [dotnet, "build", str(project / "hook.csproj"), "-c", "Release", "-o", str(dest)],
+            check=False, capture_output=True, text=True, env=dotnet_env(),
+        )
+        return proc.returncode == 0 and (dest / "AlgoverseHook.dll").is_file()
+
+    # The project lives in a new directory each run, so the key is taken from a
+    # copy at a fixed place in the user's own cache, never in the shared temp.
+    keyed = cache_dir() / "csharp-stderr-hook.cs"
+    keyed.write_text(_STDERR_HOOK, encoding="utf-8")
+    ok, _hit = cached_classes(dotnet, keyed, work / "hook", std="csharp-hook", flags=("Release",), build=build)
+    if not ok:
+        return None
+    # A file-based build turns startup hooks off.
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    settings["runtimeOptions"].setdefault("configProperties", {})["System.StartupHookProvider.IsSupported"] = True
+    config.write_text(json.dumps(settings), encoding="utf-8")
+    return work / "hook" / "AlgoverseHook.dll"
+
+
 def compile_csharp(dotnet: str, script: Path, out_dir: Path) -> tuple[Path | None, list[str]]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    cwd = Path(tempfile.mkdtemp(prefix="algoverse-csbuild-"))
-    cmd = [dotnet, "build", str(script.resolve()), "-c", "Debug", "-o", str(out_dir)]
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(cwd), env=dotnet_env())
-    shutil.rmtree(cwd, ignore_errors=True)
-    exe = out_dir / (script.stem + (".exe" if os.name == "nt" else ""))
-    if proc.returncode == 0 and exe.is_file():
-        return exe, []
-    blob = (proc.stderr or "") + (proc.stdout or "")
-    blob = blob.strip() or "compile failed"
-    return None, parse_compile_errors(script, blob)
+    """Compile one file-based C# program, reusing the output directory when it is unchanged.
+
+    The stdin build is not cached: it embeds an absolute input path that is
+    different on every run. A directory with another ``.cs`` file is not
+    cached either, because that sibling is not part of this source key.
+    The key includes this file's path so debug symbols stay tied to it.
+    """
+    from .compile_cache import cached_classes, lone_source
+
+    errors: list[str] = []
+    suffix = ".exe" if os.name == "nt" else ""
+
+    def build(dest: Path) -> bool:
+        dest.mkdir(parents=True, exist_ok=True)
+        cwd = Path(tempfile.mkdtemp(prefix="algoverse-csbuild-"))
+        cmd = [dotnet, "build", str(script.resolve()), "-c", "Debug", "-o", str(dest)]
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(cwd), env=dotnet_env())
+        shutil.rmtree(cwd, ignore_errors=True)
+        if proc.returncode == 0 and (dest / (script.stem + suffix)).is_file():
+            return True
+        blob = ((proc.stderr or "") + (proc.stdout or "")).strip() or "compile failed"
+        errors.extend(parse_compile_errors(script, blob))
+        return False
+
+    if lone_source(script, ".cs"):
+        ok, _hit = cached_classes(
+            dotnet,
+            script,
+            out_dir,
+            std="csharp",
+            flags=("Debug", "file-based", str(script.resolve())),
+            build=build,
+        )
+    else:
+        ok = build(out_dir)
+    exe = out_dir / (script.stem + suffix)
+    if not ok or not exe.is_file():
+        return None, errors or ["ERROR compile error: compile failed"]
+    return exe, []
 
 
 def run_csharp(
@@ -210,6 +297,14 @@ def run_csharp(
         from .netcoredbg import trace_csharp
 
         env = dotnet_env()
+        errors_to = None
+        hook = stderr_hook(dotnet, exe, work)
+        if hook is None:
+            _stderr("WARNING the program's stderr is shown on stdout in this run (the .NET hook did not build)")
+        else:
+            errors_to = work / "stderr.txt"
+            errors_to.write_bytes(b"")
+            env = {**env, "DOTNET_STARTUP_HOOKS": str(hook), "ALGOVERSE_CS_STDERR": str(errors_to)}
         rc = trace_csharp(
             netcoredbg=ncb,
             binary=exe,
@@ -218,11 +313,12 @@ def run_csharp(
             out=out,
             runtime=_runtime_banner(dotnet),
             env=env,  # DOTNET_ROOT: the apphost must find the runtime the SDK came with
+            errors_to=errors_to,
         )
         if open_browser and out.is_file():
             try:
                 from algoverse.cli import cmd_open
-                cmd_open(str(out), out=None, open_browser=True, theme="dark")
+                cmd_open(str(out), out=None, open_browser=True, theme="dark", print_uri=False)
             except Exception as exc:  # noqa: BLE001
                 _stderr(f"WARNING could not open Studio: {exc}")
         return int(rc)

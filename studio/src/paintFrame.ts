@@ -33,6 +33,7 @@ export interface PaintPalette {
   text: string; muted: string; faint: string; idle: string; active: string; hl: string;
   nodeIdle: string; visited: string; visitedStroke: string; frontier: string; onFrontier: string;
   path: string; edge: string; line: string; panel2: string; onActive: string; mono: string; font: string;
+  err: string;
 }
 
 /** Dark-theme defaults copied from studio/src/styles.css so a bench can paint with no CSS. */
@@ -41,16 +42,19 @@ export const DEFAULT_PALETTE: PaintPalette = {
   hl: "rgba(62, 224, 197, 0.1)", nodeIdle: "#1a2230", visited: "#3d5470", visitedStroke: "#8fb0d4",
   frontier: "#7c88f2", onFrontier: "#f4f6ff", path: "#f5b85a", edge: "#263041", line: "#273140",
   panel2: "#121821", onActive: "#0a0e13", mono: "monospace", font: "sans-serif",
+  err: "#ff6b6b",
 };
 
 const FILLED: ReadonlySet<Role> = new Set<Role>(["swap", "write", "visit", "current"]);
-const STRONG: ReadonlySet<Role> = new Set<Role>(["focus", "compare", "link", "frontier", "frame-top", ...FILLED]);
+const STRONG: ReadonlySet<Role> = new Set<Role>(["focus", "compare", "match", "differ", "link", "frontier", "frame-top", ...FILLED]);
 
 export function colours(p: PaintPalette, role: Role): { fill: string; stroke: string; text: string; lw: number } {
   if (FILLED.has(role)) return { fill: p.active, stroke: p.active, text: p.onActive, lw: 2.4 };
   if (role === "visited") return { fill: p.visited, stroke: p.visitedStroke || p.visited, text: p.text, lw: 2 };
   if (role === "frontier") return { fill: p.frontier, stroke: p.frontier, text: p.onFrontier || "#fff", lw: 2.2 };
   if (role === "link") return { fill: p.nodeIdle, stroke: p.path, text: p.text, lw: 2.6 };
+  if (role === "match") return { fill: p.hl, stroke: p.active, text: p.text, lw: 2.6 };
+  if (role === "differ") return { fill: "rgba(255,107,107,0.16)", stroke: p.err, text: p.err, lw: 2.6 };
   if (role === "focus") return { fill: p.hl, stroke: p.path, text: p.text, lw: 2.4 };
   if (role === "frame") return { fill: p.panel2, stroke: p.line, text: p.text, lw: 1.2 };
   if (STRONG.has(role)) return { fill: p.hl, stroke: p.active, text: p.text, lw: 2.4 };
@@ -96,6 +100,15 @@ export function paintFrame(
   }
   g.textBaseline = "middle";
   for (const pb of frame.panels) {
+    g.globalAlpha = 0.55;
+    g.fillStyle = pal.panel2;
+    g.beginPath();
+    g.rect(pb.x, pb.y, Math.max(0, pb.w), Math.max(0, pb.h));
+    g.fill();
+    g.globalAlpha = 1;
+    g.strokeStyle = pal.line;
+    g.lineWidth = 1;
+    g.stroke();
     g.fillStyle = pal.muted; g.font = `600 12px ${pal.font}`; g.textAlign = "left";
     g.fillText(pb.title.toUpperCase(), pb.x, pb.y - 12);
   }
@@ -106,7 +119,9 @@ export function paintFrame(
     if (Math.max(m.x, m.x2 ?? m.x) < vx0 || Math.min(m.x, m.x2 ?? m.x) > vx1 || Math.max(m.y, m.y2 ?? m.y) < vy0 || Math.min(m.y, m.y2 ?? m.y) > vy1) continue;
     g.globalAlpha = m.opacity ?? 1;
     const hl = m.role === "link" || m.role === "current" || m.role === "visit";
-    g.strokeStyle = hl ? pal.path : pal.edge; g.lineWidth = hl ? 3 : 2;
+    const compared = m.role === "match" || m.role === "compare" || m.role === "differ";
+    g.strokeStyle = m.role === "differ" ? pal.err : compared || hl ? (m.role === "link" || m.role === "visit" ? pal.path : pal.active) : pal.edge;
+    g.lineWidth = compared || hl ? 2.6 : 2;
     g.beginPath(); g.moveTo(m.x, m.y); g.lineTo(m.x2 ?? m.x, m.y2 ?? m.y); g.stroke();
     if (m.arrow && !many) {
       const a = Math.atan2((m.y2 ?? m.y) - m.y, (m.x2 ?? m.x) - m.x);
@@ -120,7 +135,7 @@ export function paintFrame(
     if (m.x > vx1 || m.y > vy1 || m.x + m.w < vx0 || m.y + m.h < vy0) continue;
     if (m.kind === "text") {
       g.globalAlpha = m.opacity ?? 1;
-      g.fillStyle = m.role === "current" ? pal.active : m.role === "muted" || m.role === "index" ? pal.faint : pal.text;
+      g.fillStyle = m.role === "differ" ? pal.err : m.role === "current" || m.role === "match" ? pal.active : m.role === "muted" || m.role === "index" ? pal.faint : pal.text;
       g.font = `500 ${m.fs ?? 12}px ${pal.mono}`; g.textAlign = (m.anchor === "start" ? "left" : m.anchor === "end" ? "right" : "center");
       if (m.label) g.fillText(m.label, m.x, m.y);
       continue;

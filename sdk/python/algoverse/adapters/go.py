@@ -12,12 +12,14 @@ import sys
 import tempfile
 import time
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from algoverse.diagnostics import format_location
 
 from .gdbmi import MAX_ITEMS, MAX_STEPS, EventLog, enc_value
+from .processes import kill_tree, spawn
 from .tools import which
 
 _GO_ERROR = re.compile(
@@ -90,15 +92,29 @@ def parse_compile_errors(script: Path, blob: str) -> list[str]:
 
 
 def compile_go(go: str, script: Path, out_dir: Path) -> tuple[Path | None, list[str]]:
+    from .compile_cache import cached_compile, lone_source
+
     exe = out_dir / (script.stem + (".exe" if os.name == "nt" else ""))
-    # Build by basename from the source directory so a relative path passed
-    # to ``algoverse run`` is not mistaken for a package in std.
-    cmd = [go, "build", "-gcflags=all=-N -l", "-o", str(exe), script.name]
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(script.resolve().parent))
-    if proc.returncode == 0 and exe.is_file():
+    errors: list[str] = []
+
+    def build(dest: Path) -> bool:
+        # Build by basename from the source directory so a relative path passed
+        # to ``algoverse run`` is not mistaken for a package in std.
+        cmd = [go, "build", "-gcflags=all=-N -l", "-o", str(dest), script.name]
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(script.resolve().parent))
+        if proc.returncode == 0 and dest.is_file():
+            return True
+        blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
+        errors.extend(parse_compile_errors(script, blob))
+        return False
+
+    if not lone_source(script, ".go"):
+        ok = build(exe)
+    else:
+        ok, _hit = cached_compile(go, script, exe, std="go", flags=("-gcflags=all=-N -l",), build=build)
+    if ok and exe.is_file():
         return exe, []
-    blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
-    return None, parse_compile_errors(script, blob)
+    return None, errors or ["ERROR compile error: compile failed"]
 
 
 class DelveRPC:
@@ -141,14 +157,17 @@ def _fn_stem(func: str | None) -> str:
     return name or "<unknown>"
 
 
-def _is_user(file: str, user_files: set[str]) -> bool:
-    if not file:
-        return False
+@lru_cache(maxsize=4096)
+def _norm(file: str) -> str:
+    # Cached: every step asks about every frame, and resolving asks the filesystem.
     try:
-        norm = str(Path(file).resolve()).replace("\\", "/").lower()
+        return str(Path(file).resolve()).replace("\\", "/").lower()
     except (OSError, RuntimeError):
-        norm = file.replace("\\", "/").lower()
-    return norm in user_files
+        return file.replace("\\", "/").lower()
+
+
+def _is_user(file: str, user_files: set[str]) -> bool:
+    return bool(file) and _norm(file) in user_files
 
 
 def _cfg() -> dict[str, Any]:
@@ -173,19 +192,102 @@ def _parse_int(text: str | None) -> int | None:
         return None
 
 
+# reflect.Kind values Delve reports for values it prints exactly.
+_BOOL, _FLOATS, _PTR, _STRING = 1, (13, 14), 22, 24
+_INTS = range(2, 13)
+
+
+def _scalar(var: dict[str, Any]) -> tuple[bool, Any]:
+    """(True, value) when Delve's text is the whole value; never a guess."""
+    kind, raw = var.get("kind"), var.get("value")
+    if raw is None:
+        return False, None
+    text = str(raw)
+    if kind in _INTS:
+        parsed = _parse_int(text)
+        return parsed is not None, parsed
+    if kind == _BOOL:
+        return text in ("true", "false"), text == "true"
+    if kind in _FLOATS:
+        try:
+            return True, float(text)
+        except ValueError:
+            return False, None
+    if kind == _STRING:
+        try:
+            whole = int(var.get("len") or 0) <= len(text.encode("utf-8"))
+        except (TypeError, ValueError):
+            return False, None
+        return whole, text
+    return False, None
+
+
+def _nil_pointer(var: dict[str, Any]) -> bool:
+    children = var.get("children") or []
+    return var.get("kind") == _PTR and bool(children) and str(children[0].get("addr")) == "0"
+
+
 def _slice_items(var: dict[str, Any]) -> list[Any] | None:
     typ = str(var.get("type") or "")
-    if typ.startswith("[]") or typ.startswith("[") and typ.endswith("]"):
-        items: list[Any] = []
-        for child in var.get("children") or []:
-            if not isinstance(child, dict):
-                continue
-            raw = child.get("value")
-            n = _parse_int(raw) if raw is not None else None
-            items.append(n if n is not None else raw)
-        # length may exceed children if truncated
-        return items
-    return None
+    if not (typ.startswith("[]") or typ.startswith("[") and "]" in typ):
+        return None
+    cells = [_scalar(child) for child in var.get("children") or [] if isinstance(child, dict)]
+    try:
+        length = int(var.get("len") or len(cells))
+    except (TypeError, ValueError):
+        return None
+    if not all(ok for ok, _ in cells) or length != len(cells):
+        return None
+    return [value for _, value in cells]
+
+
+def _map_entries(var: dict[str, Any]) -> tuple[list[tuple[Any, Any]], int] | None:
+    """Delve returns a map as alternating key, value children. Order is the
+    iterator order from that stop, not a defined map order."""
+    typ = str(var.get("type") or "")
+    if not typ.startswith("map["):
+        return None
+    children = [c for c in (var.get("children") or []) if isinstance(c, dict)]
+    entries: list[tuple[Any, Any]] = []
+    for index in range(0, len(children) - 1, 2):
+        key_ok, key = _scalar(children[index])
+        value_ok, value = _scalar(children[index + 1])
+        if not (key_ok and value_ok):
+            return None
+        entries.append((key, value))
+    try:
+        declared = int(var.get("len") or len(entries))
+    except (TypeError, ValueError):
+        declared = len(entries)
+    return entries, declared
+
+
+def _entry_map(entries: list[tuple[Any, Any]]) -> dict[str, Any]:
+    return {json.dumps(enc_value(key), sort_keys=True): value for key, value in entries}
+
+
+def _emit_map_diff(log: EventLog, fr_id: int, loc: dict[str, int], oid: int,
+                   old_entries: list[tuple[Any, Any]], new_entries: list[tuple[Any, Any]]) -> None:
+    old = {json.dumps(enc_value(key), sort_keys=True): (key, value) for key, value in old_entries}
+    new = {json.dumps(enc_value(key), sort_keys=True): (key, value) for key, value in new_entries}
+    for ident, (key, value) in new.items():
+        prev = old.get(ident)
+        if prev is None:
+            log.add("obj.mut", "reconstructed", {
+                "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                "op": "set", "path": [enc_value(key)], "v": enc_value(value),
+            })
+        elif prev[1] != value:
+            log.add("obj.mut", "reconstructed", {
+                "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                "op": "set", "path": [enc_value(key)], "v": enc_value(value), "old": enc_value(prev[1]),
+            })
+    for ident, (key, value) in old.items():
+        if ident not in new:
+            log.add("obj.mut", "reconstructed", {
+                "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                "op": "delete", "path": [enc_value(key)], "old": enc_value(value),
+            })
 
 
 def trace_go(
@@ -258,7 +360,7 @@ def trace_go(
         cmd.append("--")
         cmd.extend(argv)
 
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    proc = spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     rpc: DelveRPC | None = None
     exit_code = 0
     frames_open: dict[str, int] = {}
@@ -291,6 +393,8 @@ def trace_go(
             line = 0
         return {"f": 1, "l": line} if line else {"f": 1}
 
+    missed: set[tuple[str, str]] = set()
+
     def list_vars() -> list[dict[str, Any]]:
         assert rpc is not None
         rec = rpc.call("RPCServer.ListLocalVars", [{"Scope": {"GoroutineID": -1, "Frame": 0}, "Cfg": _cfg()}])
@@ -319,9 +423,19 @@ def trace_go(
         except ValueError:
             return None
 
+    budget = float(os.environ.get("ALGOVERSE_RUN_TIMEOUT") or 0)
+    deadline = time.monotonic() + budget if budget > 0 else None
+    timed_out = False
+
     def command(name: str) -> dict[str, Any]:
         assert rpc is not None
-        return rpc.call("RPCServer.Command", [{"name": name}])
+        # The program runs for as long as this takes, so only the user's
+        # --timeout bounds it.
+        rpc.sock.settimeout(None if deadline is None else max(0.01, deadline - time.monotonic()))
+        try:
+            return rpc.call("RPCServer.Command", [{"name": name}])
+        finally:
+            rpc.sock.settimeout(10)
 
     def sync_frames(stack_names: list[str], th: dict[str, Any]) -> None:
         nonlocal next_fr
@@ -349,9 +463,11 @@ def trace_go(
                     n = str(a.get("name") or "")
                     if not n or n.startswith("~"):
                         continue
-                    raw = a.get("value")
-                    parsed = _parse_int(raw) if raw is not None else raw
-                    args_enc.append({"name": n, "v": enc_value(parsed)})
+                    ok, value = _scalar(a)
+                    if ok or _nil_pointer(a):
+                        args_enc.append({"name": n, "v": enc_value(value)})
+                    elif _slice_items(a) is None and _map_entries(a) is None:
+                        missed.add((n, str(a.get("type") or "unknown type")))
             log.add("frame.enter", "observed", {
                 "lane": 0,
                 "fr": fr_id,
@@ -368,17 +484,55 @@ def trace_go(
             if not name or name.startswith("~"):
                 continue
             items = _slice_items(var)
+            mapped = _map_entries(var)
+            if mapped is not None:
+                entries, declared = mapped
+                trunc = declared > len(entries)
+                key = f"{fr_id}:{name}"
+                encoded = [[enc_value(k), enc_value(v)] for k, v in entries[:MAX_ITEMS]]
+                snap = {"kind": "dict", "entries": encoded, "len": declared}
+                if trunc:
+                    snap["trunc"] = True
+                if key not in objects:
+                    oid = next_oid
+                    next_oid += 1
+                    objects[key] = {"oid": oid, "entries": entries, "trunc": trunc}
+                    log.add("obj.new", "reconstructed", {
+                        "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "gen": 1,
+                        "type": {"name": str(var.get("type") or "map"), "kind": "dict"},
+                        "snap": snap,
+                    })
+                    log.add("var.set", "reconstructed", {
+                        "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                        "name": name, "v": {"t": "ref", "oid": oid},
+                    })
+                    continue
+                old_entries = objects[key]["entries"]
+                old_trunc = objects[key]["trunc"]
+                oid = objects[key]["oid"]
+                if old_trunc or trunc or _entry_map(old_entries) != _entry_map(entries):
+                    if old_trunc or trunc:
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "op": "replace", "snap": snap,
+                        })
+                    else:
+                        _emit_map_diff(log, fr_id, loc, oid, old_entries, entries)
+                    objects[key]["entries"] = entries
+                    objects[key]["trunc"] = trunc
+                continue
             if items is None:
-                raw = var.get("value")
-                parsed = _parse_int(raw) if raw is not None else None
-                if parsed is not None:
+                ok, value = _scalar(var)
+                if ok or _nil_pointer(var):
+                    encoded_value = enc_value(value)
                     key = f"var:{fr_id}:{name}"
-                    if objects.get(key) != parsed:
-                        objects[key] = parsed
+                    if objects.get(key) != json.dumps(encoded_value):
+                        objects[key] = json.dumps(encoded_value)
                         log.add("var.set", "observed", {
                             "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
-                            "name": name, "v": enc_value(parsed),
+                            "name": name, "v": encoded_value,
                         })
+                else:
+                    missed.add((name, str(var.get("type") or "unknown type")))
                 continue
             key = f"{fr_id}:{name}"
             items_enc = [enc_value(x) for x in items[:MAX_ITEMS]]
@@ -391,11 +545,16 @@ def trace_go(
                     "type": {"name": str(var.get("type") or "slice"), "kind": "list"},
                     "snap": {"kind": "list", "items": items_enc, "len": len(items)},
                 })
+                log.add("var.set", "reconstructed", {
+                    "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                    "name": name, "v": {"t": "ref", "oid": oid},
+                })
             else:
                 old = objects[key]["items"]
                 oid = objects[key]["oid"]
                 if old != items:
-                    n = max(len(old), len(items))
+                    # Same length: one write per changed slot. Otherwise one replace.
+                    n = len(items) if len(old) == len(items) else 0
                     for i in range(min(n, MAX_ITEMS)):
                         ov = old[i] if i < len(old) else None
                         nv = items[i] if i < len(items) else None
@@ -408,11 +567,12 @@ def trace_go(
                                 rec["old"] = enc_value(ov)
                             log.add("obj.mut", "reconstructed", rec)
                     objects[key]["items"] = items
-                    log.add("obj.mut", "reconstructed", {
-                        "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
-                        "op": "snapshot",
-                        "snap": {"kind": "list", "items": items_enc, "len": len(items)},
-                    })
+                    if len(old) != len(items):
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                            "op": "replace",
+                            "snap": {"kind": "list", "items": items_enc, "len": len(items)},
+                        })
 
     def user_stack_from() -> tuple[list[str], dict[str, Any]]:
         assert rpc is not None
@@ -442,6 +602,8 @@ def trace_go(
         result = command("continue")
         steps = 0
         while steps < MAX_STEPS:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError
             state, th = _state_thread(result)
             if state.get("exited"):
                 exit_code = int(state.get("exitStatus") or 0)
@@ -466,15 +628,14 @@ def trace_go(
                     "lane": 0,
                     "fr": frames_open.get(names[0], 0) if names else 0,
                     "loc": loc_of(top_user) if top_user else {"f": 1},
-                    "exc": {"t": "obj", "type": {"name": "panic", "kind": "exception"}, "msg": "panic"},
+                    "exc": {"type": "panic", "msg": "panic"},
                 })
                 raised = True
             if raised and not handled and is_user:
                 log.add("exc.handled", "observed", {
                     "lane": 0,
                     "fr": frames_open.get(names[0], 0) if names else 0,
-                    "loc": loc_of(th),
-                })
+                    "loc": loc_of(th), "exc": {"type": "panic"}})
                 handled = True
 
             sync_frames(names, top_user or th)
@@ -514,21 +675,35 @@ def trace_go(
                 result = command("stepOut")
         else:
             log.add("gap", "observed", {
-                "lane": 0, "reason": "truncated", "scope": "events",
+                "lane": 0, "reason": "max_events", "scope": "events",
                 "detail": f"stopped after {MAX_STEPS} debugger steps",
             })
-            result = command("halt")
+            # Recording stops here; the program still runs to its own end.
+            result = command("continue")
             state, _th = _state_thread(result)
             if state.get("exited"):
                 exit_code = int(state.get("exitStatus") or 0)
     except Exception as exc:  # noqa: BLE001
-        log.add("diag", "observed", {
-            "level": "error", "code": "tracer_error", "message": str(exc),
-            "component": "adapter",
-            "data": {"category": "runtime", "certainty": "confirmed"},
-        })
-        if exit_code == 0:
-            exit_code = 1
+        if isinstance(exc, TimeoutError) and deadline is not None and time.monotonic() >= deadline:
+            timed_out, exit_code = True, 124
+            sys.stderr.write(f"algoverse: stopped the program after {budget:g}s (--timeout); the recording holds what ran until then\n")
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "timeout", "scope": "events",
+                "detail": f"stopped the program after {budget:g}s (--timeout)",
+            })
+        else:
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "tracer_error", "scope": "events",
+                "detail": "the debugger stopped answering; the rest of the run is not recorded",
+            })
+            sys.stderr.write(f"algoverse: ERROR tracer stopped: {type(exc).__name__}: {exc}. The recording is incomplete.\n")
+            log.add("diag", "observed", {
+                "level": "error", "code": "tracer_error", "message": str(exc),
+                "component": "adapter",
+                "data": {"category": "runtime", "certainty": "confirmed"},
+            })
+            if exit_code == 0:
+                exit_code = 1
     finally:
         if rpc is not None:
             try:
@@ -540,7 +715,7 @@ def trace_go(
             except OSError:
                 pass
         try:
-            proc.kill()
+            kill_tree(proc)  # the debuggee is Delve's child
             proc.wait(timeout=3)
         except Exception:  # noqa: BLE001
             pass
@@ -554,6 +729,7 @@ def trace_go(
             pass
         try:
             err_b = stderr_f.read_bytes()
+            uncaught = exit_code == 2 and (err_b.startswith(b"panic: ") or b"\npanic: " in err_b)
             if err_b:
                 sys.stderr.buffer.write(err_b)
                 sys.stderr.buffer.flush()
@@ -572,13 +748,18 @@ def trace_go(
             payload["v"] = enc_value(ret)
         log.add("frame.exit", "observed", payload)
     log.add("lane.end", "observed", {"lane": 0})
-    if uncaught or (raised and not handled and exit_code != 0):
+    if timed_out:
+        outcome = "timeout"
+    elif uncaught or (raised and not handled and exit_code != 0):
         outcome = "exception"
-    elif exit_code != 0:
-        outcome = "exit"
     else:
         outcome = "return"
-    complete = not any(e.get("k") == "gap" and e.get("reason") == "truncated" for e in log.events)
+    for name, type_text in sorted(missed):
+        log.add("gap", "observed", {
+            "lane": 0, "reason": "unsupported", "scope": "objects",
+            "detail": f"the local {name} ({type_text}) is not recorded",
+        })
+    complete = not any(e.get("k") == "gap" for e in log.events)
     log.add("session.end", "observed", {
         "outcome": outcome, "complete": complete,
         "events": len(log.events) + 1, "dropped": 0, "exit_code": exit_code,
@@ -622,7 +803,7 @@ def run_go(script: Path, argv: list[str], *, save: str | None, open_browser: boo
         if open_browser and out.is_file():
             try:
                 from algoverse.cli import cmd_open
-                cmd_open(str(out), out=None, open_browser=True, theme="dark")
+                cmd_open(str(out), out=None, open_browser=True, theme="dark", print_uri=False)
             except Exception as exc:  # noqa: BLE001
                 _stderr(f"WARNING could not open Studio: {exc}")
         return int(rc)

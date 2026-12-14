@@ -30,7 +30,7 @@ _live_threads: list[threading.Thread] = []
 _open_at_exit: list = []          # recordings whose Studio opens after the process prints its result
 from .expect import UNSET as _UNSET  # noqa: E402
 
-_DEFAULTS = {"expect": _UNSET, "check": None, "open": "auto", "live": None, "detail": "auto", "scope": "function", "name": None,
+_DEFAULTS = {"_script": False, "expect": _UNSET, "check": None, "open": "auto", "live": None, "detail": "auto", "scope": "function", "name": None,
              "save": None, "max_events": 2_000_000, "max_bytes": 200_000_000, "timeout": None,
              "values": {"depth": 3, "items": 1000, "str_len": 200}}
 
@@ -210,9 +210,10 @@ class _LiveLink:
                 sent = n0
                 rec.timings["first_post_s"] = time.perf_counter() - self.t_start
                 last_post = time.monotonic()
-            # Open once the session exists, while the function is still running.
-            # The launch is on this thread, so the traced program is not blocked on it.
-            if self.open_browser:
+            # live=True opens while the function is still running. The default waits
+            # until the process is about to exit, so the program can read stdin and
+            # print its result before Studio takes the foreground.
+            if self.open_now and self.open_browser:
                 self._open(rec.url)
             while True:
                 n = len(ev)
@@ -239,7 +240,9 @@ class _LiveLink:
         self.rec.timings["browser_launch_request_s"] = time.perf_counter() - self.t_start
         try:
             import webbrowser
-            ok = webbrowser.open(url, new=2)
+
+            from ..runtime import hub_client
+            ok = webbrowser.open(hub_client.launch_url(url), new=2)
         except Exception:  # noqa: BLE001
             ok = False
         if not ok:
@@ -260,10 +263,16 @@ def _flush_live_at_exit() -> None:
             _stderr("Opening Studio...")
         try:
             import webbrowser
-            if not webbrowser.open(url, new=2):
+
+            from ..runtime import hub_client
+            if not webbrowser.open(hub_client.launch_url(url), new=2):
                 _stderr(f"could not launch a browser; open {url}")
         except Exception:  # noqa: BLE001
             _stderr(f"could not launch a browser; open {url}")
+
+
+# Deepest the recorder itself goes below the program's frame, with room to spare.
+_TRACER_FRAMES = 50
 
 
 class _Session:
@@ -272,6 +281,7 @@ class _Session:
         self.rec = Recording(name, options)
         self.backend = None
         self.t_start = time.perf_counter()
+        self._limit: int | None = None
 
     def _header(self, backend_name: str, caps: list[str]) -> None:
         o = self.options
@@ -333,7 +343,28 @@ class _Session:
         except Exception as exc:  # noqa: BLE001
             self.backend._fail(exc)
             ok = False
+        if ok:
+            # The wrapper and the recorder's own frames count against the program's
+            # recursion limit; without room of their own it would fail sooner.
+            self._limit = sys.getrecursionlimit()
+            sys.setrecursionlimit(self._limit + _TRACER_FRAMES)
+            if name == "sys.monitoring":
+                self.backend.headroom = _TRACER_FRAMES  # the program's own limit is still enforced
+                # Under the program: this recorder's callback, and a decorator's wrapper.
+                self.backend.overhead = None if o.get("_script") else 1 if attach_frame is not None else 2
         return ok
+
+    def check_recordable(self, fn: Callable) -> None:
+        """Only code from the program's own files is recorded; say when the target is not."""
+        import inspect
+
+        from .monitoring import is_user_file
+
+        code = getattr(inspect.unwrap(fn), "__code__", None)
+        if code is not None and not is_user_file(code.co_filename):
+            self.rec._log.add("gap", "observed", reason="unsupported", scope="events",
+                              detail="the traced function has no source file of the program's own, "
+                                     "so it is not recorded")
 
     def finish(self, outcome: str, attach_frame=None, exc: BaseException | None = None) -> Recording:
         rec = self.rec
@@ -345,7 +376,13 @@ class _Session:
                 b._fail(exc)
             if b.failed and b.error is not None and outcome == "return":
                 outcome = "tracer_error"
+        if self._limit is not None and sys.getrecursionlimit() == self._limit + _TRACER_FRAMES:
+            sys.setrecursionlimit(self._limit)  # unless the program chose its own
         log = rec._log
+        if b is not None and b.failed and b.error is not None \
+                and not any(g.get("reason") == "tracer_error" for g in log.of_kind("gap")):
+            log.add("gap", "observed", reason="tracer_error", scope="events",
+                    detail=f"{type(b.error).__name__}: tracing stopped after an internal error")
         if exc is not None and outcome == "exception" and not log.closed:
             from ..diagnostics import runtime_diag_fields
             log.add("diag", "observed", **runtime_diag_fields(exc))
@@ -412,8 +449,10 @@ def _report_user_diags(rec: "Recording") -> None:
     """Print the confirmed expectation/invariant findings of a finished run (stderr, once)."""
     if os.environ.get("ALGOVERSE_QUIET") == "1":
         return
-    mine = [d for d in rec._log.dicts() if d.get("k") == "diag" and d.get("code") in
-            ("expectation_failed", "expectation_not_compared", "check_failed", "check_raised", "invariant_violated")]
+    codes = {"expectation_failed", "expectation_not_compared", "check_failed", "check_raised", "invariant_violated"}
+    # of_kind skips the compact line/branch/mutation tuples. Expanding every event
+    # here made a successful return scan the whole recording.
+    mine = [d for d in rec._log.of_kind("diag") if d.get("code") in codes]
     if not mine:
         return
     from .expect import report_lines
@@ -462,8 +501,8 @@ def _report_failure(rec: "Recording", exc: BaseException) -> None:
     the exception's type name and ``BaseException.__str__`` for builtin exception
     types; user exception classes are named, never ``str()``-ed (no user dunders).
     """
-    if os.environ.get("ALGOVERSE_QUIET") == "1":
-        return
+    if os.environ.get("ALGOVERSE_QUIET") == "1" or isinstance(exc, SystemExit):
+        return  # sys.exit is the program choosing its status, not a failure
     from .failure import build_report
 
     live = rec._live
@@ -517,7 +556,8 @@ class _Tracer:
             try:
                 sess = _Session(name, options)
                 try:
-                    sess.start()
+                    if sess.start():
+                        sess.check_recordable(fn)
                 except Exception as exc:  # noqa: BLE001 - fail open
                     _stderr(f"could not start tracing ({type(exc).__name__}); running untraced")
                 deadline = (_Deadline(options["timeout"], sess.backend) if options["timeout"] is not None
@@ -529,7 +569,8 @@ class _Tracer:
                     if deadline is not None:
                         deadline.cancel()
                     outcome = ("timeout" if isinstance(exc, TraceTimeout) and deadline is not None and deadline.fired
-                               else "cancelled" if isinstance(exc, KeyboardInterrupt) else "exception")
+                               else "cancelled" if isinstance(exc, KeyboardInterrupt)
+                               else "return" if isinstance(exc, SystemExit) else "exception")
                     try:
                         rec = sess.finish(outcome, exc=exc if outcome == "exception" else None)
                         if outcome != "cancelled":
@@ -566,12 +607,21 @@ class _Tracer:
             self._session.start(attach_frame=self._frame)
         except Exception as exc:  # noqa: BLE001
             _stderr(f"could not start tracing ({type(exc).__name__}); running untraced")
+        if self.options.get("timeout") is not None:
+            self._deadline = _Deadline(self.options["timeout"], self._session.backend)
         return self._session.rec
 
     def __exit__(self, et, ev, tb) -> bool:
         if self._owned:
+            deadline = getattr(self, "_deadline", None)
+            self._deadline = None
+            if deadline is not None:
+                deadline.cancel()
             try:
-                outcome = "return" if et is None else ("cancelled" if et is KeyboardInterrupt else "exception")
+                outcome = ("return" if et is None
+                           else "timeout" if et is TraceTimeout and deadline is not None and deadline.fired
+                           else "cancelled" if et is KeyboardInterrupt
+                           else "return" if issubclass(et, SystemExit) else "exception")
                 try:
                     rec = self._session.finish(outcome, attach_frame=self._frame, exc=ev if outcome == "exception" else None)
                     if outcome == "exception" and ev is not None:

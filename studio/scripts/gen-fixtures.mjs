@@ -1,7 +1,7 @@
 // Produce REAL IR v1 traces for the TS tests by running the M2 examples through
 // the actual Python tracer (no simulated traces). Output: studio/.fixtures/ (git-ignored).
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -92,10 +92,37 @@ load_path("m5_shift", m5 / "insertion_shift.py").sort_unique([5, 2, 9, 2, 7, 1, 
 load_path("m4_table", root / "examples" / "m4" / "table_fill.py").common_length("ABCBDA", "BDCABA"); trace.last.save(out / "m5-table.avtrace")
 load_path("m4_tree", root / "examples" / "m4" / "tree_insert.py").build([50, 30, 70, 20, 40, 60, 80, 35, 65], 65); trace.last.save(out / "m5-tree.avtrace")
 load_path("m5_str", m5 / "string_scan.py").scan("ababcabcab", "abc"); trace.last.save(out / "m5-string_scan.avtrace")
-load_path("m5_set", m5 / "set_unique.py").unique([3, 1, 3, 2, 1, 4, 2, 5]); trace.last.save(out / "m5-set_unique.avtrace")
+load_path("m5_gt", m5 / "graph_and_tree.py").run([50, 30, 70, 20, 40, 60], {0: [1, 2], 1: [3], 2: [3], 3: [4], 4: []}, 0); trace.last.save(out / "m5-graph-tree.avtrace")
 load_path("m5_map", m5 / "map_count.py").count(["may", "be", "may", "not", "be", "may"]); trace.last.save(out / "m5-map_count.avtrace")
+load_path("m5_set", m5 / "set_unique.py").unique([3, 1, 3, 2, 1, 4, 2, 5]); trace.last.save(out / "m5-set_unique.avtrace")
+def share():
+    inner = [1, 2]
+    outer = [inner]
+    alias = inner
+    box = {"n": inner}
+    inner.append(3)
+    return inner[-1], outer[0][-1], alias[-1], box["n"][-1]
+trace(open=False)(share)(); trace.last.save(out / "nested-share.avtrace")
+class Solution:
+    @trace(open=False)
+    def numSubarraysWithSum(self, nums, goal):
+        return self.atMost(nums, goal) - self.atMost(nums, goal - 1)
+    def atMost(self, nums, goal):
+        head, tail, total, result = 0, 0, 0, 0
+        for head in range(len(nums)):
+            total += nums[head]
+            while total > goal and tail <= head:
+                total -= nums[tail]
+                tail += 1
+            result += head - tail + 1
+        return result
+assert Solution().numSubarraysWithSum([1, 0, 1, 0, 1], 2) == 4
+trace.last.save(out / "window-calls.avtrace")
 `;
-execFileSync(python(), ["-c", script, root, out, join(here, "probes", "probe_renamed.py")], { stdio: "inherit", env: { ...process.env, ALGOVERSE_OPEN: "0", ALGOVERSE_QUIET: "1" } });
+// Run from a file: code given with `-c` has no source file, so it would not be recorded.
+const generator = join(out, "gen_fixtures.py");
+writeFileSync(generator, script);
+execFileSync(python(), [generator, root, out, join(here, "probes", "probe_renamed.py")], { stdio: "inherit", env: { ...process.env, ALGOVERSE_OPEN: "0", ALGOVERSE_QUIET: "1" } });
 // The labelled corpus (M4) as real traces too: the engine equivalence tests run over all of them.
 execFileSync(python(), [join(root, "corpus", "run_corpus.py"), join(out, "corpus")], { stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, ALGOVERSE_OPEN: "0", ALGOVERSE_QUIET: "1", PYTHONPATH: join(root, "sdk", "python") } });
 console.log(`fixtures written to ${out}`);

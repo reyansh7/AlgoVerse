@@ -4,8 +4,7 @@ Trace a running Python program into language-independent IR v1 and inspect
 it in Studio. This package is a *producer* (ADR-0015). Structure and
 animation are inferred from evidence, not from the function name.
 
-Requires Python ≥ 3.11 to run the current tracer backends (the metadata
-still allows ≥ 3.9 for packaging; 3.11–3.14 are tested). Zero runtime
+Requires Python ≥ 3.11. Zero runtime
 dependencies. Node is not required to *install or run* a built wheel.
 
 ## Install
@@ -59,21 +58,13 @@ Headless: `ALGOVERSE_OPEN=0` or `@trace(open=False)`. Quiet stderr:
 
 See `docs/architecture/m7.md` and `docs/architecture/api.md` §8.
 
-## Languages other than Python
+## C++ and Java
 
-`algoverse run file.<ext>` auto-detects JavaScript, TypeScript, C, C++,
-Go, Java, Rust, and C# when the corresponding adapter is shipped (all
-nine are). Compile and syntax errors are confirmed diagnostics with a
-source location; the program is not executed. Exit status is preserved.
+`algoverse run solution.cpp` and `algoverse run Main.java` trace programs that have a `main`.
+They need `g++` with `gdb`, or a JDK, on `PATH` or under `ALGOVERSE_TOOLCHAIN_DIR`;
+`algoverse doctor` shows what was found. The tools are not inside the wheel. C++ tracing is
+slow (tens of seconds for small programs), and containers over 256 elements are cut, which
+marks the recording incomplete.
 
-These adapters need a compiler and a tracer **on the machine**. They are
-not inside the wheel. Set `ALGOVERSE_TOOLCHAIN_DIR` to a user-level
-tools directory, or put the binaries on `PATH`. `algoverse doctor`
-reports verified / unverified / missing honestly. See the root
-`README.md` language matrix and `docs/architecture/m8.md`.
-
-```bash
-algoverse run program.ts --save rec.avtrace
-algoverse run program.rs --save rec.avtrace
-algoverse run program.cs --save rec.avtrace
-```
+Adapters for JavaScript, TypeScript, C, Rust, Go and C# are included and experimental.
+See the repository `README.md` for what has been verified.

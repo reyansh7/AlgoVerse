@@ -1,0 +1,56 @@
+[
+ {
+  "lang": "py",
+  "program": "quick_sort",
+  "native_s": 0.096,
+  "cold_s": 0.26,
+  "warm_s": 0.22,
+  "events": 191,
+  "trace_kb": 23
+ },
+ {
+  "lang": "py",
+  "program": "dijkstra",
+  "native_s": 0.085,
+  "cold_s": 0.22,
+  "warm_s": 0.23,
+  "events": 183,
+  "trace_kb": 24
+ },
+ {
+  "lang": "cpp",
+  "program": "quick_sort",
+  "native_s": 0.19,
+  "cold_s": 8.89,
+  "warm_s": 4.71,
+  "events": 178,
+  "trace_kb": 23
+ },
+ {
+  "lang": "cpp",
+  "program": "dijkstra",
+  "native_s": 0.23,
+  "cold_s": 10.4,
+  "warm_s": 6.98,
+  "events": 131,
+  "trace_kb": 18
+ },
+ {
+  "lang": "java",
+  "program": "quick_sort",
+  "native_s": 0.131,
+  "cold_s": 2.78,
+  "warm_s": 1.11,
+  "events": 190,
+  "trace_kb": 24
+ },
+ {
+  "lang": "java",
+  "program": "dijkstra",
+  "native_s": 0.143,
+  "cold_s": 3.58,
+  "warm_s": 1.45,
+  "events": 213,
+  "trace_kb": 30
+ }
+]

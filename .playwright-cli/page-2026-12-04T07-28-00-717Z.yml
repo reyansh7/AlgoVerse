@@ -1,0 +1,72 @@
+- generic [ref=e3]:
+  - link "Skip to visualization" [ref=e4] [cursor=pointer]:
+    - /url: "#visualization"
+  - banner [ref=e5]:
+    - generic [ref=e6]:
+      - generic [ref=e11]: algoverse
+      - generic [ref=e12]: /
+      - heading "<module> · Replay" [level=1] [ref=e13]:
+        - text: <module>
+        - generic [ref=e14]: · Replay
+    - generic [ref=e15]:
+      - generic "Program finished; the full trace is loaded." [ref=e16]: Local file
+      - button "Open a trace file" [ref=e18] [cursor=pointer]: Open
+      - button "Export standalone HTML" [ref=e22] [cursor=pointer]: Export
+      - button "Enter fullscreen" [ref=e25] [cursor=pointer]
+      - button "Keyboard shortcuts" [ref=e28] [cursor=pointer]
+      - button "Toggle theme" [ref=e32] [cursor=pointer]
+  - main [ref=e36]:
+    - region "Algorithm" [ref=e37]:
+      - generic [ref=e39]:
+        - generic [ref=e40]:
+          - generic [ref=e41]: "1"
+          - generic [ref=e42]: nums = [3, 1, 2]
+        - generic [ref=e43]:
+          - generic [ref=e44]: "2"
+          - generic [ref=e45]: nums.sort()
+        - generic [ref=e46]:
+          - generic [ref=e47]: "3"
+          - generic [ref=e48]: print(*nums)
+        - generic [ref=e49]: "4"
+      - generic [ref=e52]:
+        - generic [ref=e53]: Current operation
+        - generic [ref=e54]: Start
+    - separator "Resize source panel" [ref=e55]
+    - region "Live visualization" [ref=e56]:
+      - generic [ref=e57]:
+        - generic [ref=e58]: Visualization
+        - generic [ref=e59]:
+          - generic "Legend" [ref=e60]:
+            - generic [ref=e61]: Unsorted
+            - generic [ref=e63]: Active
+            - generic [ref=e65]: Sorted
+          - generic "median 6.1 ms, p95 6.4 ms over 180 frames" [ref=e67] [cursor=pointer]: 164 fps
+      - img "Array state" [ref=e70]:
+        - generic [ref=e71]: "3"
+        - generic [ref=e74]: "1"
+        - generic [ref=e77]: "2"
+        - generic [ref=e80]: "0"
+        - generic [ref=e81]: "1"
+        - generic [ref=e82]: "2"
+      - generic [ref=e83]:
+        - paragraph [ref=e84]: Start · 3 values
+        - generic [ref=e85]:
+          - text: Step 1
+          - generic [ref=e86]: / 3
+      - slider "Timeline" [ref=e91] [cursor=pointer]: "0"
+      - generic [ref=e92]:
+        - combobox "Playback speed" [ref=e94] [cursor=pointer]:
+          - option "0.5×"
+          - option "1×" [selected]
+          - option "1.5×"
+          - option "2×"
+          - option "4×"
+        - generic [ref=e95]:
+          - button "First step" [active] [ref=e96] [cursor=pointer]
+          - button "Previous step" [ref=e99] [cursor=pointer]
+          - button "Play" [ref=e102] [cursor=pointer]
+          - button "Next step" [ref=e105] [cursor=pointer]
+          - button "Last step" [ref=e108] [cursor=pointer]
+        - generic [ref=e111]: 15 events
+  - region "Inspector" [ref=e113]:
+    - button "Toggle inspector" [ref=e114] [cursor=pointer]

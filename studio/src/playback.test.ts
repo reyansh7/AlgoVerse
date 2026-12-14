@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { advancePlay } from "./playback";
+import { advancePlay, advanceSeek, frameStats } from "./playback";
+
+test("frame stats report the median and the slow tail", () => {
+  const samples = [...Array(18).fill(16), 40, 40];
+  const stats = frameStats(samples);
+  assert.ok(stats);
+  assert.equal(stats!.n, 20);
+  assert.equal(stats!.median, 16);
+  assert.equal(stats!.fps, 63);
+  assert.equal(stats!.p95, 40);
+});
 
 test("the hold between steps does not skip ahead one step per frame", () => {
   let p = 0;
@@ -27,4 +37,14 @@ test("a step becomes the next integer only after the full duration", () => {
   const landed = advancePlay(p, phase, 16, 1100, 10);
   assert.equal(landed.p, 1);
   assert.equal(landed.phase, 0);
+});
+
+test("moving to a step speeds up with the distance, and lands exactly", () => {
+  assert.equal(advanceSeek(0, 1, 2000, 1100), 1);
+  const near = advanceSeek(0, 1, 16, 1100);
+  const far = advanceSeek(0, 10, 16, 1100);
+  assert.ok(Math.abs(far - 10 * near) < 1e-9, `${near} ${far}`);
+  let p = 20;
+  for (let i = 0; i < 400 && p !== 0; i++) p = advanceSeek(p, 0, 16, 1100);
+  assert.equal(p, 0);
 });

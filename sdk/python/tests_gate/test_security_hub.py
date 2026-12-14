@@ -264,3 +264,47 @@ def test_idle_hub_exits_and_leaves_no_process(tmp_path):
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=10)
+
+
+def test_open_stream_outlives_idle_then_hub_exits(tmp_path):
+    """An open SSE connection keeps touching, so the hub outlives its idle timeout.
+    The keepalive wait is 10s, so the timeout under test is 15s, the same mechanism
+    as the 600s default. After the socket closes, the hub still idle-exits."""
+    info = hub_client.ensure_hub(home=tmp_path, idle=15)
+    proc = info._proc
+    sid = str(uuid.uuid4())
+    conn = http.client.HTTPConnection("127.0.0.1", info.port, timeout=30)
+    try:
+        hub_client.post_lines(info, sid, [
+            json.dumps({"seq": 0, "k": "session", "t": 0, "p": "observed", "session": sid}),
+            json.dumps({"seq": 1, "k": "session.end", "t": 1, "p": "observed", "outcome": "return",
+                        "complete": True, "events": 2, "dropped": 0}),
+        ])
+        conn.request("GET", f"/v1/sessions/{sid}/stream", headers={
+            "Host": f"127.0.0.1:{info.port}", hubmod.TOKEN_HEADER: info.token,
+        })
+        resp = conn.getresponse()
+        assert resp.status == 200
+        seen_end = False
+        while True:
+            line = resp.fp.readline()
+            assert line, "stream closed before the end event"
+            if line.startswith(b"event: end"):
+                seen_end = True
+            elif seen_end and line in (b"\n", b"\r\n"):
+                break
+        time.sleep(18)
+        assert hub_client.health(info), "open stream did not keep the hub past a 15s idle timeout"
+        resp.close()
+        conn.close()
+        proc.wait(timeout=40)
+        assert not _alive(info.pid), "hub still running after the stream closed and the idle timeout passed"
+        assert not (tmp_path / "hub.json").exists()
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)

@@ -1,7 +1,13 @@
 """Trace a compiled .NET program under Samsung netcoredbg's GDB/MI interface."""
 from __future__ import annotations
 
+import contextlib
 import datetime
+import json
+import os
+import re
+import sys
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -25,6 +31,7 @@ from .gdbmi import (
     last_stop,
     parse_gdb_value,
 )
+from .processes import kill_tree
 
 
 def _stem(func: str | None) -> str:
@@ -38,6 +45,9 @@ def _var_value(sess: GdbSession, expr: str) -> str | None:
             val = (rec.get("results") or {}).get("value")
             return None if val is None else str(val)
     return None
+
+
+_FAULT_STATUS = {"System.DivideByZeroException": 0xC0000094, "System.NullReferenceException": 0xC0000005}
 
 
 def _parse_int(raw: str | None) -> int | None:
@@ -155,6 +165,98 @@ def _csharp_list(sess: GdbSession, name: str, raw: str) -> list[Any] | None:
     return _index_ints(sess, name, count)
 
 
+def _entry_fields(sess: GdbSession, expr: str) -> dict[str, str] | None:
+    created = _var_create(sess, expr)
+    if not created:
+        return None
+    var_name = str(created.get("name") or "")
+    try:
+        recs = sess.cmd(f"-var-list-children --all-values {var_name}")
+        fields: dict[str, str] = {}
+        for rec in recs:
+            if rec.get("kind") != "^" or rec.get("cls") != "done":
+                continue
+            raw = (rec.get("results") or {}).get("children") or []
+            if not isinstance(raw, list):
+                return None
+            for item in raw:
+                child = item.get("child") if isinstance(item, dict) and "child" in item else item
+                if isinstance(child, dict) and child.get("exp"):
+                    fields[str(child["exp"])] = str(child.get("value") or "")
+            return fields
+        return None
+    finally:
+        _var_delete(sess, var_name)
+
+
+def _csharp_dict(sess: GdbSession, name: str, raw: str) -> list[tuple[Any, Any]] | None:
+    """Live Dictionary entries from `_entries[0.._count)`, skipping the free list.
+
+    A walk that does not account for every live slot is refused.
+    """
+    if "Dictionary<" not in raw:
+        return None
+    count = _parse_int(_var_value(sess, f"{name}._count"))
+    if count is None or count < 0:
+        return None
+    if count == 0:
+        return []
+    if count > MAX_ITEMS:
+        return None
+    free_count = _parse_int(_var_value(sess, f"{name}._freeCount"))
+    if free_count is None or free_count < 0 or free_count > count:
+        return None
+    cursor = _parse_int(_var_value(sess, f"{name}._freeList"))
+    free: set[int] = set()
+    for _ in range(free_count):
+        if cursor is None or cursor < 0 or cursor >= count or cursor in free:
+            return None
+        free.add(cursor)
+        fields = _entry_fields(sess, f"{name}._entries[{cursor}]")
+        if not fields:
+            return None
+        cursor = _parse_int(fields.get("next"))
+    entries: list[tuple[Any, Any]] = []
+    for index in range(count):
+        if index in free:
+            continue
+        fields = _entry_fields(sess, f"{name}._entries[{index}]")
+        if not fields or "key" not in fields or "value" not in fields:
+            return None
+        key = parse_gdb_value(fields["key"])
+        val = parse_gdb_value(fields["value"])
+        if isinstance(key, list) or isinstance(val, list):
+            return None
+        entries.append((key, val))
+    if len(entries) != count - free_count:
+        return None
+    return entries
+
+
+def _scalar_text(raw: str) -> tuple[bool, Any]:
+    """(True, value) when the debugger's text is the whole value; never a guess."""
+    if raw in ("true", "false"):
+        return True, raw == "true"
+    if raw == "null":
+        return True, None
+    if re.fullmatch(r"-?\d+", raw):
+        return True, int(raw)
+    if re.fullmatch(r"-?\d+\.\d+(E[+-]?\d+)?", raw):
+        return True, float(raw)
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"' and "\\" not in raw:
+        return True, raw[1:-1]
+    return False, None
+
+
+def _declared(src_lines: list[str], name: str, line: int) -> bool:
+    """False while every declaration of the name is at or below ``line``."""
+    if not re.fullmatch(r"\w+", name):
+        return True
+    pattern = re.compile(rf"(?<![\w.])(?!return\b|case\b|new\b)[A-Za-z_][\w<>\[\],.]*\s+{name}\b\s*(?:[=;,)]|in\b)")
+    found = next((i for i, text in enumerate(src_lines, 1) if pattern.search(text)), None)
+    return found is None or found < line
+
+
 def trace_csharp(
     *,
     netcoredbg: str,
@@ -164,6 +266,7 @@ def trace_csharp(
     out: Path,
     runtime: str,
     env: dict[str, str] | None = None,
+    errors_to: Path | None = None,
 ) -> int:
     src_text = source.read_text(encoding="utf-8", errors="replace")
     user_files = {_norm_path(str(source.resolve()))}
@@ -213,14 +316,45 @@ def trace_csharp(
     last_user_stack: list[str] = []
     last_line_at: dict[int, int] = {}
     objects: dict[str, Any] = {}
+    missed: set[str] = set()
     next_oid = 1
     next_fr = 1
     raised = False
     handled = False
+    budget = float(os.environ.get("ALGOVERSE_RUN_TIMEOUT") or 0)
+    deadline = time.monotonic() + budget if budget > 0 else None
+    timed_out = False
+    unhandled = False
+    crash_status = 0xE0434352  # what .NET exits with for an unhandled exception
+    copied = 0
+
+    def copy_errors() -> None:
+        nonlocal copied
+        if errors_to is None:
+            return
+        data = errors_to.read_bytes()[copied:]
+        if data:
+            copied += len(data)
+            sys.stderr.flush()
+            sys.stderr.buffer.write(data)
+            sys.stderr.flush()
+
+    def run(command: str) -> list[dict[str, Any]]:
+        """Resume the program. Only the user's --timeout limits how long it runs."""
+        nonlocal timed_out
+        left = 24 * 3600.0 if deadline is None else max(0.01, deadline - time.monotonic())
+        with contextlib.redirect_stdout(sys.stderr) if unhandled else contextlib.nullcontext():
+            recs = sess.cmd(command, running=True, timeout=left)
+        copy_errors()
+        if deadline is not None and time.monotonic() >= deadline and not last_stop(recs):
+            timed_out = True
+            raise TimeoutError
+        return recs
+
     try:
         sess.start()
         sess.cmd("-break-exception-insert throw *")
-        recs = sess.cmd("-exec-run", running=True, timeout=20)
+        recs = run("-exec-run")
         code = _exit_from(recs)
         if code is not None and _stop_reason(last_stop(recs)).startswith("exited"):
             exit_code = code
@@ -266,17 +400,68 @@ def trace_csharp(
 
         def snapshot_lists(fr_id: int, variables: list[dict[str, Any]], loc: dict[str, int]) -> None:
             nonlocal next_oid
+
+            def publish_dict(bound: str, entries: list[tuple[Any, Any]]) -> None:
+                nonlocal next_oid
+                encoded = [[enc_value(key), enc_value(val)] for key, val in entries]
+                snap = {"kind": "dict", "entries": encoded, "len": len(entries)}
+                key = f"{fr_id}:{bound}"
+                current = {json.dumps(enc_value(k), sort_keys=True): (k, v) for k, v in entries}
+                if key not in objects:
+                    oid = next_oid
+                    next_oid += 1
+                    objects[key] = {"oid": oid, "map": current}
+                    log.add("obj.new", "reconstructed", {
+                        "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "gen": 1,
+                        "type": {"name": "Dictionary", "kind": "dict"}, "snap": snap,
+                    })
+                    log.add("var.set", "observed", {
+                        "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                        "name": bound, "v": {"t": "ref", "oid": oid},
+                    })
+                    return
+                oid = objects[key]["oid"]
+                old = objects[key]["map"]
+                if old == current:
+                    return
+                for ident, (k, v) in current.items():
+                    prev = old.get(ident)
+                    if prev is None:
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                            "op": "set", "path": [enc_value(k)], "v": enc_value(v),
+                        })
+                    elif prev[1] != v:
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                            "op": "set", "path": [enc_value(k)], "v": enc_value(v), "old": enc_value(prev[1]),
+                        })
+                for ident, (k, v) in old.items():
+                    if ident not in current:
+                        log.add("obj.mut", "reconstructed", {
+                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                            "op": "delete", "path": [enc_value(k)], "old": enc_value(v),
+                        })
+                objects[key]["map"] = current
+
             for item in variables:
                 name = str(item.get("name") or "")
                 raw = str(item.get("value") or "")
                 if not name or name.startswith("_"):
+                    continue
+                if "Dictionary<" in raw:
+                    entries = _csharp_dict(sess, name, raw)
+                    if entries is not None:
+                        publish_dict(name, entries)
+                    # A dictionary also answers .Count and an indexer; it is never a list.
                     continue
                 items = _csharp_list(sess, name, raw)
                 if items is None:
                     continue
                 key = f"{fr_id}:{name}"
                 items_enc = [enc_value(x) for x in items[:MAX_ITEMS]]
-                if key not in objects:
+                if "items" not in objects.get(key, {}):
+                    # New name, or the name now holds a different kind of object.
                     oid = next_oid
                     next_oid += 1
                     objects[key] = {"oid": oid, "items": items}
@@ -289,7 +474,8 @@ def trace_csharp(
                     old = objects[key]["items"]
                     oid = objects[key]["oid"]
                     if old != items:
-                        n = max(len(old), len(items))
+                        # Same length: one write per changed slot. Otherwise one replace.
+                        n = len(items) if len(old) == len(items) else 0
                         for i in range(min(n, MAX_ITEMS)):
                             ov = old[i] if i < len(old) else None
                             nv = items[i] if i < len(items) else None
@@ -302,10 +488,11 @@ def trace_csharp(
                                     rec["old"] = enc_value(ov)
                                 log.add("obj.mut", "reconstructed", rec)
                         objects[key]["items"] = items
-                        log.add("obj.mut", "reconstructed", {
-                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "op": "snapshot",
-                            "snap": {"kind": "list", "items": items_enc, "len": len(items)},
-                        })
+                        if len(old) != len(items):
+                            log.add("obj.mut", "reconstructed", {
+                                "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "op": "replace",
+                                "snap": {"kind": "list", "items": items_enc, "len": len(items)},
+                            })
 
         def sync_frames(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
             nonlocal next_fr
@@ -354,6 +541,9 @@ def trace_csharp(
         current = recs
         steps = 0
         while steps < MAX_STEPS:
+            if deadline is not None and time.monotonic() >= deadline:
+                timed_out = True
+                raise TimeoutError
             stop = last_stop(current)
             reason = _stop_reason(stop)
             results = (stop.get("results") or {}) if stop else {}
@@ -370,7 +560,7 @@ def trace_csharp(
             if last_error(current) and not stop:
                 msg = last_error(current) or ""
                 if "outermost" in msg.lower() or "0x80004005" in msg or "0x80070057" in msg:
-                    current = sess.cmd("-exec-continue", running=True, timeout=15)
+                    current = run("-exec-continue")
                     continue
                 log.add("diag", "observed", {
                     "level": "error", "code": "netcoredbg_error", "message": msg,
@@ -384,12 +574,21 @@ def trace_csharp(
                 name = str(results.get("exception-name") or "Exception")
                 msg = str(results.get("exception") or "")
                 frame = _stop_frame(stop)
+                if stage == "unhandled":
+                    # What the runtime prints from here on is its crash report,
+                    # and the debugger will report exit status 0 for the crash.
+                    unhandled = uncaught = True
+                if stage in {"throw", ""}:
+                    # A fault the processor raised keeps its own Windows status;
+                    # the same type thrown by a statement does not.
+                    thrown = source_line(frame) if is_user_frame(frame, user_files) else "throw"
+                    crash_status = 0xE0434352 if re.search(r"\bthrow\b", thrown) else _FAULT_STATUS.get(name, 0xE0434352)
                 if stage in {"throw", ""} and not raised:
                     log.add("exc.raise", "observed", {
                         "lane": 0,
                         "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0,
                         "loc": loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1},
-                        "exc": {"t": "obj", "type": {"name": name, "kind": "exception"}, "msg": msg or "throw"},
+                        "exc": {"type": name, "msg": msg or "throw"},
                     })
                     raised = True
                 if stage in {"catch", "user-unhandled"} and raised and not handled and stage == "catch":
@@ -397,8 +596,7 @@ def trace_csharp(
                     log.add("exc.handled", "observed", {
                         "lane": 0,
                         "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0,
-                        "loc": loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1},
-                    })
+                        "loc": loc_of(frame) if is_user_frame(frame, user_files) else {"f": 1}, "exc": {"type": "exception"}})
 
             frames = list_frames()
             if not frames:
@@ -417,20 +615,27 @@ def trace_csharp(
                 if line_no and last_line_at.get(fr_id) != line_no:
                     log.add("line", "observed", {"lane": 0, "fr": fr_id, "loc": loc})
                     last_line_at[fr_id] = line_no
-                variables = list_vars()
+                # netcoredbg lists a method's locals from its first line, holding
+                # zeroes until the declaration runs.
+                variables = [v for v in list_vars() if _declared(src_lines, str(v.get("name")), int(line_no or 0))]
                 snapshot_lists(fr_id, variables, loc)
                 for item in variables:
                     name = str(item.get("name") or "")
                     raw = str(item.get("value") or "")
-                    parsed = parse_gdb_value(raw)
-                    if name and isinstance(parsed, int):
+                    if not name or name.startswith(("_", "$")) or f"{fr_id}:{name}" in objects:
+                        continue
+                    ok, value = _scalar_text(raw)
+                    if ok:
+                        encoded_value = enc_value(value)
                         key = f"var:{fr_id}:{name}"
-                        if objects.get(key) != parsed:
-                            objects[key] = parsed
+                        if objects.get(key) != json.dumps(encoded_value):
+                            objects[key] = json.dumps(encoded_value)
                             log.add("var.set", "observed", {
                                 "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
-                                "name": name, "v": enc_value(parsed),
+                                "name": name, "v": encoded_value,
                             })
+                    else:
+                        missed.add(name)
 
             steps += 1
             if in_user and top_user:
@@ -439,16 +644,16 @@ def trace_csharp(
                 if is_return:
                     harvest_return(top_user)
                 if is_return and len(users) <= 1:
-                    current = sess.cmd("-exec-continue", running=True, timeout=15)
+                    current = run("-exec-continue")
                 elif is_return:
-                    current = sess.cmd("-exec-finish", running=True, timeout=15)
+                    current = run("-exec-finish")
                     # finish often has no return-value; keep harvested locals
                 else:
-                    current = sess.cmd("-exec-step", running=True, timeout=15)
+                    current = run("-exec-step")
             else:
-                current = sess.cmd("-exec-finish", running=True, timeout=15)
+                current = run("-exec-finish")
                 if last_error(current) and not last_stop(current):
-                    current = sess.cmd("-exec-continue", running=True, timeout=15)
+                    current = run("-exec-continue")
 
             # After a throw, if we land back in user code, the exception was handled.
             if raised and not handled:
@@ -459,15 +664,29 @@ def trace_csharp(
                         log.add("exc.handled", "observed", {
                             "lane": 0,
                             "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0,
-                            "loc": loc_of(nframe),
-                        })
+                            "loc": loc_of(nframe), "exc": {"type": "exception"}})
                         handled = True
         else:
             log.add("gap", "observed", {
-                "lane": 0, "reason": "truncated", "scope": "events",
+                "lane": 0, "reason": "max_events", "scope": "events",
                 "detail": f"stopped after {MAX_STEPS} debugger steps",
             })
+            # Recording stops here; the program still runs to its own end.
+            current = run("-exec-continue")
+            while _stop_reason(last_stop(current)) == "exception-received":
+                if str(((last_stop(current) or {}).get("results") or {}).get("exception-stage")) == "unhandled":
+                    unhandled = uncaught = True
+                current = run("-exec-continue")
+            exit_code = _exit_from(current) or 0
+    except TimeoutError:
+        exit_code = 124
+        sys.stderr.write(f"algoverse: stopped the program after {budget:g}s (--timeout); the recording holds what ran until then\n")
+        log.add("gap", "observed", {
+            "lane": 0, "reason": "timeout", "scope": "events",
+            "detail": f"stopped the program after {budget:g}s (--timeout)",
+        })
     except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"algoverse: ERROR tracer stopped: {type(exc).__name__}: {exc}. The recording is incomplete.\n")
         log.add("diag", "observed", {
             "level": "error", "code": "tracer_error", "message": str(exc),
             "component": "adapter",
@@ -476,9 +695,15 @@ def trace_csharp(
         exit_code = exit_code or 1
     finally:
         try:
+            if timed_out and sess.proc is not None:  # the debuggee is netcoredbg's child
+                kill_tree(sess.proc)
             sess.close()
         except Exception:  # noqa: BLE001
             pass
+        copy_errors()
+    if unhandled and exit_code == 0 and not timed_out:
+        # The status .NET gives an unhandled exception.
+        exit_code = crash_status if os.name == "nt" else 134
 
     for name, fr_id in reversed(list(frames_open.items())):
         ret = pending_return.get(name)
@@ -487,13 +712,16 @@ def trace_csharp(
             payload["v"] = enc_value(ret)
         log.add("frame.exit", "observed", payload)
     log.add("lane.end", "observed", {"lane": 0})
-    if uncaught:
+    if timed_out:
+        outcome = "timeout"
+    elif uncaught:
         outcome = "exception"
-    elif exit_code != 0:
-        outcome = "exit"
-    complete = True
-    if any(e.get("k") == "gap" and e.get("reason") == "truncated" for e in log.events):
-        complete = False
+    if missed:
+        log.add("gap", "observed", {
+            "lane": 0, "reason": "unsupported", "scope": "objects",
+            "detail": f"these locals are not recorded: {', '.join(sorted(missed))}",
+        })
+    complete = not any(e.get("k") == "gap" for e in log.events)
     log.add("session.end", "observed", {
         "outcome": outcome, "complete": complete,
         "events": len(log.events) + 1, "dropped": 0, "exit_code": exit_code,

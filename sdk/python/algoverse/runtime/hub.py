@@ -25,13 +25,16 @@ headers are ever sent; there are no execution or file-read endpoints.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import hmac
 import json
 import os
 import re
 import secrets
 import signal
+import socket
 import sys
+import socketserver
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -44,7 +47,26 @@ STUDIO_DIR = Path(__file__).resolve().parent.parent / "_studio"
 TOKEN_HEADER = "X-Algoverse-Token"
 # Bump when the hub's on-disk/session contract changes so ensure_hub replaces a
 # stale process instead of reusing one that still writes zero-byte recordings.
-HUB_PROTOCOL = 2
+HUB_PROTOCOL = 3
+CODE_SECONDS = 60.0  # how long a browser has to redeem its launch code
+
+
+def peer_uid(client_port: int, server_port: int, table: Path = Path("/proc/net/tcp")) -> int | None:
+    """The user owning a loopback connection to us, where Linux tells. None when it does not."""
+    try:
+        rows = table.read_text(encoding="ascii").splitlines()[1:]
+    except (OSError, ValueError):
+        return None
+    for row in rows:
+        fields = row.split()
+        if len(fields) > 7 and fields[1].endswith(f":{client_port:04X}") and fields[2].endswith(f":{server_port:04X}"):
+            return int(fields[7])
+    return None
+
+
+def token_proof(token: str, nonce: str) -> str:
+    """What only a holder of ``token`` can answer to ``nonce``."""
+    return hmac.new(token.encode(), b"algoverse-hub:" + nonce.encode("utf-8", "replace"), hashlib.sha256).hexdigest()
 MAX_BODY = 16 * 1024 * 1024
 MAX_SESSION_BYTES = 512 * 1024 * 1024
 STORE_MAX_BYTES = 256 * 1024 * 1024
@@ -144,6 +166,7 @@ class HubServer(ThreadingHTTPServer):
         self.last_activity = time.monotonic()
         self.sessions: dict[str, HubSession] = {}
         self.lock = threading.Lock()
+        self.codes: dict[str, float] = {}  # launch code -> when it expires
         self.stopping = threading.Event()
         self.home = home
         self.store = ensure_private_dir(home / "sessions") if (home is not None and persist) else None
@@ -154,6 +177,13 @@ class HubServer(ThreadingHTTPServer):
         if self.store is not None:
             self._evict()
 
+    def server_bind(self) -> None:
+        # HTTPServer also resolves the host's name, which can take tens of seconds on macOS.
+        if sys.platform == "win32":  # else another program may bind the same port and share its clients
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[0], self.server_address[1]
+
     @property
     def port(self) -> int:
         return self.server_address[1]
@@ -162,6 +192,8 @@ class HubServer(ThreadingHTTPServer):
         self.last_activity = time.monotonic()
 
     def session(self, sid: str, create: bool = False) -> HubSession | None:
+        if not _SID.fullmatch(sid):  # the id becomes a file name
+            return None
         with self.lock:
             s = self.sessions.get(sid)
             if s is not None:
@@ -283,9 +315,39 @@ class HubHandler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.do_GET()
 
+    def _redeem(self) -> None:
+        """A launch code for the token, once. The browser has no token to show yet."""
+        if not self._guard(api=False) or (self.headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
+            return None
+        try:
+            n = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            n = -1
+        if not 0 < n <= 256:
+            return self._send(400, b"bad length")
+        code = self.rfile.read(n).decode("ascii", "replace")
+        self._body_read = True
+        # Another user can read the code on the browser's command line and race the
+        # page for it. Root and unknown owners (a WSL or container relay) pass.
+        owner = peer_uid(self.client_address[1], self.server.server_address[1])
+        if owner not in (None, 0) and hasattr(os, "getuid") and owner != os.getuid():
+            return self._send(403, b"another user's connection")
+        with self.server.lock:
+            expires = self.server.codes.pop(code, 0.0)
+        if expires < time.monotonic():
+            return self._send(401, b"unknown or used code")
+        return self._json(200, {"token": self.server.token})
+
     def do_GET(self):
         self.server.touch()
         path = urlsplit(self.path).path
+        if path == "/v1/hello":
+            # Before a client sends the token: proof that this server holds it.
+            if not self._guard(api=False):
+                return
+            nonce = urlsplit(self.path).query.removeprefix("nonce=")[:128]
+            return self._json(200, {"ok": True, "protocol": HUB_PROTOCOL,
+                                    "proof": token_proof(self.server.token, nonce)})
         if path.startswith("/v1/"):
             if not self._guard(api=True):
                 return
@@ -297,11 +359,20 @@ class HubHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.server.touch()
         path = urlsplit(self.path).path
+        if path == "/v1/redeem":
+            return self._redeem()
         if not path.startswith("/v1/"):
             self._guard(api=False) and self._send(404, b"not found")
             return
         if not self._guard(api=True):
             return
+        if path == "/v1/launch":
+            code = secrets.token_urlsafe(24)
+            now = time.monotonic()
+            with self.server.lock:
+                self.server.codes = {c: t for c, t in self.server.codes.items() if t > now}
+                self.server.codes[code] = now + CODE_SECONDS
+            return self._json(200, {"code": code})
         m = re.fullmatch(r"/v1/sessions/([^/]+)/events", path)
         if not m or not _SID.match(m.group(1)):
             return self._send(404, b"not found")
@@ -412,7 +483,16 @@ class HubHandler(BaseHTTPRequestHandler):
                 if ended and idx >= total:
                     self.wfile.write(b"event: end\ndata: {}\n\n")
                     self.wfile.flush()
+                    # The trace is finished, but Studio may still be open.
+                    # Stay connected so an idle timeout does not drop the session.
+                    while not srv.stopping.is_set():
+                        srv.touch()
+                        with sess.cond:
+                            sess.cond.wait(timeout=10)
+                        self.wfile.write(b": keepalive\n\n")
+                        self.wfile.flush()
                     return
+                srv.touch()
                 self.wfile.write(b": keepalive\n\n")
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
@@ -443,7 +523,8 @@ class HubHandler(BaseHTTPRequestHandler):
             return self._send(404, b"not found")
         ctype = _MIME.get(target.suffix.lower(), "application/octet-stream")
         extra = {"Content-Security-Policy": _CSP} if target.suffix == ".html" else {}
-        if rel.startswith("assets/"):
+        # The shell names a hashed bundle. Caching index.html keeps a session on the previous Studio.
+        if target.suffix == ".html" or rel.startswith("assets/"):
             extra["Cache-Control"] = "no-store"
         self._send(200, target.read_bytes(), ctype, extra)
 

@@ -1,0 +1,560 @@
+#include <algorithm>
+#include <deque>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <queue>
+#include <string>
+#include <vector>
+using namespace std;
+#define S(name, v) { cerr << "#s " name " "; bool first = true; for (auto item : v) { cerr << (first ? "" : ",") << (int)item; first = false; } cerr << endl; }
+#define C1(fn, a) cerr << "#c " fn " " << a << endl
+#define C2(fn, a, b) cerr << "#c " fn " " << a << "," << b << endl
+#define R(fn, v) cerr << "#r " fn " " << v << endl
+=== dsu
+int find(vector<int>& parent, int x) {
+    C1("find", x);
+    if (parent[x] != x) {
+        parent[x] = find(parent, parent[x]);
+        S("parent", parent);
+    }
+    R("find", parent[x]);
+    return parent[x];
+}
+int main() {
+    int n, q;
+    cin >> n >> q;
+    vector<int> parent(n, 0);
+    for (int i = 0; i < n; i++) {
+        parent[i] = i;
+        S("parent", parent);
+    }
+    while (q--) {
+        int a, b;
+        cin >> a >> b;
+        int ra = find(parent, a);
+        int rb = find(parent, b);
+        if (ra != rb) {
+            parent[ra] = rb;
+            S("parent", parent);
+        }
+    }
+    for (int p : parent) cout << p << ' ';
+}
+--- input
+6 5
+0 1
+1 2
+3 4
+0 3
+5 0
+=== segtree
+void update(vector<int>& tree, int node, int lo, int hi, int pos, int val) {
+    cerr << "#c update " << node << "," << lo << "," << hi << "," << pos << "," << val << endl;
+    if (lo == hi) {
+        tree[node] = val;
+        S("tree", tree);
+        return;
+    }
+    int mid = (lo + hi) / 2;
+    if (pos <= mid) update(tree, 2 * node, lo, mid, pos, val);
+    else update(tree, 2 * node + 1, mid + 1, hi, pos, val);
+    tree[node] = tree[2 * node] + tree[2 * node + 1];
+    S("tree", tree);
+}
+int query(vector<int>& tree, int node, int lo, int hi, int a, int b) {
+    cerr << "#c query " << node << "," << lo << "," << hi << "," << a << "," << b << endl;
+    if (a <= lo && hi <= b) {
+        R("query", tree[node]);
+        return tree[node];
+    }
+    if (b < lo || hi < a) {
+        R("query", 0);
+        return 0;
+    }
+    int mid = (lo + hi) / 2;
+    int left = query(tree, 2 * node, lo, mid, a, b);
+    int right = query(tree, 2 * node + 1, mid + 1, hi, a, b);
+    R("query", left + right);
+    return left + right;
+}
+int main() {
+    int n;
+    cin >> n;
+    vector<int> values(n);
+    for (int& v : values) cin >> v;
+    vector<int> tree(4 * n, 0);
+    S("tree", tree);
+    for (int i = 0; i < n; i++) {
+        update(tree, 1, 0, n - 1, i, values[i]);
+    }
+    cout << query(tree, 1, 0, n - 1, 1, n - 2);
+}
+--- input
+5
+5 2 7 1 3
+=== dijkstra
+int solve(int n, vector<vector<pair<int, int>>>& adj) {
+    vector<int> dist(n, 999);
+    S("dist", dist);
+    dist[0] = 0;
+    S("dist", dist);
+    priority_queue<pair<int, int>, vector<pair<int, int>>, greater<pair<int, int>>> heap;
+    heap.push({0, 0});
+    while (!heap.empty()) {
+        int d = heap.top().first;
+        int u = heap.top().second;
+        heap.pop();
+        if (d > dist[u]) continue;
+        for (auto& edge : adj[u]) {
+            int v = edge.first;
+            int w = edge.second;
+            if (d + w < dist[v]) {
+                dist[v] = d + w;
+                S("dist", dist);
+                heap.push({dist[v], v});
+            }
+        }
+    }
+    R("solve", dist[n - 1]);
+    return dist[n - 1];
+}
+int main() {
+    int t;
+    cin >> t;
+    while (t--) {
+        int n, m;
+        cin >> n >> m;
+        vector<vector<pair<int, int>>> adj(n);
+        for (int i = 0; i < m; i++) {
+            int a, b, w;
+            cin >> a >> b >> w;
+            adj[a].push_back({b, w});
+        }
+        cout << solve(n, adj) << endl;
+    }
+}
+--- input
+2
+4 5
+0 1 4
+0 2 1
+2 1 2
+1 3 1
+2 3 5
+3 2
+0 1 7
+1 2 2
+=== kmp
+int build(const string& p) {
+    int m = p.size();
+    vector<int> pi(m, 0);
+    S("pi", pi);
+    int k = 0;
+    for (int i = 1; i < m; i++) {
+        while (k && p[i] != p[k]) k = pi[k - 1];
+        if (p[i] == p[k]) k++;
+        pi[i] = k;
+        S("pi", pi);
+    }
+    R("build", k);
+    return k;
+}
+int main() {
+    int t;
+    cin >> t;
+    while (t--) {
+        string word;
+        cin >> word;
+        cout << build(word) << endl;
+    }
+}
+--- input
+2
+aabaabaaa
+abcabcab
+=== tsp
+int main() {
+    int n;
+    cin >> n;
+    vector<vector<int>> d(n, vector<int>(n, 0));
+    for (auto& row : d)
+        for (int& x : row) cin >> x;
+    vector<int> dp(n << n, 999);
+    S("dp", dp);
+    dp[1 * n] = 0;
+    S("dp", dp);
+    for (int mask = 1; mask < (1 << n); mask++) {
+        for (int u = 0; u < n; u++) {
+            if (!(mask >> u & 1)) continue;
+            for (int v = 0; v < n; v++) {
+                if (mask >> v & 1) continue;
+                int cand = dp[mask * n + u] + d[u][v];
+                if (cand < dp[(mask | 1 << v) * n + v]) {
+                    dp[(mask | 1 << v) * n + v] = cand;
+                    S("dp", dp);
+                }
+            }
+        }
+    }
+    int best = 999;
+    for (int u = 1; u < n; u++) best = min(best, dp[((1 << n) - 1) * n + u] + d[u][0]);
+    cout << best;
+}
+--- input
+3
+0 4 9
+4 0 3
+9 3 0
+=== permute
+int go(vector<int>& cur, vector<int>& used, int n) {
+    C1("go", n);
+    if ((int)cur.size() == n) {
+        R("go", 1);
+        return 1;
+    }
+    int total = 0;
+    for (int i = 0; i < n; i++) {
+        if (used[i]) continue;
+        used[i] = 1;
+        S("used", used);
+        cur.push_back(i);
+        S("cur", cur);
+        total += go(cur, used, n);
+        cur.pop_back();
+        S("cur", cur);
+        used[i] = 0;
+        S("used", used);
+    }
+    R("go", total);
+    return total;
+}
+int main() {
+    int n;
+    cin >> n;
+    vector<int> path;
+    vector<int>& cur = path;
+    vector<int> used(n, 0);
+    S("used", used);
+    S("cur", cur);
+    cout << go(cur, used, n);
+}
+--- input
+3
+=== coins
+int main() {
+    vector<int> coins = {1, 5, 7};
+    int amount;
+    cin >> amount;
+    vector<int> best(amount + 1, 99);
+    S("best", best);
+    best[0] = 0;
+    S("best", best);
+    for (int a = 1; a <= amount; a++) {
+        for (int c : coins) {
+            if (c <= a && best[a - c] + 1 < best[a]) {
+                best[a] = best[a - c] + 1;
+                S("best", best);
+            }
+        }
+    }
+    cout << best[amount];
+}
+--- input
+11
+=== window
+int main() {
+    vector<int> values = {1, 3, -1, -3, 5, 3, 6, 7};
+    int k = 3;
+    deque<int> q;
+    S("q", q);
+    vector<int> out;
+    for (int i = 0; i < (int)values.size(); i++) {
+        while (!q.empty() && values[q.back()] <= values[i]) {
+            q.pop_back();
+            S("q", q);
+        }
+        q.push_back(i);
+        S("q", q);
+        if (q.front() <= i - k) {
+            q.pop_front();
+            S("q", q);
+        }
+        if (i >= k - 1) {
+            out.push_back(values[q.front()]);
+            S("out", out);
+        }
+    }
+    for (int x : out) cout << x << ' ';
+}
+--- input
+=== reverse
+struct Node {
+    int val;
+    Node* next;
+};
+Node* reverse(Node* head) {
+    Node* prev = nullptr;
+    while (head) {
+        Node* after = head->next;
+        head->next = prev;
+        prev = head;
+        head = after;
+    }
+    return prev;
+}
+int main() {
+    Node* head = nullptr;
+    for (int v = 1; v <= 5; v++) {
+        head = new Node{v, head};
+    }
+    Node* result = reverse(head);
+    cerr << "#walk result 1,2,3,4,5" << endl;
+    cout << result->val;
+}
+--- input
+=== calls
+int gcd(int a, int b) {
+    C2("gcd", a, b);
+    if (b == 0) {
+        R("gcd", a);
+        return a;
+    }
+    int g = gcd(b, a % b);
+    R("gcd", g);
+    return g;
+}
+int main() {
+    int xs[3][2] = {{48, 18}, {17, 5}, {100, 75}};
+    for (auto& p : xs) cout << gcd(p[0], p[1]) << endl;
+    int n = 40;
+    while (n > 1) { n = gcd(n, n / 2); cout << n << endl; }
+}
+--- input
+=== prefix
+int main() {
+    vector<int> a = {3, -1, 4, 1, 5};
+    S("a", a);
+    for (int i = 1; i < (int)a.size(); i++) {
+        a[i] = a[i] + a[i - 1];
+        S("a", a);
+    }
+    for (int x : a) cout << x << ' ';
+}
+--- input
+=== insertion
+int main() {
+    vector<int> a(6, 0);
+    for (int i = 0; i < 6; i++) {
+        cin >> a[i];
+        S("a", a);
+    }
+    S("a", a);
+    for (int i = 1; i < 6; i++) {
+        int key = a[i];
+        int j = i - 1;
+        while (j >= 0 && a[j] > key) {
+            a[j + 1] = a[j];
+            S("a", a);
+            j--;
+        }
+        a[j + 1] = key;
+        S("a", a);
+    }
+    for (int x : a) cout << x << ' ';
+}
+--- input
+5 2 4 6 1 3
+=== flip
+int main() {
+    int a[6] = {1, 2, 3, 4, 5, 6};
+    S("a", a);
+    int i = 0, j = 5;
+    while (i < j) {
+        int t = a[i];
+        a[i] = a[j];
+        S("a", a);
+        a[j] = t;
+        S("a", a);
+        i++;
+        j--;
+    }
+    for (int x : a) cout << x << ' ';
+}
+--- input
+=== bst
+struct Node {
+    int val;
+    Node* left;
+    Node* right;
+};
+void shape(Node* node, string& out) {
+    if (!node) {
+        out += "#,";
+        return;
+    }
+    out += to_string(node->val) + ",";
+    shape(node->left, out);
+    shape(node->right, out);
+}
+int main() {
+    Node* root = new Node{5, nullptr, nullptr};
+    for (int v : {3, 8, 1, 4}) {
+        Node* cur = root;
+        while (true) {
+            if (v < cur->val) {
+                if (!cur->left) {
+                    cur->left = new Node{v, nullptr, nullptr};
+                    break;
+                }
+                cur = cur->left;
+            } else {
+                if (!cur->right) {
+                    cur->right = new Node{v, nullptr, nullptr};
+                    break;
+                }
+                cur = cur->right;
+            }
+        }
+    }
+    string out;
+    shape(root, out);
+    out.pop_back();
+    cerr << "#t root " << out << endl;
+    cout << root->val;
+}
+--- input
+=== heap
+int main() {
+    priority_queue<int, vector<int>, greater<int>> h;
+    h.push(5);
+    cerr << "#q h 5" << endl;
+    h.push(2);
+    cerr << "#q h 2,5" << endl;
+    h.push(8);
+    cerr << "#q h 2,5,8" << endl;
+    h.push(1);
+    cerr << "#q h 1,2,5,8" << endl;
+    h.pop();
+    cerr << "#q h 2,5,8" << endl;
+    h.pop();
+    cerr << "#q h 5,8" << endl;
+    cout << h.top();
+}
+--- input
+=== frequency
+void M(const map<string, int>& m) {
+    cerr << "#m freq ";
+    bool first = true;
+    for (auto& [k, v] : m) {
+        cerr << (first ? "" : ",") << k << "=" << v;
+        first = false;
+    }
+    cerr << endl;
+}
+int main() {
+    map<string, int> freq;
+    string w;
+    while (cin >> w) {
+        freq[w]++;
+        M(freq);
+    }
+    for (auto& [k, v] : freq) cout << k << v << ' ';
+}
+--- input
+b a b c a b
+=== rle
+int main() {
+    string s;
+    cin >> s;
+    string out = "";
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t j = i;
+        while (j < s.size() && s[j] == s[i]) j++;
+        out = out + s[i];
+        cerr << "#v out " << out << endl;
+        out = out + to_string(j - i);
+        cerr << "#v out " << out << endl;
+        i = j;
+    }
+    cout << out;
+}
+--- input
+aaabccd
+=== account
+struct Account {
+    int total = 0;
+    int count = 0;
+    int deposit(int x) {
+        C1("deposit", x);
+        total = total + x;
+        count = count + 1;
+        R("deposit", total);
+        return total;
+    }
+};
+int main() {
+    Account acc;
+    for (int x : {5, 7, -2}) {
+        acc.deposit(x);
+        cerr << "#f acc.total " << acc.total << endl;
+        cerr << "#f acc.count " << acc.count << endl;
+    }
+    cout << acc.total << ' ' << acc.count;
+}
+--- input
+=== inventory
+void M(const map<int, int>& m) {
+    cerr << "#m counts ";
+    bool first = true;
+    for (auto& [k, v] : m) {
+        cerr << (first ? "" : ",") << k << "=" << v;
+        first = false;
+    }
+    cerr << endl;
+}
+int main() {
+    vector<int> stack;
+    map<int, int> counts;
+    vector<int> order;
+    for (int x : {4, 2, 4, 9}) {
+        stack.push_back(x);
+        S("stack", stack);
+        counts[x]++;
+        M(counts);
+    }
+    while (!stack.empty()) {
+        int top = stack.back();
+        stack.pop_back();
+        S("stack", stack);
+        order.push_back(top);
+        S("order", order);
+    }
+    for (int x : order) cout << x << ' ';
+}
+--- input
+=== gears
+struct Gear {
+    int teeth;
+    int turns;
+    Gear* mesh;
+};
+int main() {
+    Gear* drive = new Gear{12, 0, nullptr};
+    Gear* idler = new Gear{8, 0, nullptr};
+    Gear* wheel = new Gear{24, 0, nullptr};
+    drive->mesh = idler;
+    idler->mesh = wheel;
+    wheel->mesh = drive;
+    for (int step = 1; step < 4; step++) {
+        drive->turns = step * 2;
+        cerr << "#f drive.turns " << drive->turns << endl;
+        idler->turns = step * 3;
+        cerr << "#f idler.turns " << idler->turns << endl;
+        wheel->turns = step;
+        cerr << "#f wheel.turns " << wheel->turns << endl;
+    }
+    cout << drive->turns << idler->turns << wheel->turns;
+}
+--- input

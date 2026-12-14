@@ -3,8 +3,10 @@ name: CI
 
 on:
   push:
+    branches: ["**"] # tags are covered by publish.yml, which calls this workflow
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -24,7 +26,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install ruff
-        run: python -m pip install ruff
+        run: python -m pip install ruff==0.17.6
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -63,7 +65,7 @@ jobs:
     name: Python ${{ matrix.python-version }} / ${{ matrix.os }}
     needs: studio-assets
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -80,10 +82,27 @@ jobs:
       # gdb cannot start the resulting binary. MSYS2 is one coherent pair.
       - uses: msys2/setup-msys2@v2
         if: runner.os == 'Windows'
+        id: msys2
         with:
           update: false
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-gdb
           path-type: inherit
+      - name: Use the MSYS2 compiler and debugger
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Add-Content $env:GITHUB_ENV "ALGOVERSE_TOOLCHAIN_DIR=${{ steps.msys2.outputs.msys2-location }}"
+      - name: Install g++ and gdb
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      # macOS has no usable gdb, so C++ tests skip there.
+      - name: Require the C++ and Java toolchains
+        if: runner.os != 'macOS'
+        shell: bash
+        run: echo "ALGOVERSE_REQUIRE_TOOLCHAINS=1" >> "$GITHUB_ENV"
       - name: Rust GNU target so gdb can run Windows binaries
         if: runner.os == 'Windows'
         shell: pwsh
@@ -96,11 +115,107 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+      # tsc is how TypeScript programs are compiled before tracing.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Install the TypeScript compiler
+        run: npm install -g typescript@5
       - name: Install SDK and test extras
         run: python -m pip install -e "./sdk/python[dev]"
       - name: Pytest (tests + tests_gate)
         working-directory: sdk/python
         run: python -m pytest tests tests_gate -q --tb=short
+
+  oracle:
+    name: Recorded values match each program's own account
+    needs: studio-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: studio-prebuilt
+          path: sdk/python/algoverse/_studio
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Install g++ and gdb
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+      - name: Install SDK
+        run: python -m pip install -e "./sdk/python[dev]"
+      - name: Toolchain report
+        run: algoverse doctor
+      - run: python benchmarks/oracle/oracle.py
+
+  # 150 programs, one shard per job at --jobs 1: a C++ program costs about 15 s traced
+  # (the slowest about 2 min), so shards keep each job's memory and time small.
+  ground-truth:
+    name: Unseen programs ${{ matrix.lang }} ${{ matrix.shard }}/${{ matrix.of }}
+    needs: studio-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { lang: py, shard: 1, of: 1 }
+          - { lang: cpp, shard: 1, of: 4 }
+          - { lang: cpp, shard: 2, of: 4 }
+          - { lang: cpp, shard: 3, of: 4 }
+          - { lang: cpp, shard: 4, of: 4 }
+          - { lang: java, shard: 1, of: 2 }
+          - { lang: java, shard: 2, of: 2 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: studio-prebuilt
+          path: sdk/python/algoverse/_studio
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      - name: Install g++ and gdb
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+      - name: Install SDK
+        run: python -m pip install -e "./sdk/python[dev]"
+      - name: Toolchain report
+        run: algoverse doctor
+      - name: Run this shard
+        run: python benchmarks/unseen/run.py ${{ matrix.lang }} --shard ${{ matrix.shard }}/${{ matrix.of }} --jobs 1 --out shard-${{ matrix.lang }}-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shard-${{ matrix.lang }}-${{ matrix.shard }}
+          path: shard-${{ matrix.lang }}-${{ matrix.shard }}.json
+          if-no-files-found: error
+
+  ground-truth-total:
+    name: All 150 programs accounted for and passing
+    needs: ground-truth
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: shard-*
+          merge-multiple: true
+      - name: Aggregate
+        run: python benchmarks/unseen/aggregate.py shard-*.json --expect py=62 cpp=44 java=44
 
   studio:
     name: Studio and trace package
@@ -111,8 +226,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Install SDK (fixture generator imports algoverse)
-        run: python -m pip install -e ./sdk/python
+      - name: Install SDK (fixture generator imports algoverse; one corpus program imports pytest)
+        run: python -m pip install -e "./sdk/python[dev]"
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -139,7 +254,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install SDK
-        run: python -m pip install -e ./sdk/python
+        run: python -m pip install -e "./sdk/python[dev]"
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -150,6 +265,12 @@ jobs:
         run: |
           npm ci
           npm run build
+      # Some specs record a C++ program, and some replay a recorded fixture.
+      - name: Install g++ and gdb
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+      - name: Record the fixtures
+        working-directory: studio
+        run: npm run fixtures
       - name: Install Chromium
         working-directory: studio
         run: npx playwright install chromium --with-deps
@@ -159,6 +280,13 @@ jobs:
           # Prefer the setup-python interpreter over a missing repo-local .venv.
           ALGOVERSE_PYTHON: python
         run: npx playwright test
+      - name: Keep what failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-results
+          path: studio/test-results
+          retention-days: 3
 
   pack:
     name: Wheel and sdist (Studio bundled)

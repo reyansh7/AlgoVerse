@@ -1,29 +1,41 @@
-# Trusted Publishing config for PyPI (M7).
+# Trusted Publishing config for PyPI.
 #
-# This workflow is intentionally manual. It will NOT upload to PyPI unless
-# a person starts it with workflow_dispatch and types the confirmation
-# value "publish". A default dispatch only builds artifacts.
+# Every run first passes the whole CI workflow on the same commit, then builds
+# the wheel and sdist once and installs them into a clean environment
+# (scripts/verify_wheel.py). Only those verified files can be uploaded.
 #
-# No PyPI token is stored. When (and only when) upload is approved, the
-# job uses GitHub OIDC (permissions: id-token: write) with
-# pypa/gh-action-pypi-publish. Configure the PyPI project later; do not
-# run the confirmed job until that is done and someone explicitly asks.
-name: Publish (manual)
+#   push a v* tag     -> PyPI, only if the tag matches the version in
+#                        sdk/python/pyproject.toml and the `pypi` environment
+#                        approves (configure required reviewers on it)
+#   dispatch dry-run  -> builds and verifies, uploads nothing
+#   dispatch testpypi -> rehearsal upload to TestPyPI (`testpypi` environment)
+#
+# No PyPI token is stored. The upload jobs use GitHub OIDC (id-token: write)
+# with pypa/gh-action-pypi-publish, so nothing secret can reach a log.
+name: Publish
 
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
-      confirm:
-        description: 'Type "publish" to upload to PyPI. Any other value is a dry-run build.'
-        required: true
-        default: "dry-run"
+      target:
+        description: What to do after the build is verified
+        type: choice
+        options: [dry-run, testpypi]
+        default: dry-run
 
 permissions:
   contents: read
 
 jobs:
+  tests:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
   build:
-    name: Build wheel and sdist
+    name: Build and verify wheel and sdist
+    needs: [tests]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -36,26 +48,55 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: studio/package-lock.json
+      - name: Tag matches the package version
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION=$(python -c "import tomllib;print(tomllib.load(open('sdk/python/pyproject.toml','rb'))['project']['version'])")
+          test "$TAG" = "v$VERSION" || { echo "tag $TAG does not match version $VERSION"; exit 1; }
       - name: Build Studio
         working-directory: studio
         run: |
           npm ci
           npm run build
-      - name: Build artifacts
-        run: |
-          python -m pip install build
-          python -m build --outdir dist sdk/python
+      - name: Build wheel and sdist, install them in a clean environment
+        run: python scripts/verify_wheel.py --outside "$RUNNER_TEMP/verify"
+      # Uploaded before another tool is installed, so what is published is what was verified.
       - uses: actions/upload-artifact@v7
         with:
           name: python-dist
-          path: dist/algoverse-*
+          path: ${{ runner.temp }}/verify/dist/algoverse-*
           if-no-files-found: error
+      - name: Check package metadata
+        run: |
+          python -m pip install twine==6.2.0
+          python -m twine check --strict "$RUNNER_TEMP"/verify/dist/algoverse-*
+
+  testpypi:
+    name: Rehearsal upload to TestPyPI
+    needs: [build]
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: python-dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: dist
+          repository-url: https://test.pypi.org/legacy/
 
   publish:
-    name: Upload to PyPI (only if confirmed)
+    name: Upload to PyPI (version tags only)
     needs: [build]
-    # Hard stop: no typo, no default, no push trigger can reach PyPI.
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.confirm == 'publish'
+    # Hard stop: only a pushed v* tag reaches PyPI; dispatch runs never do.
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -67,6 +108,6 @@ jobs:
           name: python-dist
           path: dist
       - name: Publish (Trusted Publishing)
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: dist

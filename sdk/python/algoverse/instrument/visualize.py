@@ -411,11 +411,12 @@ def _run_visualized(
     if open_player:
         from algoverse.viewer import try_open_viewer
 
-        ok = try_open_viewer(doc, port=port, open_browser=True)
-        if ok:
+        opened: list[str] = []
+        ok = try_open_viewer(doc, port=port, open_browser=True, opened=opened)
+        if ok:  # the page is a file; the attribute keeps its old meaning of "where to look"
             from algoverse.viewer import viewer_base_url
 
-            owner.last_player_url = viewer_base_url(port) + "/"
+            owner.last_player_url = opened[0] if opened else viewer_base_url(port) + "/"
 
     return _unwrap_result(result)
 

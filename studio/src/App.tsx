@@ -6,7 +6,7 @@ import { display } from "@ir1/replay";
 import type { IrEvent, Value } from "@ir1/types";
 import type { FromWorker, Snapshot, StateView, ToWorker } from "./protocol";
 import { classifyTrace } from "@ir1/classify";
-import { follow, latestSession, readFileText, readParams, type LinkStatus } from "./source";
+import { follow, latestSession, readFileText, readParams, redeemCode, type LinkStatus } from "./source";
 import { exportStandaloneHtml, downloadText } from "./exportHtml";
 import { usePlayback, SPEEDS } from "./playback";
 import { createSession } from "./session";
@@ -14,6 +14,8 @@ import { ArrayStage } from "./ArrayStage";
 import { GraphStage } from "./GraphStage";
 import { EngineStage, type Renderer } from "./EngineStage";
 import { highlight } from "./highlight";
+import { nextBreak, toggleBreak } from "./breakpoints";
+import { currentLine, functionSpan } from "./functionSpan";
 import { Icon } from "./icons";
 import { GenericStage } from "./GenericStage";
 import workerUrl from "./worker.ts?worker&url";
@@ -81,6 +83,7 @@ export function App() {
   const [inspector, setInspector] = useState(false);
   const [tab, setTab] = useState<"diag" | "vars" | "step" | "stack" | "events">("vars");
   const [help, setHelp] = useState(false);
+  const [bps, setBps] = useState<ReadonlySet<number>>(() => new Set());
   const [dragging, setDragging] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -90,6 +93,7 @@ export function App() {
   const rawRef = useRef("");
   const reduced = useReducedMotion();
   const params = useMemo(readParams, []);
+  const redeemed = useRef<Promise<string | null> | null>(null);
   const reqId = useRef(0);
   const pending = useRef(new Map<number, (m: FromWorker) => void>());
 
@@ -182,10 +186,13 @@ export function App() {
     rawRef.current = rawRef.current ? `${rawRef.current}\n${lines.join("\n")}` : lines.join("\n");
     send({ type: "lines", lines });
   }, [send]);
+  const [pinned, setPinned] = useState<string[]>([]);
+  const [codeW, setCodeW] = useState(360);
+  const [panelQuery, setPanelQuery] = useState("");
   const fetchScenes = useCallback(async (ver: number, steps: number[]) => {
-    const r = await ask<Extract<FromWorker, { type: "scenes" }>>({ type: "scenes", id: ++reqId.current, ver, steps });
+    const r = await ask<Extract<FromWorker, { type: "scenes" }>>({ type: "scenes", id: ++reqId.current, ver, steps, pinned });
     return { ver: r.ver, scenes: r.scenes };
-  }, [ask]);
+  }, [ask, pinned]);
   const [renderer, setRenderer] = useState<Renderer>(() => {
     const q = new URLSearchParams(location.search).get("renderer");
     return q === "svg" || q === "canvas" ? q : "auto";
@@ -217,15 +224,23 @@ export function App() {
   // hub connection — wait for the worker so the first SSE batch is not dropped
   useEffect(() => {
     if (!workerReady) return;
-    if (!params.token) return;
+    if (!params.token && !params.code) return;
     const ctl = new AbortController();
     (async () => {
-      const sid = params.session ?? (await latestSession(params.token!).catch(() => null));
+      // One redemption per page, however often this effect runs.
+      redeemed.current ??= params.code ? redeemCode(params.code, params.token) : Promise.resolve(params.token);
+      const token = await redeemed.current;
+      if (ctl.signal.aborted) return;
+      if (!token) {
+        setStatus("denied");
+        return;
+      }
+      const sid = params.session ?? (await latestSession(token).catch(() => null));
       if (!sid) {
         setStatus("offline");
         return;
       }
-      await follow(sid, params.token!, onLines, setStatus, ctl.signal);
+      await follow(sid, token, onLines, setStatus, ctl.signal);
     })();
     return () => ctl.abort();
   }, [params, onLines, workerReady]);
@@ -238,6 +253,27 @@ export function App() {
   const si = timeline ? stepIndexAt(timeline, pb.p) : 0;
   const step = timeline?.steps[si];
   const fault = step?.tone === "error" ? step.fault : undefined;
+  const stepLines = useMemo(() => timeline?.steps.map((s) => s.line) ?? [], [timeline]);
+  const shownLine = currentLine(stepLines, si);
+
+  // Breakpoints are source lines. `c` / `C` run the recorded timeline to the next / previous hit.
+  const runToBreak = useCallback(
+    (dir: 1 | -1) => {
+      if (!timeline) return;
+      const at = nextBreak(stepLines, si, dir, bps);
+      if (at === null) return;
+      pb.pause();
+      pb.seek(at);
+    },
+    [timeline, stepLines, si, bps, pb],
+  );
+  const lastSi = useRef(si);
+  useEffect(() => {
+    const moved = lastSi.current !== si;
+    lastSi.current = si;
+    const line = step?.line;
+    if (moved && pb.playing && line !== undefined && bps.has(line)) pb.pause();
+  }, [si, step, bps, pb]);
 
   const frame = useMemo(() => (timeline && n ? frameAt(timeline, pb.p) : null), [timeline, n, pb.p]);
   const lo = timeline && n ? frameAt(timeline, Math.floor(pb.p)) : null;
@@ -312,6 +348,9 @@ export function App() {
       } else if (e.key === "End") {
         e.preventDefault();
         pb.end();
+      } else if ((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        runToBreak(e.key === "C" ? -1 : 1);
       } else if (e.key === "i") setInspector((v) => !v);
       else if (e.key === "t") setTheme((v) => (v === "dark" ? "light" : "dark"));
       else if (e.key === "?") setHelp((v) => !v);
@@ -334,7 +373,7 @@ export function App() {
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [pb, help, focusMode, doExport, toggleFocus]);
+  }, [pb, help, focusMode, doExport, toggleFocus, runToBreak]);
 
   useEffect(() => {
     const sync = () => {
@@ -407,7 +446,9 @@ export function App() {
 
   const a = snap?.analysis;
   const src = a && step?.fid ? snap?.sources.find((s) => s.fid === step.fid) : snap?.sources.find((s) => s.fid === a?.entry?.fid) ?? snap?.sources[0];
-  const title = a?.entry?.name ? prettyName(a.entry.name) : "Waiting for a trace";
+  // A script's entry is the module scope; its file name says more than "<module>".
+  const file = snap?.sources.find((s) => s.fid === a?.entry?.fid)?.path?.split(/[\\/]/).pop();
+  const title = !a?.entry?.name ? "Waiting for a trace" : a.entry.moduleScope && file ? file : prettyName(a.entry.name);
   const live = status === "live" && !complete;
 
   return (
@@ -471,23 +512,49 @@ export function App() {
       </header>
 
       {!a || !timeline || !n ? (
-        <>{loadError && <p className="load-error" data-testid="load-error" role="alert">{loadError}</p>}<Empty status={status} hasToken={!!params.token} dragging={dragging} onOpen={() => fileRef.current?.click()} /></>
+        <>{loadError && <p className="load-error" data-testid="load-error" role="alert">{loadError}</p>}<Empty status={status} hasToken={!!(params.token || params.code)} dragging={dragging} onOpen={() => fileRef.current?.click()} /></>
       ) : (
-        <main className="body">
+        <main className="body" style={{ ["--code-w" as string]: `${codeW}px` }}>
           <section className="panel code-panel" aria-label="Algorithm">
             <div className="panel-label">Algorithm</div>
-            <Code text={src?.text} entryLine={a.entry?.line} line={step?.line} fileFid={src?.fid} error={step?.tone === "error"} />
+            <Code text={src?.text} entryLine={a.entry?.line} line={shownLine} fileFid={src?.fid} error={step?.tone === "error"} bps={bps} onToggle={(l) => setBps((s) => toggleBreak(s, l))} />
             <div className="op-box" data-testid="operation">
               <span className="op-label">Current operation</span>
               <span className={`op-value tone-${step?.tone}`}>{step ? (((step.scene === "generic" || step.scene === "structures") && step.label) || TONE_LABEL[step.tone]) : ""}</span>
             </div>
           </section>
+          <div
+            className="splitter"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize source panel"
+            aria-valuemin={240}
+            aria-valuemax={640}
+            aria-valuenow={codeW}
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") setCodeW((w) => Math.max(240, w - 24));
+              if (e.key === "ArrowRight") setCodeW((w) => Math.min(640, w + 24));
+            }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              const startX = e.clientX;
+              const start = codeW;
+              const move = (ev: PointerEvent) => setCodeW(Math.min(640, Math.max(240, start + ev.clientX - startX)));
+              const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+              window.addEventListener("pointermove", move);
+              window.addEventListener("pointerup", up);
+            }}
+          />
 
           <section className="panel stage-panel" id="visualization" aria-label="Live visualization">
             <div className="stage-head">
               <span className="panel-label">{live ? "Live visualization" : "Visualization"}</span>
               <div className="stage-tools">
                 <Legend kind={a.scene} sorting={!!a.array?.settledFrom || !!a.array?.sortedAtEnd} panels={a.engine?.panels.map((p) => p.kind) ?? []} />
+                {pb.fps !== null && (
+                  <span className="chip" data-testid="fps" data-median={pb.frame?.median ?? ""} data-p95={pb.frame?.p95 ?? ""} data-frames={pb.frame?.n ?? ""} title={pb.frame ? `median ${pb.frame.median} ms, p95 ${pb.frame.p95} ms over ${pb.frame.n} frames` : "Frames painted per second while the timeline is moving"}>{pb.fps} fps</span>
+                )}
                 {a.scene === "structures" && drawn && (
                   <button className="chip" data-testid="renderer" data-renderer={drawn.r} data-marks={drawn.marks}
                     title={`${drawn.marks.toLocaleString()} marks · ${renderer === "auto" ? "chosen automatically (SVG up to 2,000 marks, Canvas above)" : "forced"} · click to switch`}
@@ -497,12 +564,12 @@ export function App() {
                 )}
               </div>
             </div>
-            <div className={`stage ${fault ? "has-fault" : ""}`} data-testid="stage" data-step={si} data-p={pb.p} data-line={step?.line ?? ""} data-evidence={step?.evidence.join(",") ?? ""} data-tone={step?.tone} data-prov={step?.p}>
+            <div className={`stage ${fault ? "has-fault" : ""}`} data-testid="stage" data-step={si} data-p={pb.p} data-fps={pb.fps ?? ""} data-line={step?.line ?? ""} data-evidence={step?.evidence.join(",") ?? ""} data-tone={step?.tone} data-prov={step?.p}>
               <div className="stage-main">
               {a.scene === "generic" ? (
                 <GenericStage view={stateView && stateView.seq === step?.seq ? stateView : null} cursors={snap?.analysis.cursors} series={snap?.analysis.series} />
               ) : a.scene === "structures" && frame?.kind === "structures" ? (
-                <EngineStage frame={frame as StructureFrame} ver={snap!.ver} fetch={fetchScenes} reduced={reduced} renderer={renderer} onRenderer={onRenderer} />
+                <EngineStage frame={frame as StructureFrame} ver={snap!.ver} fetch={fetchScenes} pinKey={pinned.join("\n")} reduced={reduced} renderer={renderer} onRenderer={onRenderer} />
               ) : reduced && lo && hi ? (
                 <div className="xfade">
                   <Stage f={lo} a={a} maxAbs={maxAbs} opacity={1 - fade} />
@@ -514,11 +581,38 @@ export function App() {
               </div>
               {fault && <FaultStrip fault={fault} />}
             </div>
+            {(a.engine?.panels.length ?? 0) > 4 && (
+              <div className="pin-row" role="group" aria-label="Other structures">
+                <input className="pin-find" value={panelQuery} placeholder="Find a structure" aria-label="Find a structure" onChange={(ev) => setPanelQuery(ev.target.value)} />
+                {a.engine!.panels.filter((p) => `${p.title} ${p.caption ?? ""}`.toLowerCase().includes(panelQuery.trim().toLowerCase())).map((p) => {
+                  const on = pinned.includes(p.id);
+                  return (
+                    <button key={p.id} type="button" className={`pin${on ? " on" : ""}`} aria-pressed={on}
+                      onClick={() => setPinned((cur) => cur.includes(p.id) ? cur.filter((id) => id !== p.id) : [...cur, p.id].slice(-4))}>
+                      {p.caption ? `${p.title} · ${p.caption}` : p.title}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {step?.frames && step.frames.length > 0 && (
+              <div className="call-stack" role="navigation" aria-label="Call stack" data-testid="call-stack">
+                {step.frames.map((f) => (
+                  <button key={f.fr} type="button" className={`call-frame${f.fr === step.fr ? " on" : ""}`} onClick={() => { pb.pause(); pb.seek(f.at); }}>
+                    <span>{f.name}</span>
+                    {f.line ? <span className="muted">:{f.line}</span> : null}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="narration">
-              <p className={`sentence ${step?.tone === "error" ? "err" : step?.tone === "gap" ? "warn" : ""}`} data-testid="sentence" aria-live="polite">
-                {step?.tone === "error" && <span className="err-dot" aria-hidden />}
-                {step?.sentence}
-              </p>
+              <div className="narration-main">
+                <p className={`sentence ${step?.tone === "error" ? "err" : step?.tone === "gap" ? "warn" : ""}`} data-testid="sentence" aria-live="polite">
+                  {step?.tone === "error" && <span className="err-dot" aria-hidden />}
+                  {step?.sentence}
+                </p>
+                {step && <Story step={step} />}
+              </div>
               <span className="counter" data-testid="counter">
                 Step {si + 1} <span className="of">/ {n}{live ? "+" : ""}</span>
               </span>
@@ -584,7 +678,7 @@ export function App() {
                 <Icon.close />
               </button>
             </div>
-            {[["Space", "Play / pause"], ["← →", "Previous / next step"], ["Home End", "First / last step"], ["o", "Open a trace"], ["e", "Export HTML"], ["f", "Fullscreen"], ["i", "Inspector"], ["t", "Theme"], ["?", "This help"], ["Esc", "Close / exit fullscreen"]].map(([k, v]) => (
+            {[["Space", "Play / pause"], ["← →", "Previous / next step"], ["Home End", "First / last step"], ["c  Shift+C", "Run to next / previous breakpoint (click a line number to set one)"], ["o", "Open a trace"], ["e", "Export HTML"], ["f", "Fullscreen"], ["i", "Inspector"], ["t", "Theme"], ["?", "This help"], ["Esc", "Close / exit fullscreen"]].map(([k, v]) => (
               <div key={k} className="help-row"><kbd>{k}</kbd><span>{v}</span></div>
             ))}
           </div>
@@ -599,6 +693,35 @@ function Stage({ f, a, maxAbs, opacity }: { f: ReturnType<typeof frameAt>; a: Sn
   if (f.kind === "array") return <ArrayStage frame={f as ArrayFrame} maxAbs={maxAbs} opacity={opacity} />;
   if (f.kind === "graph" && a.graph) return <GraphStage frame={f as GraphFrame} meta={a.graph} opacity={opacity} />;
   return <div className="generic-stage">This trace has no array or graph to draw yet. Follow it in the code panel and the inspector.</div>;
+}
+
+function Story({ step }: { step: Step }) {
+  const note = "note" in step ? step.note : undefined;
+  if (!note) return null;
+  if (!note.changes.length && !note.reads.length && !note.eval && !note.result) return null;
+  return (
+    <div className="story" data-testid="story">
+      {note.expr && <code className="story-expr">{note.expr.trim()}</code>}
+      <div className="story-row">
+        {note.changes.map((c) => (
+          <span key={`${c.name}:${c.prev}:${c.next}`} className="story-change" data-testid="story-change">
+            <b>{c.name}</b>
+            <span className="story-prev">{c.prev}</span>
+            <span className="story-arrow" aria-hidden>→</span>
+            {c.next}
+          </span>
+        ))}
+        {note.reads.map((r) => (
+          <span key={r.name} className="story-read">
+            <b>{r.name}</b>
+            {r.value}
+          </span>
+        ))}
+        {note.eval && <span className="story-eval" data-testid="story-eval">{note.eval}</span>}
+        {note.result && <span className="story-result" data-testid="story-result">{note.result}</span>}
+      </div>
+    </div>
+  );
 }
 
 function prettyName(n: string): string {
@@ -648,7 +771,11 @@ function Diagnostics({ snap, fault }: { snap: Snapshot; fault?: Fault }) {
     else confirmed.push(item);
   }
   if (snap.analysis.gaps > 0) {
-    confirmed.push({ title: `${snap.analysis.gaps} recording gap(s)`, detail: "Sequence numbers are missing in the stream. Those steps were not invented." });
+    const missed = snap.analysis.gapDetails ?? [];
+    confirmed.push({
+      title: `Incomplete recording: ${snap.analysis.gaps} gap(s)`,
+      detail: `${missed.slice(0, 8).join("; ")}${missed.length > 8 ? `; and ${missed.length - 8} more` : ""}. Nothing missing was guessed.`,
+    });
   }
   for (const problem of snap.problems) {
     if (problem.startsWith("Legacy ")) notes.push({ title: "Legacy v0.x document", detail: problem });
@@ -727,32 +854,25 @@ function Empty({ status, hasToken, dragging, onOpen }: { status: LinkStatus; has
   );
 }
 
-function Code({ text, entryLine, line, fileFid, error }: { text?: string; entryLine?: number; line?: number; fileFid?: number; error?: boolean }) {
+function Code({ text, entryLine, line, fileFid, error, bps, onToggle }: { text?: string; entryLine?: number; line?: number; fileFid?: number; error?: boolean; bps: ReadonlySet<number>; onToggle: (line: number) => void }) {
   const lines = useMemo(() => (text ?? "").replace(/\r\n?/g, "\n").split("\n"), [text]);
-  const range = useMemo(() => {
-    if (!entryLine || !lines.length) return [1, lines.length] as const;
-    let start = entryLine;
-    while (start > 1 && lines[start - 2]?.trim().startsWith("@")) start--;
-    const defIdx = lines.findIndex((l, q) => q >= entryLine - 1 && /^\s*(async\s+)?def\s/.test(l));
-    const indent = defIdx >= 0 ? (lines[defIdx].match(/^\s*/)?.[0].length ?? 0) : 0;
-    let end = defIdx >= 0 ? defIdx + 1 : lines.length;
-    for (let q = end; q < lines.length; q++) {
-      const l = lines[q];
-      if (!l.trim()) continue;
-      if ((l.match(/^\s*/)?.[0].length ?? 0) <= indent) break;
-      end = q + 1;
-    }
-    return [start, end] as const;
-  }, [lines, entryLine]);
-  const [a, b] = line && (line < range[0] || line > range[1]) ? [1, lines.length] : range;
+  const range = useMemo(() => functionSpan(lines, line ?? entryLine), [lines, line, entryLine]);
+  const [a, b] = range;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const el = ref.current?.querySelector(".code-line.on") as HTMLElement | null;
-    if (el && ref.current) {
-      const box = ref.current;
-      if (el.offsetTop < box.scrollTop + 40 || el.offsetTop > box.scrollTop + box.clientHeight - 90)
-        box.scrollTo({ top: el.offsetTop - box.clientHeight / 2, behavior: "smooth" });
-    }
+    const box = ref.current;
+    if (!box) return;
+    const center = () => {
+      const el = box.querySelector(".code-line.on") as HTMLElement | null;
+      if (!el || box.clientHeight < 8) return;
+      const delta = el.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2 + el.clientHeight / 2;
+      const top = Math.max(0, box.scrollTop + delta);
+      if (Math.abs(delta) < 2) return;
+      box.scrollTo({ top, behavior: "smooth" });
+    };
+    center();
+    const id = requestAnimationFrame(center);
+    return () => cancelAnimationFrame(id);
   }, [line]);
   if (!text) return <div className="code empty-code">Source not available.</div>;
   return (
@@ -760,9 +880,8 @@ function Code({ text, entryLine, line, fileFid, error }: { text?: string; entryL
       {lines.slice(a - 1, b).map((l, q) => {
         const no = a + q;
         return (
-          <div key={no} className={`code-line ${no === line ? (error ? "on err" : "on") : ""}`} data-line={no}
-            style={{ ["--ind" as string]: `${(l.match(/^\s*/)?.[0].length ?? 0) + 4}ch` }}>
-            <span className="ln">{no}</span>
+          <div key={no} className={`code-line ${no === line ? (error ? "on err" : "on") : ""}${bps.has(no) ? " bp" : ""}`} data-line={no}>
+            <button type="button" className="ln" tabIndex={-1} aria-pressed={bps.has(no)} aria-label={`Breakpoint on line ${no}`} onClick={() => onToggle(no)}>{no}</button>
             <span className="src">{highlight(l)}</span>
           </div>
         );
@@ -923,16 +1042,19 @@ function Vars({ view }: { view: StateView | null }) {
   if (!top) return <p className="muted">No active frame at this step.</p>;
   const objs = new Map(view.objects);
   return (
-    <table className="vars">
-      <tbody>
-        {Object.entries(top.locals).map(([k, v]) => (
-          <tr key={k}>
-            <th>{k}</th>
-            <td>{fmt(v, objs)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      {view.returned && <p className="muted">Final values</p>}
+      <table className="vars">
+        <tbody>
+          {Object.entries(top.locals).map(([k, v]) => (
+            <tr key={k}>
+              <th>{k}</th>
+              <td>{fmt(v, objs)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }
 
@@ -943,7 +1065,7 @@ function Stack({ view }: { view: StateView | null }) {
       {[...view.frames].reverse().map((f) => (
         <li key={f.fr}>
           <code>{f.qualname ?? f.name}</code>
-          <span className="muted"> line {f.line ?? "?"}</span>
+          <span className="muted"> line {f.line ?? "?"}{view.returned && f.fr === view.frames[view.frames.length - 1]?.fr ? " · returned" : ""}</span>
         </li>
       ))}
     </ol>

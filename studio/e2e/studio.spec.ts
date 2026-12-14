@@ -40,7 +40,8 @@ const WORKLOADS: Workload[] = [
     check: async (page) => {
       await expect(page.getByTestId("stage")).toHaveAttribute("data-tone", "error");
       await expect(page.locator(".code-line.on.err")).toHaveAttribute("data-line", "15");
-      await expect(page.locator("[data-bar-id]")).toHaveCount(4); // the four gaps computed before the failure
+      // the four gaps computed before the failure are drawn, after the five input values, each with its index
+      await expect(page.locator('svg[data-renderer="svg"]').first()).toContainText(/3\s*0\s*8\s*1\s*9\s*2\s*15\s*3\s*22\s*4\s*5\s*0\s*1\s*1\s*6\s*2\s*7\s*3/);
       await expect(page.getByTestId("title")).toContainText("raised an exception");
       // the invalid access is marked: values[i + 1] -> ghost slot 5 beyond the 5 recorded items
       await expect(page.getByTestId("fault")).toContainText("values[i + 1]");

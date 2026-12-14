@@ -10,6 +10,8 @@ import type { StructureFrame } from "@ir1/scene";
 import { interpolate, still, type Frame, type Scene } from "@ir1/engine/marks";
 import { CanvasMarks, SvgMarks, SVG_MAX_MARKS } from "./marksRender";
 
+const NARROW = 720;
+
 export type Renderer = "auto" | "svg" | "canvas";
 type Fetch = (ver: number, steps: number[]) => Promise<{ ver: number; scenes: [number, Scene][] }>;
 
@@ -20,19 +22,22 @@ interface Props {
   frame: StructureFrame;
   ver: number;
   fetch: Fetch;
+  pinKey?: string;
   reduced: boolean;
   renderer: Renderer;
   onRenderer?: (r: "svg" | "canvas", marks: number) => void;
 }
 
-export function EngineStage({ frame, ver, fetch, reduced, renderer, onRenderer }: Props) {
+export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRenderer }: Props) {
   const cache = useRef(new Map<number, Scene>());
   const cacheVer = useRef(ver);
+  const cachePin = useRef(pinKey);
   const inflight = useRef(new Set<number>());
   const [tick, setTick] = useState(0);
   const last = useRef<Frame | null>(null);
-  if (cacheVer.current !== ver) {
+  if (cacheVer.current !== ver || cachePin.current !== pinKey) {
     cacheVer.current = ver;
+    cachePin.current = pinKey;
     cache.current.clear();
     inflight.current.clear();
   }
@@ -53,6 +58,32 @@ export function EngineStage({ frame, ver, fetch, reduced, renderer, onRenderer }
     });
   }, [a, b, ver, fetch]);
 
+  const wrap = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [focus, setFocus] = useState<string | null>(null);
+  const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const apply = () => setNarrow(el.clientWidth > 0 && el.clientWidth < NARROW);
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (narrow) return;
+      e.preventDefault();
+      setZoom((z) => Math.min(4, Math.max(0.6, z * (e.deltaY < 0 ? 1.12 : 1 / 1.12))));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [narrow]);
   const sa = cache.current.get(a), sb = cache.current.get(b);
   const ready = !!(sa && sb);
   const out = useMemo<Frame | null>(() => {
@@ -66,11 +97,55 @@ export function EngineStage({ frame, ver, fetch, reduced, renderer, onRenderer }
   const marks = f?.marks.length ?? 0;
   const use: "svg" | "canvas" = renderer === "auto" ? (marks > SVG_MAX_MARKS ? "canvas" : "svg") : renderer;
   useEffect(() => { if (f) onRenderer?.(use, marks); }, [use, marks, f, onRenderer]);
-  if (!f) return <div className="engine-wrap" data-ready="false" />;
+  if (!f) return <div className="engine-wrap" ref={wrap} data-ready="false" />;
   const label = `${f.panels.map((p) => p.title).join(", ")}`;
+  const fit = () => { setZoom(1); setPan({ x: 0, y: 0 }); setFocus(null); };
+  const surface = use === "canvas" ? <CanvasMarks frame={f} label={label} />
+    : narrow ? (
+      <div className="engine-stack">
+        {f.panels.map((p, i) => (
+          <SvgMarks key={p.id} frame={f} label={p.title} panelId={p.id} marker={`s${i}`} />
+        ))}
+      </div>
+    ) : (
+      <div className="engine-zoom" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
+        <SvgMarks frame={f} label={label} panelId={focus ?? undefined} />
+      </div>
+    );
   return (
-    <div className="engine-wrap" data-ready={ready ? "true" : "false"} data-panels={f.panels.map((p) => p.kind).join(",")} data-es={b} data-renderer={use}>
-      {use === "svg" ? <SvgMarks frame={f} label={label} /> : <CanvasMarks frame={f} label={label} />}
+    <div
+      className="engine-wrap"
+      ref={wrap}
+      data-ready={ready ? "true" : "false"}
+      data-panels={f.panels.map((p) => p.kind).join(",")}
+      data-es={b}
+      data-renderer={use}
+      data-layout={narrow ? "stack" : "fit"}
+      data-zoom={zoom.toFixed(2)}
+      data-focus={focus ?? ""}
+      onPointerDown={(e) => {
+        if (narrow || e.button !== 0) return;
+        drag.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d) return;
+        setPan({ x: d.px + e.clientX - d.x, y: d.py + e.clientY - d.y });
+      }}
+      onPointerUp={() => { drag.current = null; }}
+    >
+      <div className="zoom-tools" onPointerDown={(e) => e.stopPropagation()}>
+        <button type="button" className="chip" onClick={() => setZoom((z) => Math.min(4, z * 1.25))} aria-label="Zoom in">+</button>
+        <button type="button" className="chip" onClick={() => setZoom((z) => Math.max(0.6, z / 1.25))} aria-label="Zoom out">−</button>
+        <button type="button" className="chip" onClick={fit} aria-label="Fit to view">Fit</button>
+        {f.panels.map((p) => (
+          <button type="button" key={p.id} className={`chip ${focus === p.id ? "on" : ""}`} onClick={() => { setFocus(focus === p.id ? null : p.id); setZoom(1); setPan({ x: 0, y: 0 }); }} aria-pressed={focus === p.id}>
+            {p.title}
+          </button>
+        ))}
+      </div>
+      {surface}
     </div>
   );
 }

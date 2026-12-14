@@ -1,0 +1,538 @@
+"""Pointer-linked user structs (lists, trees, tries, ``this``) read from the debuggee.
+
+Only memory reads: no inferior calls. Objects are reported in the same IR shape
+as the Python and Java tracers (``obj.new`` then ``attr.set``).
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from typing import Any
+
+from .cxx_values import TypeBook, array_type, array_values, is_handle, map_entries, scalar_value, template_parts
+
+MAX_NODES = 200  # objects expanded at one stop
+MAX_ELEMENTS = 64  # elements of a pointer array field
+
+_MEMBER = re.compile(
+    r"^\s*(?P<type>[A-Za-z_][\w:, ]*?(?:<.*>)?[\w:, ]*?)\s*(?P<stars>\*{0,2})\s*(?P<name>[A-Za-z_]\w*)\s*"
+    r"(?P<array>(?:\[\d+\])*)(?:\s*:\s*\d+)?;\s*$"
+)
+_METHOD = re.compile(r"\)\s*(?:(?:const|noexcept|override|final|&&?|=\s*(?:0|default|delete))\s*)*;\s*$")
+_FUNCTION_POINTER = re.compile(r"\(\*+\s*([A-Za-z_]\w*)\s*(?:\[\d*\])*\)\s*\(")
+_SMART_POINTER = re.compile(r"std::(__cxx11::)?(unique_ptr|shared_ptr)<")
+_BASES = re.compile(r"type = (?:struct|class) [^{\n]*?\s:\s+([^{\n]*)\{")
+_HEAD = re.compile(r"type = (?:struct|class) [^\n{]*\{")
+_ADDRESS = re.compile(r"0x[0-9a-fA-F]+")
+_ARRAY = re.compile(r"^(.*?)\s*\[(\d+)\]$")
+
+
+def pointee(type_text: str) -> str | None:
+    """``Node`` for ``Node *`` or ``Node * const``; None for anything else."""
+    text = re.sub(r"\s*\bconst\b\s*", " ", type_text).strip()
+    if not text.endswith("*") or text.endswith("**"):
+        return None
+    base = text[:-1].strip().removeprefix("struct ").removeprefix("class ")
+    return None if not base or base.startswith(("std::", "__")) or "(" in base else base
+
+
+def parse_members(ptype_text: str) -> list[tuple[str, str, int, tuple[int, ...]]] | None:
+    """(name, type, pointer depth, array dimensions) for each data member of a class.
+
+    A depth of -1 marks a data member this module cannot read: it is listed so
+    that the recording can say it is missing.
+    """
+    if not _HEAD.search(ptype_text):
+        return None
+    members: list[tuple[str, str, int, tuple[int, ...]]] = []
+    depth = 0
+    for line in ptype_text.splitlines():
+        text = line.strip()
+        if depth == 1 and text.endswith(";") and not text.startswith(
+            ("static ", "typedef ", "using ", "friend ", "}")
+        ) and not re.fullmatch(r"(struct|class|union|enum)\s+[\w:<>]+;", text):
+            pointer = _FUNCTION_POINTER.search(text)
+            hit = None if "(" in text else _MEMBER.match(line)
+            if hit:
+                dims = tuple(int(n) for n in re.findall(r"\d+", hit["array"]))
+                members.append((hit["name"], hit["type"].strip(), len(hit["stars"]), dims))
+            elif pointer:
+                members.append((pointer[1], "function pointer", -1, ()))
+            elif not _METHOD.search(text) or re.search(r">\s*(?!const\b|noexcept\b)[A-Za-z_]\w*;$", text):
+                name = re.search(r"([A-Za-z_]\w*)\s*(?:\[\d+\])*(?:\s*:\s*\d+)?;$", text)
+                members.append((name[1] if name else text, text, -1, ()))
+        elif depth == 2 and text.startswith("}") and text != "};":
+            members.append((text.strip("} ;"), "nested type", -1, ()))
+        depth += line.count("{") - line.count("}")
+    return members or None
+
+
+def base_classes(ptype_text: str) -> list[str]:
+    """The direct base classes named in a ``ptype`` heading."""
+    head = _BASES.search(ptype_text)
+    if not head:
+        return []
+    names, depth, current = [], 0, ""
+    for ch in head[1] + ",":
+        depth += (ch == "<") - (ch == ">")
+        if ch == "," and not depth:
+            names.append(re.sub(r"\b(public|private|protected|virtual)\b", "", current).strip())
+            current = ""
+        else:
+            current += ch
+    return [n for n in names if n]
+
+
+def split_fields(printed: str) -> dict[str, str]:
+    """Top-level ``name = value`` pairs of a printed struct."""
+    text = printed.strip()
+    if not (text.startswith("{") and text.endswith("}")):
+        return {}
+    fields: dict[str, str] = {}
+    depth, quoted, start, body = 0, "", 0, text[1:-1] + ","
+    i = 0
+    while i < len(body):
+        ch = body[i]
+        if quoted:
+            if ch == "\\":
+                i += 1
+            elif ch == quoted:
+                quoted = ""
+        elif ch in "\"'":
+            quoted = ch
+        elif ch in "{<(":
+            depth += 1
+        elif ch in "}>)":
+            depth -= 1
+        elif ch == "," and depth <= 0:
+            name, sep, value = body[start:i].partition("=")
+            if sep:
+                fields[name.strip()] = value.strip()
+            start = i + 1
+        i += 1
+    return fields
+
+
+def held_by_value(type_text: str) -> tuple[str, int | None] | None:
+    """(class name, array length) when a variable holds its object itself, not a pointer to it.
+
+    A reference counts: it names the caller's object. Library types are read as containers
+    elsewhere, and closure types are not the program's data.
+    """
+    text = type_text.strip().rstrip("&").strip().removeprefix("const ").removesuffix(" const")
+    array = _ARRAY.match(text)
+    if array:
+        text = array[1].strip()
+    base = text.removeprefix("struct ").removeprefix("class ")
+    if not base or base.endswith(("*", "]", ")")) or base.startswith(("std::", "__")) or "lambda" in base:
+        return None
+    return base, int(array[2]) if array else None
+
+
+def c_string(raw: str) -> str | None:
+    """The text of a printed ``char[n]``, up to its terminator."""
+    hit = re.match(r'^"((?:\\.|[^"\\])*)"', raw.strip())
+    return None if hit is None else hit[1].split("\\000", 1)[0].replace('\\"', '"').replace("\\\\", "\\")
+
+
+class ObjectGraph:
+    def __init__(
+        self,
+        log: Any,
+        evaluate: Callable[[str], str | None],
+        describe: Callable[[str], str],
+        container: Callable[..., "tuple[list[Any], str] | None"],
+        encode: Callable[[Any], dict[str, Any]],
+        new_oid: Callable[[], int],
+        book: TypeBook,
+        string_of: Callable[[str], str | None],
+    ) -> None:
+        self._log, self._evaluate, self._describe = log, evaluate, describe
+        self._container, self._encode, self._new_oid = container, encode, new_oid
+        self._book, self._string_of = book, string_of
+        self._members: dict[str, list[tuple[str, str, int, bool]] | None] = {}
+        self._objects: dict[tuple[str, int], tuple[int, dict[str, Any]]] = {}
+        self._bound: dict[tuple[int, str], dict[str, Any]] = {}
+        self._reported: set[str] = set()
+        # Members whose latest read failed. An object read while its constructor
+        # runs is not lost, so these become gaps only if they are never read.
+        self._unread: dict[tuple[int, str], str] = {}
+        self.handles_skipped = False
+        self._tags: set[str] = set()  # C structs without a typedef: ``struct X``
+        self._freed: set[int] = set()  # released addresses: their memory is no longer the object
+        self._queue: list[tuple[str, int]] = []  # objects to expand at this stop
+        self._seen: set[tuple[str, int]] = set()
+        self._containers: dict[tuple, tuple[int, dict[str, Any]]] = {}
+
+    def members(self, type_name: str) -> list[tuple[str, str, int, tuple[int, ...]]] | None:
+        """Data members, inherited ones included."""
+        if type_name not in self._members:
+            self._members[type_name] = None  # a class cannot be its own base
+            text = self._describe(type_name)
+            found = list(parse_members(text) or [])
+            if not found and re.fullmatch(r"\w+", type_name):
+                text = self._describe(f"struct {type_name}")
+                found = list(parse_members(text) or [])
+                if found:
+                    self._tags.add(type_name)
+            for base in base_classes(text):
+                if base.startswith("std::"):
+                    found.append((base, base, -1, ()))
+                else:
+                    found = list(self.members(base) or []) + found
+            self._members[type_name] = found or None
+        return self._members[type_name]
+
+    def nested(self, type_text: str) -> bool:
+        """A container whose elements do not print as values: read element by element."""
+        text = type_text.strip().removeprefix("type = ").rstrip("&").strip().removeprefix("const ").removesuffix(" const")
+        if not text.startswith("std::") or text.endswith(("*", "]")):
+            return False
+        head, args = template_parts(text)
+        if head == "vector" and args:
+            element = args[0].removeprefix("struct ").removeprefix("class ")
+            if element.startswith("std::") or element.endswith("*"):
+                return False
+            # A struct of numbers and strings prints whole, and is recorded as
+            # that text; anything deeper is recorded as an object.
+            return any(
+                stars or dims or not (self._book.kind(kind) or template_parts(kind)[0] in {"basic_string", "string"})
+                for _, kind, stars, dims in self.members(element) or []
+            )
+        return head == "map" and len(args) >= 2 and template_parts(args[1])[0] == "vector"
+
+    def _spelled(self, type_name: str) -> str:
+        return f"struct {type_name}" if type_name in self._tags else type_name
+
+    def release(self, address: int) -> None:
+        self._freed.add(address)
+
+    def allocating(self) -> None:
+        """A new allocation may reuse any released address."""
+        self._freed.clear()
+
+    def _materialize(self, key: tuple, value: dict[str, Any], where: dict[str, Any]) -> dict[str, Any]:
+        """Give a container member an id; ``encode`` returns it without one."""
+        snap = value.get("snap")
+        if snap is None:
+            return value
+        if "items" in snap:
+            snap = {**snap, "items": [self._materialize((*key, i), v, where) for i, v in enumerate(snap["items"])]}
+        if "entries" in snap:
+            snap = {**snap, "entries": [[k, self._materialize((*key, "entry", i), v, where)] for i, (k, v) in enumerate(snap["entries"])]}
+        kind = snap["kind"]
+        known = self._containers.get(key)
+        if known is None:
+            oid = self._new_oid()
+            self._log.add("obj.new", "reconstructed", {
+                **where, "oid": oid, "gen": 1, "type": {"name": {"tuple": "pair", "dict": "map"}.get(kind, kind), "kind": kind}, "snap": snap,
+            })
+        else:
+            oid = known[0]
+            if known[1] != snap:
+                self._log.add("obj.mut", "reconstructed", {**where, "oid": oid, "op": "replace", "snap": snap})
+        self._containers[key] = (oid, snap)
+        return {"t": "ref", "oid": oid}
+
+    def snapshot(
+        self, fr: int, roots: list[tuple[str, str, str]], loc: dict[str, int],
+        global_roots: list[tuple[str, str, str]] = (),
+    ) -> None:
+        """Report the objects reachable from ``roots`` (name, type, address)."""
+        where = {"lane": 0, "fr": fr, "loc": loc}
+
+        def ref(type_name: str, raw: str) -> dict[str, Any]:
+            return self._ref(type_name, raw, where)
+
+        def at(type_name: str, lvalue: str) -> dict[str, Any]:
+            found = _ADDRESS.search(self._evaluate(f"&({lvalue})") or "")
+            return ref(type_name, found[0]) if found else {"t": "opaque", "type": type_name}
+
+        def sequence(kind: str, items: list[dict[str, Any]], length: int) -> dict[str, Any]:
+            if length > len(items):
+                self._incomplete(f"a sequence of {length} was cut at {len(items)}")
+            return {"snap": {"kind": kind, "items": items, "len": length}}
+
+        def text_value(raw: str) -> dict[str, Any] | None:
+            text = self._string_of(raw)
+            return None if text is None else self._encode(text)
+
+        def read(lvalue: str, type_text: str, raw: str | None = None) -> dict[str, Any] | None:
+            """The value stored at ``lvalue``, or None when it cannot be read."""
+            elem, dims = array_type(type_text)
+            elem = elem.removeprefix("struct ").removeprefix("class ")
+            kind = self._book.kind(elem)
+            if dims:
+                if kind and raw is None:
+                    raw = self._evaluate(lvalue)
+                    if raw is None:
+                        return None
+                if kind == "char" and len(dims) == 1:
+                    text = c_string(raw)
+                    return None if text is None else {"t": "str", "v": text}
+                if kind and kind != "char":
+                    values = array_values(raw, kind, len(dims))
+                    if values is None:
+                        return None
+
+                    def nested(found: list[Any]) -> dict[str, Any]:
+                        items = [nested(v) if isinstance(v, list) else self._encode(v) for v in found[:MAX_ELEMENTS]]
+                        return sequence("list", items, len(found))
+
+                    return nested(values)
+                inner = elem + "".join(f" [{n}]" for n in dims[1:])
+                items = [read(f"{lvalue}[{i}]", inner) for i in range(min(dims[0], MAX_ELEMENTS))]
+                if any(item is None for item in items):
+                    return None
+                return sequence("list", items, dims[0])
+            if elem.endswith("*"):
+                target = elem.rstrip("* ").strip()
+                if elem.count("*") > 1 or target.startswith("std::") or not self.members(target):
+                    return None
+                raw = self._evaluate(lvalue) if raw is None else raw
+                found = _ADDRESS.search(raw or "")
+                return ref(target, found[0]) if found else None
+            if kind:
+                raw = self._evaluate(lvalue) if raw is None else raw
+                value = None if raw is None else scalar_value(raw, kind)
+                return None if value is None else self._encode(value)
+            if re.match(r"std::(__cxx11::)?(string\b|basic_string<char\b)", elem):
+                return text_value(self._evaluate(lvalue) or "")
+            if _SMART_POINTER.match(elem):
+                # Both hold the pointer first: read it where it is, calling nothing.
+                _, args = template_parts(elem)
+                target = args[0].removeprefix("struct ").removeprefix("class ") if args else ""
+                if not target or target.startswith("std::") or not self.members(target):
+                    return None
+                pointer = self._evaluate(f"*(({target} **) &({lvalue}))")
+                found = _ADDRESS.search(pointer or "")
+                return ref(target, found[0]) if found else None
+            head, args = template_parts(elem)
+            if elem.startswith("std::") and head == "vector" and args and args[0] != "bool":
+                size = self._evaluate(f"({lvalue})._M_impl._M_finish-({lvalue})._M_impl._M_start")
+                if size is None or not size.isdigit() or int(size) > MAX_NODES:
+                    return None
+                items = [read(f"({lvalue})._M_impl._M_start[{i}]", args[0]) for i in range(min(int(size), MAX_ELEMENTS))]
+                return None if any(item is None for item in items) else sequence("list", items, int(size))
+            if elem.startswith("std::") and head == "map":
+                pairs = map_entries(self._evaluate, lvalue, elem, MAX_ELEMENTS)
+                if pairs is None:
+                    return None
+                entries = [[read(f"{p}.first", args[0]), read(f"{p}.second", args[1])] for p in pairs]
+                if any(k is None or v is None for k, v in entries):
+                    return None
+                return {"snap": {"kind": "dict", "entries": entries, "len": len(entries)}}
+            if elem.startswith("std::pair<"):
+                items = []
+                for part in ("first", "second"):
+                    described = re.search(r"type = (.*)", self._describe(f"(({lvalue}).{part})"))
+                    declared = described[1].strip() if described else ""
+                    if template_parts(declared)[0] in {"basic_string", "string"}:
+                        declared = "std::string"
+                    item = read(f"({lvalue}).{part}", declared) if declared else None
+                    if item is None:
+                        return None
+                    items.append(item)
+                return sequence("tuple", items, 2)
+            if elem.startswith(("std::", "__")) or not self.members(elem):
+                return None
+            return at(elem, lvalue)
+
+        for name, type_text, raw, scope, lvalue in [
+            *((n, t, r, "local", n) for n, t, r in roots),
+            *((n, t, self._evaluate(e) or "", "global", e) for n, t, e in global_roots),
+        ]:
+            base = pointee(type_text)
+            if base is not None:
+                if self.members(base) is None:
+                    continue
+                value = ref(base, raw)
+            else:
+                held = held_by_value(type_text)
+                if held is None:
+                    elem, _ = array_type(type_text.strip().rstrip("&"))
+                    wanted = self.nested(type_text) or (array_type(type_text)[1] and elem.endswith("*")) or elem.startswith("std::pair<") or _SMART_POINTER.match(elem) or (
+                        array_type(type_text)[1] and re.match(r"std::(__cxx11::)?(basic_string<|string\b)", elem)
+                    )
+                    if not wanted:
+                        continue
+                elif not self.members(held[0]):
+                    continue
+                found = read(lvalue, type_text.strip().rstrip("&").strip())
+                key = (0 if scope == "global" else fr, name)
+                if found is None:
+                    if key in self._bound:  # what is recorded may be stale now
+                        self._unread[key] = f"the contents of {name} could not be read"
+                    continue  # otherwise reported at the end if the name is never bound
+                self._unread.pop(key, None)
+                value = self._materialize((0 if scope == "global" else fr, name), found, where)
+            owner = 0 if scope == "global" else fr
+            if self._bound.get((owner, name)) != value:
+                self._bound[(owner, name)] = value
+                self._log.add("var.set", "observed", {**where, "scope": scope, "name": name, "v": value})
+
+        index = 0
+        while index < len(self._queue) and index < MAX_NODES:
+            type_name, address = self._queue[index]
+            index += 1
+            expr = f"(({self._spelled(type_name)} *) {address:#x})"
+            printed = split_fields(self._evaluate(f"*{expr}") or "")
+            oid, known = self._objects[(type_name, address)]
+            pending = list(printed.items())
+            while pending:  # inherited members print as ``<Base> = {...}``
+                key, text = pending.pop()
+                if key.startswith("<"):
+                    inner = split_fields(text)
+                    printed.update(inner)
+                    pending += inner.items()
+            for name, member_type, stars, dims in self.members(type_name) or []:
+                raw = printed.get(name)
+                base = member_type.removeprefix("struct ").removeprefix("class ")
+                missing = f"the member {name} of {type_name} is not recorded"
+                if stars < 0 and (base == "function pointer" or is_handle(base)):
+                    self.handles_skipped = True
+                    continue
+                if is_handle(base):
+                    self.handles_skipped = True
+                    continue
+                if raw is None or stars < 0:
+                    self._unread[oid, name] = missing
+                    continue
+                if stars == 1 and not base.startswith("std::") and self.members(base) is not None:
+                    if dims:
+                        parts = _ADDRESS.findall(raw)[:MAX_ELEMENTS]
+                        value = {"t": "list", "items": [ref(base, p) for p in parts], "len": len(parts)}
+                    else:
+                        value = ref(base, raw)
+                elif stars:
+                    if dims or _ADDRESS.match(raw) is None or int(_ADDRESS.match(raw)[0], 16):
+                        self._unread[oid, name] = missing
+                        continue
+                    value = {"t": "none"}
+                else:
+                    text = base + "".join(f" [{n}]" for n in dims)
+                    lvalue = f"{expr}->{name}"
+                    found = read(lvalue, text, raw if self._book.kind(base) else None)
+                    if found is None and base.startswith("std::") and not dims:
+                        got = self._container(lvalue, f"type = {base}", fr, loc)
+                        found = None if got is None else self._container_value(*got)
+                    if found is None:
+                        self._unread[oid, name] = missing
+                        continue
+                    value = self._materialize((oid, name), found, where)
+                self._unread.pop((oid, name), None)
+                old = known.get(name)
+                if old == value:
+                    continue
+                known[name] = value
+                self._log.add("obj.mut", "reconstructed", {
+                    **where, "oid": oid, "op": "attr.set", "path": [{"t": "str", "v": name}], "v": value,
+                    **({"old": old} if old is not None else {}),
+                })
+        self._queue.clear()
+        self._seen.clear()
+
+    def returned_object(self, type_name: str, lvalue: str, fr: int, loc: dict[str, int]) -> dict[str, Any] | None:
+        """An object returned by value, or None unless every member of it can be read."""
+        members = self.members(type_name)
+        if not members or lvalue == "":
+            return None
+        fields: list[tuple[str, dict[str, Any]]] = []
+        for name, member_type, stars, dims in members:
+            base = member_type.removeprefix("struct ").removeprefix("class ")
+            if stars or dims:
+                return None
+            inner = f"({lvalue}).{name}"
+            kind = self._book.kind(base)
+            if kind:
+                raw = self._evaluate(inner)
+                found = None if raw is None else scalar_value(raw, kind)
+                value = None if found is None else self._encode(found)
+            elif re.match(r"std::(__cxx11::)?(string\b|basic_string<char\b)", base):
+                text = self._string_of(self._evaluate(inner) or "")
+                value = None if text is None else self._encode(text)
+            elif base.startswith("std::"):
+                value = None
+            else:
+                value = self.returned_object(base, inner, fr, loc)
+            if value is None:
+                return None
+            fields.append((name, value))
+        where = {"lane": 0, "fr": fr, "loc": loc}
+        oid = self._new_oid()
+        self._log.add("obj.new", "reconstructed", {
+            **where, "oid": oid, "gen": 1, "type": {"name": type_name, "kind": "object"},
+            "snap": {"kind": "object", "attrs": {}, "len": 0},
+        })
+        for name, value in fields:
+            self._log.add("obj.mut", "reconstructed", {
+                **where, "oid": oid, "op": "attr.set", "path": [{"t": "str", "v": name}], "v": value,
+            })
+        return {"t": "ref", "oid": oid}
+
+    def pointer(self, type_name: str, raw: str, fr: int, loc: dict[str, int]) -> dict[str, Any] | None:
+        """A reference for a pointer found in a container; None when it is not to a program object."""
+        if type_name.startswith(("std::", "__")) or "*" in type_name or not self.members(type_name):
+            return None
+        return self._ref(type_name, raw, {"lane": 0, "fr": fr, "loc": loc})
+
+    def _ref(self, type_name: str, raw: str, where: dict[str, Any]) -> dict[str, Any]:
+        hit = _ADDRESS.match(raw.strip().removeprefix("(" + self._spelled(type_name) + " *) "))
+        address = int(hit[0], 16) if hit else 0
+        if not address:
+            return {"t": "none"}
+        key = (type_name, address)
+        if address in self._freed:
+            # A dangling pointer keeps pointing at what was last seen there.
+            known = self._objects.get(key)
+            return {"t": "ref", "oid": known[0]} if known else {"t": "opaque", "type": type_name}
+        if key not in self._objects:
+            if len(self._objects) >= MAX_NODES * 10 or len(self._queue) >= MAX_NODES:
+                return self._opaque(type_name, where)
+            if self._evaluate(f"*(({self._spelled(type_name)} *) {address:#x})") is None:
+                # Dangling or not yet initialised: the program's pointer
+                # leads nowhere, so nothing was left out of the recording.
+                return {"t": "opaque", "type": type_name}
+            oid = self._new_oid()
+            self._objects[key] = (oid, {})
+            self._log.add("obj.new", "reconstructed", {
+                **where, "oid": oid, "gen": 1,
+                "type": {"name": type_name, "kind": "object"},
+                "snap": {"kind": "object", "attrs": {}, "len": 0},
+            })
+        if key not in self._seen:
+            self._seen.add(key)
+            self._queue.append(key)
+        return {"t": "ref", "oid": self._objects[key][0]}
+
+    def _container_value(self, items: list[Any], storage: str) -> dict[str, Any]:
+        def one(item: Any) -> dict[str, Any]:
+            return self._encode(item)
+
+        if storage == "map":
+            entries = [[one(k), one(v)] for k, v in items[:MAX_ELEMENTS]]
+            snap = {"kind": "dict", "entries": entries, "len": len(items)}
+        elif storage == "set":
+            snap = {"kind": "set", "items": [one(v) for v in items[:MAX_ELEMENTS]], "len": len(items)}
+        else:
+            return self._encode(items)
+        if len(items) > MAX_ELEMENTS:
+            self._incomplete(f"a {storage} of {len(items)} was cut at {MAX_ELEMENTS}")
+        return {"snap": snap}
+
+    def finish(self) -> None:
+        """Report what was still unreadable when the recording ended."""
+        for detail in sorted(set(self._unread.values())):
+            self._incomplete(detail)
+
+    def _incomplete(self, detail: str) -> None:
+        """Say once per cause that something the program holds is not in the recording."""
+        if detail not in self._reported:
+            self._reported.add(detail)
+            self._log.add("gap", "observed", {
+                "lane": 0, "reason": "unsupported", "scope": "objects", "detail": detail,
+            })
+
+    def _opaque(self, type_name: str, where: dict[str, Any]) -> dict[str, Any]:
+        self._incomplete("some objects were not expanded (limit reached)")
+        return {"t": "opaque", "type": type_name}

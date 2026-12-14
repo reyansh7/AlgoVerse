@@ -1,0 +1,876 @@
+import sys
+from collections import deque, defaultdict, Counter
+import heapq
+C = 0
+def report(r=None, ret=None):
+    print("#calls=%d" % C, file=sys.stderr)
+    if ret is not None:
+        print("#ret=%s" % str(ret).lower(), file=sys.stderr)
+    if r is not None:
+        print("#r=%s" % ",".join(str(x).lower() for x in r), file=sys.stderr)
+=== bubble
+def f(r):
+    global C; C += 1
+    for i in range(len(r)):
+        for j in range(len(r) - 1 - i):
+            if r[j] > r[j + 1]:
+                r[j], r[j + 1] = r[j + 1], r[j]
+r = [5, 2, 9, 1, 5]
+f(r)
+print(r)
+report(r)
+=== insertion
+def f(r):
+    global C; C += 1
+    for i in range(1, len(r)):
+        key = r[i]
+        j = i - 1
+        while j >= 0 and r[j] > key:
+            r[j + 1] = r[j]
+            j -= 1
+        r[j + 1] = key
+r = [12, 11, 13, 5, 6]
+f(r)
+print(r)
+report(r)
+=== selection
+def f(r, start):
+    global C; C += 1
+    best = start
+    for i in range(start + 1, len(r)):
+        if r[i] < r[best]:
+            best = i
+    return best
+r = [64, 25, 12, 22, 11]
+for s in range(len(r)):
+    b = f(r, s)
+    r[s], r[b] = r[b], r[s]
+print(r)
+report(r, b)
+=== merge_sort
+def f(xs):
+    global C; C += 1
+    if len(xs) <= 1:
+        return xs
+    mid = len(xs) // 2
+    a = f(xs[:mid])
+    b = f(xs[mid:])
+    out = []
+    while a and b:
+        out.append(a.pop(0) if a[0] <= b[0] else b.pop(0))
+    return out + a + b
+r = f([8, 3, 7, 1, 9, 2])
+print(r)
+report(r)
+=== quick_sort
+def f(r, lo, hi):
+    global C; C += 1
+    if lo >= hi:
+        return
+    p, i = r[hi], lo
+    for j in range(lo, hi):
+        if r[j] < p:
+            r[i], r[j] = r[j], r[i]
+            i += 1
+    r[i], r[hi] = r[hi], r[i]
+    f(r, lo, i - 1)
+    f(r, i + 1, hi)
+r = [10, 7, 8, 9, 1, 5]
+f(r, 0, len(r) - 1)
+print(r)
+report(r)
+=== heap_sort
+def f(r, n, i):
+    global C; C += 1
+    big = i
+    for c in (2 * i + 1, 2 * i + 2):
+        if c < n and r[c] > r[big]:
+            big = c
+    if big != i:
+        r[i], r[big] = r[big], r[i]
+        f(r, n, big)
+r = [12, 11, 13, 5, 6, 7]
+for i in range(len(r) // 2 - 1, -1, -1):
+    f(r, len(r), i)
+for end in range(len(r) - 1, 0, -1):
+    r[0], r[end] = r[end], r[0]
+    f(r, end, 0)
+print(r)
+report(r)
+=== counting_sort
+def f(xs, k):
+    global C; C += 1
+    count = [0] * k
+    for x in xs:
+        count[x] += 1
+    r = []
+    for v, n in enumerate(count):
+        r.extend([v] * n)
+    return r
+r = f([4, 2, 2, 8, 3, 3, 1], 9)
+print(r)
+report(r)
+=== radix_sort
+def f(r, exp):
+    global C; C += 1
+    buckets = [[] for _ in range(10)]
+    for x in r:
+        buckets[x // exp % 10].append(x)
+    r[:] = [x for b in buckets for x in b]
+r = [170, 45, 75, 90, 802, 24, 2, 66]
+e = 1
+while max(r) // e:
+    f(r, e)
+    e *= 10
+print(r)
+report(r)
+=== binary_search
+def f(r, t, lo, hi):
+    global C; C += 1
+    if lo > hi:
+        return -1
+    mid = (lo + hi) // 2
+    if r[mid] == t:
+        return mid
+    if r[mid] < t:
+        return f(r, t, mid + 1, hi)
+    return f(r, t, lo, mid - 1)
+r = [2, 3, 5, 7, 11, 13, 17]
+a = f(r, 13, 0, 6)
+print(a)
+report(r, a)
+=== two_sum
+def f(r, target):
+    global C; C += 1
+    seen = {}
+    for i, x in enumerate(r):
+        if target - x in seen:
+            return seen[target - x] * 10 + i
+        seen[x] = i
+    return -1
+r = [2, 7, 11, 15]
+a = f(r, 18)
+print(a)
+report(r, a)
+=== window_max
+def f(xs, k):
+    global C; C += 1
+    q, r = deque(), []
+    for i, x in enumerate(xs):
+        while q and xs[q[-1]] <= x:
+            q.pop()
+        q.append(i)
+        if q[0] <= i - k:
+            q.popleft()
+        if i >= k - 1:
+            r.append(xs[q[0]])
+    return r
+r = f([1, 3, -1, -3, 5, 3, 6, 7], 3)
+print(r)
+report(r)
+=== kadane
+def f(r):
+    global C; C += 1
+    best = cur = r[0]
+    for x in r[1:]:
+        cur = max(x, cur + x)
+        best = max(best, cur)
+    return best
+r = [-2, 1, -3, 4, -1, 2, 1, -5, 4]
+a = f(r)
+print(a)
+report(r, a)
+=== prefix_sums
+def f(r):
+    global C; C += 1
+    for i in range(1, len(r)):
+        r[i] += r[i - 1]
+    return r[-1]
+r = [int(x) for x in input().split()]
+a = f(r)
+print(r, a)
+report(r, a)
+--- input
+3 1 4 1 5 9
+=== fib_memo
+def f(n, memo):
+    global C; C += 1
+    if n < 2:
+        return n
+    if n not in memo:
+        memo[n] = f(n - 1, memo) + f(n - 2, memo)
+    return memo[n]
+a = f(10, {})
+print(a)
+report(ret=a)
+=== coin_change
+def f(coins, total):
+    global C; C += 1
+    r = [0] + [999] * total
+    for c in coins:
+        for v in range(c, total + 1):
+            r[v] = min(r[v], r[v - c] + 1)
+    return r
+r = f([1, 3, 4], 6)
+print(r[-1])
+report(r)
+=== lcs
+def f(a, b):
+    global C; C += 1
+    dp = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            if a[i - 1] == b[j - 1]:
+                dp[i][j] = dp[i - 1][j - 1] + 1
+            else:
+                dp[i][j] = max(dp[i - 1][j], dp[i][j - 1])
+    return dp[-1][-1]
+a = f("stone", "longest")
+print(a)
+report(ret=a)
+=== edit_distance
+def f(a, b):
+    global C; C += 1
+    r = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        prev, r[0] = r[0], i
+        for j, y in enumerate(b, 1):
+            prev, r[j] = r[j], min(r[j] + 1, r[j - 1] + 1, prev + (x != y))
+    return r
+r = f("horse", "ros")
+print(r[-1])
+report(r)
+=== knapsack
+def f(items, cap):
+    global C; C += 1
+    r = [0] * (cap + 1)
+    for w, v in items:
+        for c in range(cap, w - 1, -1):
+            r[c] = max(r[c], r[c - w] + v)
+    return r
+r = f([(1, 1), (3, 4), (4, 5), (5, 7)], 7)
+print(r[-1])
+report(r)
+=== lis
+def f(xs):
+    global C; C += 1
+    r = []
+    for x in xs:
+        lo, hi = 0, len(r)
+        while lo < hi:
+            m = (lo + hi) // 2
+            if r[m] < x:
+                lo = m + 1
+            else:
+                hi = m
+        if lo == len(r):
+            r.append(x)
+        else:
+            r[lo] = x
+    return r
+r = f([10, 9, 2, 5, 3, 7, 101, 18])
+print(len(r))
+report(r)
+=== grid_paths
+def f(row, col, memo):
+    global C; C += 1
+    if row == 0 or col == 0:
+        return 1
+    if (row, col) not in memo:
+        memo[(row, col)] = f(row - 1, col, memo) + f(row, col - 1, memo)
+    return memo[(row, col)]
+a = f(3, 3, {})
+print(a)
+report(ret=a)
+=== bfs_grid
+def f(grid):
+    global C; C += 1
+    q = deque([(0, 0, 0)])
+    seen = {(0, 0)}
+    while q:
+        y, x, d = q.popleft()
+        if (y, x) == (len(grid) - 1, len(grid[0]) - 1):
+            return d
+        for ny, nx in ((y + 1, x), (y, x + 1), (y - 1, x), (y, x - 1)):
+            if 0 <= ny < len(grid) and 0 <= nx < len(grid[0]) and not grid[ny][nx] and (ny, nx) not in seen:
+                seen.add((ny, nx))
+                q.append((ny, nx, d + 1))
+    return -1
+a = f([[0, 0, 1], [1, 0, 0], [1, 1, 0]])
+print(a)
+report(ret=a)
+=== dfs_graph
+def f(g, u, seen, r):
+    global C; C += 1
+    seen.add(u)
+    r.append(u)
+    for v in g[u]:
+        if v not in seen:
+            f(g, v, seen, r)
+g = {0: [1, 2], 1: [3], 2: [3], 3: [4], 4: []}
+r = []
+f(g, 0, set(), r)
+print(r)
+report(r)
+=== topo_sort
+def f(n, edges):
+    global C; C += 1
+    g = defaultdict(list)
+    deg = [0] * n
+    for a, b in edges:
+        g[a].append(b)
+        deg[b] += 1
+    q = deque(i for i in range(n) if not deg[i])
+    r = []
+    while q:
+        u = q.popleft()
+        r.append(u)
+        for v in g[u]:
+            deg[v] -= 1
+            if not deg[v]:
+                q.append(v)
+    return r
+r = f(6, [(5, 2), (5, 0), (4, 0), (4, 1), (2, 3), (3, 1)])
+print(r)
+report(r)
+=== dijkstra
+def f(g, s, n):
+    global C; C += 1
+    r = [10**9] * n
+    r[s] = 0
+    pq = [(0, s)]
+    while pq:
+        d, u = heapq.heappop(pq)
+        if d > r[u]:
+            continue
+        for v, w in g[u]:
+            if d + w < r[v]:
+                r[v] = d + w
+                heapq.heappush(pq, (r[v], v))
+    return r
+r = f({0: [(1, 4), (2, 1)], 1: [(3, 1)], 2: [(1, 2), (3, 5)], 3: []}, 0, 4)
+print(r)
+report(r)
+=== union_find
+def f(r, x):
+    global C; C += 1
+    if r[x] != x:
+        r[x] = f(r, r[x])
+    return r[x]
+r = list(range(7))
+for a, b in [(0, 1), (2, 3), (1, 3), (4, 5), (5, 6), (3, 6)]:
+    x, y = f(r, a), f(r, b)
+    if x != y:
+        r[y] = x
+last = f(r, 6)
+print(r, last)
+report(r, last)
+=== kruskal
+def f(p, x):
+    global C; C += 1
+    while p[x] != x:
+        p[x] = p[p[x]]
+        x = p[x]
+    return x
+edges = sorted([(7, 0, 1), (8, 0, 3), (5, 1, 3), (3, 1, 2), (9, 2, 3)])
+p = list(range(4))
+r = []
+for w, a, b in edges:
+    x, y = f(p, a), f(p, b)
+    if x != y:
+        p[x] = y
+        r.append(w)
+print(sum(r))
+report(r)
+=== floyd
+def f(d):
+    global C; C += 1
+    n = len(d)
+    for k in range(n):
+        for i in range(n):
+            for j in range(n):
+                if d[i][k] + d[k][j] < d[i][j]:
+                    d[i][j] = d[i][k] + d[k][j]
+I = 999
+d = [[0, 3, I, 7], [8, 0, 2, I], [5, I, 0, 1], [2, I, I, 0]]
+f(d)
+r = d[1]
+print(r)
+report(r)
+=== bellman_ford
+def f(edges, r):
+    global C; C += 1
+    changed = False
+    for a, b, w in edges:
+        if r[a] + w < r[b]:
+            r[b] = r[a] + w
+            changed = True
+    return changed
+edges = [(0, 1, 6), (0, 2, 7), (1, 2, 8), (1, 3, 5), (2, 3, -3), (3, 1, -2)]
+r = [0, 999, 999, 999]
+while f(edges, r):
+    pass
+print(r)
+report(r, False)
+=== permutations
+def f(cur, rest, out):
+    global C; C += 1
+    if not rest:
+        out.append("".join(cur))
+        return
+    for i in range(len(rest)):
+        cur.append(rest[i])
+        f(cur, rest[:i] + rest[i + 1:], out)
+        cur.pop()
+r = []
+f([], "abc", r)
+print(r)
+report(r)
+=== subsets
+def f(i, cur, out, xs):
+    global C; C += 1
+    if i == len(xs):
+        out.append(sum(cur))
+        return
+    f(i + 1, cur, out, xs)
+    cur.append(xs[i])
+    f(i + 1, cur, out, xs)
+    cur.pop()
+r = []
+f(0, [], r, [1, 2, 4])
+print(r)
+report(r)
+=== n_queens
+def f(row, n, cols, r):
+    global C; C += 1
+    if row == n:
+        return 1
+    total = 0
+    for c in range(n):
+        if all(c != x and abs(c - x) != row - i for i, x in enumerate(cols)):
+            cols.append(c)
+            total += f(row + 1, n, cols, r)
+            cols.pop()
+    return total
+r = []
+a = f(0, 4, [], r)
+print(a)
+report(ret=a)
+=== gen_parens
+def f(s, o, c, n, r):
+    global C; C += 1
+    if len(s) == 2 * n:
+        r.append(s)
+        return
+    if o < n:
+        f(s + "(", o + 1, c, n, r)
+    if c < o:
+        f(s + ")", o, c + 1, n, r)
+r = []
+f("", 0, 0, 3, r)
+print(r)
+report(r)
+=== valid_parens
+def f(s):
+    global C; C += 1
+    stack = []
+    for ch in s:
+        if ch in "([{":
+            stack.append(ch)
+        elif not stack or "([{".index(stack.pop()) != ")]}".index(ch):
+            return False
+    return not stack
+n = int(input())
+r = []
+for _ in range(n):
+    r.append(f(input()))
+print(r)
+report(r, r[-1])
+--- input
+3
+{[()]}
+(]
+(()
+=== next_greater
+def f(xs):
+    global C; C += 1
+    r = [-1] * len(xs)
+    st = []
+    for i, x in enumerate(xs):
+        while st and xs[st[-1]] < x:
+            r[st.pop()] = x
+        st.append(i)
+    return r
+r = f([4, 5, 2, 25, 7, 8])
+print(r)
+report(r)
+=== queue_sim
+def f(q):
+    global C; C += 1
+    t = q.popleft()
+    if t > 1:
+        q.append(t - 2)
+    return t
+q = deque([5, 3, 4])
+r = []
+while q:
+    r.append(f(q))
+print(r)
+report(r, r[-1])
+=== linked_reverse
+class Node:
+    def __init__(self, v, nxt=None):
+        self.v = v
+        self.nxt = nxt
+def f(head):
+    global C; C += 1
+    prev = None
+    while head:
+        head.nxt, prev, head = prev, head, head.nxt
+    return prev
+head = None
+for x in [1, 2, 3, 4]:
+    head = Node(x, head)
+p = f(head)
+r = []
+while p:
+    r.append(p.v)
+    p = p.nxt
+print(r)
+report(r)
+=== bst_inorder
+class T:
+    def __init__(self, v):
+        self.v = v
+        self.l = self.r = None
+def f(node, out):
+    global C; C += 1
+    if node is None:
+        return
+    f(node.l, out)
+    out.append(node.v)
+    f(node.r, out)
+root = T(50)
+for x in [30, 70, 20, 40]:
+    cur = root
+    while True:
+        side = "l" if x < cur.v else "r"
+        nxt = getattr(cur, side)
+        if nxt is None:
+            setattr(cur, side, T(x))
+            break
+        cur = nxt
+r = []
+f(root, r)
+print(r)
+report(r)
+=== tree_height
+def f(tree, i):
+    global C; C += 1
+    if i >= len(tree) or tree[i] is None:
+        return 0
+    return 1 + max(f(tree, 2 * i + 1), f(tree, 2 * i + 2))
+a = f([1, 2, 3, None, 4, None, None], 0)
+print(a)
+report(ret=a)
+=== trie
+def f(root, word):
+    global C; C += 1
+    node = root
+    for ch in word:
+        if ch not in node:
+            return False
+        node = node[ch]
+    return "$" in node
+root = {}
+for w in ["car", "cat", "dog"]:
+    node = root
+    for ch in w:
+        node = node.setdefault(ch, {})
+    node["$"] = 1
+r = [f(root, w) for w in ["cat", "ca", "dog", "cow"]]
+print(r)
+report(r, r[-1])
+=== segment_tree
+def f(t, node, lo, hi, a, b):
+    global C; C += 1
+    if b < lo or hi < a:
+        return 0
+    if a <= lo and hi <= b:
+        return t[node]
+    mid = (lo + hi) // 2
+    return f(t, 2 * node, lo, mid, a, b) + f(t, 2 * node + 1, mid + 1, hi, a, b)
+xs = [5, 8, 6, 3]
+r = [0] * 8
+r[4:] = xs
+for i in range(3, 0, -1):
+    r[i] = r[2 * i] + r[2 * i + 1]
+a = f(r, 1, 0, 3, 1, 2)
+print(a)
+report(r, a)
+=== fenwick
+def f(r, i):
+    global C; C += 1
+    s = 0
+    while i > 0:
+        s += r[i]
+        i &= i - 1
+    return s
+r = [0] * 9
+for pos, v in enumerate([3, 2, -1, 6, 5, 4, -3, 3], 1):
+    j = pos
+    while j < 9:
+        r[j] += v
+        j += j & -j
+a = f(r, 6)
+print(a)
+report(r, a)
+=== sieve
+def f(n):
+    global C; C += 1
+    mark = [True] * (n + 1)
+    r = []
+    for p in range(2, n + 1):
+        if mark[p]:
+            r.append(p)
+            for m in range(p * p, n + 1, p):
+                mark[m] = False
+    return r
+r = f(40)
+print(r)
+report(r)
+=== gcd
+def f(a, b):
+    global C; C += 1
+    if b == 0:
+        return a
+    return f(b, a % b)
+T = int(input())
+r = []
+for _ in range(T):
+    x, y = map(int, input().split())
+    r.append(f(x, y))
+print(*r, sep="\n")
+report(r, r[-1])
+--- input
+3
+48 18
+17 5
+100 75
+=== fast_pow
+def f(b, e, m):
+    global C; C += 1
+    if e == 0:
+        return 1
+    h = f(b, e // 2, m)
+    h = h * h % m
+    return h * b % m if e % 2 else h
+a = f(3, 45, 1000007)
+print(a)
+report(ret=a)
+=== matrix_mul
+def f(a, b):
+    global C; C += 1
+    return [[sum(x * y for x, y in zip(row, col)) for col in zip(*b)] for row in a]
+m = f([[1, 2], [3, 4]], [[5, 6], [7, 8]])
+r = m[1]
+print(m)
+report(r)
+=== palindrome
+def f(s, i, j):
+    global C; C += 1
+    if i >= j:
+        return True
+    if s[i] != s[j]:
+        return False
+    return f(s, i + 1, j - 1)
+words = sys.stdin.read().split()
+r = [f(w, 0, len(w) - 1) for w in words]
+print(r)
+report(r, r[-1])
+--- input
+level noon abca
+=== anagram_groups
+def f(word):
+    global C; C += 1
+    return "".join(sorted(word))
+groups = defaultdict(list)
+for w in ["eat", "tea", "tan", "ate", "nat", "bat"]:
+    groups[f(w)].append(w)
+r = sorted(len(v) for v in groups.values())
+print(r, dict(Counter("banana")))
+report(r)
+=== dedupe_set
+def f(xs):
+    global C; C += 1
+    seen, r = set(), []
+    for x in xs:
+        if x not in seen:
+            seen.add(x)
+            r.append(x)
+    return r
+r = f([4, 1, 4, 2, 1, 7])
+print(r)
+report(r)
+=== class_solution
+class Solution:
+    def f(self, r, k):
+        global C; C += 1
+        r.reverse()
+        r[:k] = reversed(r[:k])
+        r[k:] = reversed(r[k:])
+        return r[0]
+r = [1, 2, 3, 4, 5, 6, 7]
+a = Solution().f(r, 3)
+print(r)
+report(r, a)
+=== generator_closure
+def make(step):
+    total = 0
+    def f(x):
+        global C; C += 1
+        nonlocal total
+        total += x * step
+        return total
+    return f
+f = make(2)
+r = list(map(f, (i for i in range(5))))
+print(r)
+report(r, r[-1])
+=== exceptions
+def f(x):
+    global C; C += 1
+    if x == 0:
+        raise ZeroDivisionError("zero")
+    return 100 // x
+r = []
+for x in [5, 0, 4]:
+    try:
+        r.append(f(x))
+    except ZeroDivisionError as exc:
+        r.append(-1)
+print(r)
+report(r)
+=== empty_input
+def f(r):
+    global C; C += 1
+    return sum(r)
+r = [int(x) for x in sys.stdin.read().split()]
+a = f(r)
+print(a)
+report(ret=a)
+=== large_array
+def f(r):
+    global C; C += 1
+    for i in range(0, len(r), 50):
+        r[i] = -1
+r = [7] * 300
+f(r)
+print(r[250])
+report(r)
+=== deep_recursion
+def f(n):
+    global C; C += 1
+    if n == 0:
+        return 0
+    return 1 + f(n - 1)
+a = f(400)
+print(a)
+report(ret=a)
+=== uncaught
+def f(a, i):
+    global C; C += 1
+    return a[i]
+a = [1, 2]
+print(f(a, 0))
+print(f(a, 5))
+=== exit_code
+def f(n):
+    global C; C += 1
+    return n * 2
+a = f(21)
+print(a)
+report(ret=a)
+sys.exit(3)
+=== flood_fill
+def f(g, y, x, old, new):
+    global C; C += 1
+    if not (0 <= y < len(g) and 0 <= x < len(g[0])) or g[y][x] != old:
+        return
+    g[y][x] = new
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        f(g, y + dy, x + dx, old, new)
+g = [[1, 1, 0], [1, 0, 0], [1, 1, 1]]
+f(g, 0, 0, 1, 5)
+r = g[2]
+print(g)
+report(r)
+=== dataclass_heap
+from dataclasses import dataclass, field
+@dataclass(order=True)
+class Task:
+    pri: int
+    name: str = field(compare=False)
+def f(tasks):
+    global C; C += 1
+    h = []
+    for t in tasks:
+        heapq.heappush(h, t)
+    r = []
+    while h:
+        r.append(heapq.heappop(h).pri)
+    return r
+r = f([Task(3, "c"), Task(1, "a"), Task(2, "b")])
+print(r)
+report(r)
+=== slice_ops
+def f(r):
+    global C; C += 1
+    r[1:3] = [9, 9, 9]
+    del r[0]
+    r += [4, 5]
+    r.insert(2, 8)
+    r.pop(1)
+    r.remove(9)
+    r.extend((6,))
+r = [1, 2, 3]
+f(r)
+print(r)
+report(r)
+=== large_stdin
+def f(r):
+    global C; C += 1
+    r.sort()
+    return r[0]
+r = [int(x) for x in sys.stdin.read().split()]
+a = f(r)
+print(a, sum(r))
+report(r, a)
+--- input
+88 3 91 45 12 7 66 23 59 34 70 2 81 15 48 99 27 61 38 5 73 19 52 84 9 41 96 30 64 11 77 55 21 68 43 1 86 36 58 25
+=== async_gather
+import asyncio
+async def f(x):
+    global C; C += 1
+    await asyncio.sleep(0)
+    return x * x
+async def main():
+    return await asyncio.gather(*(f(i) for i in range(4)))
+r = asyncio.run(main())
+print(r)
+report(r)
+=== property_class
+class Acc:
+    def __init__(self):
+        self._v = []
+    @property
+    def total(self):
+        return sum(self._v)
+    def f(self, x):
+        global C; C += 1
+        self._v.append(x)
+        return self.total
+acc = Acc()
+r = [acc.f(x) for x in (3, 4, 5)]
+print(r, acc.total)
+report(r, r[-1])

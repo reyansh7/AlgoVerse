@@ -6,12 +6,13 @@
  */
 export type LinkStatus = "idle" | "connecting" | "live" | "reconnecting" | "complete" | "offline" | "denied" | "file";
 
-export interface HubParams { session: string | null; token: string | null }
+export interface HubParams { session: string | null; token: string | null; code: string | null }
 
 export function readParams(): HubParams {
   const h = new URLSearchParams(location.hash.replace(/^#/, ""));
   let token = h.get("token");
   let session = h.get("session");
+  const code = h.get("code");
   if (token) {
     try {
       sessionStorage.setItem("algoverse.token", token);
@@ -25,13 +26,31 @@ export function readParams(): HubParams {
       token = null;
     }
   }
-  if (h.has("token")) {
+  if (h.has("token") || h.has("code")) {
     const keep = new URLSearchParams();
     if (session) keep.set("session", session);
     history.replaceState(null, "", `${location.pathname}${location.search}${keep.toString() ? "#" + keep : ""}`);
   }
   if (!session) session = null;
-  return { session, token };
+  return { session, token, code };
+}
+
+/** The browser was launched with a one-time code, not the token. A spent code
+ *  (a reload) leaves whatever token this tab already holds. */
+export async function redeemCode(code: string, held: string | null): Promise<string | null> {
+  try {
+    const r = await fetch("/v1/redeem", { method: "POST", body: code, headers: { "Content-Type": "text/plain" }, cache: "no-store" });
+    if (!r.ok) return held;
+    const token = String((await r.json()).token);
+    try {
+      sessionStorage.setItem("algoverse.token", token);
+    } catch {
+      /* storage disabled: keep in memory */
+    }
+    return token;
+  } catch {
+    return held;
+  }
 }
 
 export async function latestSession(token: string): Promise<string | null> {
@@ -106,6 +125,15 @@ export async function follow(
         if (ended) {
           onStatus("complete");
           reader.cancel().catch(() => undefined);
+          // The program has finished. Keep the hub alive while this page is open.
+          const beat = window.setInterval(() => {
+            if (signal.aborted) {
+              window.clearInterval(beat);
+              return;
+            }
+            fetch("/v1/health", { headers: { "X-Algoverse-Token": token }, cache: "no-store" }).catch(() => undefined);
+          }, 20_000);
+          signal.addEventListener("abort", () => window.clearInterval(beat), { once: true });
           return;
         }
       }

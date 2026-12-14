@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import runpy
 import sys
 import tempfile
@@ -86,7 +87,7 @@ class _Tee:
         return getattr(self.real, name)
 
 
-def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | None, stdin_path: str | None = None) -> int:
+def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | None, stdin_path: str | None = None, timeout: float | None = None) -> int:
     path = Path(script)
     if not path.is_file():
         _stderr(f"ERROR file not found: {script}")
@@ -103,6 +104,8 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
             _stderr("  confirmed (observed): the file was not executed")
             return 2
         fed = Path(stdin_path) if stdin_path else None
+        if timeout is not None:
+            os.environ["ALGOVERSE_RUN_TIMEOUT"] = repr(float(timeout))  # read by the native and Java adapters
         return run_language(lang, path, argv, save=save, open_browser=open_browser, stdin_path=fed)
     source, err = _read_source(path)
     if err is not None:
@@ -114,13 +117,16 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
         for line in err:
             _stderr(line)
         return 1
-    from .tracing.api import trace
+    from .tracing.api import TraceTimeout, trace
 
     options: dict = {"open": open_browser, "name": path.name, "scope": "files"}
     if save:
         options["save"] = save
+    if timeout is not None:
+        options["timeout"] = float(timeout)
     if not open_browser:
         options["live"] = False
+    script = os.path.abspath(path)  # as the interpreter names a script
     old_argv = sys.argv
     old_stdin = sys.stdin
     stdin_fh = open(stdin_path, encoding="utf-8-sig") if stdin_path else None
@@ -128,15 +134,35 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
     if stdin_fh is not None:
         sys.stdin = stdin_fh
     try:
-        with trace(**options):
-            runpy.run_path(str(path), run_name="__main__")
+        with trace(_script=True, **options):
+            runpy.run_path(script, run_name="__main__")
         return 0
     except SystemExit as exc:
         code = exc.code
         if code in (0, None):
             return 0
-        return int(code) if isinstance(code, int) else 1
-    except BaseException:
+        if isinstance(code, int):
+            return int(code)
+        print(code, file=sys.stderr)
+        return 1
+    except TraceTimeout:
+        _stderr(f"stopped the program after {timeout:g}s (--timeout); the recording holds what ran until then")
+        return 124
+    except BaseException as exc:  # noqa: BLE001 - report it as the interpreter would
+        # Start at the program's own frame; ours and runpy's are not its frames.
+        tb = exc.__traceback__
+        while tb is not None and tb.tb_frame.f_code.co_filename != script:
+            tb = tb.tb_next
+        if getattr(exc, "__algoverse_limit__", False) and tb is not None:
+            # Untraced, the call that was refused and the recorder are not on the stack.
+            entries = []
+            at = tb
+            while at is not None:
+                entries.append(at)
+                at = at.tb_next
+            if len(entries) > 2:
+                entries[-3].tb_next = None
+        sys.excepthook(type(exc), exc.with_traceback(tb), tb)
         return 1
     finally:
         sys.argv = old_argv
@@ -236,7 +262,7 @@ def _write_standalone_html(path: Path, text: str, dest: Path, theme: str) -> int
     return 0
 
 
-def cmd_open(trace: str, *, out: str | None, open_browser: bool, theme: str) -> int:
+def cmd_open(trace: str, *, out: str | None, open_browser: bool, theme: str, print_uri: bool = True) -> int:
     loaded = _load_trace(trace)
     if isinstance(loaded, int):
         return loaded
@@ -256,7 +282,8 @@ def cmd_open(trace: str, *, out: str | None, open_browser: bool, theme: str) -> 
     else:
         try:
             uri = _open_via_hub(text)
-            sys.stdout.write(uri + "\n")
+            if print_uri:  # `open` answers with the URL; `run` keeps stdout for the program
+                sys.stdout.write(uri + "\n")
             _stderr(f"Studio {uri}")
         except Exception as exc:  # noqa: BLE001
             _stderr(f"WARNING hub replay failed ({type(exc).__name__}: {exc}); writing standalone HTML")
@@ -268,7 +295,8 @@ def cmd_open(trace: str, *, out: str | None, open_browser: bool, theme: str) -> 
     if open_browser:
         import webbrowser
         try:
-            ok = webbrowser.open(uri, new=2)
+            from .runtime import hub_client
+            ok = webbrowser.open(hub_client.launch_url(uri), new=2)
         except Exception as exc:  # noqa: BLE001
             _stderr(f"WARNING could not open a browser: {exc}")
             return 0
@@ -377,7 +405,8 @@ def cmd_serve(*, port: int, idle: float, open_browser: bool) -> int:
     if open_browser:
         import webbrowser
         try:
-            webbrowser.open(url, new=2)
+            from .runtime import hub_client
+            webbrowser.open(hub_client.launch_url(url), new=2)
         except Exception as exc:  # noqa: BLE001
             _stderr(f"WARNING could not open a browser: {exc}")
     import threading
@@ -587,6 +616,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--save", metavar="PATH", help="write an .avtrace on exit")
     run.add_argument("--input", metavar="FILE", help="file fed to the program's stdin")
     run.add_argument("--expected", metavar="FILE", help="compare the program's stdout with this file")
+    run.add_argument("--timeout", type=float, metavar="SECONDS", help="stop the program after this long (exit 124) and keep the recording of what ran; default: never")
 
     test = sub.add_parser("test", help="run stdin/stdout cases without tracing")
     test.add_argument("script", help="source file (Python, JavaScript, TypeScript, C, C++, Java, Rust, Go, or C#)")
@@ -659,15 +689,18 @@ def _run_and_compare(args) -> int:
         return 2
     stdin_path = _without_bom(args.input) if args.input else None
     tee = _Tee(sys.stdout) if expected is not None else None
+    from .tracing.api import _resolve_open
+
     if tee is not None:
         sys.stdout = tee
     try:
         code = cmd_run(
             args.script,
             list(args.args),
-            open_browser=not bool(args.no_open),
+            open_browser=_resolve_open(True if args.open else False if args.no_open else None),
             save=args.save,
             stdin_path=stdin_path,
+            timeout=args.timeout,
         )
     finally:
         if tee is not None:
@@ -685,6 +718,20 @@ def _run_and_compare(args) -> int:
     return code if code not in (0, None) else 1
 
 
+def _die_by_signal(number: int) -> None:
+    """End the way the traced program did, so a shell or a judge sees the same
+    status. Called after the recording is saved."""
+    import signal
+
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        signal.signal(number, signal.SIG_DFL)
+    except (OSError, ValueError):  # SIGKILL cannot be reset and needs no reset
+        pass
+    os.kill(os.getpid(), number)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = _parser()
@@ -694,6 +741,8 @@ def main(argv: list[str] | None = None) -> int:
         return int(exc.code) if isinstance(exc.code, int) else 1
     if args.cmd == "run":
         code = _run_and_compare(args)
+        if code < 0 and os.name != "nt":
+            _die_by_signal(-code)
         return code
     if args.cmd == "test":
         return cmd_test(args.script, args.cases, timeout=float(args.timeout), open_browser=bool(args.open))

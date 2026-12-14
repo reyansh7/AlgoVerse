@@ -1,0 +1,1 @@
+{"cases": [{"input": "aba\nabababa\n", "output": "0 2 4\n"}]}

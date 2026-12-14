@@ -10,12 +10,12 @@
  * structure only (shapes of objects and mutations, branch evidence, source
  * text of the evidenced line); never on function or variable names.
  *
- * - Array scene: a numeric list that is mutated (or an argument of the entry
- *   frame). Two reconstructed `set` writes on one line that exchange values
- *   become one `swap` step. A `compare` step is produced ONLY from a `branch`
- *   event (taken/not taken + the jump polarity) whose line holds a single
- *   comparison over subscripts of the list; operand values come from replayed
- *   state and must agree with the observed branch outcome, else no compare.
+ * - Array scene: a numeric list that is mutated or read. Two reconstructed
+ *   `set` writes on one line that exchange values become one `swap` step.
+ *   A precise `compare` still requires one comparison whose operands replay
+ *   to the observed branch. A compound condition keeps one step for the
+ *   observed branch, without claiming each clause ran. Calls, returns and
+ *   scalar assignments are steps too, so a read-only list still moves.
  * - Graph scene: a dict whose values are lists of its own keys (adjacency).
  *   Frontier / visited / current come from container mutations on node keys.
  * - Generic scene (fallback): variable and container changes.
@@ -26,8 +26,9 @@ import type { IrEvent, Value } from "./types";
 import { findFault, type Fault } from "./fault";
 import { Replay } from "./replay";
 import { recognize, type Recognition } from "./recognize";
-import { opRef, streamHasString, wantsStructureScene, type OpRef } from "./structures";
+import { opRef, streamHasString, wantsStructureScene, choosePanels, type OpRef } from "./structures";
 import { Engine, type EngineStep } from "./engine/engine";
+import type { StepNote } from "./engine/note";
 import { cursorsAt, cursorTargets, discoverCursors } from "./cursors";
 
 export type StepProvenance = "observed" | "reconstructed" | "inferred";
@@ -46,6 +47,8 @@ export interface StepBase {
   fid?: number;
   line?: number;
   sentence: string;
+  /** User frames live at this step. `at` is the step where that invocation was entered. */
+  frames?: { fr: number; name: string; line?: number; at: number }[];
   /** error steps only: the failing access, re-evaluated (always inferred) */
   fault?: Fault;
   /** M4: recognised semantic ops (ADR-0016) whose evidence this step shares. Inspector only. */
@@ -68,6 +71,8 @@ export interface ArrayStep extends StepBase {
   result?: boolean;
   /** M9: int variables that index the list at this step (evidence-derived names -> slot) */
   cursors?: Record<string, number>;
+  /** Scalar bindings and reads on this step. Names are the recorded locals. */
+  note?: StepNote;
 }
 
 export interface GraphStep extends StepBase {
@@ -96,6 +101,8 @@ export interface StructureStep extends StepBase {
   primitive: string;
   /** short op name for the "current operation" box */
   label?: string;
+  /** Replay-derived values for this step. Empty when the frame had no bindings. */
+  note?: StepNote;
 }
 
 export type Step = ArrayStep | GraphStep | StructureStep | GenericStep;
@@ -156,16 +163,19 @@ export interface Analysis {
   steps: Step[];
   array?: ArrayMeta;
   graph?: GraphMeta;
-  entry?: { name: string; fid?: number; line?: number };
+  /** ``moduleScope``: the entry is a script's top level, not a function. */
+  entry?: { name: string; fid?: number; line?: number; moduleScope?: boolean };
   complete: boolean;
   outcome?: string;
   events: number;
   gaps: number;
+  /** What each gap says was not recorded, without repeats. */
+  gapDetails?: string[];
   problems: string[];
   /** M4 recognition summary (inspector); every entry is inferred */
   recognition?: { structures: { kind: string; oids: number[]; confidence: number; basis: string; why: string }[]; ops: number };
   /** structure scene only: panels the engine draws (scenes are served by engineOf(analysis)) */
-  engine?: { panels: { id: string; kind: string; title: string }[]; width: number; height: number; steps: number };
+  engine?: { panels: { id: string; kind: string; title: string; caption?: string }[]; width: number; height: number; steps: number };
   /** structure scene only: recognised ops not turned into steps because of the step cap */
   omitted?: number;
   /** Present when this Analysis was reduced from a legacy v0.x document, not IR v1 events. */
@@ -384,6 +394,40 @@ function inferCompare(lineText: string, arrNames: Set<string>, arr: number[], lo
   return { op: m[2], l, r };
 }
 
+function isUserFn(name: string | undefined, implicit?: boolean): boolean {
+  return !!name && !implicit && !name.startsWith("<");
+}
+
+function scalarText(v: Value | undefined): string | null {
+  if (!v) return null;
+  if (v.t === "int" || v.t === "float" || v.t === "bool") return display(v);
+  if (v.t === "str" && typeof v.v === "string" && v.v.length <= 32) return display(v);
+  return null;
+}
+
+/** Subscripts of the drawn list on one source line, evaluated from the replayed locals. */
+function readSlots(line: string, names: Set<string>, locals: Record<string, Value>, len: number): number[] {
+  const out: number[] = [];
+  for (const name of names) {
+    const re = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\[([^\\]\\n]+)\\]`, "g");
+    for (const m of line.matchAll(re)) {
+      const ix = evalIndex(m[1], locals);
+      if (ix !== null && ix >= 0 && ix < len && !out.includes(ix)) out.push(ix);
+    }
+  }
+  return out;
+}
+
+function argText(state: State, v: Value): string {
+  if (v.t === "ref") {
+    const o = state.objects.get(v.oid);
+    if (!o) return "…";
+    const n = o.kind === "dict" ? o.entries.length : o.items.length;
+    return `${o.kind} of ${n}`;
+  }
+  return scalarText(v) ?? display(v);
+}
+
 // ------------------------------------------------------------------ array scene
 const MAX_ARRAY_STEPS = 20000;
 function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArrayStep[]; meta: ArrayMeta } {
@@ -401,6 +445,12 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
 
   const cursorNames = discoverCursors(events, stream.sources.values(), initial.length);
   const targets = cursorTargets(stream.sources.values());
+  const cursorOnly = new Set(cursorNames);
+  // Index motion on a list that is also being rewritten already shows up on the
+  // write. A list that is only read needs those assignments as their own steps.
+  const readsOnly = !events.some((ev) => ev.k === "obj.mut" && ev.oid === oid);
+  const entered = new Map<number, number>();
+  const stackNow = () => state.frames.filter((f) => isUserFn(f.name, f.implicit)).map((f) => ({ fr: f.fr, name: f.name, line: f.line, at: entered.get(f.fr) ?? 0 }));
   const push = (s: Omit<ArrayStep, "i" | "scene" | "p">) => {
     // a cursor that indexes some other sequence (left[i]) is not drawn on this one
     let names = cursorNames;
@@ -410,7 +460,8 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
       if (bound.size) names = names.filter((n) => { const t = targets.get(n); return !t || [...bound].some((b) => t.has(b)); });
     }
     const cursors = names.length ? cursorsAt(state.frames as never, names, arr.length) : undefined;
-    steps.push({ ...s, ...(cursors && Object.keys(cursors).length ? { cursors } : {}), i: steps.length, scene: "array", p: "inferred" as StepProvenance });
+    const frames = stackNow();
+    steps.push({ ...s, ...(cursors && Object.keys(cursors).length ? { cursors } : {}), ...(frames.length ? { frames } : {}), i: steps.length, scene: "array", p: "inferred" as StepProvenance });
   };
   push({ tone: "start", confidence: 1, evidence: [], seq: 0, sentence: `Start · ${initial.length} values`, active: [] });
   touched.push([]);
@@ -444,6 +495,15 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
             });
             touched.push([]);
           }
+        } else if (/^(if|elif|while)\b/.test(text.trim())) {
+          const truth = e.dir === "taken" ? ji : !ji;
+          const shown = text.trim().replace(/:\s*$/, "");
+          push({
+            tone: "compare", confidence: 0.7, evidence: [lastLineSeq.get(e.fr) ?? e.seq, e.seq].filter((x, i, a) => a.indexOf(x) === i),
+            seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l,
+            sentence: `${shown} · ${truth ? "true" : "false"}`, active: readSlots(text, names, f.locals, arr.length), result: truth,
+          });
+          touched.push([]);
         }
       }
     }
@@ -556,17 +616,83 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
       continue;
     }
     const exitLoc = e.k === "frame.exit" ? currentLine(state, e.fr) : null;
+    const leaving = e.k === "frame.exit" ? state.frames.find((f) => f.fr === e.fr) : undefined;
+    if (e.k === "frame.enter" && isUserFn(e.fn.name, e.fn.implicit)) {
+      apply(state, e);
+      entered.set(e.fr, steps.length);
+      const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 4).map((a) => `${a.name}=${argText(state, a.v)}`).join(", ");
+      push({
+        tone: "structure", confidence: 0.95, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: e.fn.fid, line: e.fn.line,
+        sentence: args ? `Call ${e.fn.name}(${args})` : `Call ${e.fn.name}()`, active: [],
+      });
+      touched.push([]);
+      continue;
+    }
+    if (e.k === "var.set" && e.v && isUserFn(state.frames.find((f) => f.fr === e.fr)?.name, state.frames.find((f) => f.fr === e.fr)?.implicit)) {
+      const bound = e.name;
+      const skipCursor = !readsOnly && cursorOnly.has(bound);
+      const next = scalarText(e.v);
+      if (!skipCursor && next !== null) {
+        const fr = state.frames.find((f) => f.fr === e.fr)!;
+        const prev = scalarText(fr.locals[e.name]);
+        apply(state, e);
+        if (next !== prev) {
+          const line = sourceLine(stream, e.loc?.f, e.loc?.l) ?? "";
+          const names = new Set(Object.entries(fr.locals).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n));
+          const active = readSlots(line, names, fr.locals, arr.length);
+          const change = { name: e.name, prev: prev ?? "—", next };
+          const last = steps[steps.length - 1];
+          const sameLine = last && last.tone === "look" && last.fr === e.fr && last.line === e.loc?.l && e.seq - last.seq <= 6;
+          if (sameLine) {
+            last.seq = e.seq;
+            last.evidence = [...last.evidence, e.seq];
+            last.sentence = `${last.sentence}, ${e.name} = ${next}`.slice(0, 220);
+            last.active = [...new Set([...last.active, ...active])];
+            const cursors = cursorNames.length ? cursorsAt(state.frames as never, cursorNames, arr.length) : undefined;
+            if (cursors && Object.keys(cursors).length) last.cursors = cursors;
+            last.frames = stackNow();
+            const note = last.note ?? { changes: [], reads: [], fn: fr.name, expr: line.trim().slice(0, 160) || undefined };
+            note.changes = [...note.changes, change].slice(-6);
+            last.note = note;
+          } else {
+            const reads = active.map((ix) => ({ name: `index ${ix}`, value: labels[ix] ?? String(arr[ix]) }));
+            push({
+              tone: "look", confidence: 0.85, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l,
+              sentence: active.length ? `${e.name} = ${next} · read index ${active.join(", ")}` : `${e.name} = ${next}`,
+              active,
+              note: { changes: [change], reads, fn: fr.name, expr: line.trim().slice(0, 160) || undefined },
+            });
+          }
+          touched.push(active);
+        }
+        continue;
+      }
+    }
     apply(state, e);
+    if (e.k === "frame.exit" && e.how !== "yield" && e.fr !== sc.entryFr && leaving && isUserFn(leaving.name, leaving.implicit)) {
+      const ret = e.v && e.v.t !== "none" ? display(e.v) : "";
+      push({
+        tone: "structure", confidence: 0.95, evidence: [e.seq], seq: e.seq, fr: e.fr,
+        ...(exitLoc ?? {}),
+        sentence: ret ? `${leaving.name} returns ${ret}` : `${leaving.name} returns`,
+        active: [],
+        note: ret ? { changes: [], reads: [], fn: leaving.name, result: ret } : undefined,
+      });
+      touched.push([]);
+    }
     if (e.k === "frame.exit" && e.fr === sc.entryFr && e.how !== "yield") {
       const sorted = arr.every((v, q) => q === 0 || arr[q - 1] <= v);
       const returnsList = e.v?.t === "ref" && e.v.oid === oid;
       const seenOrder = orderMut || steps.some((st) => st.tone === "swap" || st.tone === "write" || (st.delta && (st.delta as {type?:string}).type === "swap"));
       const claimSorted = sorted && seenOrder;
+      const ret = e.v && e.v.t !== "none" && e.v.t !== "ref" ? display(e.v) : "";
+      const done = e.how === "unwind" ? "Exception left the function" : claimSorted && returnsList ? "Done · list is sorted" : claimSorted ? "Done · list is sorted in place" : ret ? `Done · returns ${ret}` : "Done";
       push({
         tone: "done", confidence: 0.9, evidence: [e.seq], seq: e.seq, fr: e.fr,
         ...(exitLoc ?? {}),
-        sentence: e.how === "unwind" ? "Exception left the function" : claimSorted && returnsList ? "Done · list is sorted" : claimSorted ? "Done · list is sorted in place" : "Done",
+        sentence: done,
         active: [],
+        note: ret ? { changes: [], reads: [], result: ret, fn: leaving?.name } : undefined,
       });
       touched.push([]);
     }
@@ -645,11 +771,15 @@ function analyseGraph(stream: IrStream, sc: Scan, gid: number): { steps: GraphSt
     const raw = o.kind === "dict" ? o.entries.map((e) => e[0]) : o.items;
     return raw.map((v) => valueKey(v)).filter((k) => nodeSet.has(k));
   };
+  const entered = new Map<number, number>();
+  const stackNow = () => state.frames.filter((f) => isUserFn(f.name, f.implicit)).map((f) => ({ fr: f.fr, name: f.name, line: f.line, at: entered.get(f.fr) ?? 0 }));
   const push = (s: Pick<GraphStep, "tone" | "confidence" | "evidence" | "seq" | "sentence"> & Partial<GraphStep>) => {
     const loc = s.line ? { fid: s.fid, line: s.line } : currentLine(state, s.fr);
+    const frames = stackNow();
     steps.push({
       i: steps.length, scene: "graph", p: "inferred" as StepProvenance, fr: s.fr, fid: loc.fid, line: loc.line,
       frontier: keysOf(frontierOid), visited: keysOf(visitedOid), current, tree: tree.slice(), trail: trail.slice(),
+      ...(frames.length ? { frames } : {}),
       ...s,
     } as GraphStep);
   };
@@ -673,8 +803,10 @@ function analyseGraph(stream: IrStream, sc: Scan, gid: number): { steps: GraphSt
   for (const e of events) {
     const before = e.k === "obj.mut" ? state.objects.get(e.oid) : undefined;
     const exitLoc = e.k === "frame.exit" ? currentLine(state, e.fr) : null;
+    const leaving = e.k === "frame.exit" ? state.frames.find((f) => f.fr === e.fr) : undefined;
     const prevFrontier = e.k === "obj.mut" && e.oid === frontierOid ? keysOf(frontierOid) : null;
     apply(state, e);
+    if (e.k === "frame.enter" && isUserFn(e.fn.name, e.fn.implicit)) entered.set(e.fr, steps.length);
     if (e.k === "obj.mut") {
       const loc = { fr: e.fr, fid: e.loc?.f, line: e.loc?.l };
       if (e.oid === visitedOid) {
@@ -748,6 +880,14 @@ function analyseGraph(stream: IrStream, sc: Scan, gid: number): { steps: GraphSt
         push({ tone: "look", confidence: 0.7, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, focus: key,
           focusEdge: [current, key], sentence: `Look at neighbour ${labelOf.get(key)} of ${labelOf.get(current)}${known ? " · already discovered" : ""}` });
       }
+    } else if (e.k === "frame.enter" && isUserFn(e.fn.name, e.fn.implicit)) {
+      const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 4).map((a) => `${a.name}=${argText(state, a.v)}`).join(", ");
+      push({ tone: "structure", confidence: 0.95, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: e.fn.fid, line: e.fn.line,
+        sentence: args ? `Call ${e.fn.name}(${args})` : `Call ${e.fn.name}()` });
+    } else if (e.k === "frame.exit" && e.fr !== sc.entryFr && leaving && isUserFn(leaving.name, leaving.implicit) && e.how !== "yield") {
+      const ret = e.v && e.v.t !== "none" ? display(e.v) : "";
+      push({ tone: "structure", confidence: 0.95, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: exitLoc?.fid, line: exitLoc?.line,
+        sentence: ret ? `${leaving.name} returns ${ret}` : `${leaving.name} returns` });
     } else if (e.k === "frame.exit" && e.fr === sc.entryFr && e.how !== "yield") {
       flushDiscover();
       let sentence = e.how === "unwind" ? "Exception left the function" : "Done";
@@ -981,7 +1121,8 @@ export function assignProvenance(stream: IrStream, steps: Step[]): void {
     }
     if (s.scene === "graph" && ROLE_TONES.has(s.tone)) weaker("inferred");
     // A structure-scene step names a recognised op: an interpretation of its evidence.
-    if (s.scene === "structures" && s.ops?.length) weaker("inferred");
+    // An error step is the exception itself, which was observed.
+    if (s.scene === "structures" && s.ops?.length && s.tone !== "error") weaker("inferred");
     // Operand values / sortedness are read from replayed (reconstructed) state.
     if (s.scene === "array" && (s.tone === "compare" || s.tone === "done")) weaker("reconstructed");
     // A step with no evidence (only the synthetic start of a scene) claims nothing.
@@ -989,27 +1130,58 @@ export function assignProvenance(stream: IrStream, steps: Step[]): void {
   }
 }
 
+/** The function the user ran. Import hooks that execute before that file are not the program. */
+function withScope(entry: ReturnType<typeof programEntry>) {
+  return entry && { ...entry, moduleScope: !isUserFn(entry.name) };
+}
+
+function programEntry(stream: IrStream, sc: Scan): { name: string; fid?: number; line?: number } | undefined {
+  const first = sc.entryName ? { name: sc.entryName, fid: sc.entryFid, line: sc.entryLine } : undefined;
+  const file = stream.header?.entry;
+  const base = file?.split(/[/\\]/).pop();
+  if (!base || !base.includes(".")) return first;
+  const fids = new Set([...stream.sources.values()].filter((s) => s.path.split(/[/\\]/).pop() === base).map((s) => s.fid));
+  if (!fids.size || (first?.fid !== undefined && fids.has(first.fid))) return first;
+  let chosen: Extract<IrEvent, { k: "frame.enter" }> | undefined;
+  for (const e of stream.events) {
+    if (e.k !== "frame.enter" || e.fn.fid === undefined || !fids.has(e.fn.fid)) continue;
+    const label = e.fn.name;
+    if (label.startsWith("<")) { chosen ??= e; continue; }
+    chosen = e;
+    break;
+  }
+  return chosen ? { name: chosen.fn.name, fid: chosen.fn.fid, line: chosen.fn.line } : first;
+}
+
 function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
   const sc = scan(stream.events);
-  const gaps = stream.events.filter((e) => e.k === "gap").length;
+  const gapEvents = stream.events.filter((e) => e.k === "gap");
+  const gaps = gapEvents.length;
+  const gapDetails = [...new Set(gapEvents.map((e) => (e.k === "gap" && e.detail) || (e.k === "gap" ? e.reason.replace(/_/g, " ") : "")))];
   const base = {
     cursors: discoverCursors(stream.events, stream.sources.values()),
-    entry: sc.entryName ? { name: sc.entryName, fid: sc.entryFid, line: sc.entryLine } : undefined,
+    entry: withScope(programEntry(stream, sc)),
     complete: stream.complete,
     outcome: stream.end?.outcome,
     events: stream.events.length + (stream.header ? 1 : 0),
     gaps,
+    gapDetails,
     problems: stream.problems.slice(),
   };
   const gid = findGraph(sc);
+  // A graph walked with a recognised stack or heap is drawn by the engine (graph + frontier panels);
+  // queue-driven walks keep the M2 graph scene. An array of adjacency rows is not a dict,
+  // so findGraph misses it; the recogniser's graph is the same structure.
+  const drives = (k: string) => !!rec?.structures.some((s) => s.kind === k && rec.ops.some((o) => o.op !== "read" && o.targets.some((t) => s.oids.includes(t.oid))));
+  const listed = rec?.structures.find((s) => s.kind === "graph")?.oids[0];
+  const withFrontier = gid ?? listed;
+  // Linked nodes the program also builds (a tree, a chain) would be left off the single graph scene.
+  const besides = drives("tree") || drives("linked_list");
+  if (withFrontier !== undefined && rec && (besides || ((drives("stack") || drives("heap")) && !drives("queue")))) {
+    const built = engineScene(stream, rec, { graphOid: withFrontier });
+    if (built) return { ...base, ...built };
+  }
   if (gid !== null) {
-    // A graph walked with a recognised stack or heap is drawn by the engine (graph + frontier panels);
-    // queue-driven walks keep the M2 graph scene.
-    const drives = (k: string) => !!rec?.structures.some((s) => s.kind === k && rec.ops.some((o) => o.op !== "read" && o.targets.some((t) => s.oids.includes(t.oid))));
-    if (rec && (drives("stack") || drives("heap")) && !drives("queue")) {
-      const built = engineScene(stream, rec, { graphOid: gid });
-      if (built) return { ...base, ...built };
-    }
     const { steps, meta } = analyseGraph(stream, sc, gid);
     return { ...base, scene: "graph", steps, graph: meta };
   }
@@ -1025,8 +1197,21 @@ function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
       const built = engineScene(stream, rec, {});
       if (built) return { ...base, ...built };
     }
+    // A second recognised structure (a list of objects, a dict, a set) is drawn
+    // with the numeric array. One array alone keeps the array scene.
+    if (rec && choosePanels(rec).length > 1) {
+      const built = engineScene(stream, rec, {});
+      if (built) return { ...base, ...built };
+    }
     const { steps, meta } = analyseArray(stream, sc, aid);
     return { ...base, scene: "array", steps, array: meta };
+  }
+  // An indexed comparison. The generic scene only has the cursor, so the
+  // comparison itself never appears. One slot against a value is enough;
+  // a pair of slots is the same rule.
+  if (rec && rec.ops.some((o) => o.op === "compare" && o.targets.some((t) => typeof t.path?.[0] === "number"))) {
+    const built = engineScene(stream, rec, {});
+    if (built) return { ...base, ...built };
   }
   // recursion with nothing else to draw: the call stack is the structure
   if (rec?.structures.some((s) => s.kind === "call_tree")) {
@@ -1054,7 +1239,7 @@ function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: numb
   if (engine.steps.length < 2 || !engine.panels.length) return null;
   const steps: StructureStep[] = engine.steps.map((e: EngineStep) => ({
     i: e.i, scene: "structures", es: e.i, primitive: e.primitive, tone: PRIM_TONE[e.primitive] ?? "structure", p: "inferred", confidence: e.op?.confidence ?? 1,
-    evidence: e.evidence.slice(), seq: e.seq, fr: e.op?.fr, fid: e.fid, line: e.line, sentence: e.sentence, label: e.label, ops: e.op ? [opRef(e.op)] : undefined,
+    evidence: e.evidence.slice(), seq: e.seq, fr: e.op?.fr, fid: e.fid, line: e.line, sentence: e.sentence, label: e.label, note: e.note, ops: e.op ? [opRef(e.op)] : undefined,
   }));
   if (engine.omitted) {
     const last = steps[steps.length - 1];
@@ -1063,5 +1248,5 @@ function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: numb
   }
   ENGINES.set(steps, engine);
   return { scene: "structures", steps, omitted: engine.omitted || undefined,
-    engine: { panels: engine.panels.map((p) => ({ id: p.id, kind: p.kind, title: p.title })), width: engine.width, height: engine.height, steps: engine.steps.length } };
+    engine: { panels: engine.panels.map((p) => ({ id: p.id, kind: p.kind, title: p.title, caption: p.caption })), width: engine.width, height: engine.height, steps: engine.steps.length } };
 }

@@ -66,6 +66,12 @@ def _runtime_banner(cc: str) -> str:
 
 
 def parse_compile_errors(script: Path, blob: str) -> list[str]:
+    if re.search(r"undefined reference to .{0,2}(?:WinMain|main)\b|symbol\(s\) not found.*_main|Undefined symbols.*_main", blob, re.S):
+        return [
+            "ERROR compile error: no main function was found; add a main that calls your methods with the inputs you want to see",
+            *format_location(str(script), None, None, None),
+            "  confirmed (observed): compile error; the file was not executed",
+        ]
     lines = blob.splitlines()
     matches: list[re.Match[str]] = []
     for line in lines:
@@ -99,14 +105,33 @@ def parse_compile_errors(script: Path, blob: str) -> list[str]:
     return out
 
 
-def compile_c(cc: str, script: Path, out_dir: Path, *, std: str = C_STD) -> tuple[Path | None, list[str]]:
+def compile_c(cc: str, script: Path, out_dir: Path, *, std: str = C_STD) -> tuple[Path | None, list[str], bool]:
+    """Compile ``script``. The third value is True when a cached binary was reused."""
+    from .compile_cache import cached_compile
+
     exe = out_dir / (script.stem + (".exe" if os.name == "nt" else ""))
-    cmd = [cc, "-g", "-O0", f"-std={std}", "-o", str(exe), str(script)]
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
-    if proc.returncode == 0 and exe.is_file():
-        return exe, []
-    blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
-    return None, parse_compile_errors(script, blob)
+    errors: list[str] = []
+
+    # On Windows, put the runtime libraries inside the program: it then cannot load another
+    # toolchain's DLLs from PATH, and the debugger sees how an exception ends.
+    flags = ("-g", "-O0", "-static") if os.name == "nt" and "clang" not in Path(cc).name else ("-g", "-O0")
+
+    def build(dest: Path) -> bool:
+        cmd = [cc, *flags, f"-std={std}", "-o", str(dest), str(script)]
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        if proc.returncode != 0 and "-static" in flags:  # a toolchain without static libraries
+            cmd.remove("-static")
+            proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+        if proc.returncode == 0 and dest.is_file():
+            return True
+        blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"
+        errors.extend(parse_compile_errors(script, blob))
+        return False
+
+    ok, hit = cached_compile(cc, script, exe, std=std, flags=flags, build=build)
+    if ok and exe.is_file():
+        return exe, [], hit
+    return None, errors or ["ERROR compile error: compile failed"], False
 
 
 def run_c(
@@ -143,14 +168,28 @@ def run_c(
         tmp = Path(name)
         out = tmp
     work = Path(tempfile.mkdtemp(prefix="algoverse-cc-"))
+    label = "C++" if lang == "cpp" else "C"
+    quiet = os.environ.get("ALGOVERSE_QUIET") == "1"
+
+    def status(msg: str) -> None:
+        if not quiet:
+            _stderr(msg)
+
     try:
-        exe, errors = compile_c(cc, script, work, std=std)
+        status(f"Compiling {label}...")
+        exe, errors, hit = compile_c(cc, script, work, std=std)
+        if hit:
+            status(f"Reused compiled {label} binary")
         if exe is None:
             for line in errors:
                 _stderr(line)
             return 1
         from .gdbmi import trace_native
 
+        from . import stdin_is_console
+
+        interactive = stdin_path is None and stdin_is_console()
+        status("Running — enter program input" if interactive else "Running...")
         rc = trace_native(
             gdb=gdb,
             binary=exe,
@@ -164,10 +203,12 @@ def run_c(
             std=std,
             stdin_path=stdin_path,
         )
+        status("Execution completed.")
         if open_browser and out.is_file():
+            status("Opening Studio...")
             try:
                 from algoverse.cli import cmd_open
-                cmd_open(str(out), out=None, open_browser=True, theme="dark")
+                cmd_open(str(out), out=None, open_browser=True, theme="dark", print_uri=False)
             except Exception as exc:  # noqa: BLE001
                 _stderr(f"WARNING could not open Studio: {exc}")
         return int(rc)

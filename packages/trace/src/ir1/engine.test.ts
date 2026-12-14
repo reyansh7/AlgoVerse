@@ -158,3 +158,22 @@ test("Studio scene selection: each M5 layout family reaches the engine from a re
   // queue-driven graph walks keep the M2 graph scene
   assert.equal(analyse(load(join(FIX, "bfs-grid.avtrace"))).scene, "graph");
 });
+
+test("a list of a shared list and a dict that points at it share one stage", () => {
+  const a = analyse(load(join(FIX, "nested-share.avtrace")));
+  assert.equal(a.scene, "structures");
+  const caps = a.engine!.panels.map((p) => `${p.kind}:${p.caption ?? ""}`);
+  assert.ok(caps.some((c) => c.startsWith("array:") && c.includes("inner")), caps.join(","));
+  assert.ok(caps.some((c) => c.startsWith("array:") && c.includes("outer")), caps.join(","));
+  assert.ok(caps.some((c) => c.startsWith("map:") && c.includes("box")), caps.join(","));
+  const eng = engineOf(a)!;
+  const last = eng.sceneAt(eng.steps.length - 1);
+  const labels = last.marks.map((m) => m.label).filter((x): x is string => !!x);
+  assert.ok(labels.some((t) => t.includes("[1, 2, 3]") || t.includes("1, 2, 3")), labels.join(" | "));
+  const insertAt = eng.steps.findIndex((s) => s.primitive === "insert");
+  assert.ok(insertAt >= 0);
+  const mid = eng.sceneAt(insertAt);
+  const lit = mid.marks.filter((m) => m.role === "write");
+  assert.ok(lit.some((m) => m.panel === "array:2"), lit.map((m) => `${m.panel}:${m.label}`).join(", "));
+  assert.ok(lit.some((m) => m.panel === "map:3"), lit.map((m) => `${m.panel}:${m.label}`).join(", "));
+});

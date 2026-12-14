@@ -13,16 +13,19 @@ page. Idle timeout still reaps the process. Not a sandbox, not a network service
 
 from __future__ import annotations
 
+import hmac
 import http.client
 import json
 import os
+import re
+import secrets
 import subprocess
 import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from .hub import HUB_PROTOCOL
+from .hub import HUB_PROTOCOL, token_proof
 from .paths import data_dir
 
 TOKEN_HEADER = "X-Algoverse-Token"
@@ -41,10 +44,12 @@ class HubInfo:
 
 
 def _request(info: HubInfo, method: str, path: str, body: bytes | None = None, timeout: float = 5.0,
-             ctype: str = "application/x-ndjson"):
+             ctype: str = "application/x-ndjson", authorised: bool = True):
     conn = http.client.HTTPConnection("127.0.0.1", info.port, timeout=timeout)
     try:
-        headers = {"Host": f"127.0.0.1:{info.port}", TOKEN_HEADER: info.token}
+        headers = {"Host": f"127.0.0.1:{info.port}"}
+        if authorised:
+            headers[TOKEN_HEADER] = info.token
         if body is not None:
             headers["Content-Type"] = ctype
         conn.request(method, path, body=body, headers=headers)
@@ -55,24 +60,42 @@ def _request(info: HubInfo, method: str, path: str, body: bytes | None = None, t
 
 
 def health(info: HubInfo, timeout: float = 1.0) -> bool:
+    """Whether the server on that port is our hub. The token is not sent to find out.
+
+    ``hub.json`` outlives a killed hub, and another program may then hold its port.
+    """
     try:
-        status, body = _request(info, "GET", "/v1/health", timeout=timeout)
+        nonce = secrets.token_urlsafe(24)
+        status, body = _request(info, "GET", f"/v1/hello?nonce={nonce}", timeout=timeout, authorised=False)
         data = json.loads(body)
-        return status == 200 and data.get("ok") is True and int(data.get("protocol") or 0) >= HUB_PROTOCOL
-    except (OSError, ValueError, TypeError, http.client.HTTPException):
+        return (status == 200 and data.get("ok") is True and int(data.get("protocol") or 0) >= HUB_PROTOCOL
+                and hmac.compare_digest(str(data.get("proof")).encode(), token_proof(info.token, nonce).encode()))
+    except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
         return False
 
 
-def _kill_pid(pid: int) -> None:
-    if pid <= 0:
-        return
-    try:
-        if sys.platform == "win32":
-            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=5)
-        else:
-            os.kill(pid, 15)
-    except (OSError, subprocess.SubprocessError):
-        pass
+def launch_url(url: str) -> str:
+    """``url`` as a browser should be given it: a one-time code in place of the token.
+
+    Other users of the machine can read a command line. The code is spent by the
+    first page that redeems it and expires after a minute. Anything that is not a
+    hub URL is returned unchanged.
+    """
+    found = re.match(r"http://127\.0\.0\.1:(\d+)/#(?:session=[^&]*&)?token=([A-Za-z0-9_-]+)$", url)
+    if not found:
+        return url
+    info = HubInfo(int(found[1]), found[2], 0)
+    status, body = _request(info, "POST", "/v1/launch", body=b"", ctype="text/plain")
+    if status != 200:
+        raise RuntimeError(f"hub refused a launch code: {status}")
+    return url.replace(f"token={info.token}", f"code={json.loads(body)['code']}")
+
+
+def redeem(port: int, code: str) -> str | None:
+    """What the page does with its code. None when the code is spent or unknown."""
+    status, body = _request(HubInfo(port, "", 0), "POST", "/v1/redeem", body=code.encode(), ctype="text/plain",
+                            authorised=False)
+    return json.loads(body)["token"] if status == 200 else None
 
 
 def _read_state(home: Path) -> HubInfo | None:
@@ -109,12 +132,11 @@ def ensure_hub(home: Path | None = None, idle: float | None = None, timeout: flo
     existing = _read_state(home)
     if existing is not None and health(existing):
         return existing
-    if existing is not None:
-        _kill_pid(existing.pid)
     if idle is None:
         idle = float(os.environ.get("ALGOVERSE_HUB_IDLE") or 600)
     # The hub always binds 127.0.0.1 (HubServer refuses anything else).
-    args = [sys.executable, "-m", "algoverse.runtime.hub", "--idle", str(idle), "--home", str(home),
+    # -P: nothing in the user's current directory may be imported in place of a module.
+    args = [sys.executable, "-P", "-m", "algoverse.runtime.hub", "--idle", str(idle), "--home", str(home),
             "--ready-stdout"]
     env = dict(os.environ)
     pkg_parent = str(Path(__file__).resolve().parent.parent.parent)

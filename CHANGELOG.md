@@ -6,6 +6,54 @@ Versions before 0.2.0 were not published to PyPI.
 
 ## Unreleased
 
+### Fixed in release hardening
+
+- Java: `Optional`, `OptionalInt`, `OptionalLong` and `OptionalDouble` are recorded.
+- C++: GDB now loads programs under paths with spaces or non-ASCII characters on Windows;
+  operator return values are recorded on Linux; a Windows fast-fail keeps its exit status.
+- A debugger that cannot run fails the run with its reason instead of reporting success.
+- TypeScript and JavaScript reached through a symlink or junction record their calls.
+- Waiting for the end of piped input is announced instead of looking like a hang.
+- Studio: the playback controls no longer overflow their panel on phones.
+- Security: the hub proves it holds the token before a client sends it, the browser is
+  launched with a one-time code, another local program cannot share the hub's port or pose
+  as the old viewer, batch tools are not handed arguments `cmd.exe` would run, and the PyPI
+  publish action is pinned to a commit.
+
+- Python: linked structures thousands of nodes deep are recorded to the end. A program near
+  the recursion limit no longer fails only because it is traced, and a tracer failure is
+  never reported as a complete recording. `__del__` runs when it would untraced. A target
+  with no source file is marked incomplete.
+- Java: every exception is recorded, not only the first; the catch belongs to the catching
+  frame and the frames left by a throw are marked unwound.
+- C++: `std::array`, `std::tuple`, `std::multiset`, `std::optional` and `std::bitset` are read.
+- Studio: a tree stays on screen beside a walked graph.
+- Security: debugger and hub launch paths hardened after review.
+
+- Java: the program could run ahead of the debugger under load, leaving calls and exceptions
+  out of the trace.
+- Locals of a calling function no longer lag behind while a callee runs (Python, C++, Java).
+- C++: call arguments, reference parameters and changed parameters are recorded. Containers are
+  read only after their construction finished. Strings, `vector<string>`, `unordered_map` with
+  string keys and containers of structs show their contents.
+- C++: output ending in digits without a newline is no longer lost. On Linux and macOS a program
+  killed by a signal exits the same way when traced.
+- C++ on Linux: GDB pretty printers are not loaded, and the line highlight no longer jumps to the
+  closing brace in the middle of a statement.
+- Python 3.12+: closing or abandoning a generator keeps frame events paired.
+- C++ tracing sends debugger queries in batches.
+- C and C++ tracing is much faster on Windows: debugger commands travel with each step, the
+  compiler check runs once instead of every time, and deep stacks are read from the top.
+- C and C++: a variable declared again is shown as unset until its line has run; memory
+  released inside a one-line loop is no longer read as live values; methods written on one
+  line report their return values.
+- C++: `std::queue`, `std::stack` and `std::deque` contents are recorded, and Studio draws a
+  declared queue or stack as one even when a single line changes it several times.
+- Studio keeps up when a step arrow is held down.
+- Windows: the debugger launch check works, static linking avoids runtime DLL mismatches, and
+  debugger noise is no longer mixed into program output.
+- The release workflow runs the full test suite before anything can be published.
+
 ### Added
 
 - `algoverse run` opens Studio unless `--no-open` is set. `--input` and `--expected` feed stdin and compare stdout for Python, JavaScript, TypeScript, C, C++, and Rust.

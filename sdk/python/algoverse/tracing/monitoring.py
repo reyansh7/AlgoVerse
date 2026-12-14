@@ -39,10 +39,17 @@ import dis
 import hashlib
 import operator
 import os
+import re
 import sys
 import sysconfig
 import threading
 import time
+import bisect as _bisect
+import heapq as _heapq
+from array import array as _array
+from collections import Counter as _Counter
+from collections import OrderedDict as _OrderedDict
+from collections import defaultdict as _defaultdict
 from collections import deque as _deque
 from typing import Any
 
@@ -77,6 +84,46 @@ for _m in (_deque.index, _deque.count, _deque.copy, list.index, list.count, list
            str.upper, str.startswith, str.endswith, str.replace):
     _PURE_CALLABLES.add(id(_m))
 
+# Library operations whose internal steps are not visible to a Python tracer.
+# The call is recorded; the container diff still supplies the before/after state.
+# Nothing here wraps or replaces the user's function.
+_LIB_CALLS: dict[int, str] = {}
+for _mod, _names in (
+    (_heapq, ("heappush", "heappop", "heapreplace", "heappushpop", "heapify")),
+    (_bisect, ("insort", "insort_left", "insort_right")),
+):
+    for _n in _names:
+        _fn = getattr(_mod, _n, None)
+        if _fn is not None:
+            _LIB_CALLS[id(_fn)] = f"{_mod.__name__}.{_n}"
+for _n in ("append", "appendleft", "pop", "popleft", "extend", "extendleft"):
+    _fn = getattr(_deque, _n, None)
+    if _fn is not None:
+        _LIB_CALLS[id(_fn)] = f"collections.deque.{_n}"
+for _n in ("sort", "reverse"):
+    _fn = getattr(list, _n, None)
+    if _fn is not None:
+        _LIB_CALLS[id(_fn)] = f"list.{_n}"
+# A lookup that does not mutate the container. dict.get is a C method, so the
+# subscript tracer never sees it. Recording the call is what makes a read-only map visible.
+_dict_get = getattr(dict, "get", None)
+if _dict_get is not None:
+    _LIB_CALLS[id(_dict_get)] = "dict.get"
+
+
+def _library_call(callable_: Any) -> tuple[str, Any] | None:
+    """(recorded name, container) for an allowlisted library call, else None."""
+    name = _LIB_CALLS.get(id(callable_))
+    if name is not None:
+        return name, None
+    func = getattr(callable_, "__func__", None)
+    self_obj = getattr(callable_, "__self__", None)
+    if func is not None and self_obj is not None:
+        name = _LIB_CALLS.get(id(func))
+        if name is not None:
+            return name, self_obj
+    return None
+
 
 def _excluded_prefixes() -> tuple[str, ...]:
     out = {_PKG_DIR + os.sep}
@@ -91,13 +138,39 @@ def _excluded_prefixes() -> tuple[str, ...]:
 
 
 _EXCLUDED = _excluded_prefixes()
+_SITE_MARKERS = (f"{os.sep}site-packages{os.sep}", f"{os.sep}dist-packages{os.sep}")
+
+
+def _too_deep(limit: int) -> bool:
+    """Whether the interpreter's own depth counter has reached ``limit``."""
+    current = sys.getrecursionlimit()
+    try:
+        sys.setrecursionlimit(limit)  # refused when the stack is already that deep
+    except RecursionError:
+        return True
+    sys.setrecursionlimit(current)
+    return False
+
+
+def _stack_depth() -> int:
+    """The interpreter's depth counter, as seen by the caller of this function."""
+    try:
+        current = sys.getrecursionlimit()
+        sys.setrecursionlimit(1)
+    except RecursionError as refused:
+        found = re.search(r"depth (\d+)", str(refused))
+        return int(found[1]) - 1 if found else 0
+    sys.setrecursionlimit(current)
+    return 0
 
 
 def is_user_file(filename: str) -> bool:
     if not filename or filename.startswith("<"):
         return False
     p = os.path.normcase(os.path.abspath(filename))
-    return not p.startswith(_EXCLUDED)
+    # Per-user and extra site directories are libraries too; sysconfig only
+    # names the interpreter's own.
+    return not p.startswith(_EXCLUDED) and not any(m in p for m in _SITE_MARKERS)
 
 
 def _type_name(t: type) -> str:
@@ -114,6 +187,14 @@ def _type_name(t: type) -> str:
 def _typeref(t: type) -> dict:
     if t is _deque:
         return {"name": "deque", "module": "collections", "kind": "list"}
+    if t is _array:
+        return {"name": "array", "module": "array", "kind": "list"}
+    if t is bytearray:
+        return {"name": "bytearray", "module": "builtins", "kind": "list"}
+    if t is _defaultdict or t is _OrderedDict or t is _Counter:
+        return {"name": t.__name__, "module": "collections", "kind": "dict"}
+    if _is_named_tuple(t):
+        return {"name": _type_name(t), "kind": "tuple"}
     return {"name": t.__name__, "module": "builtins", "kind": t.__name__}
 
 
@@ -145,6 +226,13 @@ def _fn_ref(info):
 _TYPE_QUALNAME = type.__dict__["__qualname__"].__get__
 _OBJ_GETATTR = object.__getattribute__
 _HEAPTYPE = 1 << 9
+
+
+class _SlotProbe:
+    __slots__ = ("x",)
+
+
+_MEMBER = type(_SlotProbe.__dict__["x"])
 _obj_ok: dict[int, tuple] = {}  # id(cls) -> (cls, ok); keyed by id: hashing a class may run a metaclass __hash__
 
 
@@ -154,6 +242,12 @@ def _object_capturable(t) -> bool:
         return hit[1]
     ok = True
     try:
+        # A library's object (a decorator, an import hook, a logger) is not the
+        # program's data.
+        owner = sys.modules.get(_TYPE_DICT(t).get("__module__"))
+        origin = getattr(owner, "__dict__", {}).get("__file__")
+        if type(origin) is str and not is_user_file(origin):
+            ok = False
         mro = _TYPE_MRO(t)
         if mro[-1] is not object:
             ok = False
@@ -162,15 +256,14 @@ def _object_capturable(t) -> bool:
                 ok = False
                 break
             cd = _TYPE_DICT(c)
-            if "__slots__" in cd:
-                ok = False
-                break
             d = cd.get("__dict__")
             if d is not None and type(d) is not _GETSET:
                 ok = False
                 break
-        if ok and "__weakref__" not in _TYPE_DICT(mro[0]) and not any(
-                "__weakref__" in _TYPE_DICT(c) for c in mro[:-1]):
+        # Without a weak reference the recorder holds the object itself, which
+        # is only unobservable for a class with slots and no finaliser.
+        if ok and not any("__weakref__" in _TYPE_DICT(c) for c in mro[:-1]) and (
+                not _slot_members(t) or any("__del__" in _TYPE_DICT(c) for c in mro[:-1])):
             ok = False
     except Exception:  # noqa: BLE001
         ok = False
@@ -193,22 +286,87 @@ def _obj_typeref(t) -> dict:
     return {"name": name, **({"module": mod} if mod else {}), "kind": "object"}
 
 
+def _slot_members(t) -> list:
+    """(name, descriptor) of every slot, base classes first. Only C descriptors."""
+    found = []
+    for c in reversed(_TYPE_MRO(t)[:-1]):
+        for name, value in _TYPE_DICT(c).items():
+            if type(value) is _MEMBER:
+                found.append((name, value))
+    return found
+
+
 def _obj_attrs(obj):
-    """(names, values) of the instance dict, or None when not capturable now."""
+    """(names, values) of the instance's slots and dict, or None when not capturable now."""
+    ks, vs = [], []
+    for name, member in _slot_members(type(obj)):
+        try:
+            vs.append(member.__get__(obj))
+        except AttributeError:  # not assigned yet
+            continue
+        ks.append(name)
     try:
         d = _OBJ_GETATTR(obj, "__dict__")
+    except AttributeError:
+        return (ks, vs) if _slot_members(type(obj)) else None
     except Exception:  # noqa: BLE001
         return None
     if type(d) is not dict:
         return None
-    ks = list(d)
-    for k in ks:
+    for k in list(d):
         if type(k) is not str:
             return None
-    return ks, list(d.values())
+    return ks + list(d), vs + list(d.values())
 
 
 _PLAIN = frozenset({type(None), bool, int, float, str, bytes, complex})
+
+# Standard-library containers read like the built-ins they stand for. Matched by
+# identity, so no user metaclass ``__eq__`` or ``__hash__`` runs.
+_MAPS = frozenset(map(id, (dict, _defaultdict, _OrderedDict, _Counter)))
+_BUFFERS = frozenset(map(id, (_array, bytearray)))
+
+
+def _is_named_tuple(t) -> bool:
+    return _TYPE_MRO(t)[1:] == (tuple, object) and "_fields" in _TYPE_DICT(t)
+
+
+# Each reads the underlying value without running the subclass's code.
+_SCALAR_COPIES = ((int, int.__int__), (float, float.__float__), (str, str.__str__),
+                  (bytes, lambda v: bytes.join(b"", (v,))))
+
+
+def _scalar_base(t, v):
+    """The plain value of an int/float/str/bytes subclass instance with no state of its own."""
+    for base, copy in _SCALAR_COPIES:
+        if t is not base and base in _TYPE_MRO(t):
+            try:
+                if _slot_members(t):  # may be assigned later, unseen
+                    return None
+                attrs = _obj_attrs(v)
+                return None if attrs and attrs[0] else copy(v)
+            except Exception:  # noqa: BLE001
+                return None
+    return None
+
+
+def _unreadable(t) -> bool:
+    """Whether a value of type ``t`` holds program data that an opaque value would lose."""
+    if t is complex or t is memoryview:
+        return True
+    try:
+        if _TYPE_DICT(t).get("__module__") in ("decimal", "_pydecimal", "fractions"):
+            return True
+        if not (_TYPE_FLAGS(t) & _HEAPTYPE):
+            return False
+        owner = sys.modules.get(_TYPE_DICT(t).get("__module__"))
+        origin = getattr(owner, "__dict__", {}).get("__file__")
+        if type(origin) is str and not is_user_file(origin):
+            return False
+        return any(c in (list, dict, set, tuple, _deque, int, float, str, bytes) or "__slots__" in _TYPE_DICT(c)
+                   for c in _TYPE_MRO(t)[:-1]) and not _object_capturable(t)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 class _Line:
@@ -248,7 +406,10 @@ class _Frame:
         self.line: int | None = None
         self.dirty = False
         self.keys: dict[str, Any] = {}
-        self.vals: dict[str, dict[str, Any]] = {}
+        # Encoded IR values, except small ints, which are stored raw and wrapped
+        # when a checkpoint is emitted. A new dict per loop-counter write was
+        # discarded on the next write and showed up in tracing time.
+        self.vals: dict[str, Any] = {}
         self.bind: dict | None = None  # int locals snapshotted at LINE-enter for hinted flush
         self.pend = None  # (container, i0, i1) resolved at LINE-enter for a swap-shape line (fast flush)
         self.receiver: str | None = None
@@ -663,6 +824,16 @@ class MonitoringBackend:
         # user objects: id -> [oid, weakref, names, values, has_children]
         self.oreg: dict[int, list] = {}
         self.next_oid = 1
+        self.unread: set[str] = set()  # types already reported as not recorded
+        self.defaults = False  # a defaultdict has been seen
+        self.finalizers = False  # the source defines __del__, so object lifetime shows
+        self.released_unseen = False  # said once: a finaliser ran while recording paused
+        self.headroom = 0  # how far the recursion limit was raised for the recorder
+        # Stack entries under the program's frames that exist only because of tracing;
+        # None means the first frame entered is a script's module.
+        self.overhead: int | None = 1
+        # id(dict) -> (dict, type name) of scalar subclass instances recorded by value
+        self.scalar_states: dict[int, tuple] = {}
         self.next_fr = 1
         self.files: dict[str, int] = {}
         self.src_text: dict[int, str] = {}
@@ -684,6 +855,7 @@ class MonitoringBackend:
         ev = {"seq": len(self.ev), "k": k, "t": _now() - self.t0, "p": p}
         ev.update(f)
         self.ev.append(ev)
+        self.log._remember(ev)
 
     # ------------------------------------------------------------------ values
     def enc(self, v: Any, depth: int = 0) -> dict:
@@ -710,9 +882,11 @@ class MonitoringBackend:
             if v in (float("inf"), float("-inf")):
                 return {"t": "float", "s": "inf" if v > 0 else "-inf"}
             return {"t": "float", "v": v}
-        if t is list or t is dict or t is set or t is tuple or t is frozenset or t is _deque:
+        if t is list or id(t) in _MAPS or t is set or t is tuple or t is frozenset or t is _deque:
             if depth > self.max_depth:
                 return {"t": "opaque", "type": t.__name__}
+            return {"t": "ref", "oid": self.register(v, depth)}
+        if id(t) in _BUFFERS or (_is_named_tuple(t) and all(type(x) in _PLAIN for x in tuple.__iter__(v))):
             return {"t": "ref", "oid": self.register(v, depth)}
         if t is bytes:
             n = len(v)
@@ -721,10 +895,24 @@ class MonitoringBackend:
             if n > len(cut):
                 out["trunc"] = True
             return out
+        base = _scalar_base(t, v)
+        if base is not None:
+            try:
+                state = _OBJ_GETATTR(v, "__dict__")  # the dict only: the value's lifetime is unchanged
+                self.scalar_states[id(state)] = (state, _type_name(t))
+            except AttributeError:
+                pass
+            return self.enc(base, depth)
         if depth <= self.max_depth and _object_capturable(t):
             oid = self.register_obj(v, depth)
             if oid is not None:
                 return {"t": "ref", "oid": oid}
+        if _unreadable(t):
+            name = _type_name(t)
+            if name not in self.unread:
+                self.unread.add(name)
+                self._emit("gap", "observed", reason="unsupported", scope="values",
+                           detail=f"a value of type {name} is not recorded")
         return {"t": "opaque", "type": _type_name(t)}
 
     def _snap_items(self, kind: str, seq, depth: int, total: int) -> dict:
@@ -737,9 +925,11 @@ class MonitoringBackend:
 
     def _snapshot(self, obj, base, depth: int) -> dict:
         t = type(obj)
-        if t is list or t is tuple or t is _deque:
+        if t is list or t is tuple or t is _deque or id(t) in _BUFFERS:
             return self._snap_items("tuple" if t is tuple else "list", base, depth, len(base))
-        if t is dict:
+        if t is not dict and id(t) not in _MAPS and t is not set and t is not frozenset:
+            return self._snap_items("tuple", tuple(tuple.__iter__(base)), depth, len(tuple(tuple.__iter__(base))))
+        if id(t) in _MAPS:
             keys, vals = base
             n = min(len(keys), self.max_items)
             s = {"kind": "dict", "entries": [[self.enc(keys[i], depth + 1), self.enc(vals[i], depth + 1)]
@@ -756,9 +946,9 @@ class MonitoringBackend:
         t = type(obj)
         if t is list:
             return obj.copy()
-        if t is _deque:
+        if t is _deque or id(t) in _BUFFERS:
             return list(obj)
-        if t is dict:
+        if id(t) in _MAPS:
             return (list(obj.keys()), list(obj.values()))
         if t is set:
             return list(obj)
@@ -766,7 +956,7 @@ class MonitoringBackend:
 
     @staticmethod
     def _has_children(base, t) -> bool:
-        seq = base[1] if t is dict else base
+        seq = base[1] if id(t) in _MAPS else base
         for x in seq:
             if type(x) not in _PLAIN:
                 return True
@@ -779,6 +969,8 @@ class MonitoringBackend:
         oid = self.next_oid
         self.next_oid += 1
         t = type(obj)
+        if t is _defaultdict:
+            self.defaults = True
         base = self._baseline(obj)
         entry = [oid, obj, base, False]
         self.reg[id(obj)] = entry
@@ -797,7 +989,7 @@ class MonitoringBackend:
         try:
             ref = _weakref.ref(obj)
         except TypeError:
-            return None
+            ref = (lambda held: lambda: held)(obj)  # slots without ``__weakref__``
         oid = self.next_oid
         self.next_oid += 1
         ks, vs = attrs
@@ -816,6 +1008,12 @@ class MonitoringBackend:
         return s
 
     def _diff_obj(self, entry, fr, loc, seen: set) -> None:
+        children = self._diff_obj_one(entry, fr, loc, seen)
+        if children is not None:
+            self._diff_children(children, fr, loc, seen)
+
+    def _diff_obj_one(self, entry, fr, loc, seen: set):
+        """Diff one object; return the children still to visit, if any."""
         obj = entry[1]()
         if obj is None or id(obj) in seen:
             return
@@ -842,29 +1040,37 @@ class MonitoringBackend:
                            path=[{"t": "str", "v": k}], old=enc(prev, 1))
             entry[2], entry[3] = nk, nv
             entry[4] = self._has_children(nv, list)
-        if entry[4]:
-            self._diff_children(entry[3], fr, loc, seen)
+        return entry[3] if entry[4] else None
 
     def _diff_children(self, seq, fr, loc, seen: set) -> None:
+        """Visit linked values depth first, however long the chain: no recursion."""
         reg = self.reg
         oreg = self.oreg
-        for x in seq:
+        stack = [iter(seq)]
+        while stack:
+            x = next(stack[-1], _MISSING)
+            if x is _MISSING:
+                stack.pop()
+                continue
             tx = type(x)
             if tx in _PLAIN:
                 continue
-            if tx is list or tx is dict or tx is set or tx is _deque or tx is tuple or tx is frozenset:
+            children = None
+            if tx is list or id(tx) in _MAPS or tx is set or tx is _deque or id(tx) in _BUFFERS or tx is tuple or tx is frozenset:
                 ce = reg.get(id(x))
                 if ce is not None and ce[1] is x:
                     if id(x) not in seen:
-                        self._diff_tree(ce, fr, loc, seen)  # any depth, cycles stopped by `seen`
+                        children = self._diff_tree_one(ce, fr, loc, seen)  # any depth, cycles stopped by `seen`
                 else:
                     self.register(x, 1)  # new child container: first sighting
             else:
                 oe = oreg.get(id(x))
                 if oe is not None and oe[1]() is x:
-                    self._diff_obj(oe, fr, loc, seen)
+                    children = self._diff_obj_one(oe, fr, loc, seen)
                 elif _object_capturable(tx):
                     self.register_obj(x, 1)
+            if children is not None:
+                stack.append(iter(children))
 
     # ------------------------------------------------------------------ diffing
     def _record_swap(self, entry, fr, loc, i0, i1, n0, n1, o0, o1) -> None:
@@ -886,15 +1092,24 @@ class MonitoringBackend:
         old[i0] = n0
         old[i1] = n1
         tn0, tn1 = type(n0), type(n1)
-        if (tn0 is list or tn0 is dict or tn0 is set or tn0 is _deque
-                or tn1 is list or tn1 is dict or tn1 is set or tn1 is _deque):
+        if (tn0 is list or id(tn0) in _MAPS or tn0 is set or tn0 is _deque or id(tn0) in _BUFFERS
+                or tn1 is list or id(tn1) in _MAPS or tn1 is set or tn1 is _deque or id(tn1) in _BUFFERS):
             entry[3] = True
 
     def _diff(self, entry, fr: int, loc: dict) -> bool:
         obj = entry[1]
         old = entry[2]
         t = type(obj)
-        if t is list or t is _deque:
+        if id(t) in _BUFFERS:
+            # Elements are read as new objects each time, so compare values and
+            # keep the old object where the value is the same (nan included).
+            new = list(obj)
+            kept = [o if o == n or (o != o and n != n) else n for o, n in zip(old, new)] + new[len(old):]
+            if len(kept) == len(old) and all(map(_is, kept, old)):
+                return False
+            entry[2] = kept
+            self._list_ops(entry[0], old, kept, fr, loc)
+        elif t is list or t is _deque:
             if len(old) == len(obj):
                 # one C-level identity pass; slot writes patch the private baseline in place
                 same = list(map(_is, old, obj))
@@ -925,13 +1140,13 @@ class MonitoringBackend:
                              v=enc(nv, 1), old=enc(old[i], 1))
                         old[i] = nv
                         tn = type(nv)
-                        if tn is list or tn is dict or tn is set or tn is _deque:
+                        if tn is list or id(tn) in _MAPS or tn is set or tn is _deque or id(tn) in _BUFFERS:
                             entry[3] = True  # a container now lives in a slot: diff it as a child
                     return True
             new = list(obj)
             entry[2] = new
             self._list_ops(entry[0], old, new, fr, loc)
-        elif t is dict:
+        elif id(t) in _MAPS:
             ok, ov = old
             nk, nv = list(obj.keys()), list(obj.values())
             if len(ok) == len(nk) and all(map(_is, ok, nk)) and all(map(_is, ov, nv)):
@@ -1053,13 +1268,20 @@ class MonitoringBackend:
                            path=[enc(k, 1)], old=enc(v, 1))
 
     def _diff_tree(self, entry, fr, loc, seen: set) -> None:
+        children = self._diff_tree_one(entry, fr, loc, seen)
+        if children is not None:
+            self._diff_children(children, fr, loc, seen)
+
+    def _diff_tree_one(self, entry, fr, loc, seen: set):
+        """Diff one container; return the children still to visit, if any."""
         if id(entry[1]) in seen:
-            return
+            return None
         seen.add(id(entry[1]))
         self._diff(entry, fr, loc)
-        if entry[3]:
-            base = entry[2]
-            self._diff_children(base[1] if type(entry[1]) is dict else base, fr, loc, seen)
+        if not entry[3]:
+            return None
+        base = entry[2]
+        return base[1] if id(type(entry[1])) in _MAPS else base
 
     # ------------------------------------------------------------------ frames
     def _code_info(self, code) -> _Code:
@@ -1165,6 +1387,8 @@ class MonitoringBackend:
         if text is not None:
             ev["text"] = text
             self.src_text[fid] = text
+            if "__del__" in text:
+                self.finalizers = True
         self._emit("source", "observed", **ev)
 
     def _enter(self, frame, info: _Code, attached: bool = False) -> _Frame:
@@ -1179,6 +1403,11 @@ class MonitoringBackend:
             ps = frames.get(id(f))
             if ps is not None:
                 parent = ps.fr
+                # A call in the middle of a line (``for v in xs: f(v)``): the
+                # caller's names must be current before the callee starts.
+                li = ps.info.lines.get(ps.line) if ps.line is not None else None
+                if li is not None and li.stores:
+                    self._stores(ps, f, li, li.loc or {"f": ps.info.fid, "l": ps.line})
                 break
             f = f.f_back
             hops += 1
@@ -1249,60 +1478,99 @@ class MonitoringBackend:
                     for nm in li.xl:  # other loaded containers: first sightings register before the flush
                         o = fl.get(nm, _MISSING)
                         to = type(o)
-                        if to is list or to is dict or to is set or to is _deque:
+                        if to is list or id(to) in _MAPS or to is set or to is _deque or id(to) in _BUFFERS:
                             e = reg.get(id(o))
                             if e is None or e[1] is not o:
                                 self.register(o)
             except (LookupError, ArithmeticError):
                 st.pend = None
 
+    def _stores(self, st: _Frame, frame, li, loc: dict):
+        """Record the names the current line binds that differ from what was
+        recorded. Safe in the middle of a line: an unassigned name is unchanged."""
+        fl = frame.f_locals
+        g = frame.f_globals
+        keys = st.keys
+        # structure detail is "frames, objects, mutations" (api.md): induction
+        # variables of ``for x in range(...)`` are not structure mutations.
+        skip_range_for = li.range_for and not self.lines_detail
+        for scope, nm in li.stores:
+            v = g.get(nm, _MISSING) if scope == "global" else fl.get(nm, _MISSING)
+            old = keys.get(nm, _MISSING)
+            if type(v) is int and -_MAX_SAFE <= v <= _MAX_SAFE:
+                # hot path: exact small int (loop counters)
+                if old is not _MISSING and old[0] is int and old[1] == v:
+                    continue
+                keys[nm] = (int, v)
+                st.vals[nm] = v
+                if not skip_range_for:
+                    evl = self.ev
+                    evl.append((2, len(evl), _now() - self.t0, st.fr, loc["f"], loc["l"], scope, nm, v))
+                continue
+            if v is _MISSING:
+                if old is not _MISSING:
+                    del st.keys[nm]
+                    st.vals.pop(nm, None)
+                    e = {"seq": 0, "k": "var.del", "t": _now() - self.t0, "p": "reconstructed",
+                         "lane": 0, "fr": st.fr, "loc": loc, "scope": scope, "name": nm}
+                    self._add(e)
+                continue
+            k = self._key(v)
+            # exact built-in scalars or ids only: no user __eq__ can run here
+            if old is not _MISSING and old[0] is k[0] and (old[1] is k[1] or old[1] == k[1]):
+                continue
+            st.keys[nm] = k
+            ev = self.enc(v)
+            st.vals[nm] = ev
+            e = {"seq": 0, "k": "var.set", "t": _now() - self.t0, "p": "reconstructed", "lane": 0,
+                 "fr": st.fr, "loc": loc, "scope": scope, "name": nm, "v": ev}
+            self._add(e)
+        return fl
+
     def _flush(self, st: _Frame, frame) -> None:
+        self._flush_line(st, frame)
+        if self.finalizers:
+            self._release_dead()
+
+    def _release_dead(self) -> None:
+        """Let go of containers and objects the program no longer holds.
+
+        The recorder's own reference would otherwise delay ``__del__`` to the end
+        of the run and reorder the program's output.
+        """
+        while True:
+            # Two references: the entry's and the one passed to getrefcount.
+            containers = [k for k, e in self.reg.items() if sys.getrefcount(e[1]) <= 2]
+            objects = [k for k, e in self.oreg.items() if e[1]() is None]
+            if not containers and not objects:
+                return
+            held = [x for k in containers for x in (self.reg[k][2].values() if type(self.reg[k][2]) is dict
+                                                    else self.reg[k][2])]
+            held += [x for k in objects for x in self.oreg[k][3]]
+            if not self.released_unseen and any(
+                    "__del__" in _TYPE_DICT(c) for x in held for c in _TYPE_MRO(type(x))[:-1]):
+                self.released_unseen = True
+                self._emit("gap", "observed", reason="unsupported", scope="events",
+                           detail="a __del__ method ran while the recorder released its object; "
+                                  "its lines are not recorded")
+            held = None
+            for k in containers:
+                del self.reg[k]
+            for k in objects:
+                del self.oreg[k]
+
+    def _flush_line(self, st: _Frame, frame) -> None:
         li = st.info.lines.get(st.line)
         if li is None:
             return
         loc = li.loc
         if loc is None:
             loc = li.loc = {"f": st.info.fid, "l": st.line}
-        fl = None
-        if li.stores:
-            fl = frame.f_locals
-            g = frame.f_globals
-            keys = st.keys
-            # structure detail is "frames, objects, mutations" (api.md): induction
-            # variables of ``for x in range(...)`` are not structure mutations.
-            skip_range_for = li.range_for and not self.lines_detail
-            for scope, nm in li.stores:
-                v = g.get(nm, _MISSING) if scope == "global" else fl.get(nm, _MISSING)
-                old = keys.get(nm, _MISSING)
-                if type(v) is int and -_MAX_SAFE <= v <= _MAX_SAFE:
-                    # hot path: exact small int (loop counters)
-                    if old is not _MISSING and old[0] is int and old[1] == v:
-                        continue
-                    keys[nm] = (int, v)
-                    ev = {"t": "int", "v": v}
-                    st.vals[nm] = ev
-                    if not skip_range_for:
-                        evl = self.ev
-                        evl.append((2, len(evl), _now() - self.t0, st.fr, loc["f"], loc["l"], scope, nm, v))
-                    continue
-                if v is _MISSING:
-                    if old is not _MISSING:
-                        del st.keys[nm]
-                        st.vals.pop(nm, None)
-                        e = {"seq": 0, "k": "var.del", "t": _now() - self.t0, "p": "reconstructed",
-                             "lane": 0, "fr": st.fr, "loc": loc, "scope": scope, "name": nm}
-                        self._add(e)
-                    continue
-                k = self._key(v)
-                # exact built-in scalars or ids only: no user __eq__ can run here
-                if old is not _MISSING and old[0] is k[0] and (old[1] is k[1] or old[1] == k[1]):
-                    continue
-                st.keys[nm] = k
-                ev = self.enc(v)
-                st.vals[nm] = ev
-                e = {"seq": 0, "k": "var.set", "t": _now() - self.t0, "p": "reconstructed", "lane": 0,
-                     "fr": st.fr, "loc": loc, "scope": scope, "name": nm, "v": ev}
-                self._add(e)
+        fl = self._stores(st, frame, li, loc) if li.stores else None
+        # Reading a missing key of a defaultdict adds it, so such a line is not read-only.
+        if self.defaults and li.loads and not li.mut and not st.dirty:
+            here, outer = frame.f_locals, frame.f_globals
+            st.dirty = any(type(here.get(nm, outer.get(nm))) is _defaultdict for nm in li.loads)
         if li.hint is not None and not st.dirty:
             p = st.pend
             if p is not None:
@@ -1333,7 +1601,7 @@ class MonitoringBackend:
                 tv = type(v)
                 if tv in _PLAIN or v is _MISSING:
                     continue
-                if tv is list or tv is dict or tv is set or tv is _deque or tv is tuple or tv is frozenset:
+                if tv is list or id(tv) in _MAPS or tv is set or tv is _deque or id(tv) in _BUFFERS or tv is tuple or tv is frozenset:
                     entry = reg.get(id(v))
                     if entry is None or entry[1] is not v:
                         if tv is not tuple and tv is not frozenset:
@@ -1377,7 +1645,7 @@ class MonitoringBackend:
         for nm in li.loads:
             v = fl.get(nm, _MISSING)
             tv = type(v)
-            if tv is list or tv is dict or tv is set or tv is _deque:
+            if tv is list or id(tv) in _MAPS or tv is set or tv is _deque or id(tv) in _BUFFERS:
                 e = reg.get(id(v))
                 if e is None or e[1] is not v:
                     self.register(v)
@@ -1426,7 +1694,7 @@ class MonitoringBackend:
                            "fr": fr, "loc": loc, "oid": entry[0], "op": "set", "path": _ipath(i),
                            "v": v_enc, "old": o_enc})
             old[i] = nv
-            if tn is list or tn is dict or tn is set or tn is _deque:
+            if tn is list or id(tn) in _MAPS or tn is set or tn is _deque or id(tn) in _BUFFERS:
                 entry[3] = True
         return True
 
@@ -1514,7 +1782,7 @@ class MonitoringBackend:
         for nm in li.xl:  # other containers on the line are read-only; first sightings still register
             v = fl.get(nm, _MISSING)
             tv = type(v)
-            if tv is list or tv is dict or tv is set or tv is _deque:
+            if tv is list or id(tv) in _MAPS or tv is set or tv is _deque or id(tv) in _BUFFERS:
                 e = reg.get(id(v))
                 if e is None or e[1] is not v:
                     self.register(v)
@@ -1562,6 +1830,7 @@ class MonitoringBackend:
         backend = self
 
         def py_start(code, offset):
+            too_deep = False
             try:
                 info = codes.get(code)
                 if info is None:
@@ -1585,9 +1854,21 @@ class MonitoringBackend:
                         if cst is not None and cst.line is not None and caller.f_lineno != cst.line:
                             backend._flush(cst, caller)
                             cst.line = caller.f_lineno
-                    backend._enter(frame, info)
+                    # The raised limit is the recorder's room, not the program's.
+                    if backend.headroom:
+                        limit = sys.getrecursionlimit() - backend.headroom
+                        if backend.overhead is None:
+                            backend.overhead = _stack_depth() - 1
+                        elif len(frames) * 2 >= limit:
+                            too_deep = _too_deep(limit + backend.overhead + 2)  # +1: _too_deep itself
+                    if not too_deep:
+                        backend._enter(frame, info)
             except Exception as exc:  # noqa: BLE001 - fail open
                 backend._fail(exc)
+            if too_deep:
+                error = RecursionError("maximum recursion depth exceeded")
+                error.__algoverse_limit__ = True  # type: ignore[attr-defined]
+                raise error
             return None
 
         def line(code, ln):
@@ -1643,10 +1924,26 @@ class MonitoringBackend:
             return None
 
         def call(code, off, callable_, arg0):
-            if id(callable_) in _PURE_CALLABLES:
-                return DISABLE
             if _get_ident() != owner:
                 return None
+            lib = _library_call(callable_)
+            if lib is not None:
+                try:
+                    st = frames.get(id(_getframe(1)))
+                    if st is not None:
+                        name, self_obj = lib
+                        target = self_obj if self_obj is not None else arg0
+                        if target is not None:
+                            backend._emit("call.native", "observed", lane=0, fr=st.fr, fn=name, args=[backend.enc(target)])
+                        st.dirty = True
+                except Exception as exc:  # noqa: BLE001
+                    backend._fail(exc)
+                # This call can run again at the same instruction (a loop).
+                # DISABLE would turn that instruction off, so the second
+                # heappop would vanish and its list edit would never be diffed.
+                return None
+            if id(callable_) in _PURE_CALLABLES:
+                return DISABLE
             try:
                 st = frames.get(id(_getframe(1)))
                 if st is not None:
@@ -1696,6 +1993,18 @@ class MonitoringBackend:
                     st = backend._attach(frame, code)
                     return None
                 backend._emit("frame.resume", "observed", lane=0, fr=st.fr, how="next")
+            except Exception as exc:  # noqa: BLE001
+                backend._fail(exc)
+            return None
+
+        def py_throw(code, off, exc_):
+            # close() and throw() resume a suspended frame without PY_RESUME.
+            if code not in codes or _get_ident() != owner:
+                return None
+            try:
+                st = frames.get(id(_getframe(1)))
+                if st is not None:
+                    backend._emit("frame.resume", "observed", lane=0, fr=st.fr, how="throw")
             except Exception as exc:  # noqa: BLE001
                 backend._fail(exc)
             return None
@@ -1763,6 +2072,7 @@ class MonitoringBackend:
         reg(tool, E.PY_YIELD, py_yield)
         reg(tool, E.PY_RESUME, py_resume)
         reg(tool, E.PY_UNWIND, py_unwind)
+        reg(tool, E.PY_THROW, py_throw)
         reg(tool, E.RAISE, mk_exc("exc.raise"))
         reg(tool, E.RERAISE, mk_exc("exc.reraise"))
         reg(tool, E.EXCEPTION_HANDLED, mk_exc("exc.handled"))
@@ -1771,7 +2081,7 @@ class MonitoringBackend:
         else:  # 3.14+
             reg(tool, E.BRANCH_LEFT, branch)
             reg(tool, E.BRANCH_RIGHT, branch)
-        self._registered = [E.PY_START, E.LINE, E.CALL, E.PY_RETURN, E.PY_YIELD, E.PY_RESUME, E.PY_UNWIND,
+        self._registered = [E.PY_START, E.LINE, E.CALL, E.PY_RETURN, E.PY_YIELD, E.PY_RESUME, E.PY_UNWIND, E.PY_THROW,
                             E.RAISE, E.RERAISE, E.EXCEPTION_HANDLED] + (
             [E.BRANCH] if hasattr(E, "BRANCH") else [E.BRANCH_LEFT, E.BRANCH_RIGHT])
 
@@ -1802,7 +2112,7 @@ class MonitoringBackend:
             info = self.codes.get(attach_frame.f_code) or self._code_info(attach_frame.f_code)
             st = self._enter(attach_frame, info, attached=True)
             st.line = None
-        _mon.set_events(self.tool, E.PY_START | E.PY_UNWIND | E.RAISE | E.RERAISE | E.EXCEPTION_HANDLED)
+        _mon.set_events(self.tool, E.PY_START | E.PY_UNWIND | E.PY_THROW | E.RAISE | E.RERAISE | E.EXCEPTION_HANDLED)
         return True
 
     def _disable_hooks(self) -> None:
@@ -1848,7 +2158,14 @@ class MonitoringBackend:
         if self.foreign_lane_seen:
             self._emit("gap", "observed", reason="unsupported", scope="lanes",
                        detail="in-scope code ran on another thread; only the calling thread is recorded")
+        self._report_late_state()
         self._emit("lane.end", "observed", lane=0)
+
+    def _report_late_state(self) -> None:
+        """A scalar subclass recorded as a plain value may have gained attributes since."""
+        for name in sorted({name for state, name in self.scalar_states.values() if state}):
+            self._emit("gap", "observed", reason="unsupported", scope="values",
+                       detail=f"attributes of a value of type {name} are not recorded")
 
     def _fail(self, exc: BaseException) -> None:
         if self.failed:
@@ -1940,12 +2257,14 @@ class MonitoringBackend:
     def detach_for_timeout(self, seconds: float) -> None:
         """Called from the opt-in timeout thread: stop recording before the
         policy interrupts the program, and say so in the trace."""
-        if self.stopped_for_limit or self.failed:
+        if self.failed:
             return
-        self.stopped_for_limit = True
-        self.active = False
-        self._disable_hooks()
-        time.sleep(0.02)  # an in-flight callback on the traced thread finishes its append
+        if not self.stopped_for_limit:
+            self.stopped_for_limit = True
+            self.active = False
+            self._disable_hooks()
+            time.sleep(0.02)  # an in-flight callback on the traced thread finishes its append
+        # Recording may already have stopped at a size limit; the trace must still say the program was cut.
         self._emit("gap", "observed", reason="timeout", scope="events", from_seq=len(self.ev),
                    detail=f"timeout={seconds}s (opt-in execution policy) expired")
 
@@ -1966,6 +2285,8 @@ class MonitoringBackend:
         for st in self.frames.values():
             locals = []
             for k, v in st.vals.items():
+                if type(v) is int:
+                    v = {"t": "int", "v": v}
                 item = {"name": k, "v": v}
                 if st.receiver is not None and k == st.receiver:
                     item["receiver"] = True

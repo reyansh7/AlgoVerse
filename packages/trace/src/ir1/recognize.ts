@@ -29,6 +29,9 @@ export type Basis = "observed" | "reconstructed";
 
 export interface OpTarget { oid: number; path?: (number | Value)[] }
 
+/** A character of the string drawn on the text panel. Strings are values, not heap objects. */
+export const STR_CELL = -1;
+
 /** C5 SemanticOp v1 (frozen, additive only; see docs/architecture/adr/0016-semantic-op-c5.md). */
 export interface SemanticOpV1 extends SemanticOp {
   op: OpKind | `x-${string}`;
@@ -63,12 +66,13 @@ export interface Recognition {
 // ---------------------------------------------------------------- facts
 interface Mut { seq: number; p: string; oid: number; op: string; key?: number | Value; key2?: number | Value; v?: Value; old?: Value; lenBefore: number; lenAfter?: number; existed: boolean }
 interface Batch { seq: number; fr?: number; fid?: number; line?: number; muts: Mut[] }
-interface CompareFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; text: string; partial?: boolean }
+interface CompareFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; text: string; partial?: boolean; values?: string; hit?: boolean; /** false when no branch event confirmed the outcome */ confirmed?: boolean }
 interface ReadFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; conditional: boolean }
 interface HeapCheck { minOk: boolean; maxOk: boolean; min1: boolean; max1: boolean; sorted: boolean; len: number }
 
-const REL = ["<=", ">=", "==", "!=", "<", ">"] as const;
-type Rel = (typeof REL)[number];
+const REL_SRC = ["===", "!==", "<=", ">=", "==", "!=", "<", ">"] as const;
+type Rel = "==" | "!=" | "<=" | ">=" | "<" | ">";
+const canonRel = (op: string): Rel => (op === "===" ? "==" : op === "!==" ? "!=" : op as Rel);
 
 function rank(p: string): number {
   return p === "observed" ? 2 : p === "reconstructed" ? 1 : 0;
@@ -168,7 +172,17 @@ class Parser {
         a = subscript(this.ctx, a, k);
       } else if (this.peek(".") && /^\.[A-Za-z_]/.test(this.s.slice(this.i))) {
         const m = /^\.([A-Za-z_][A-Za-z_0-9]*)/.exec(this.s.slice(this.i))!;
-        if (this.s[this.i + m[0].length] === "(") return null;
+        const call = this.s[this.i + m[0].length] === "(";
+        // One integer argument on a recorded string is an index (`s.charAt(i)`, `s.at(i)`).
+        // The character comes from the value already captured. The call is not run again.
+        if (call && a?.kind === "str" && (m[1] === "charAt" || m[1] === "at")) {
+          this.i += m[0].length + 1;
+          const k = this.expr();
+          if (!this.eat(")")) return null;
+          a = subscript(this.ctx, a, k);
+          continue;
+        }
+        if (call) return null;
         this.i += m[0].length;
         a = attribute(this.ctx, a, m[1]);
       } else return a;
@@ -180,11 +194,26 @@ function arith(a: EV | null, b: EV | null, f: (x: number, y: number) => number):
   const v = f(a.v, b.v);
   return Number.isNaN(v) ? null : { kind: "num", v };
 }
+/** Longest text in the topmost frame that has one: the string the panel draws. */
+function shownText(ctx: Ctx): string {
+  const frames = ctx.state.frames;
+  for (let i = frames.length - 1; i >= 0; i--) {
+    let best = "";
+    for (const v of Object.values(frames[i].locals)) if (v.t === "str" && v.v.length > best.length) best = v.v;
+    if (best.length >= 1) return best;
+  }
+  return "";
+}
 function subscript(ctx: Ctx, a: EV | null, k: EV | null): EV | null {
   if (!a || !k) return null;
   if (a.kind === "str" && k.kind === "num" && Number.isInteger(k.v)) {
     const i = k.v < 0 ? a.v.length + k.v : k.v;
-    return i >= 0 && i < a.v.length ? { kind: "str", v: a.v[i] } : null;
+    if (i >= 0 && i < a.v.length) {
+      // Record the character only when it belongs to the text on screen.
+      if (a.v === shownText(ctx)) ctx.reads.push({ oid: STR_CELL, path: [i] });
+      return { kind: "str", v: a.v[i] };
+    }
+    return null;
   }
   if (a.kind !== "ref") return null;
   const o = ctx.state.objects.get(a.oid);
@@ -258,11 +287,11 @@ function splitRel(s: string): [string, Rel, string] | null {
     if ("([{".includes(c)) depth++;
     else if (")]}".includes(c)) depth--;
     else if (depth === 0) {
-      for (const op of REL) if (s.startsWith(op, i)) {
+      for (const op of REL_SRC) if (s.startsWith(op, i)) {
         const l = s.slice(0, i).trim(), r = s.slice(i + op.length).trim();
         if (!l || !r || /[<>=!]$/.test(l) || /^[<>=]/.test(r)) return null;
         if (splitRel(r)) return null; // chained comparisons are not evaluated
-        return [l, op, r];
+        return [l, canonRel(op), r];
       }
     }
   }
@@ -275,7 +304,7 @@ function evalFull(src: string, ctx: Ctx): EV | null {
 }
 /** A comparison written inside an expression (`return a if x.v == y.v + z.v else b`),
  * evaluated only from values the tracer already captured. */
-function expressionCompare(text: string, ctx: Ctx): { targets: OpTarget[]; text: string } | null {
+function expressionCompare(text: string, ctx: Ctx): { targets: OpTarget[]; text: string; values?: string; hit?: boolean } | null {
   const body = text.replace(/#.*$/, "").trim();
   const tern = /^return\b[\s\S]*?\bif\s+(.+?)\s+else\b/.exec(body);
   const expr = (tern ? tern[1] : (/^return\s+(.+)$/.exec(body)?.[1] ?? "")).trim();
@@ -286,11 +315,11 @@ function expressionCompare(text: string, ctx: Ctx): { targets: OpTarget[]; text:
   const targets: OpTarget[] = [];
   const a = evalFull(rel[0], { state: ctx.state, fr: ctx.fr, reads: targets });
   const b = evalFull(rel[2], { state: ctx.state, fr: ctx.fr, reads: targets });
-  if (!a || !b || relate(a, b, rel[1]) === null || !targets.length) return null;
-  const shown = (v: EV) => v.kind === "num" || v.kind === "bool" ? String(v.v) : "";
+  const hit = a && b ? relate(a, b, rel[1]) : null;
+  if (!a || !b || hit === null || !targets.length) return null;
+  const shown = (v: EV) => v.kind === "num" || v.kind === "bool" ? String(v.v) : v.kind === "str" ? (v.v.length <= 8 ? `'${v.v}'` : `'${v.v.slice(0, 7)}…'`) : "";
   const av = shown(a), bv = shown(b);
-  const textOut = av && bv ? `${rel[0].trim()} ${rel[1]} ${rel[2].trim()} (${av} ${rel[1]} ${bv})` : expr;
-  return { targets, text: textOut };
+  return { targets, text: expr, values: av && bv ? `${av} ${rel[1]} ${bv}` : undefined, hit };
 }
 /** A non-final conjunct: a comparison, `X is (not) None`, or a bare truthy operand. */
 function evalCond(src: string, ctx: Ctx): boolean | null {
@@ -320,6 +349,25 @@ function truthy(a: EV | null, ctx: Ctx): boolean | null {
 // ------------------------------------------------------------ the recogniser
 const FOR_RE = /^\s*for\s+(.+?)\s+in\s+(.+):\s*(#.*)?$/;
 const COND_RE = /^\s*(?:if|elif|while)\s+(.+?):\s*(#.*)?$/;
+/** The condition text of an `if`/`elif`/`while`, Python or C-like. */
+function conditionOf(text: string): string | null {
+  const cm = COND_RE.exec(text);
+  if (cm) return cm[1];
+  const head = /^\s*(?:if|elif|while)\s*\(/.exec(text);
+  if (!head) return null;
+  let depth = 0, start = -1;
+  for (let i = head[0].length - 1; i < text.length; i++) {
+    if (text[i] === "(") { if (depth === 0) start = i + 1; depth++; }
+    else if (text[i] === ")") { depth--; if (depth === 0 && start >= 0) return text.slice(start, i).trim(); }
+  }
+  return null;
+}
+function showEV(v: EV): string {
+  if (v.kind === "str") return v.v.length <= 8 ? `'${v.v}'` : `'${v.v.slice(0, 7)}…'`;
+  if (v.kind === "num") return Number.isInteger(v.v) ? String(v.v) : String(Math.round(v.v * 1000) / 1000);
+  if (v.kind === "bool") return v.v ? "True" : "False";
+  return "?";
+}
 
 export function recognize(stream: IrStream): Recognition {
   const events = stream.events;
@@ -339,6 +387,8 @@ export function recognize(stream: IrStream): Recognition {
   const state = emptyState();
   const batches: Batch[] = [];
   const compares: CompareFact[] = [];
+  const lineFacts: CompareFact[] = [];
+  const branched = new Set<string>();
   const reads: ReadFact[] = [];
   const heapChecks = new Map<number, HeapCheck[]>();
   const recursion: number[] = [];
@@ -353,6 +403,8 @@ export function recognize(stream: IrStream): Recognition {
   const typeKey = (o?: ObjState) => (o ? `${o.type.module ?? ""}:${o.type.name}` : "");
 
   const restChecks = new Map<number, HeapCheck[]>();
+  const heapCalls: HeapNative[] = [];
+  let openHeap: HeapNative | null = null;
   const mutatedBy = new Map<number, Set<number>>();
   const check = (oid: number, into: Map<number, HeapCheck[]>) => {
     {
@@ -459,12 +511,13 @@ export function recognize(stream: IrStream): Recognition {
       }
       case "branch": {
         const text = lineText(e.loc?.f, e.loc?.l);
+        if (e.loc?.l !== undefined) branched.add(`${e.fr}|${e.loc.l}`);
         const jumpIf = (e.x as { py?: { jump_if?: boolean } } | undefined)?.py?.jump_if;
-        const cm = text ? COND_RE.exec(text) : null;
-        if (cm && typeof jumpIf === "boolean" && !superseded.has(e.seq)) {
+        const cond = text ? conditionOf(text) : null;
+        if (cond && typeof jumpIf === "boolean" && !superseded.has(e.seq)) {
           const outcome = e.dir === "taken" ? jumpIf : !jumpIf;
-          const fact = compareFact(cm[1], outcome, { state, fr: e.fr, reads: [] }, derived.get(e.fr ?? -1), state);
-          if (fact) compares.push({ seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, targets: fact.targets, text: fact.text, partial: fact.partial });
+          const fact = compareFact(cond, outcome, { state, fr: e.fr, reads: [] }, derived.get(e.fr ?? -1), state);
+          if (fact) compares.push({ seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, targets: fact.targets, text: fact.text, partial: fact.partial, values: fact.values, hit: fact.hit, confirmed: true });
         }
         break;
       }
@@ -481,7 +534,7 @@ export function recognize(stream: IrStream): Recognition {
           if (e.fr !== undefined && !COND_RE.test(text)) {
             const cmp = expressionCompare(text, { state, fr: e.fr, reads: [] });
             if (cmp) {
-              compares.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: cmp.targets, text: cmp.text });
+              compares.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: cmp.targets, text: cmp.text, values: cmp.values, hit: cmp.hit });
               const seen = new Set(r.targets.map((t) => `${t.oid}:${t.path?.[0] === undefined ? "" : typeof t.path[0] === "number" ? t.path[0] : valueKey(t.path[0])}`));
               const extra = cmp.targets.filter((t) => {
                 const k = `${t.oid}:${t.path?.[0] === undefined ? "" : typeof t.path[0] === "number" ? t.path[0] : valueKey(t.path[0])}`;
@@ -490,9 +543,33 @@ export function recognize(stream: IrStream): Recognition {
               for (const t of extra) reads.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: [t], conditional: false });
             }
           }
+          // C, C++, and Java stop on the line and do not emit a branch event.
+          // A single comparison is reconstructed from values already stored on the frame.
+          const cond = conditionOf(text);
+          if (cond && e.fr !== undefined) {
+            const gate = { state, fr: e.fr, reads: [] as OpTarget[] };
+            const parts = /&&|\|\||\b(?:and|or)\b/.test(cond) ? liveParts(cond, gate) : [cond];
+            for (const part of parts) {
+              if (/&&|\|\||\b(?:and|or)\b/.test(part)) continue;
+              const fact = replayedCompare(part, { state, fr: e.fr, reads: [] }, derived.get(e.fr ?? -1), state);
+              if (fact && fact.targets.length) lineFacts.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: fact.targets, text: fact.text, values: fact.values, hit: fact.hit, confirmed: false });
+            }
+          }
         }
         break;
       }
+    }
+    if (e.k === "call.native" && (e.fn.startsWith("heapq.heap") || e.fn.startsWith("std.priority_queue."))) {
+      const a = e.args?.[0];
+      if (a && a.t === "ref") {
+        const items = state.objects.get(a.oid)?.items ?? [];
+        openHeap = { seq: e.seq, oid: a.oid, fn: e.fn, root: items[0], len: items.length, muts: [], facing: heapFacing(items) };
+        heapCalls.push(openHeap);
+      }
+    } else if (openHeap && e.k === "obj.mut" && e.oid === openHeap.oid) {
+      openHeap.muts.push(e.seq);
+    } else if (openHeap && (e.k === "line" || e.k === "frame.enter" || e.k === "frame.exit")) {
+      openHeap = null;
     }
     apply(state, e);
     if (e.k === "obj.new" && e.snap.kind === "list") for (const v of e.snap.items ?? []) if (isRef(v) && !rowJoin.has(v.oid)) rowJoin.set(v.oid, e.seq);
@@ -512,7 +589,39 @@ export function recognize(stream: IrStream): Recognition {
     }
   }
   flush();
-  return classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin);
+  for (const f of lineFacts) if (!branched.has(`${f.fr}|${f.line}`)) compares.push(f);
+  const native = nativeRoles(events);
+  return classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin, native.heap, native.queue, native.lookup, events, heapCalls, native.set);
+}
+
+interface LookupFact { oid: number; seq: number; fr: number }
+/** A heapq or priority-queue call. `root` is the recorded list head before the call runs. */
+interface HeapNative { seq: number; oid: number; fn: string; root?: Value; len: number; muts: number[]; facing: "min-heap" | "max-heap" | "heap" }
+
+/** Lists a recorded library call operated on. The C body is not visible, so the
+ * call — not the element shape — says which end moved. */
+function nativeRoles(events: IrEvent[]): { heap: Set<number>; queue: Set<number>; set: Set<number>; lookup: LookupFact[] } {
+  const heap = new Set<number>();
+  const queue = new Set<number>();
+  const set = new Set<number>();
+  const lookup: LookupFact[] = [];
+  for (const e of events) {
+    if (e.k === "obj.new") {
+      // The runtime type is recorded on the object. It is the container's
+      // contract, the same evidence as a native call, not the user's names.
+      const recorded = e.type.name;
+      if (recorded === "java.util.PriorityQueue") heap.add(e.oid);
+      else if (recorded === "java.util.HashSet" || recorded === "java.util.TreeSet") set.add(e.oid);
+      continue;
+    }
+    if (e.k !== "call.native") continue;
+    const a = e.args?.[0];
+    if (!a || a.t !== "ref") continue;
+    if (e.fn.startsWith("heapq.heap") || e.fn.startsWith("std.priority_queue.")) heap.add(a.oid);
+    else if (e.fn === "collections.deque.popleft" || e.fn === "collections.deque.appendleft") queue.add(a.oid);
+    else if (e.fn === "dict.get") lookup.push({ oid: a.oid, seq: e.seq, fr: e.fr });
+  }
+  return { heap, queue, set, lookup };
 }
 
 function heapKey(state: State, v: Value): number | null {
@@ -536,7 +645,7 @@ function heapKey(state: State, v: Value): number | null {
 /** Evaluate an if/elif/while condition against replayed state. Returns a
  * compare fact only when the deciding comparison involves element data and
  * its replayed result agrees with the OBSERVED branch outcome. */
-function compareFact(cond: string, outcome: boolean, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string; partial?: boolean } | null {
+function compareFact(cond: string, outcome: boolean, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string; partial?: boolean; values?: string; hit?: boolean } | null {
   if (/\blambda\b|\bif\b/.test(cond)) return null; // conditional expressions are not plain conditions
   const ors = splitTop(cond, "or");
   if (ors.length > 1) {
@@ -557,17 +666,70 @@ function compareFact(cond: string, outcome: boolean, ctx: Ctx, der: Set<string> 
   }
   return decideOne(parts[parts.length - 1], outcome, ctx, der, state);
 }
-/** Truth of an `and` chain, or null when any part cannot be evaluated. */
+/** Split on `&&`, `||`, `and`, or `or` outside brackets and strings. */
+function splitOp(s: string, op: string): string[] {
+  const word = /^[A-Za-z]/.test(op);
+  const out: string[] = [];
+  let depth = 0, q = "", start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === q && s[i - 1] !== "\\") q = ""; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (depth === 0 && s.startsWith(op, i)) {
+      if (word && (!/\s/.test(s[i - 1] ?? " ") || !/\s/.test(s[i + op.length] ?? " "))) continue;
+      if (!word && s[i + op.length] === op[0]) continue;
+      out.push(s.slice(start, i));
+      start = i + op.length;
+      i += op.length - 1;
+    }
+  }
+  out.push(s.slice(start));
+  const parts = out.map((x) => x.trim()).filter((x) => x.length > 0);
+  return parts.length ? parts : [s.trim()];
+}
+/** Truth of an `and` / `&&` chain, or null when any part cannot be evaluated. */
 function clauseTruth(src: string, ctx: Ctx): boolean | null {
   let all = true;
-  for (const p of splitTop(src, "and")) {
+  const pieces = splitOp(src, "&&").flatMap((p) => splitOp(p, "and"));
+  for (const p of pieces) {
     const v = evalCond(p, ctx);
     if (v === false) return false;
     if (v === null) all = false;
   }
   return all ? true : null;
 }
-function decideOne(last0: string, outcome0: boolean, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string; partial?: boolean } | null {
+/** Operands the recorded values show must have run.
+
+ * The first operand ran. A later `and` / `&&` operand ran only when every
+ * earlier one held, and a later `or` / `||` operand ran only when every
+ * earlier one failed. An operand that cannot be decided from stored values
+ * stops the walk.
+ */
+function liveAnd(cond: string, ctx: Ctx): string[] {
+  let parts = splitOp(cond, "&&");
+  if (parts.length === 1) parts = splitOp(cond, "and");
+  const ran: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    ran.push(parts[i]);
+    if (i === parts.length - 1) break;
+    if (evalCond(parts[i], ctx) !== true) break;
+  }
+  return ran;
+}
+function liveParts(cond: string, ctx: Ctx): string[] {
+  let ors = splitOp(cond, "||");
+  if (ors.length === 1) ors = splitOp(cond, "or");
+  if (ors.length === 1) return liveAnd(cond, ctx);
+  const ran: string[] = [];
+  for (const d of ors) {
+    ran.push(...liveAnd(d, ctx));
+    if (clauseTruth(d, ctx) !== false) break;
+  }
+  return ran;
+}
+function decideOne(last0: string, outcome0: boolean, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string; partial?: boolean; values?: string; hit?: boolean } | null {
   let last = last0, outcome = outcome0;
   const neg = /^not\s+(.*)$/.exec(last);
   if (neg && !/\b(not|and|or)\b/.test(neg[1].replace(/\bis\s+not\b/g, "is_not"))) { last = neg[1]; } // jump polarity already folds the `not`: the observed outcome is that of the tested operand
@@ -588,7 +750,7 @@ function decideOne(last0: string, outcome0: boolean, ctx: Ctx, der: Set<string> 
     // a field of an object that links to objects of its own type (a node)
     return o.entries.some(([, v]) => isRef(v) && state.objects.get(v.oid)?.type.name === o.type.name && state.objects.get(v.oid)?.type.module === o.type.module);
   };
-  const dataOperand = (s: string) => /\[/.test(s) || nodeOperand(s) || (/^[A-Za-z_][A-Za-z_0-9]*$/.test(s.trim()) && !!der?.has(s.trim()));
+  const dataOperand = (s: string) => /\[/.test(s) || /\.(?:charAt|at)\s*\(/.test(s) || nodeOperand(s) || (/^[A-Za-z_][A-Za-z_0-9]*$/.test(s.trim()) && !!der?.has(s.trim()));
   if (!dataOperand(r[0]) && !dataOperand(r[2])) return null;
   if (!a || !b) {
     // one side is outside the traced frame (a global, a call): keep the comparison only when the side we
@@ -598,7 +760,15 @@ function decideOne(last0: string, outcome0: boolean, ctx: Ctx, der: Set<string> 
   }
   const res = relate(a, b, r[1]);
   if (res === null || res !== outcome) return null;
-  return { targets: reads, text: last };
+  return { targets: reads, text: last, values: `${showEV(a)} ${r[1]} ${showEV(b)}`, hit: outcome };
+}
+/** The comparison the recorded values actually make, when no branch event says which way it went. */
+function replayedCompare(cond: string, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string; partial?: boolean; values?: string; hit?: boolean } | null {
+  for (const outcome of [true, false]) {
+    const fact = decideOne(cond, outcome, { state: ctx.state, fr: ctx.fr, reads: [] }, der, state);
+    if (fact && !fact.partial) return fact;
+  }
+  return null;
 }
 
 const ASSIGN_LHS = /^\s*([^=]+?)\s*(\+=|-=|\*=|\/\/=|=)(?!=)/;
@@ -609,8 +779,8 @@ function scanReads(text: string, ctx: Ctx): { targets: OpTarget[]; conditional: 
   if (m && !/^\s*(if|elif|while|for|return)\b/.test(body)) body = body.slice(m[0].length);
   const fm = FOR_RE.exec(text);
   if (fm) body = fm[2];
-  const cm = COND_RE.exec(text);
-  if (cm) body = cm[1];
+  const cond = conditionOf(text);
+  if (cond) body = liveParts(cond, { state: ctx.state, fr: ctx.fr, reads: [] }).join("\n");
   const targets: OpTarget[] = [];
   let strRead = false;
   const re = /([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*)\[/g;
@@ -633,7 +803,12 @@ function scanReads(text: string, ctx: Ctx): { targets: OpTarget[]; conditional: 
     }
     const c2: Ctx = { state: ctx.state, fr: ctx.fr, reads: [] };
     const base = evalFull(mm[1], c2);
-    if (base?.kind === "str" && base.v.length >= 2) { strRead = true; continue; }
+    if (base?.kind === "str" && base.v.length >= 2) {
+      strRead = true;
+      evalFull(expr, c2);
+      for (const t of c2.reads) if (t.oid === STR_CELL) targets.push(t);
+      continue;
+    }
     evalFull(expr, c2);
     for (const t of c2.reads) targets.push(t);
   }
@@ -651,7 +826,8 @@ function scanReads(text: string, ctx: Ctx): { targets: OpTarget[]; conditional: 
 function classify(
   state: State, batches: Batch[], compares: CompareFact[], reads: ReadFact[], heapChecks: Map<number, HeapCheck[]>, restChecks: Map<number, HeapCheck[]>,
   recursion: number[], strIter: { seq: number }[], strRead: number[], selfRefAttrs: Map<string, Set<string>>, typeKey: (o?: ObjState) => string,
-  touchedOids: Set<number>, rowJoin: Map<number, number>,
+  touchedOids: Set<number>, rowJoin: Map<number, number>, nativeHeap: Set<number>, nativeQueue: Set<number>, nativeLookup: LookupFact[],
+  events: IrEvent[], heapCalls: HeapNative[] = [], nativeSet: Set<number> = new Set(),
 ): Recognition {
   const structures: StructureLabel[] = [];
   const ops: SemanticOpV1[] = [];
@@ -663,6 +839,7 @@ function classify(
   for (const r of reads) for (const t of r.targets) readOids.add(t.oid);
   for (const c of compares) for (const t of c.targets) readOids.add(t.oid);
   for (const t of touchedOids) readOids.add(t);
+  for (const hit of nativeLookup) readOids.add(hit.oid);
   const label = (kind: StructureKind, oids: number[], confidence: number, evidence: number[], basis: Basis, why: string) =>
     structures.push({ kind, oids, p: "inferred", basis, confidence, evidence: evidence.slice(0, 64), why });
 
@@ -843,6 +1020,43 @@ function classify(
     graphOids.push(o.oid);
     for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
   }
+  // An array of adjacency rows: position i holds the edges that leave i.
+  // A row is a list of neighbour ids, or of pairs whose endpoint is an index of the same array.
+  if (!graphOids.length) {
+    let best: { oid: number; rows: number[]; edges: number } | null = null;
+    for (const o of objs.values()) {
+      if (o.kind !== "list" || o.items.length < 3 || !o.items.some(isRef)) continue;
+      const rowOids: number[] = [];
+      const lengths: number[] = [];
+      let edges = 0;
+      let hits = 0;
+      let pairs = 0;
+      for (const v of o.items) {
+        if (!isRef(v)) continue;
+        const row = objs.get(v.oid);
+        if (!row || (row.kind !== "list" && row.kind !== "tuple")) continue;
+        rowOids.push(row.oid);
+        lengths.push(row.items.length);
+        for (const it of row.items) {
+          const ends = pairEnds(it, objs);
+          if (!ends) continue;
+          edges++;
+          if (ends.length === 2) pairs++;
+          if (ends.some((n) => n >= 0 && n < o.items.length)) hits++;
+        }
+      }
+      const ragged = new Set(lengths).size > 1;
+      if (edges >= 3 && hits / edges >= 0.5 && (pairs / edges >= 0.5 || ragged)) {
+        if (!best || edges > best.edges) best = { oid: o.oid, rows: rowOids, edges };
+      }
+    }
+    if (best) {
+      graphOids.push(best.oid);
+      for (const id of best.rows) childLists.add(id);
+      const o = objs.get(best.oid)!;
+      for (let i = 0; i < o.items.length; i++) graphNodes.add(`i:${i}`);
+    }
+  }
   const hasGraph = graphOids.length > 0;
   if (hasGraph) label("graph", graphOids, 0.8, [], "reconstructed", "an adjacency structure whose entries name its own nodes");
 
@@ -851,6 +1065,12 @@ function classify(
   for (const [oid, ms] of mutsBy) {
     const o = objs.get(oid);
     if (!o || o.kind !== "list" || rowOf.has(oid) || childLists.has(oid)) continue;
+    // A recorded heapq call wins over a FIFO reading of the same before/after diff.
+    if (nativeHeap.has(oid)) { role.set(oid, "heap"); continue; }
+    if (nativeQueue.has(oid)) { role.set(oid, "queue"); continue; }
+    // The container's own type says so (``std::stack``, ``java.util.Stack``), whatever one line did to it.
+    const declared = o.type?.name?.toLowerCase();
+    if (declared === "queue" || declared === "stack") { role.set(oid, declared); continue; }
     const adds = ms.filter((m) => m.op === "append" || m.op === "insert" || (m.op === "replace" && (m.lenAfter ?? 0) > m.lenBefore));
     const rems = ms.filter((m) => m.op === "pop" || m.op === "delete" || (m.op === "replace" && (m.lenAfter ?? Infinity) < m.lenBefore));
     const hc0 = heapChecks.get(oid) ?? [];
@@ -925,13 +1145,36 @@ function classify(
     if (ms.length && ms.every((m) => m.op === "set" && m.v?.t === "bool" && m.v.v === true && m.old?.t === "bool")) boolGrid.add(outer);
   }
 
+  // A heapq call's list edits are the library moving storage. The value a pop
+  // returns is the head recorded when the call began, not the slot that was
+  // deleted to make room. Those edits become one operation.
+  const internal = new Set<number>();
+  const libraryOps: SemanticOpV1[] = [];
+  for (const c of heapCalls) {
+    for (const s of c.muts) internal.add(s);
+    const seq = c.muts.length ? Math.max(...c.muts) : c.seq;
+    const kind = heapCallKind(c.fn);
+    const facing = c.facing || "heap";
+    if (kind === "pop" && c.root) {
+      libraryOps.push({ op: "pop", p: "inferred", basis: "reconstructed", confidence: 0.95, evidence: [c.seq, seq], targets: [{ oid: c.oid }], seq, structure: "heap",
+        why: `extracted ${briefValue(c.root)} from a ${facing}; the value is the head of the list when the call began` });
+    } else if (kind === "build") {
+      libraryOps.push({ op: "write", p: "inferred", basis: "reconstructed", confidence: 0.9, evidence: [c.seq, seq], targets: [{ oid: c.oid }], seq, structure: "heap",
+        why: "the list is arranged into a min-heap" });
+    } else if (kind === "push") {
+      libraryOps.push({ op: "push", p: "inferred", basis: "reconstructed", confidence: 0.9, evidence: [c.seq, seq], targets: [{ oid: c.oid }], seq, structure: "heap",
+        why: `an element is inserted into a ${facing}; the internal rearrangement is not observed` });
+    }
+  }
+
   // ---- op emission per mutation
-  for (const s of swapOps) ops.push(s);
+  for (const s of swapOps) if (!s.evidence.some((seq) => internal.has(seq))) ops.push(s);
   for (const b of batches) {
     for (const m of b.muts) {
       if (swapSeqs.has(m.seq)) continue;
       const o = objs.get(m.oid);
       if (!o) continue;
+      if (internal.has(m.seq)) continue;
       const tgt: OpTarget = { oid: m.oid, path: m.key !== undefined ? [m.key] : undefined };
       const r = role.get(m.oid);
       if (o.kind === "object") {
@@ -949,7 +1192,10 @@ function classify(
         if (m.op === "insert") {
           if (hasGraph && m.v && graphNodes.has(valueKey(m.v))) ops.push(op("visit", b, [m], 0.75, [{ oid: m.oid, path: [m.v] }], "a graph node is added to a set"));
           else ops.push(op("insert", b, [m], 0.9, [{ oid: m.oid, path: m.v ? [m.v] : undefined }], "an element is added to a set"));
-        } else if (m.op === "delete" || m.op === "pop") ops.push(op("delete", b, [m], 0.9, [tgt], "an element leaves a set"));
+        } else if (m.op === "delete" || m.op === "pop") {
+          const gone = m.old ?? (typeof m.key === "object" ? m.key : undefined);
+          ops.push(op("delete", b, [m], 0.9, [{ oid: m.oid, path: gone ? [gone] : undefined }], "an element leaves a set"));
+        }
         continue;
       }
       if (o.kind === "dict") {
@@ -963,10 +1209,18 @@ function classify(
         continue;
       }
       if (o.kind !== "list") continue;
+      if (nativeSet.has(m.oid) && m.op === "replace" && m.lenAfter !== undefined && m.lenAfter !== m.lenBefore) {
+        const grow = m.lenAfter > m.lenBefore;
+        ops.push({ ...op(grow ? "insert" : "delete", b, [m], 0.9, [{ oid: m.oid }], grow ? "an element is added to a set" : "an element leaves a set"), structure: "set" });
+        continue;
+      }
       const adds = m.op === "append" || m.op === "insert" || m.op === "extend";
       const rems = m.op === "pop" || m.op === "delete";
       if (r === "heap" && (adds || rems)) {
-        ops.push(op(adds ? "push" : "pop", b, [m], 0.75, [tgt], adds ? "an element enters a heap-ordered list" : "an element leaves a heap-ordered list"));
+        const mined = nativeHeap.has(m.oid);
+        const which = mined ? "min-heap" : "heap";
+        ops.push({ ...op(adds ? "push" : "pop", b, [m], 0.75, [tgt],
+          adds ? `an element is inserted into a ${which}; the internal rearrangement is not observed` : `an element is removed from a ${which}; the internal rearrangement is not observed`), structure: "heap" });
         continue;
       }
       if (adds) {
@@ -999,22 +1253,37 @@ function classify(
       } else if (m.op === "replace" && m.lenAfter !== undefined && m.lenAfter !== m.lenBefore) {
         const grow = m.lenAfter > m.lenBefore;
         const kind: OpKind = r === "heap" || r === "stack" ? (grow ? "push" : "pop") : r === "queue" ? (grow ? "enqueue" : "dequeue") : grow ? "insert" : "delete";
-        for (let k = 0; k < Math.abs(m.lenAfter - m.lenBefore); k++)
-          ops.push(op(kind, b, [m], 0.6, [{ oid: m.oid }], `inferred from a whole-list replacement whose length changed by ${m.lenAfter - m.lenBefore}`));
+        const mined = r === "heap" && nativeHeap.has(m.oid);
+        const why = mined
+          ? (grow ? "an element is inserted into a min-heap; the internal rearrangement is not observed" : "an element is removed from a min-heap; the internal rearrangement is not observed")
+          : `inferred from a whole-list replacement whose length changed by ${m.lenAfter - m.lenBefore}`;
+        const made = op(kind, b, [m], mined ? 0.75 : 0.6, [{ oid: m.oid }], why);
+        ops.push(r === "heap" ? { ...made, structure: "heap" } : made);
       } else if (m.op === "reorder" || m.op === "replace" || m.op === "clear") {
         ops.push(op("write", b, [m], 0.6, [{ oid: m.oid }], "the list contents are rewritten in bulk"));
       }
     }
   }
+  for (const x of libraryOps) ops.push(x);
 
   // ---- compares and reads
   for (const c of compares) {
-    ops.push({ op: "compare", p: "inferred", basis: "reconstructed", confidence: c.partial ? 0.7 : 0.9, evidence: [c.seq], targets: c.targets, seq: c.seq, fr: c.fr, fid: c.fid, line: c.line,
-      why: c.partial ? `branch on ${c.text}: one operand is not a local of the traced frame, so only the data side was evaluated` : `branch outcome agrees with ${c.text} evaluated on replayed state` });
+    const verdict = !c.partial && c.values && c.hit !== undefined ? ` · ${c.values} · ${c.hit ? "match" : "differ"}` : "";
+    const lead = c.confirmed === false ? `operands of ${c.text}` : `branch outcome agrees with ${c.text}`;
+    ops.push({ op: "compare", p: "inferred", basis: "reconstructed", confidence: c.partial ? 0.7 : c.confirmed === false ? 0.8 : 0.9, evidence: [c.seq], targets: c.targets, seq: c.seq, fr: c.fr, fid: c.fid, line: c.line,
+      why: c.partial ? `branch on ${c.text}: one operand is not a local of the traced frame, so only the data side was evaluated` : `${lead} evaluated on replayed state${verdict}` });
   }
+  const sameEnd = (a: OpTarget, b: OpTarget) => a.oid === b.oid && a.path?.[0] === b.path?.[0];
   for (const r of reads) {
+    // A comparison on this line already names these operands. A separate read would only flash one side.
+    const covered = r.targets.length > 0 && compares.some((c) => c.line === r.line && c.fr === r.fr && r.targets.every((t) => c.targets.some((u) => sameEnd(u, t))));
+    if (covered) continue;
     ops.push({ op: "read", p: "inferred", basis: "reconstructed", confidence: r.conditional ? 0.6 : 0.8, evidence: [r.seq], targets: r.targets, seq: r.seq, fr: r.fr, fid: r.fid, line: r.line,
       why: r.conditional ? "a subscript on this executed line (short-circuit or conditional: may not have been evaluated)" : "a subscript loaded on this executed line" });
+  }
+  for (const hit of nativeLookup) {
+    ops.push({ op: "read", p: "inferred", basis: "observed", confidence: 0.9, evidence: [hit.seq], targets: [{ oid: hit.oid }], seq: hit.seq, fr: hit.fr,
+      why: "a recorded lookup on this container; the call does not mutate it" });
   }
   ops.sort((a, b) => a.seq - b.seq || Number(a.op !== "read") - Number(b.op !== "read"));
 
@@ -1022,21 +1291,48 @@ function classify(
   const opOids = new Map<number, Set<string>>();
   for (const o of ops) for (const t of o.targets) (opOids.get(t.oid) ?? opOids.set(t.oid, new Set()).get(t.oid)!).add(o.op);
   const arrays: number[] = [], maps: number[] = [], sets: number[] = [];
+  const namedContainers = new Set<number>();
+  for (const e of events) {
+    if (e.k === "var.set" && isRef(e.v)) namedContainers.add(e.v.oid);
+    else if (e.k === "frame.enter") for (const a of e.args ?? []) if (isRef(a.v)) namedContainers.add(a.v.oid);
+  }
   for (const o of objs.values()) {
+    if (nativeSet.has(o.oid)) {
+      if (mutsBy.has(o.oid) || readOids.has(o.oid)) sets.push(o.oid);
+      continue;
+    }
     const heapArray = role.get(o.oid) === "heap" && (readOids.has(o.oid) || (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set"));
     if ((role.has(o.oid) && !heapArray) || rowOf.has(o.oid) || childLists.has(o.oid) || graphOids.includes(o.oid) || matrixOids.includes(o.oid) || treeDicts.includes(o.oid) || treeEdgeContainers.has(o.oid)) continue;
     const touched = mutsBy.has(o.oid) || readOids.has(o.oid);
-    if (!touched) continue;
-    if (o.kind === "list" && o.items.every((x) => isScalar(x))) arrays.push(o.oid);
+    // A list of objects is a sequence even when its cells are references.
+    // Scalar lists still require a read or a write; a named list of refs is
+    // shown because its contents are the other structures.
+    const refList = o.kind === "list" && namedContainers.has(o.oid) && o.items.some(isRef) && o.items.every((x) => isScalar(x) || isRef(x));
+    if (!touched && !refList) continue;
+    if (o.kind === "list" && (o.items.every((x) => isScalar(x)) || refList)) arrays.push(o.oid);
     else if (o.kind === "dict") maps.push(o.oid);
-    else if (o.kind === "set" && mutsBy.has(o.oid)) sets.push(o.oid);
+    else if (o.kind === "set" && (mutsBy.has(o.oid) || readOids.has(o.oid))) sets.push(o.oid);
   }
-  if (arrays.length) label("array", arrays, 0.85, arrays.flatMap((a) => (mutsBy.get(a) ?? []).map((m) => m.seq)), "reconstructed", "a flat list of values accessed by position or mutated as a sequence");
+  if (arrays.length) label("array", arrays, 0.85, arrays.flatMap((a) => (mutsBy.get(a) ?? []).map((m) => m.seq)), "reconstructed", "a list accessed by position, or a list whose cells hold other values");
   if (maps.length) label("map", maps, 0.85, maps.flatMap((a) => (mutsBy.get(a) ?? []).map((m) => m.seq)), "reconstructed", "a dict read or written by key");
   if (sets.length) label("set", sets, 0.9, sets.flatMap((a) => (mutsBy.get(a) ?? []).map((m) => m.seq)), "reconstructed", "a set that gains or loses members");
   if (strRead.length || strIter.length) label("string", [], 0.8, [...strRead, ...strIter.map((s) => s.seq)], "reconstructed", "a text value is indexed or iterated character by character");
   if (recursion.length) label("call_tree", [], 1, recursion, "observed", "a function was entered while already active on the call stack (recursion)");
   return { structures, ops };
+}
+
+/** Neighbour id, or the two numbers of a recorded pair. Not a name lookup. */
+function pairEnds(v: Value, objs: Map<number, ObjState>): number[] | null {
+  if (v.t === "int") { const n = num(v); return n === null ? null : [n]; }
+  if (v.t === "str") {
+    const m = /^(-?\d+)\s*,\s*(-?\d+)$/.exec(v.v.trim());
+    return m ? [Number(m[1]), Number(m[2])] : null;
+  }
+  if (v.t !== "ref") return null;
+  const o = objs.get(v.oid);
+  if (!o || (o.kind !== "list" && o.kind !== "tuple") || o.items.length < 2) return null;
+  const nums = o.items.slice(0, 2).map(num);
+  return nums.every((n) => n !== null && Number.isInteger(n)) ? (nums as number[]) : null;
 }
 
 function triangle(objs: Map<number, ObjState>, outer: number, i: number, j: number, v?: Value, old?: Value): boolean {
@@ -1053,6 +1349,41 @@ function triangle(objs: Map<number, ObjState>, outer: number, i: number, j: numb
   return false;
 }
 
+/** Which end of a recorded heap the parent occupies. One element has no direction. */
+function heapFacing(items: Value[]): "min-heap" | "max-heap" | "heap" {
+  const keys: number[] = [];
+  for (const v of items) {
+    if ((v.t !== "int" && v.t !== "float") || !("v" in v) || typeof v.v !== "number") return "heap";
+    keys.push(v.v);
+  }
+  if (keys.length < 2) return "heap";
+  let min = true, max = true;
+  for (let p = 0; p < keys.length; p++) {
+    for (const c of [2 * p + 1, 2 * p + 2]) {
+      if (c >= keys.length) break;
+      if (keys[p] > keys[c]) min = false;
+      if (keys[p] < keys[c]) max = false;
+    }
+  }
+  if (min && !max) return "min-heap";
+  if (max && !min) return "max-heap";
+  return "heap";
+}
+
+function heapCallKind(fn: string): "pop" | "push" | "build" | null {
+  if (!fn.startsWith("heapq.heap") && !fn.startsWith("std.priority_queue.")) return null;
+  if (fn.endsWith("pushpop")) return "push";
+  if (fn.endsWith("pop") || fn.endsWith("replace")) return "pop";
+  if (fn.endsWith("ify")) return "build";
+  if (fn.endsWith("push")) return "push";
+  return null;
+}
+function briefValue(v: Value): string {
+  if (v.t === "int" || v.t === "float") return "v" in v ? String(v.v) : v.s;
+  if (v.t === "bool") return String(v.v);
+  if (v.t === "str") return v.v.length <= 12 ? `'${v.v}'` : `'${v.v.slice(0, 11)}…'`;
+  return "?";
+}
 function op(kind: OpKind, b: Batch, ms: Mut[], confidence: number, targets: OpTarget[], why: string): SemanticOpV1 {
   return { op: kind, p: "inferred", basis: weakest(ms.map((m) => m.p)), confidence, evidence: ms.map((m) => m.seq), targets, seq: ms[0].seq, fr: b.fr, fid: b.fid, line: b.line, why };
 }
