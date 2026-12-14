@@ -18,7 +18,7 @@ Versions before 0.2.0 were not published to PyPI.
 
 ### Changed
 
-- JavaScript, TypeScript, C, Rust, Go and C# are labelled experimental, and `algoverse run` says so.
+- JavaScript, TypeScript, C, Rust, Go and C# are labelled experimental, and `algoverse run` says so at a terminal.
 - The wheel carries the licence notices of the libraries in Studio.
 - New documentation: SDK and CLI reference, architecture, troubleshooting, quick-start examples.
 

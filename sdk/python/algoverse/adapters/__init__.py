@@ -95,7 +95,8 @@ def run_language(lang: str, script: Path, argv: list[str], *, save: str | None, 
                 "Traced stdin is supported for every shipped language.\n"
             )
             return 2
-        if lang not in _RELEASED_LANGUAGES:
+        # Only to a person: captured stderr is the program's own.
+        if lang not in _RELEASED_LANGUAGES and sys.stderr.isatty():
             sys.stderr.write(
                 f"algoverse: {lang} tracing is experimental; "
                 "the recording may be wrong or incomplete\n"

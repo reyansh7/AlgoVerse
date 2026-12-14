@@ -107,6 +107,9 @@ Python needs nothing extra. For the others, install the tools and put them on `P
 | Linux | `sudo apt install g++ gdb` | `sudo apt install default-jdk` |
 | macOS | not supported | any current JDK |
 
+Use a current GDB. The old MinGW.org toolchain (GDB 7.6) works for simple programs but cannot read
+maps and sets; `algoverse doctor` shows which one is used.
+
 ## Performance
 
 Median wall time of `algoverse run` over the benchmark programs (tracing time, not your program's

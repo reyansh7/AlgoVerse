@@ -15,7 +15,7 @@ these changes, and C and C++ tracing is not available there (no usable GDB).
 | JavaScript, TypeScript, C | Experimental | Unit, conformance and value-capture tests. No truth or benchmark programs |
 | Rust, Go, C# | Experimental | Conformance tests and one value-capture test each |
 
-`algoverse run` prints a notice for an experimental language. The rule above (a value is never
+At a terminal, `algoverse run` prints a notice for an experimental language. The rule above (a value is never
 guessed) has not been verified for them.
 
 ## What is recorded
