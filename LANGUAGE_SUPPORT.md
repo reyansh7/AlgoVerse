@@ -108,6 +108,9 @@ integers, dictionaries. Objects and other types are gaps.
   C#, input piped to `algoverse run` is read to its end before the program
   starts. A pipe that is never closed keeps the run waiting, with a notice on
   stderr. Use `--input FILE` or redirect from the null device.
+- **C and C++ linking on Windows:** the traced program is linked statically. Your
+  own dynamically linked build of the same source can end differently: on MSYS2
+  an uncaught exception exits 3 when static and 0xC0000409 when dynamic.
 - **C++ exceptions on Windows:** Windows skips a program's unhandled-exception
   filter under a debugger, so the tracer resumes an uncaught libgcc throw as the
   MinGW runtime's own filter does. A program that installs its own filter is
