@@ -9,7 +9,7 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, realpathSync } from "node:fs";
 import { resolve, dirname, basename, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -405,7 +405,8 @@ async function main() {
     console.error("usage: node js_trace.mjs --out rec.avtrace -- script.js [args...]");
     process.exit(2);
   }
-  const scriptAbs = resolve(opts.script);
+  // Node names a script by its real path; through a link (macOS /var) they differ.
+  const scriptAbs = realpathSync(resolve(opts.script));
   const entryAbs = resolve(opts.entry || scriptAbs);
   const scriptSrc = readFileSync(scriptAbs, "utf8");
   const entrySrc = existsSync(entryAbs) ? readFileSync(entryAbs, "utf8") : scriptSrc;

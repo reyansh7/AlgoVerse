@@ -128,6 +128,12 @@ class SettraceBackend(MonitoringBackend):
             st.line = None
             attach_frame.f_trace = self._local
             attach_frame.f_trace_lines = True
+        if sys.version_info[:2] == (3, 12):
+            # 3.12 delivers opcode events (branches) only if some frame asked for
+            # them before settrace was called; later requests are ignored.
+            here = sys._getframe()
+            here.f_trace_opcodes = True
+            here.f_trace_opcodes = False
         sys.settrace(self._global)
         self._installed = True
         # settrace has no event for a C call; the profiler does. Another tool's

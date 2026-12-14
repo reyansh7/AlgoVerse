@@ -905,6 +905,7 @@ class GdbSession:
     _err_thread: threading.Thread | None = field(default=None, init=False, repr=False)
     env: dict[str, str] | None = None
     launched: bool = field(default=False, init=False)  # the program has been started
+    banner: str = field(default="", init=False, repr=False)  # what came before the first prompt
     _startup_err: bytes = field(default=b"", init=False, repr=False)  # the debugger's own messages
     ready: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)  # see prefetch
 
@@ -924,7 +925,12 @@ class GdbSession:
         threading.Thread(target=self._reader, daemon=True).start()
         self._err_thread = threading.Thread(target=self._forward_stderr, daemon=True)
         self._err_thread.start()
-        self._wait_prompt(timeout=8)
+        self.banner = self._wait_prompt(timeout=8)
+
+    def startup_complaints(self) -> str:
+        """What GDB reported while starting: why it could not load the program, for one."""
+        told = [json.loads(f'"{m}"') for m in re.findall(r'^&"((?:[^"\\]|\\.)*)"\s*$', self.banner, re.M)]
+        return (self._startup_err.decode("utf-8", errors="replace") + "".join(told)).strip()
 
     def _reader(self) -> None:
         assert self.proc is not None and self.proc.stdout is not None
@@ -1531,6 +1537,7 @@ def trace_native(
         exited_immediately = False
         gdb_failed = False
         gdb_detail = ""
+        refused = ""  # why the debugger never ran the program
         if code is not None and _stop_reason(last_stop(recs)).startswith("exited"):
             exit_code = code
             exited_immediately = True
@@ -1539,6 +1546,10 @@ def trace_native(
             err = last_error(recs)
             gdb_failed = True
             gdb_detail = err or "inferior produced no stop after run"
+            if err:
+                said = sess.startup_complaints()
+                refused = f"{said}\n{err}" if said else err
+                gdb_detail = refused
             log.add("diag", "observed", {
                 "level": "error",
                 "code": "gdb_error",
@@ -2939,13 +2950,15 @@ def trace_native(
                 if last_error(current) and not last_stop(current):
                     current = resume_to_user_line()
         else:
-            log.add("gap", "observed", {
-                "lane": 0,
-                "reason": "max_events",
-                "scope": "events",
-                "detail": f"stopped after {MAX_STEPS} debugger steps",
-            })
-            sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+            # Also reached when the loop never ran, after a failed start.
+            if steps >= MAX_STEPS:
+                log.add("gap", "observed", {
+                    "lane": 0,
+                    "reason": "max_events",
+                    "scope": "events",
+                    "detail": f"stopped after {MAX_STEPS} debugger steps",
+                })
+                sess.cmd("-exec-continue", running=True, timeout=run_timeout)
         if gdb_failed:
             # Stepping stopped, but the program can still finish and print.
             tail = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
@@ -3067,6 +3080,9 @@ def trace_native(
         "exit_code": exit_code,
     })
     log.save(out)
+    if refused:
+        _write_stderr(f"ERROR the debugger could not run the program\n{refused}\n".encode("utf-8"))
+        return 2
     return int(exit_code)
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from algoverse.adapters.c import find_gdb
 from algoverse.adapters.cpp import find_cxx
 from test_native_value_capture import _record
 
@@ -29,7 +30,7 @@ int main() {
 """
 
 
-@pytest.mark.skipif(not find_cxx(), reason="needs a C++ compiler and gdb")
+@pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs a C++ compiler and gdb")
 def test_a_redeclared_loop_variable_never_shows_a_leftover(tmp_path):
     events, _ = _record(tmp_path, "main.cpp", PROGRAM)
     seen: dict[str, set[int]] = {}

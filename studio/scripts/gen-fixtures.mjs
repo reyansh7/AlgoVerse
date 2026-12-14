@@ -93,6 +93,7 @@ load_path("m4_table", root / "examples" / "m4" / "table_fill.py").common_length(
 load_path("m4_tree", root / "examples" / "m4" / "tree_insert.py").build([50, 30, 70, 20, 40, 60, 80, 35, 65], 65); trace.last.save(out / "m5-tree.avtrace")
 load_path("m5_str", m5 / "string_scan.py").scan("ababcabcab", "abc"); trace.last.save(out / "m5-string_scan.avtrace")
 load_path("m5_gt", m5 / "graph_and_tree.py").run([50, 30, 70, 20, 40, 60], {0: [1, 2], 1: [3], 2: [3], 3: [4], 4: []}, 0); trace.last.save(out / "m5-graph-tree.avtrace")
+load_path("m5_map", m5 / "map_count.py").count(["may", "be", "may", "not", "be", "may"]); trace.last.save(out / "m5-map_count.avtrace")
 load_path("m5_set", m5 / "set_unique.py").unique([3, 1, 3, 2, 1, 4, 2, 5]); trace.last.save(out / "m5-set_unique.avtrace")
 def share():
     inner = [1, 2]

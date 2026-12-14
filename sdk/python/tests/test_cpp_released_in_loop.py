@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+from algoverse.adapters.c import find_gdb
 from algoverse.adapters.cpp import find_cxx
 from test_native_value_capture import _record
 
@@ -20,7 +21,7 @@ int main() {
 }
 """
 
-needs_cxx = pytest.mark.skipif(not find_cxx(), reason="needs a C++ compiler and gdb")
+needs_cxx = pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs a C++ compiler and gdb")
 
 
 def _values(events):
