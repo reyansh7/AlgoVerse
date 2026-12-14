@@ -1266,7 +1266,7 @@ public class JavaTrace {
         producer.put("lang", "java");
         producer.put("runtime", "Java " + System.getProperty("java.version"));
         producer.put("adapter", "algoverse-java");
-        producer.put("adapter_version", "0.2.0");
+        producer.put("adapter_version", "0.2.0b1");
         producer.put("backend", "jdi");
         producer.put("capabilities", List.of("frames", "lines", "var.set", "obj.mut:reconstructed", "exceptions"));
         Map<String, Object> sess = new LinkedHashMap<>();

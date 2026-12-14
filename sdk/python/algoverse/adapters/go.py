@@ -315,7 +315,7 @@ def trace_go(
             "lang": "go",
             "runtime": runtime,
             "adapter": "algoverse-go",
-            "adapter_version": "0.2.0",
+            "adapter_version": "0.2.0b1",
             "backend": "delve-jsonrpc",
             "capabilities": ["frames", "lines", "var.set", "obj.mut:reconstructed", "exceptions"],
         },

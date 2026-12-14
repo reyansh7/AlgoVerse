@@ -7,7 +7,7 @@ AST rewriter, or the HTTP viewer.
 
 from __future__ import annotations
 
-__version__ = "0.2.0"
+__version__ = "0.2.0b1"
 
 __all__ = [
     "Trace",
