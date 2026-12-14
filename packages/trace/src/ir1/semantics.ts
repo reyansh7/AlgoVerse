@@ -195,7 +195,7 @@ function sourceLine(stream: IrStream, fid: number | undefined, line: number | un
 
 // ------------------------------------------------------------------ helpers
 interface Scan {
-  objects: Map<number, { kind: string; typeName: string; snapItems: Value[]; snapEntries: [Value, Value][] }>;
+  objects: Map<number, { kind: string; typeName: string; snapItems: Value[]; snapEntries: [Value, Value][]; trunc?: boolean }>;
   muts: Map<number, { set: number; reorder: number; add: number; remove: number; other: number; addKeys: Value[]; removeKeys: Value[]; nonNum: boolean }>;
   entryFr?: number;
   entryArgs: Value[];
@@ -209,7 +209,7 @@ function scan(events: IrEvent[]): Scan {
   const s: Scan = { objects: new Map(), muts: new Map(), entryArgs: [] };
   for (const e of events) {
     if (e.k === "obj.new") {
-      s.objects.set(e.oid, { kind: e.snap.kind, typeName: e.type.name, snapItems: e.snap.items ?? [], snapEntries: e.snap.entries ?? [] });
+      s.objects.set(e.oid, { kind: e.snap.kind, typeName: e.type.name, snapItems: e.snap.items ?? [], snapEntries: e.snap.entries ?? [], trunc: e.snap.trunc });
     } else if (e.k === "obj.mut") {
       let m = s.muts.get(e.oid);
       if (!m) s.muts.set(e.oid, (m = { set: 0, reorder: 0, add: 0, remove: 0, other: 0, addKeys: [], removeKeys: [], nonNum: false }));
@@ -273,6 +273,7 @@ function findArray(sc: Scan): number | null {
   let best: number | null = null;
   let bestScore = -1;
   for (const [oid, o] of sc.objects) {
+    if (o.trunc) continue; // bars would pass the recorded part off as the whole list
     if (o.kind !== "list" || (o.snapItems.length > 0 && !numericList(o.snapItems))) continue;
     const m = sc.muts.get(oid);
     if (m?.nonNum) continue; // bars need numbers: a list that receives non-numbers is not an array scene

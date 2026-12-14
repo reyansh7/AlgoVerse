@@ -1318,7 +1318,9 @@ function classify(
   if (sets.length) label("set", sets, 0.9, sets.flatMap((a) => (mutsBy.get(a) ?? []).map((m) => m.seq)), "reconstructed", "a set that gains or loses members");
   if (strRead.length || strIter.length) label("string", [], 0.8, [...strRead, ...strIter.map((s) => s.seq)], "reconstructed", "a text value is indexed or iterated character by character");
   if (recursion.length) label("call_tree", [], 1, recursion, "observed", "a function was entered while already active on the call stack (recursion)");
-  return { structures, ops };
+  // Panels count and number what they hold, which is unknown for a container cut
+  // at the recording limit. The generic view draws those, and says so.
+  return { structures: structures.filter((s) => !s.oids.some((oid) => objs.get(oid)?.trunc)), ops };
 }
 
 /** Neighbour id, or the two numbers of a recorded pair. Not a name lookup. */
