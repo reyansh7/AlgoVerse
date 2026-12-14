@@ -772,6 +772,14 @@ public class JavaTrace {
                 view.total = total;
                 return view;
             }
+            if (type.matches("java\\.util\\.Optional(Int|Long|Double)?")) {
+                // Its value or nothing, shown as a list of at most one element.
+                Value held = obj.getValue(field(obj, "value"));
+                Field present = field(obj, "isPresent");
+                boolean empty = present == null ? held == null
+                    : !((com.sun.jdi.BooleanValue) obj.getValue(present)).booleanValue();
+                return new Observed("list", empty ? List.of() : Arrays.asList(decodeValue(held)), null);
+            }
             Field map = field(obj, "map");
             if (map != null && jdkField(map) && field(obj, "elementData") == null && field(obj, "table") == null) {
                 Value inner = obj.getValue(map);
