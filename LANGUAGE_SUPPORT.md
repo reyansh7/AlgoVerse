@@ -23,6 +23,9 @@ guessed) has not been verified for them.
 **Python.** Numbers, strings, bytes, lists, tuples, dicts, sets, deques,
 `defaultdict`, `OrderedDict`, `Counter`, `array.array`, `bytearray`, named
 tuples, objects (including `__slots__`).
+Of a container with more than 1,000 items, only the first 1,000 are in its first
+record, marked `trunc`; later changes anywhere in it are recorded, and the
+recording is still `complete: true`.
 Gaps: `complex`, `Decimal`, `Fraction`, `memoryview`, subclasses of containers,
 subclasses of scalars that carry their own attributes.
 
@@ -125,7 +128,7 @@ its calls but no values, without a gap; method arguments are recorded as locals,
   Windows cannot pass such an argument faithfully, so the run is refused.
 - **`--timeout` with a debugger:** the limit is checked between debugger steps, so a single long
   step can overrun it by up to 15 s.
-- **Speed:** median per program on the benchmark sets is 0.2 to 0.3 s (Python),
-  about 1.9 s (Java), and for C++ 1.5 to 1.9 s on Linux and 5.2 to 6.5 s on
-  Windows. The 3 s target is not met for C++ on Windows. Other languages have not
-  been measured.
+- **Speed:** median per program on the benchmark sets is under 0.2 s (Python),
+  1.1 to 1.5 s (Java), and for C++ about 1.5 s on Linux and 4 to 5 s on Windows.
+  The 3 s target is not met for C++ on Windows. Other languages have not been
+  measured.

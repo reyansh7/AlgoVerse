@@ -1,69 +1,88 @@
 # Performance report
 
-Measured 2026-12-14 on Windows 11 (CPython 3.13, w64devkit GCC 16.2, GDB 18.1),
-from a frozen copy of commit `0809b64` outside OneDrive, one program at a time on
-an idle laptop.
+Measured 2026-12-14 from a frozen copy of commit `83d939a` outside OneDrive, one program at a time,
+on one laptop (HP Omen 16, Ryzen 7 7840HS) with nothing else running (2% load after the run).
+Windows 11: CPython 3.13.11, w64devkit GCC 16.2, GDB 18.1, JDK 26. Linux: Ubuntu under WSL2:
+CPython 3.14.4, GCC 15.2, GDB 17.1, OpenJDK 25. macOS has not been measured.
 
-**The 3 s target is met for Python, Java and, at the median, for C++ on Linux. It
-is not met for C++ on Windows.** No speed was gained by recording less.
+**The 3 s target is met for Python and Java, and for typical C++ programs on Linux. It is not met
+for C++ on Windows.** No speed was gained by recording less.
 
-## Windows benchmark sets (traced wall time per program, seconds)
+## Benchmark sets (traced wall time per program, seconds)
 
-| Set | Programs | p50 | p95 | max | untraced p50 | at or under 3 s |
+`python benchmarks/unseen/run.py --jobs 1` and `python benchmarks/fresh/run.py --jobs 1`. All 250
+programs matched their ground truth on both systems.
+
+| Windows set | Programs | p50 | p95 | max | untraced p50 | at or under 3 s |
 |---|---|---|---|---|---|---|
-| Python | 62 | 0.27 | 0.47 | 0.52 | 0.11 | 62 |
-| Python, second set | 33 | 0.24 | 0.30 | 0.32 | 0.09 | 33 |
-| Java | 44 | 1.90 | 2.73 | 3.32 | 0.13 | 42 |
-| Java, second set | 34 | 1.94 | 2.69 | 4.64 | 0.13 | 33 |
-| C++ | 44 | 6.54 | 12.34 | 25.74 | 0.22 | 0 |
-| C++, second set | 33 | 5.23 | 12.25 | 42.07 | 0.26 | 1 |
+| Python | 62 | 0.17 | 0.19 | 0.30 | 0.07 | 62 |
+| Python, second set | 33 | 0.17 | 0.19 | 0.20 | 0.06 | 33 |
+| Java | 44 | 1.51 | 2.03 | 2.60 | 0.10 | 44 |
+| Java, second set | 34 | 1.51 | 2.08 | 2.83 | 0.11 | 34 |
+| C++ | 44 | 4.90 | 9.27 | 24.69 | 0.25 | 2 |
+| C++, second set | 33 | 4.36 | 10.46 | 35.37 | 0.25 | 6 |
 
-All 250 programs matched their ground truth. The slowest are `n_queens` (C++,
-26 s) and `backtracking_permutations` (C++, 42 s), both deep recursion.
-
-Untraced Python was slower on this run than on the earlier one (0.11 against
-0.08 s), and traced time rose by the same ratio. A run made while a game was
-using two cores measured Java at 2.2 to 2.9 s; do not compare timings taken on
-a busy machine.
-
-## Linux benchmark sets
-
-Ubuntu under WSL2 on the same laptop (CPython 3.14, GCC 15.2, GDB 17.1,
-OpenJDK 25), second run of 2026-12-14. All 250 programs matched.
-
-| Set | Programs | p50 | max |
+| Linux set | Programs | p50 | max |
 |---|---|---|---|
-| Python | 62 / 33 | 0.08 / 0.06 | 0.17 / 0.08 |
-| Java | 44 / 34 | 1.22 / 1.26 | 2.21 / 3.75 |
-| C++ | 44 | 1.87 | 12.38 |
-| C++, second set | 33 | 1.51 | 48.78 |
+| Python | 62 / 33 | 0.06 / 0.05 | 0.10 / 0.07 |
+| Java | 44 / 34 | 1.11 / 1.16 | 2.01 / 3.40 |
+| C++ | 44 | 1.45 | 10.93 |
+| C++, second set | 33 | 1.43 | 44.21 |
 
-macOS has not been measured.
+The slowest programs are deep recursion: `n_queens` and `backtracking_permutations`.
 
-## Java first run and repeat run
+Timings on this laptop move with its load: earlier runs the same day measured Windows medians up to
+40% higher for Java and C++.
 
-A recursive quicksort, five runs each. A first run uses a changed source file, so
-nothing compiled is reused: median 1.51 s (1.46 to 1.72). Repeat run: median
-0.89 s (0.89 to 1.10).
+## First run, repeat run, compile cache
+
+`python benchmarks/unseen/perf.py`. A first run compiles; a repeat run reuses the compiled binary.
+
+| Program | Windows first / repeat | Linux first / repeat | Events | Recording |
+|---|---|---|---|---|
+| Python quicksort | 0.18 / 0.18 | 0.05 / 0.05 | 191 | 23 KB |
+| Python Dijkstra | 0.17 / 0.17 | 0.05 / 0.05 | 183 | 24 KB |
+| Java quicksort | 2.47 / 0.96 | 2.02 / 0.55 | 190 | 24 KB |
+| Java Dijkstra | 2.61 / 1.09 | 2.36 / 0.87 | 213 | 30 KB |
+| C++ quicksort | 6.39 / 3.71 | 1.67 / 0.73 | 178 | 23 KB |
+| C++ Dijkstra | 7.33 / 5.37 | 4.52 / 3.34 | 131 | 18 KB |
+
+Event counts are the Windows ones.
+
+## Import cost and Studio size
+
+- `import algoverse`: 17.7 ms over a bare interpreter (`benchmarks/m7/gate.py`, limit 30 ms).
+- Studio's first load: 152 KB of compressed script and style.
+- Studio rendering speed was not measured again for this release. The last recorded figure is a
+  32 ms p95 frame at 50,000 elements, short of 60 frames per second
+  (`benchmarks/m5/results-paint.json`).
+
+## Large recordings and memory
+
+Linux, Python, peak resident memory of the largest process in the run.
+
+| Program | Time | Events | On disk | Peak memory | Recording |
+|---|---|---|---|---|---|
+| 500,000-iteration loop | 5.1 s | 1,411,585 | 181 MB | 766 MB | cut at the size limit, marked incomplete |
+| 1,500,000-iteration loop | 5.8 s | 1,525,115 | 200 MB | 838 MB | cut at the size limit, marked incomplete |
+
+Both programs printed their correct output. **A long-running program can cost most of a gigabyte of
+memory** before the 200 MB recording limit stops it. Memory for C++ and Java was not measured.
 
 ## Cases that stay slow
 
 | Case | Time |
 |---|---|
-| C++ recursion 900 calls deep | about 84 s (was 148 s) |
+| C++ recursion 900 calls deep | about 84 s on Windows |
 | Java recursion 900 calls deep | about 5 s |
 | Python, a linked list of 3000 nodes | about 10 s |
 
-The Python case is slow because every line re-reads everything reachable.
+These three were measured at commit `0809b64`. The Python case is slow because every line re-reads
+everything reachable.
 
-## Why C++ is slow
+## Why C++ is slow on Windows
 
-Nearly all of the time is GDB stepping. On Windows each resume costs about 19 ms
-and each separately sent command about 15 ms. Queries now travel with the step,
-the compiler check is cached and deep stacks are read from the top.
-
-A measurement with a Python-enabled GDB stepped and read locals at about 6 ms per
-step. That run covered only 73 steps and decoded no containers or objects, so it
-is a floor, not a forecast. A real in-process backend is a rewrite of the adapter,
-and the bundled GDB has no Python support, so it also means shipping another
-debugger. Nothing was built.
+Nearly all of the time is GDB stepping: each resume costs about 19 ms and each separately sent
+command about 15 ms. Queries travel with the step, the compiler check is cached and deep stacks are
+read from the top. A faster design needs an in-process GDB backend, which the bundled debugger cannot
+host. Nothing was built.
