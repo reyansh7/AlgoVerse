@@ -48,30 +48,31 @@ def test_python_exit_status_adds_nothing_to_stderr(tmp_path):
     assert (code, out, err) == (3, b"", b"e\n")
 
 
-def _what_gdb_reports(program, native_status) -> str:
-    """For a failing status assertion: GDB's own account of how the program ended."""
-
-    script = "".join((
-        "-exec-run\n",
-        "-data-evaluate-expression \"(unsigned)$_siginfo.ExceptionCode\"\n",
-        "-stack-list-frames 0 3\n",
-        "-exec-continue\n",
-        "-data-evaluate-expression $_exitcode\n",
-        "-list-thread-groups\n",
-        "-gdb-exit\n"))
-    proc = subprocess.Popen([find_gdb(), "--interpreter=mi", "--nx", "-q", program.name], cwd=program.parent,
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+def _what_gdb_reports(folder) -> str:
+    """For a failing status assertion on Windows: how each way of linking ends,
+    untraced and under GDB with the runtime's own exception filter stood in for."""
+    commands = ("-exec-run", '-interpreter-exec console "signal 0"',
+                '-data-evaluate-expression "(unsigned)$_siginfo.ExceptionCode"', "-stack-list-frames 0 8",
+                "-exec-continue", "-data-evaluate-expression $_exitcode", "-gdb-exit")
     seen = []
-    try:
-        for line in script.splitlines(keepends=True):
-            proc.stdin.write(line.encode())
-            proc.stdin.flush()
-            time.sleep(3)
-        seen.append(proc.communicate(timeout=30)[0].decode("utf-8", "replace"))
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        proc.kill()
-        seen.append(repr(exc))
-    return f"native={native_status}\n" + "".join(seen)
+    for name, flags in (("dynamic", []), ("static", ["-static"])):
+        program = folder / f"{name}.exe"
+        subprocess.run([find_cxx(), "-g", "-O0", *flags, "-std=c++17", "main.cpp", "-o", program.name], cwd=folder)
+        native = subprocess.run([str(program)], cwd=folder, capture_output=True, timeout=60)
+        seen.append(f"== {name}: native status {native.returncode} stderr {native.stderr!r}")
+        proc = subprocess.Popen([find_gdb(), "--interpreter=mi", "--nx", "-q", program.name], cwd=folder,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            for line in commands:
+                proc.stdin.write((line + "\n").encode())
+                proc.stdin.flush()
+                time.sleep(3)
+            out = proc.communicate(timeout=30)[0].decode("utf-8", "replace")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            proc.kill()
+            out = repr(exc)
+        seen += [line for line in out.splitlines() if not line.startswith(("=library", "=thread", "(gdb)"))]
+    return "\n".join(seen)
 
 
 @needs_cxx
@@ -83,7 +84,7 @@ def test_cxx_uncaught_exception_ends_as_it_does_untraced_and_is_not_caught(tmp_p
     subprocess.run([find_cxx(), "-std=c++17", "main.cpp", "-o", "native.exe"], cwd=tmp_path, check=True)
     native = subprocess.run([str(tmp_path / "native.exe")], cwd=tmp_path, capture_output=True, timeout=60)
     if code & 0xFFFFFFFF != native.returncode & 0xFFFFFFFF:  # captured output is not truncated
-        print(_what_gdb_reports(tmp_path / "native.exe", native.returncode))
+        print(_what_gdb_reports(tmp_path))
     assert (code & 0xFFFFFFFF, out) == (native.returncode & 0xFFFFFFFF, b"before\n"), err
     assert native.stderr.replace(b"\r", b"") in err
     kinds = [e["k"] for e in events]
