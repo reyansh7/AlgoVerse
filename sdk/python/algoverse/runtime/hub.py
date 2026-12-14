@@ -32,6 +32,7 @@ import os
 import re
 import secrets
 import signal
+import socket
 import sys
 import socketserver
 import threading
@@ -48,6 +49,19 @@ TOKEN_HEADER = "X-Algoverse-Token"
 # stale process instead of reusing one that still writes zero-byte recordings.
 HUB_PROTOCOL = 3
 CODE_SECONDS = 60.0  # how long a browser has to redeem its launch code
+
+
+def peer_uid(client_port: int, server_port: int, table: Path = Path("/proc/net/tcp")) -> int | None:
+    """The user owning a loopback connection to us, where Linux tells. None when it does not."""
+    try:
+        rows = table.read_text(encoding="ascii").splitlines()[1:]
+    except (OSError, ValueError):
+        return None
+    for row in rows:
+        fields = row.split()
+        if len(fields) > 7 and fields[1].endswith(f":{client_port:04X}") and fields[2].endswith(f":{server_port:04X}"):
+            return int(fields[7])
+    return None
 
 
 def token_proof(token: str, nonce: str) -> str:
@@ -141,6 +155,11 @@ class HubSession:
 class HubServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32":  # else another program may bind the same port and share its clients
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, addr=("127.0.0.1", 0), *, token: str | None = None, idle_timeout: float = 600.0,
                  home: Path | None = None, studio_dir: Path | None = None, persist: bool = True) -> None:
@@ -311,6 +330,11 @@ class HubHandler(BaseHTTPRequestHandler):
             return self._send(400, b"bad length")
         code = self.rfile.read(n).decode("ascii", "replace")
         self._body_read = True
+        # Another user can read the code on the browser's command line and race the
+        # page for it. Root and unknown owners (a WSL or container relay) pass.
+        owner = peer_uid(self.client_address[1], self.server.server_address[1])
+        if owner not in (None, 0) and hasattr(os, "getuid") and owner != os.getuid():
+            return self._send(403, b"another user's connection")
         with self.server.lock:
             expires = self.server.codes.pop(code, 0.0)
         if expires < time.monotonic():

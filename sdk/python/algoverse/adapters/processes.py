@@ -47,8 +47,24 @@ if os.name == "nt":
         return bool(_kernel.SetInformationJobObject(job, _EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)))
 
 
+def _check_batch_arguments(command: list[str]) -> None:
+    """Windows runs ``.cmd`` and ``.bat`` through cmd.exe, which re-reads the arguments.
+
+    ``subprocess`` quotes only what has a space, so ``& | < > ^`` in an
+    unquoted argument would run as commands; ``%`` and ``"`` do even when quoted.
+    """
+    if os.name != "nt" or not command or not str(command[0]).lower().endswith((".cmd", ".bat")):
+        return
+    for argument in command[1:]:
+        text = str(argument)
+        unquoted = not text or (" " not in text and "\t" not in text)
+        if "%" in text or '"' in text or unquoted and any(ch in text for ch in "&|<>^"):
+            raise OSError(f"{command[0]} runs through cmd.exe, which would not pass on the argument {text!r}")
+
+
 def spawn(command: list[str], **kwargs: Any) -> subprocess.Popen:
     """``subprocess.Popen`` for a debugger whose children must not be left behind."""
+    _check_batch_arguments(command)
     proc = subprocess.Popen(command, **kwargs)
     if os.name == "nt":
         job = _kernel.CreateJobObjectW(None, None)
