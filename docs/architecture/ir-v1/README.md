@@ -100,6 +100,26 @@ User interfaces MUST make the distinction visible (e.g. a marker on inferred/ann
   today, JS/C++/Java later) emits the same shape; readers ignore unknown codes.
   These optional fields were added during M2 and are additive within 1.0.
 
+### Program output (`x-io`)
+
+`x-io`: `{stream: "stdout"|"stderr", text, bytes, truncated?, lossy?}`, `p: "observed"`. An
+extension kind (it starts with `x-`, so a reader that does not know it ignores it) that holds what
+the program itself wrote to one stream, copied at the point where the adapter already passes the
+bytes on, so the program's real stdout, stderr and exit status are unchanged.
+
+- At most one event per stream, written just before `session.end`; a stream that wrote nothing has
+  none. The text is the **whole run**, not tied to a step: Studio shows it in the Output tab and says so.
+- `bytes` is how much the program wrote. `text` holds at most 256 KiB (262,144 bytes) of a stream.
+  If more was written, `truncated` is `true` and the producer also emits a `gap` with `reason:
+  "max_bytes"`, `scope: "values"`, so the recording is **not** `complete` (the same rule as every
+  other value that was cut).
+- Nothing is invented: bytes that are not valid UTF-8 are replaced by U+FFFD and `lossy` is `true`.
+  A reader must render `text` as text, never as markup.
+- Written by the Python, C/C++/Rust (GDB) and Java adapters. Output that bypasses the adapter's own
+  stream handling is not copied: Python writes below `sys.stdout` (`os.write(1, ...)`, a child
+  process), and a Java run on an interactive terminal (which gets an `output_not_captured` `diag`).
+  The JavaScript, TypeScript, Go and C# adapters do not record output.
+
 ## 6. Values and snapshots
 
 A **Value** is one of:

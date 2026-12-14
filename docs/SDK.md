@@ -1,4 +1,4 @@
-# SDK and CLI reference (0.2.0)
+# SDK and CLI reference (0.2.0b1)
 
 ## Command line
 

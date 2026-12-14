@@ -4,6 +4,10 @@
 debugger, records what it actually did, and replays it step by step: values, comparisons, writes, the
 call stack, and the structures you built. No animation code, no account, no API key, no cloud.
 
+> **Beta (`0.2.0b1`).** A pre-release for people who want to try it and report problems. Python and
+> Java have the fewest known gaps; C++ works with [named gaps](LANGUAGE_SUPPORT.md) and is slow on
+> Windows. Read [Limitations](#limitations) before relying on it.
+
 [![CI](https://github.com/reyansh7/AlgoVerse/actions/workflows/ci.yml/badge.svg)](https://github.com/reyansh7/AlgoVerse/actions/workflows/ci.yml)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
@@ -23,6 +27,8 @@ call stack, and the structures you built. No animation code, no account, no API 
   Very large values are shown cut short and marked as such.
 - **Same behaviour as without it.** stdin, stdout, stderr and exit status are kept; Algoverse's own
   messages go to stderr, prefixed `algoverse:`.
+- **Shows what the program printed.** Studio's Output tab holds its stdout and stderr (up to 256 KiB
+  each) for the whole run. It is not tied to the current step, and an exported HTML file contains it.
 - **Offline.** The viewer is inside the package. A recording can be exported as one HTML file.
 
 ## Language support
@@ -42,6 +48,10 @@ Algoverse is not on PyPI yet, so build the wheel from this repository. You need 
 and Node 22+ (Node is only needed to build the viewer, not to use the package). On Windows write
 `python`; on Linux and macOS it may be `python3`.
 
+The version is a PEP 440 pre-release (`0.2.0b1`). When it is uploaded, `pip` will not pick it by
+default: you will need `pip install --pre algoverse` or an exact `algoverse==0.2.0b1`. The Python
+package has no runtime dependencies.
+
 ```bash
 git clone https://github.com/reyansh7/AlgoVerse.git
 cd AlgoVerse
@@ -52,7 +62,7 @@ cd ..
 python -m venv .venv
 source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
 python -m pip wheel ./sdk/python --no-deps -w dist
-python -m pip install dist/algoverse-0.2.0-py3-none-any.whl
+python -m pip install dist/algoverse-0.2.0b1-py3-none-any.whl
 ```
 
 Then:
@@ -127,6 +137,11 @@ speed). Details and method: [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md).
 
 Deep recursion costs much more: the slowest benchmark program took 44 s.
 
+C++ on Windows is slow because every executed line is a debugger stop (about 13 to 21 ms each) and
+none are skipped: a program with 394 events took about 5 s and one with 1,721 events took about 36 s,
+so anything beyond roughly 100 steps misses a 3 s target. A shorter recording would be a different
+recording, so this is a known limit, not something to be tuned away.
+
 ## How it works
 
 ```mermaid
@@ -150,6 +165,14 @@ See [Architecture](docs/ARCHITECTURE.md), the [SDK and CLI reference](docs/SDK.m
 - C++ and Java read piped input to the end before the program starts, so interactive
   (request and response) judge problems deadlock.
 - A program that runs forever is not stopped unless you pass `--timeout`.
+- The Output tab is the whole run's output, not the output at the current step. Output written
+  below the language's normal streams (a Python `os.write(1, ...)` or child process, or a Java run on
+  an interactive terminal) is not copied, and JavaScript, TypeScript, Go and C# do not record output.
+- This is a beta: the benchmark programs are a sample, and a program unlike them may be shown
+  wrongly. Where Algoverse knows it could not read something, it says so and marks the recording
+  incomplete.
+- The original Next.js web app is archived in [`legacy/web-app`](legacy/web-app/README.md). It is not
+  part of the package, is unsupported, and has known vulnerable dependencies; do not run it.
 
 The full list is in [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md). Problems: see
 [Troubleshooting](docs/TROUBLESHOOTING.md).

@@ -4,8 +4,11 @@
 
 | Version | Security fixes |
 |---|---|
-| 0.2.x | yes |
+| 0.2.x (currently the `0.2.0b1` beta) | yes |
 | older | no |
+
+This is a beta: it has not had an independent security review. The checks below describe what was
+tested, not a guarantee.
 
 ## Reporting a vulnerability
 
@@ -24,6 +27,12 @@ a debugger and a subprocess do not contain it. Only trace code you would run any
 - A recording holds the values your program held, including anything secret it read. So does an
   exported HTML file. Treat both like logs. Session files are under
   `%LOCALAPPDATA%\Algoverse\sessions` on Windows and `~/.local/share/algoverse` elsewhere.
+- A recording also holds everything the program printed to stdout and stderr (up to 256 KiB per
+  stream), and the exported HTML file does too. A secret the program prints is in the recording
+  even if no variable ever held it. Studio shows that text as plain text, never as markup.
+- Dependencies: the Python package has none at runtime. `npm audit` on Studio (the part bundled into
+  the wheel) and on the repository's workspace tooling reported 0 vulnerabilities when this beta was
+  prepared. Re-run it; advisories appear over time.
 
 ## Known limitations on a machine shared with other users
 
@@ -37,6 +46,14 @@ a debugger and a subprocess do not contain it. Only trace code you would run any
   Nothing in `algoverse run` or `@trace` starts it.
 - The Studio address, token included, is printed on stderr; a CI log or a screen recording would
   capture it. It works only on the same machine while the hub runs.
+
+## The archived web app
+
+The repository still contains the original Next.js web app, moved to
+[`legacy/web-app`](legacy/web-app/README.md). When it was archived, its last pinned dependency set had
+20 known advisories (2 critical, 9 high, 7 moderate, 2 low), and its lockfile was removed so they are
+no longer committed. It is **not** in the wheel or sdist, nothing in `algoverse run` or Studio starts
+it, and CI does not build it. It is unsupported: do not run it, and never expose it to a network.
 
 ## Trust in a recording
 

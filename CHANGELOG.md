@@ -4,7 +4,44 @@ All notable changes to the Algoverse product (Python SDK + Studio) are
 documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.2.0 were not published to PyPI.
 
-## 0.2.0 (2026-12-14)
+## 0.2.0b1 (unreleased; the first beta)
+
+The first beta is this `0.2.0` work with the changes below. Nothing has been uploaded to PyPI or
+TestPyPI yet.
+
+### Added
+
+- The program's own stdout and stderr are kept in the recording (`x-io` events, one per stream, up
+  to 256 KiB each; see the IR spec) and shown in a new **Output** tab in Studio, including in exported
+  HTML files. Python, Java and C++ are covered; a longer stream is cut, gets a `max_bytes` gap and
+  marks the recording incomplete. The terminal output and exit status of the traced program are
+  unchanged.
+- `tests/test_version_consistency.py` fails if the package version and the `adapter_version` in
+  any adapter disagree.
+
+### Fixed
+
+- Studio's **Finished** step pointed at a stale source line when an earlier call returned a value and
+  `main` then continued. It now shows the line where execution ended and, in that case, says
+  "last call X returned V".
+
+### Changed
+
+- The version is the PEP 440 pre-release `0.2.0b1`.
+- The Next.js web app moved to `legacy/web-app`, and its lockfile was removed (it pinned 20
+  advisories, 2 critical). The root `package.json` now holds only workspace tooling; a fresh install
+  audits at 0 vulnerabilities. Nothing in the wheel, sdist, Studio or CI used the app. The architecture
+  gate still scans the archived layers (104 files before and after) and now fails if a scanned layer is
+  missing, which exposed a dead entry for the retired `packages/player-embed`.
+- The corpus goldens for the sample traces were renamed to follow them; their contents are unchanged.
+
+### Known
+
+- The archived app's own tests: 78 run, 76 pass, 2 golden mismatches that were already failing and were
+  not regenerated.
+- C++ on Windows is slow because no step is skipped (see `LANGUAGE_SUPPORT.md`).
+
+## 0.2.0 work (2026-12-14; never uploaded, folded into 0.2.0b1)
 
 ### Security and correctness
 

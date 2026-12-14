@@ -77,6 +77,23 @@ still show its earlier order, without a gap.
 integers, dictionaries. Objects and other types are gaps. A method written on a single line records
 its calls but no values, without a gap; method arguments are recorded as locals, not as arguments.
 
+## Program output (the Output tab)
+
+Studio's Output tab shows what the program printed to stdout and stderr over the **whole run**; it
+is not tied to the current step. The recording keeps it as `x-io` events (see the
+[IR spec](docs/architecture/ir-v1/README.md)). Each stream is kept up to 256 KiB; beyond that the
+text is cut, the recording gets a `max_bytes` gap and is marked incomplete.
+
+| Language | Output recorded |
+|---|---|
+| Python, Java, C++ | Yes. Checked: the terminal bytes and the exit status are identical to the untraced program |
+| C, Rust | The same adapter code as C++; not separately tested |
+| JavaScript, TypeScript, Go, C# | No |
+
+Not copied: Python output written below `sys.stdout` (`os.write(1, ...)`, a child process), and a Java
+run on an interactive terminal (a `diag` says so). Bytes that are not valid UTF-8 are replaced and
+marked `lossy`.
+
 ## Known limits
 
 - **C and C++ memory:** memory that was allocated but not yet written is shown
@@ -136,3 +153,13 @@ its calls but no values, without a gap; method arguments are recorded as locals,
   1.1 to 1.5 s (Java), and for C++ about 1.5 s on Linux and 4 to 5 s on Windows.
   The 3 s target is not met for C++ on Windows. Other languages have not been
   measured.
+- **C++ on Windows records every step, and each costs time.** The debugger pauses at every line, and
+  each pause takes about 13 to 21 ms here: a program with 394 events took about 5 s, and one with
+  1,721 events took about 36 s (measured on the development machine). Steps are not skipped to save
+  time, because a shorter recording would be a different recording. Expect a program of more than
+  about 100 steps to miss 3 s. Linux is faster (about 1.5 s median on the benchmark set).
+- **Uninitialized C and C++ variables show real leftovers.** As said above, a scalar is `null` until
+  a line has run. After the line that declares a variable but never assigns it (`int lo, hi;`) has run,
+  it is recorded with whatever the memory holds, which can differ from one run to the next
+  (observed: the same traced program gave 32758 in some runs and 32759 in others, with the old and
+  the new code alike).
