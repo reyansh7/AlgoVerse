@@ -21,7 +21,7 @@
  * - Generic scene (fallback): variable and container changes.
  */
 import { IrStream } from "./stream";
-import { apply, display, emptyState, numeric, valueKey, type State } from "./replay";
+import { display, numeric, valueKey, type State } from "./replay";
 import type { IrEvent, Value } from "./types";
 import { findFault, type Fault } from "./fault";
 import { Replay } from "./replay";
@@ -30,7 +30,7 @@ import { assignsName, causalLoc } from "./attribution";
 import { opRef, streamHasString, wantsStructureScene, choosePanels, type OpRef } from "./structures";
 import { Engine, type EngineStep } from "./engine/engine";
 import type { StepNote } from "./engine/note";
-import { cursorsAt, cursorTargets, discoverCursors, discoverWindows } from "./cursors";
+import { discoverCursors, discoverWindows } from "./cursors";
 
 export type StepProvenance = "observed" | "reconstructed" | "inferred";
 export type SceneKind = "array" | "graph" | "structures" | "generic";
@@ -212,24 +212,6 @@ interface Scan {
   returnRef?: number;
 }
 
-/** For each event index, names (`fr:name`) that have a store before the next line/branch/exit. */
-function buildNextStoreNameIndex(events: IrEvent[]): Array<Set<string>> {
-  const out: Array<Set<string>> = new Array(events.length);
-  const frontier = new Set<string>();
-  const clearFr = (fr: number | undefined) => {
-    if (fr === undefined) return;
-    const prefix = `${fr}:`;
-    for (const key of frontier) if (key.startsWith(prefix)) frontier.delete(key);
-  };
-  for (let i = events.length - 1; i >= 0; i--) {
-    out[i] = new Set(frontier);
-    const e = events[i];
-    if (e.k === "line" || e.k === "branch" || e.k === "frame.exit") clearFr(e.fr);
-    else if (e.k === "var.set" && e.fr !== undefined) frontier.add(`${e.fr}:${e.name}`);
-  }
-  return out;
-}
-
 function scan(events: IrEvent[]): Scan {
   const s: Scan = { objects: new Map(), muts: new Map(), entryArgs: [], argOids: new Set() };
   for (const e of events) {
@@ -362,120 +344,10 @@ function currentLine(state: State, fr?: number): { fid?: number; line?: number }
   return f ? { fid: f.fid, line: f.line } : {};
 }
 
-// ------------------------------------------------------------------ compare inference
-const CMP_RE = /^(.*?)\s*(<=|>=|==|!=|<|>)\s*(.*?)$/;
-
-interface Operand { index?: number; value: number; text: string }
-
-function evalIndex(expr: string, locals: Record<string, Value>): number | null {
-  const toks = expr.replace(/\s+/g, "").match(/[A-Za-z_][A-Za-z_0-9]*|\d+|[+-]/g);
-  if (!toks || toks.join("") !== expr.replace(/\s+/g, "")) return null;
-  let total = 0;
-  let sign = 1;
-  let expectTerm = true;
-  for (const t of toks) {
-    if (t === "+" || t === "-") {
-      if (expectTerm && t === "-") { sign = -sign; continue; }
-      if (expectTerm) return null;
-      sign = t === "+" ? 1 : -1;
-      expectTerm = true;
-      continue;
-    }
-    if (!expectTerm) return null;
-    let v: number | null;
-    if (/^\d+$/.test(t)) v = Number(t);
-    else {
-      const lv = locals[t];
-      v = lv && lv.t === "int" && "v" in lv ? lv.v : null;
-    }
-    if (v === null) return null;
-    total += sign * v;
-    sign = 1;
-    expectTerm = false;
-  }
-  return expectTerm ? null : total;
-}
-
-function parseOperand(text: string, arrNames: Set<string>, arr: number[], locals: Record<string, Value>): Operand | null {
-  const t = text.trim();
-  const m = /^([A-Za-z_][A-Za-z_0-9]*)\s*\[(.+)\]$/.exec(t);
-  if (m) {
-    if (!arrNames.has(m[1])) return null;
-    let idx = evalIndex(m[2], locals);
-    if (idx === null) return null;
-    if (idx < 0) idx += arr.length;
-    if (idx < 0 || idx >= arr.length) return null;
-    return { index: idx, value: arr[idx], text: t };
-  }
-  if (/^-?\d+(\.\d+)?$/.test(t)) return { value: Number(t), text: t };
-  if (/^[A-Za-z_][A-Za-z_0-9]*$/.test(t)) {
-    const lv = locals[t];
-    const n = numeric(lv);
-    if (n === null || !lv || (lv.t !== "int" && lv.t !== "float")) return null;
-    return { value: n, text: t };
-  }
-  return null;
-}
-
-function cmp(op: string, a: number, b: number): boolean {
-  switch (op) {
-    case "<": return a < b;
-    case "<=": return a <= b;
-    case ">": return a > b;
-    case ">=": return a >= b;
-    case "==": return a === b;
-    default: return a !== b;
-  }
-}
-
-function inferCompare(lineText: string, arrNames: Set<string>, arr: number[], locals: Record<string, Value>) {
-  let s = lineText.replace(/#.*$/, "").trim();
-  const kw = /^(if|elif|while)\s+(.*?):?\s*$/.exec(s);
-  if (!kw) return null;
-  s = kw[2].replace(/:$/, "").trim();
-  if (/\b(and|or|not|in|is)\b/.test(s) || /[()]/.test(s.replace(/\[[^\]]*\]/g, ""))) return null;
-  if ((s.match(/<=|>=|==|!=|<|>/g) ?? []).length !== 1) return null;
-  const m = CMP_RE.exec(s);
-  if (!m) return null;
-  const l = parseOperand(m[1], arrNames, arr, locals);
-  const r = parseOperand(m[3], arrNames, arr, locals);
-  if (!l || !r || (l.index === undefined && r.index === undefined)) return null;
-  return { op: m[2], l, r };
-}
-
 function isUserFn(name: string | undefined, implicit?: boolean): boolean {
   return !!name && !implicit && !name.startsWith("<");
 }
 
-function scalarText(v: Value | undefined): string | null {
-  if (!v) return null;
-  if (v.t === "int" || v.t === "float" || v.t === "bool") return display(v);
-  if (v.t === "str" && typeof v.v === "string" && v.v.length <= 32) return display(v);
-  return null;
-}
-
-/** Subscripts of the drawn list on one source line, evaluated from the replayed locals. */
-function readSlots(line: string, names: Set<string>, locals: Record<string, Value>, len: number): number[] {
-  const out: number[] = [];
-  for (const name of names) {
-    const re = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\[([^\\]\\n]+)\\]`, "g");
-    for (const m of line.matchAll(re)) {
-      const ix = evalIndex(m[1], locals);
-      if (ix !== null && ix >= 0 && ix < len && !out.includes(ix)) out.push(ix);
-    }
-  }
-  return out;
-}
-
-function argText(state: State, v: Value): string {
-  if (v.t === "ref") {
-    const o = state.objects.get(v.oid);
-    if (!o) return "…";
-    const n = o.kind === "dict" ? o.entries.length : o.items.length;
-    return `${o.kind} of ${n}`;
-  }
-  return scalarText(v) ?? display(v);
-}
 
 // ------------------------------------------------------------------ array / graph (presentation only)
 // Step lists for array and graph come exclusively from Engine via analyseScenes.
