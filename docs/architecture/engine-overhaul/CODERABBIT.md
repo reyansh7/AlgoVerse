@@ -48,5 +48,7 @@ Count: 25 unique actionable items; review UI listed 28 including duplicates of t
 | `m6.spec.ts` visual | mobile screenshot mismatch | fixed | Snapshots updated for grain-control chrome, then again for phone transport stack (≤520px) — controls band only |
 | `m6.spec.ts` phone controls | `.ctl-mid` past panel edge | fixed | Stack controls at ≤520px; shrink transport buttons |
 | `causal-line.spec.ts` | missing `index-span` on Java Jump | fixed | discoverWindows includes for-loop `l`/`r` bounds |
-| `latency.spec.ts` | first marks never appear | fixed | empty map/set draw muted rect; C++ uncaught no longer kills mid-terminate |
+| `latency.spec.ts` | first marks never appear | fixed | empty map/set draw muted rect; C++ uncaught no longer kills mid-terminate; GenericStage always exposes `data-testid` + drawable chip for scalar-only first frames |
+| `explainLoopLine` | if/elif narrated as loops | fixed | `recognize.ts` requires `while`/`for`; regression in `explain-loop.test.ts` |
+| coverage `obj.free` | counted as reconstruction | fixed | lifecycle metadata in `coverage.ts`; regression in `coverage.test.ts` |
 | C++ run parity | exit 1 vs abort −6 / terminate `_Exit(7)` | fixed | gdbmi continues until process exit after uncaught |

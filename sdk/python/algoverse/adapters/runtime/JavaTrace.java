@@ -333,8 +333,12 @@ public class JavaTrace {
             } catch (Exception ignored) {
                 try { exit = proc.exitValue(); } catch (Exception ignored2) { exit = 0; }
             }
-            outT.join(2000);
-            errT.join(2000);
+            // Drain stdout/stderr fully after the debuggee exits. A short join
+            // under CI load can drop the program's last #s/#r lines, which the
+            // oracle then reports as "program behaviour differs".
+            outT.join();
+            errT.join();
+            try { System.out.flush(); System.err.flush(); } catch (Exception ignored) {}
         }
         String outcome = timedOut ? "timeout" : (uncaught && exit != 0) ? "exception" : "return";
         Map<String, Object> end = new LinkedHashMap<>();

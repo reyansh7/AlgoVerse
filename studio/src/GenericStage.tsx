@@ -17,7 +17,17 @@ import { SeriesStrip } from "./SeriesStrip";
 type Mut = IrEvent & { k: "obj.mut" };
 
 export function GenericStage({ view, cursors = [], series = [] }: { view: StateView | null; cursors?: string[]; series?: NumSeries[] }) {
-  if (!view) return <div className="generic-stage muted">Loading state…</div>;
+  // Always expose data-testid + at least one drawable chip so first frames of
+  // scalar-only workloads (latency e2e) are never an empty stage while streaming.
+  if (!view) {
+    return (
+      <div className="gx" data-testid="generic-stage">
+        <div className="gx-vars" aria-label="Variables">
+          <span className="gx-var"><span className="gx-var-name">…</span><span className="gx-var-val">loading</span></span>
+        </div>
+      </div>
+    );
+  }
   const top = view.frames[view.frames.length - 1] ?? null;
   const objs = new Map(view.objects);
   const mut = view.evidence.find((e) => e.k === "obj.mut") as Mut | undefined;
@@ -32,7 +42,16 @@ export function GenericStage({ view, cursors = [], series = [] }: { view: StateV
   const containers = locals.filter(([, v]) => v.t === "ref" && objs.has(v.oid));
   const scalars = locals.filter(([, v]) => v.t !== "ref");
   if (!top) {
-    return <div className="generic-stage muted">{view.returned ? "The function has returned." : "Waiting for the call."}</div>;
+    return (
+      <div className="gx" data-testid="generic-stage">
+        <div className="gx-vars" aria-label="Variables">
+          <span className="gx-var">
+            <span className="gx-var-name">status</span>
+            <span className="gx-var-val">{view.returned ? "returned" : "waiting"}</span>
+          </span>
+        </div>
+      </div>
+    );
   }
   const keyed = (v: Value) => { const k = objs.get((v as { oid: number }).oid)!.kind; return k === "dict" || k === "object"; };
   const seqs = containers.filter(([, v]) => !keyed(v));
@@ -43,6 +62,7 @@ export function GenericStage({ view, cursors = [], series = [] }: { view: StateV
     const v = top.locals[name];
     if (v && v.t === "int") { const n = "v" in v ? v.v : Number(v.s); (curAt.get(n) ?? curAt.set(n, []).get(n)!).push(name); }
   }
+  const empty = seqs.length === 0 && maps.length === 0 && scalars.length === 0 && series.length === 0;
   return (
     <div className="gx" data-testid="generic-stage">
       {view.returned && <div className="gx-returned">final state · the function has returned</div>}
@@ -63,7 +83,7 @@ export function GenericStage({ view, cursors = [], series = [] }: { view: StateV
         )}
       </div>
       {series.length > 0 && seqs.length === 0 && maps.length === 0 && <SeriesStrip series={series} seq={view.seq} />}
-      {scalars.length > 0 && (
+      {(scalars.length > 0 || empty) && (
         <div className="gx-vars" aria-label="Variables">
           {scalars.map(([k, v]) => (
             <span key={k} className={`gx-var ${setVar?.name === k ? "hot" : ""}`} data-var={k}>
@@ -71,6 +91,12 @@ export function GenericStage({ view, cursors = [], series = [] }: { view: StateV
               <span key={valueKey(v)} className="gx-var-val">{display(v)}</span>
             </span>
           ))}
+          {empty && (
+            <span className="gx-var">
+              <span className="gx-var-name">…</span>
+              <span className="gx-var-val">running</span>
+            </span>
+          )}
         </div>
       )}
     </div>

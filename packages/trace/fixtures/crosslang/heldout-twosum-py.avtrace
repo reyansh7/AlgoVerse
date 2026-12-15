@@ -1,0 +1,22 @@
+{"seq":0,"k":"session","t":0,"p":"observed","schema":"algoverse.ir","version":"1.0","session":"b18ec5c7-a6a8-4fd3-bea3-81f68ba88152","created":"2026-12-15T15:41:24.409+00:00","producer":{"lang":"python","runtime":"cpython 3.12.3","adapter":"algoverse-python","adapter_version":"0.2.0b1","backend":"sys.monitoring","capabilities":["frames","lines","branches","var.set","obj.mut:reconstructed","exceptions"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":2000000,"values":{"depth":3,"items":1000,"str_len":200},"max_bytes":200000000},"entry":"twosum.py"}
+{"seq":1,"k":"checkpoint","t":6314111,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":2,"k":"lane.start","t":6335799,"p":"observed","lane":0,"kind":"main","name":"MainThread","native":140205056716928}
+{"seq":3,"k":"source","t":7541437,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/heldout/twosum.py","sha256":"c6c7549117baa17fbaababa324cfac75c096ecb1219a04af2f3f27ec3e1a2a37","lang":"python","text":"def two_sum(a, t):\n    for i in range(len(a)):\n        for j in range(i + 1, len(a)):\n            if a[i] + a[j] == t:\n                return i + j\n    return -1\nprint(two_sum([2, 7, 11, 15], 9))\n"}
+{"seq":4,"k":"frame.enter","t":7964006,"p":"observed","lane":0,"fr":1,"fn":{"name":"<module>","qualname":"<module>","fid":1,"line":1,"implicit":true},"args":[]}
+{"seq":5,"k":"line","t":7972483,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":1}}
+{"seq":6,"k":"var.set","t":8007879,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":1},"scope":"global","name":"two_sum","v":{"t":"opaque","type":"function"}}
+{"seq":7,"k":"line","t":8011593,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":7}}
+{"seq":8,"k":"obj.new","t":8399632,"p":"observed","oid":1,"gen":1,"type":{"name":"list","module":"builtins","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":2},{"t":"int","v":7},{"t":"int","v":11},{"t":"int","v":15}],"len":4}}
+{"seq":9,"k":"frame.enter","t":8405967,"p":"observed","lane":0,"fr":2,"fn":{"name":"two_sum","qualname":"two_sum","fid":1,"line":1},"args":[{"name":"a","v":{"t":"ref","oid":1}},{"name":"t","v":{"t":"int","v":9}}],"parent":1}
+{"seq":10,"k":"line","t":8410005,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2}}
+{"seq":11,"k":"var.set","t":8423352,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":2},"scope":"local","name":"i","v":{"t":"int","v":0}}
+{"seq":12,"k":"line","t":8425346,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3}}
+{"seq":13,"k":"var.set","t":8432687,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":3},"scope":"local","name":"j","v":{"t":"int","v":1}}
+{"seq":14,"k":"line","t":8434035,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4}}
+{"seq":15,"k":"branch","t":8436576,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"dir":"taken","x":{"py":{"jump_if":true}}}
+{"seq":16,"k":"line","t":8438918,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5}}
+{"seq":17,"k":"frame.exit","t":8444158,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":1}}
+{"seq":18,"k":"frame.exit","t":8474735,"p":"observed","lane":0,"fr":1,"how":"return","v":{"t":"none"}}
+{"seq":19,"k":"lane.end","t":8554939,"p":"observed","lane":0}
+{"seq":20,"k":"x-io","t":8565975,"p":"observed","stream":"stdout","text":"1\n","bytes":2}
+{"seq":21,"k":"session.end","t":8572733,"p":"observed","outcome":"return","complete":true,"events":22,"dropped":0}

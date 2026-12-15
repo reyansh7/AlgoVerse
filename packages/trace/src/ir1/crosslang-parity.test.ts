@@ -5,7 +5,9 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { analyse } from "./semantics";
 import { IrStream } from "./stream";
 import type { AvtraceLine, IrEvent } from "./types";
@@ -109,14 +111,14 @@ test("renamed bound numeric input stays on the array planner", () => {
   assert.equal(a.scene, "array");
 });
 
-const CROSSLANG_DIR = "/tmp/av-crosslang";
+const CROSSLANG_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../fixtures/crosslang");
 const CROSSLANG_STEMS: { stem: string; scene: string; langs: string[] }[] = [
   { stem: "maxscan", scene: "array", langs: ["py", "cpp", "java"] },
   { stem: "binsearch", scene: "array", langs: ["py", "cpp", "java"] },
   { stem: "fib", scene: "structures", langs: ["py", "cpp", "java"] },
   { stem: "paths", scene: "structures", langs: ["py", "cpp", "java"] },
   { stem: "bfs", scene: "structures", langs: ["py", "cpp", "java"] },
-  { stem: "bfs_map", scene: "graph", langs: ["py", "cpp", "java"] },
+  { stem: "bfs_map", scene: "structures", langs: ["py", "cpp", "java"] },
   { stem: "freq", scene: "structures", langs: ["py", "cpp", "java"] },
   { stem: "alias", scene: "structures", langs: ["py", "cpp", "java"] },
   { stem: "strwindow", scene: "structures", langs: ["py", "cpp", "java"] },
@@ -126,17 +128,32 @@ const CROSSLANG_STEMS: { stem: string; scene: string; langs: string[] }[] = [
   { stem: "maxscan_alt", scene: "array", langs: ["py"] },
 ];
 
-test("recorded cross-lang suite shares dump-plans scene per stem", {
-  skip: !CROSSLANG_STEMS.every((row) => row.langs.every((lang) => existsSync(`${CROSSLANG_DIR}/${row.stem}-${lang}.avtrace`))),
-}, () => {
+test("recorded cross-lang suite shares dump-plans scene per stem", () => {
+  const missing = CROSSLANG_STEMS.flatMap((row) =>
+    row.langs.filter((lang) => !existsSync(`${CROSSLANG_DIR}/${row.stem}-${lang}.avtrace`))
+      .map((lang) => `${row.stem}-${lang}.avtrace`));
+  // Fixtures are committed under packages/trace/fixtures/crosslang — missing
+  // files are a hard failure (silent skip previously hid language skew).
+  assert.equal(
+    missing.length,
+    0,
+    `cross-lang fixtures missing under ${CROSSLANG_DIR}: ${missing.slice(0, 8).join(", ")}`
+      + (missing.length > 8 ? ` (+${missing.length - 8} more)` : "")
+      + "; regenerate via benchmarks/crosslang/README.md",
+  );
   for (const row of CROSSLANG_STEMS) {
     const scenes = row.langs.map((lang) => {
       const a = analyse(loadNdjson(`${CROSSLANG_DIR}/${row.stem}-${lang}.avtrace`));
-      return { lang, scene: a.scene, steps: a.steps.length };
+      return { lang, scene: a.scene, steps: a.steps.length, panels: a.engine?.panels?.map((p) => p.kind) };
     });
     for (const s of scenes) assert.equal(s.scene, row.scene, JSON.stringify({ stem: row.stem, ...s }));
     const distinct = new Set(scenes.map((s) => s.scene));
     assert.equal(distinct.size, 1, JSON.stringify({ stem: row.stem, scenes }));
+    if (row.stem === "bfs" || row.stem === "bfs_map") {
+      for (const s of scenes) {
+        assert.ok(s.panels?.includes("graph"), JSON.stringify({ stem: row.stem, ...s }));
+      }
+    }
   }
 });
 

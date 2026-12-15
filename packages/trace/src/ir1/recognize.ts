@@ -1009,8 +1009,11 @@ function cForCondition(text: string): string | null {
 /**
  * A loop line with no branch event (Java and C++ stop on the line). The sentence is
  * included only when the condition can be evaluated from values already stored.
+ * Ordinary ``if``/``elif`` conditions must not be narrated as loops — ``conditionOf``
+ * matches those forms too.
  */
 export function explainLoopLine(text: string, state: State, fr?: number): string | null {
+  if (!/^\s*(while|for)\b/.test(text)) return null;
   const cond = conditionOf(text) ?? cForCondition(text);
   if (!cond) return null;
   const held = evalCond(cond, { state, fr, reads: [] });

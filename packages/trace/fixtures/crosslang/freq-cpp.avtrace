@@ -1,0 +1,25 @@
+{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"7efcd01b-a8d3-4380-b95d-44a63f311d7f","created":"2026-12-15T15:41:19+00:00","producer":{"lang":"cpp","runtime":"g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0; GNU gdb (Ubuntu 15.1-1ubuntu1~24.04.1) 15.1","adapter":"algoverse-cpp","adapter_version":"0.2.0b1","backend":"gdb-mi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions"],"std":"c++20"},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"/workspace/benchmarks/crosslang/freq.cpp"}
+{"seq":1,"k":"source","t":146265,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/freq.cpp","sha256":"3b007329d0bb0dbf94275c84aa5e2b60243faa19cbbba26d188b792bdcc105ff","lang":"cpp","text":"#include <iostream>\n#include <map>\n#include <vector>\nint freq(std::vector<int> xs) {\n  std::map<int, int> counts;\n  for (int x : xs) counts[x] = counts[x] + 1;\n  return counts[2];\n}\nint main() { std::cout << freq(std::vector<int>{1, 2, 2, 3, 2, 4}) << \"\\n\"; return 0; }\n"}
+{"seq":2,"k":"checkpoint","t":151024,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":3,"k":"lane.start","t":154735,"p":"observed","lane":0,"kind":"main","name":"main"}
+{"seq":4,"k":"frame.enter","t":98647199,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":9},"args":[],"loc":{"f":1,"l":9}}
+{"seq":5,"k":"line","t":102999815,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9}}
+{"seq":6,"k":"frame.enter","t":105976846,"p":"observed","lane":0,"fr":2,"fn":{"name":"freq","qualname":"freq","fid":1,"line":4},"args":[{"name":"xs","v":{"t":"opaque","type":"std::vector<int, std::allocator<int> >"}}],"loc":{"f":1,"l":4}}
+{"seq":7,"k":"obj.new","t":107917843,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":4},"oid":1,"gen":1,"type":{"name":"vector","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":1},{"t":"int","v":2},{"t":"int","v":2},{"t":"int","v":3},{"t":"int","v":2},{"t":"int","v":4}],"len":6}}
+{"seq":8,"k":"var.set","t":107921483,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"scope":"local","name":"xs","v":{"t":"ref","oid":1}}
+{"seq":9,"k":"line","t":110982716,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4}}
+{"seq":10,"k":"line","t":113856336,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5}}
+{"seq":11,"k":"obj.new","t":118178517,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":6},"oid":2,"gen":1,"type":{"name":"map","kind":"dict"},"snap":{"kind":"dict","entries":[],"len":0}}
+{"seq":12,"k":"var.set","t":118182413,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":6},"scope":"local","name":"counts","v":{"t":"ref","oid":2}}
+{"seq":13,"k":"var.set","t":118386872,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":6},"scope":"local","name":"x","v":{"t":"none"}}
+{"seq":14,"k":"line","t":118617376,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":6}}
+{"seq":15,"k":"obj.mut","t":135700998,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":7},"oid":2,"op":"set","path":[{"t":"int","v":1}],"v":{"t":"int","v":1}}
+{"seq":16,"k":"obj.mut","t":135706102,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":7},"oid":2,"op":"set","path":[{"t":"int","v":2}],"v":{"t":"int","v":3}}
+{"seq":17,"k":"obj.mut","t":135709323,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":7},"oid":2,"op":"set","path":[{"t":"int","v":3}],"v":{"t":"int","v":1}}
+{"seq":18,"k":"obj.mut","t":135711590,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":7},"oid":2,"op":"set","path":[{"t":"int","v":4}],"v":{"t":"int","v":1}}
+{"seq":19,"k":"line","t":136110856,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":7}}
+{"seq":20,"k":"frame.exit","t":140554278,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":3}}
+{"seq":21,"k":"frame.exit","t":151609778,"p":"observed","lane":0,"fr":1,"how":"return"}
+{"seq":22,"k":"lane.end","t":151617643,"p":"observed","lane":0}
+{"seq":23,"k":"x-io","t":151646182,"p":"observed","stream":"stdout","text":"3\n","bytes":2}
+{"seq":24,"k":"session.end","t":151665232,"p":"observed","outcome":"return","complete":true,"events":25,"dropped":0,"exit_code":0}

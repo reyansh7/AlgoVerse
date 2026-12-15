@@ -1277,7 +1277,6 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
   };
   const gid = findGraph(sc);
   // Dict adjacency or a recognised list-backed graph — same structure.
-  const drives = (k: string) => !!rec?.structures.some((s) => s.kind === k && rec.ops.some((o) => o.op !== "read" && o.targets.some((t) => s.oids.includes(t.oid))));
   const listed = rec?.structures.find((s) => s.kind === "graph")?.oids[0];
   const withFrontier = gid ?? listed;
   const aid = findArray(sc);
@@ -1288,20 +1287,11 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
   const indexedCompare = !!rec?.ops.some((o) => o.op === "compare" && o.targets.some((t) => typeof t.path?.[0] === "number"));
   const callTree = !!rec?.structures.some((s) => s.kind === "call_tree");
   const wantsStruct = !!(rec && wantsStructureScene(rec));
-  const pureQueueBfs = withFrontier !== undefined && drives("queue")
-    && !drives("stack") && !drives("heap") && !drives("tree") && !drives("linked_list");
-  // Graph + tree/list/stack/heap → Engine. Pure queue BFS keeps M2 graph roles
-  // under semantic grain (visit/frontier/trail). Detailed/raw still use Engine.
-  const graphNeedsEngine = withFrontier !== undefined && !pureQueueBfs && (
-    drives("tree") || drives("linked_list") || drives("stack") || drives("heap")
-  );
-
-  // Pure queue-driven graph walk (semantic only): M2 graph presentation.
-  // Runs before wantsStructureScene so a queue+set BFS does not jump to Engine.
-  if (!grainEngine && gid !== null && pureQueueBfs) {
-    const { steps, meta } = analyseGraph(stream, sc, gid);
-    return { ...base, scene: "graph", steps, graph: meta };
-  }
+  // Recognised adjacency (dict or list-backed) uses the Engine planner — same
+  // step list as every other structure scene. Scene stays "structures"; the
+  // graph panel is presentation, not a second planner. Without this, numeric
+  // neighbour rows can steal the M2 array scene via findArray.
+  const graphNeedsEngine = withFrontier !== undefined;
 
   // One Engine planner for multi-structure, graph+frontier, string+array,
   // specialised structures, indexed compares (when no array scene), recursion,
@@ -1321,7 +1311,7 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
     // Indexed compares divert to Engine only when there is no numeric array to host them.
     const useCompare = indexedCompare && aid === null;
     const wantEngine = graphNeedsEngine || useMulti || useCompare || callTree;
-    const grainOnStructure = grainEngine && (wantEngine || aid !== null || (gid !== null && pureQueueBfs));
+    const grainOnStructure = grainEngine && (wantEngine || aid !== null || !!withFrontier);
     if (grainOnStructure || wantEngine) {
       const built = engineScene(stream, rec, {
         grain: opts.grain,
@@ -1333,13 +1323,14 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
     }
   }
 
-  // Single numeric array, semantic grain: M2 bars presentation.
+  // Single numeric array, semantic grain: M2 bars presentation (thin adapter —
+  // Engine already covers multi/string/grain cases above).
   if (aid !== null) {
     const { steps, meta } = analyseArray(stream, sc, aid);
     return { ...base, scene: "array", steps, array: meta };
   }
 
-  // Remaining dict-adjacency graphs (no pure-queue short path above).
+  // Remaining dict-adjacency with no Engine panels: M2 graph presentation only.
   if (gid !== null) {
     const { steps, meta } = analyseGraph(stream, sc, gid);
     return { ...base, scene: "graph", steps, graph: meta };

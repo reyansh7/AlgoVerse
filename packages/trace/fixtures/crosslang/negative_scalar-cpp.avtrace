@@ -1,0 +1,15 @@
+{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"5daf19e0-9bc8-4a3b-9d49-beb864d2857b","created":"2026-12-15T15:41:23+00:00","producer":{"lang":"cpp","runtime":"g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0; GNU gdb (Ubuntu 15.1-1ubuntu1~24.04.1) 15.1","adapter":"algoverse-cpp","adapter_version":"0.2.0b1","backend":"gdb-mi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions"],"std":"c++20"},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"/workspace/benchmarks/crosslang/negative_scalar.cpp"}
+{"seq":1,"k":"source","t":121181,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/negative_scalar.cpp","sha256":"b79e7338bd7a3e734111fa7584c76226adc7533c86b4162b41e9ad3bb6a82c64","lang":"cpp","text":"#include <iostream>\nint f(int x) { int y = x + 1; int z = y * 2; return z; }\nint main() { std::cout << f(3) << \"\\n\"; return 0; }\n"}
+{"seq":2,"k":"checkpoint","t":125275,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":3,"k":"lane.start","t":128566,"p":"observed","lane":0,"kind":"main","name":"main"}
+{"seq":4,"k":"frame.enter","t":89731687,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":3},"args":[],"loc":{"f":1,"l":3}}
+{"seq":5,"k":"line","t":93050645,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":3}}
+{"seq":6,"k":"frame.enter","t":94889625,"p":"observed","lane":0,"fr":2,"fn":{"name":"f","qualname":"f","fid":1,"line":2},"args":[{"name":"x","v":{"t":"int","v":3}}],"loc":{"f":1,"l":2}}
+{"seq":7,"k":"var.set","t":95474236,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2},"scope":"local","name":"y","v":{"t":"none"}}
+{"seq":8,"k":"var.set","t":95483285,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2},"scope":"local","name":"z","v":{"t":"none"}}
+{"seq":9,"k":"line","t":95485107,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2}}
+{"seq":10,"k":"frame.exit","t":96244529,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":8}}
+{"seq":11,"k":"frame.exit","t":105983309,"p":"observed","lane":0,"fr":1,"how":"return"}
+{"seq":12,"k":"lane.end","t":105987010,"p":"observed","lane":0}
+{"seq":13,"k":"x-io","t":106004421,"p":"observed","stream":"stdout","text":"8\n","bytes":2}
+{"seq":14,"k":"session.end","t":106014565,"p":"observed","outcome":"return","complete":true,"events":15,"dropped":0,"exit_code":0}

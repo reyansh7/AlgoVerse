@@ -328,7 +328,16 @@ def check(lang: str, name: str, source: str, stdin: str, env: dict, keep: Path |
         fail = []
         mine = b"".join(x for x in terr.splitlines(True) if not x.startswith(b"algoverse"))
         if (tcode, tout, mine) != (code, out, err):
-            fail.append("program behaviour differs")
+            # Say which stream drifted so CI flakes are diagnosable without
+            # weakening the equality check.
+            parts = []
+            if tcode != code:
+                parts.append(f"exit {tcode!r} vs native {code!r}")
+            if tout != out:
+                parts.append(f"stdout {tout!r} vs native {out!r}")
+            if mine != err:
+                parts.append(f"stderr {mine!r} vs native {err!r}")
+            fail.append("program behaviour differs: " + "; ".join(parts))
         fail += [f"schema: {json.dumps(x)[:160]}" for x in events if not bench.SCHEMA.is_valid(x)][:1]
         broken = bench.invariants(events)
         if broken:

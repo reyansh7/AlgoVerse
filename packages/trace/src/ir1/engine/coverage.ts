@@ -19,8 +19,9 @@ export interface Coverage {
   dropped: number;
 }
 
-const METADATA = new Set(["source", "session.end", "diag", "gap", "lane.start", "lane.end", "checkpoint"]);
-const RECONSTRUCTION = new Set(["obj.new", "obj.mut", "obj.free"]);
+const METADATA = new Set(["source", "session.end", "diag", "gap", "lane.start", "lane.end", "checkpoint", "obj.free"]);
+// obj.free is lifecycle metadata (destruction observed), not a reconstructed value snap.
+const RECONSTRUCTION = new Set(["obj.new", "obj.mut"]);
 /** Source-level facts the semantic timeline may leave off the scrubber. */
 const FILTERED = new Set(["line", "var.set", "var.del", "compare", "branch", "call.native", "frame.enter", "frame.exit", "frame.resume", "exc.raise", "exc.handled", "exc.reraise", "annotate"]);
 
