@@ -1,10 +1,17 @@
 /**
  * Semantic plan fingerprints for cross-language / mutation parity.
  * Dimensions: scene, ops (kind+operands), causal lines, relationships, checkpoints.
+ *
+ * One acceptance contract (`diffSemantic`) rejects wrong operands, missing
+ * required operations, wrong causal relationships, and wrong reconstructed
+ * values. Cross-language mode aligns equivalent milestones (oid-stripped paths,
+ * identifier-normalized causal shapes, content checkpoints). Mutation tests
+ * use that same contract.
  */
 import { Replay } from "./replay";
 import { analyse, engineOf, type Analysis, type Step } from "./semantics";
 import type { IrStream } from "./stream";
+import type { Value } from "./types";
 
 export type SemanticFp = {
   scene: string;
@@ -13,6 +20,13 @@ export type SemanticFp = {
   rels: string[];
   checks: string[];
 };
+
+const SKIP_OP = new Set(["none", "highlight", "create", "pointer", "frame-enter", "frame-exit", "expand", "collapse"]);
+const DECISION_OP = new Set(["compare", "swap", "visit", "relax", "link", "unlink"]);
+const CAUSAL_KEEP = new Set([
+  "if", "while", "for", "return", "print", "len", "size", "length", "true", "false", "none",
+  "not", "and", "or", "in", "is", "deque", "popleft", "append", "push", "pop",
+]);
 
 /** Collapse language-specific punctuation/keywords so causal lines can match. */
 export function normLine(s: string): string {
@@ -27,6 +41,7 @@ export function normLine(s: string): string {
     .toLowerCase();
 }
 
+/** Fingerprint ops with oid stripped so py/cpp/java path milestones align. */
 export function opFingerprint(a: Analysis): string[] {
   const eng = engineOf(a);
   if (eng) {
@@ -35,7 +50,8 @@ export function opFingerprint(a: Analysis): string[] {
       const kind = op?.op ?? st.primitive;
       const vals = (op?.targets ?? []).map((t) => {
         const path = t.path?.map((p) => (typeof p === "number" ? String(p) : (p as { t?: string; v?: unknown }).t === "int" ? String((p as { v: unknown }).v) : "?")).join(".") ?? "";
-        return `${t.oid}${path ? `[${path}]` : ""}`;
+        // Path only — adapter oid allocation is not a semantic difference.
+        return path ? `[${path}]` : "";
       }).join(",");
       return `${kind}:${vals}`;
     });
@@ -62,12 +78,32 @@ export function relationshipFingerprint(a: Analysis): string[] {
   if (!eng) return [];
   const out: string[] = [];
   for (const st of eng.steps) {
-    const roles = st.hl.map(([id, role]) => `${role}:${id}`).sort();
+    // Role + mark kind only — oid suffixes differ across adapters.
+    const roles = st.hl.map(([id, role]) => `${role}:${id.replace(/:\d+/g, ":_")}`).sort();
     if (roles.length) out.push(roles.join("|"));
   }
   return out;
 }
 
+function scalarFp(v: Value): string {
+  if (v.t === "int" || v.t === "float") return "v" in v ? String(v.v) : String((v as { s: string }).s);
+  if (v.t === "str") return JSON.stringify(v.v);
+  if (v.t === "bool") return String(v.v);
+  if (v.t === "none") return "none";
+  if (v.t === "ref") return `ref`;
+  return v.t;
+}
+
+function objectContents(state: ReturnType<Replay["seek"]>, oid: number): string {
+  const o = state.objects.get(oid);
+  if (!o) return "?";
+  if (o.kind === "dict") {
+    return o.entries.map(([k, v]) => `${scalarFp(k)}:${v.t === "ref" ? objectContents(state, v.oid) : scalarFp(v)}`).join(",");
+  }
+  return o.items.map((v) => (v.t === "ref" ? objectContents(state, v.oid) : scalarFp(v))).join(",");
+}
+
+/** Checkpoint fingerprints: reconstructed contents, not panel ids or mere sizes. */
 export function checkpointFingerprint(stream: IrStream, a: Analysis): string[] {
   const events = stream.events;
   if (!events.length) return [];
@@ -78,20 +114,36 @@ export function checkpointFingerprint(stream: IrStream, a: Analysis): string[] {
     const state = new Replay(events).seek(seq);
     if (a.array?.oid !== undefined) {
       const items = state.objects.get(a.array.oid)?.items ?? [];
-      out.push(`a:${items.map((v) => {
-        if (v.t === "int") return "v" in v ? String(v.v) : String((v as { s: string }).s);
-        if (v.t === "float") return "v" in v ? String(v.v) : String((v as { s: string }).s);
-        return v.t;
-      }).join(",")}`);
+      out.push(`a:${items.map(scalarFp).join(",")}`);
     } else if (a.graph?.oid !== undefined) {
-      const o = state.objects.get(a.graph.oid);
-      const n = o ? (o.kind === "dict" ? o.entries.length : o.items.length) : 0;
-      out.push(`g:${n}`);
+      out.push(`g:${objectContents(state, a.graph.oid)}`);
     } else if (a.engine?.panels?.length) {
-      const keys = a.engine.panels.map((p) => `${p.kind}:${p.id}`).sort().join(",");
-      out.push(`p:${keys}`);
+      // Prefer primary structure panel contents over id lists.
+      const primary = a.engine.panels.find((p) => p.kind === "array" || p.kind === "graph" || p.kind === "matrix")
+        ?? a.engine.panels[0]!;
+      const eng = engineOf(a);
+      const spec = eng?.panels.find((p) => p.id === primary.id);
+      const oid = spec?.oids[0];
+      if (oid !== undefined && state.objects.has(oid)) {
+        out.push(`${primary.kind[0]}:${objectContents(state, oid)}`);
+      } else if (primary.kind === "string") {
+        const top = state.frames[state.frames.length - 1];
+        const text = top ? Object.values(top.locals).find((v) => v.t === "str") : undefined;
+        out.push(`s:${text && text.t === "str" ? JSON.stringify(text.v) : ""}`);
+      } else {
+        // Fall back to sorted live object contents (identity-free values).
+        const parts: string[] = [];
+        for (const [oid, o] of [...state.objects.entries()].sort((x, y) => x[0] - y[0])) {
+          if (o.kind === "list" || o.kind === "dict") parts.push(`${o.kind}:{${objectContents(state, oid)}}`);
+        }
+        out.push(parts.length ? parts.join("|") : `s:${a.scene}`);
+      }
     } else {
-      out.push(`s:${a.scene}`);
+      const parts: string[] = [];
+      for (const [oid, o] of [...state.objects.entries()].sort((x, y) => x[0] - y[0])) {
+        if (o.kind === "list" || o.kind === "dict") parts.push(`${o.kind}:{${objectContents(state, oid)}}`);
+      }
+      out.push(parts.length ? parts.join("|") : `s:${a.scene}`);
     }
   }
   return out;
@@ -113,44 +165,148 @@ function sameSeq(a: string[], b: string[]): boolean {
   return a.every((x, i) => x === b[i]);
 }
 
-/** Soft causal match on algorithm-shaped lines (assignments / loops / guards). */
-export function causalClose(a: string[], b: string[]): boolean {
-  const body = (xs: string[]) => xs.filter((x) => /[=<>]|while|for|if /.test(x) && !/^print\(/.test(x));
-  const aa = body(a);
-  const bb = body(b);
-  if (!aa.length && !bb.length) return true;
-  if (!aa.length || !bb.length) return false;
-  const tokens = (x: string) => new Set(x.split(/[^a-z0-9_]+/).filter((t) => t.length > 1 && !/^\d+$/.test(t)));
-  let hit = 0;
-  for (const x of aa) {
-    const tx = tokens(x);
-    if ([...bb].some((y) => {
-      const ty = tokens(y);
-      let n = 0;
-      for (const t of tx) if (ty.has(t)) n++;
-      return n >= Math.min(2, tx.size);
-    })) hit++;
+function setEq(a: Set<string>, b: Set<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const x of a) if (!b.has(x)) return false;
+  return true;
+}
+
+/** Decision path milestones + alien payloads (wrong operands). */
+export function opMilestones(ops: string[]): { decision: Set<string>; kinds: Set<string>; alien: Set<string> } {
+  const decision = new Set<string>();
+  const kinds = new Set<string>();
+  const alien = new Set<string>();
+  for (const o of ops) {
+    const kind = o.split(":")[0]!;
+    if (!kind || SKIP_OP.has(kind)) continue;
+    kinds.add(kind);
+    const rest = o.slice(kind.length + 1);
+    const paths = [...rest.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1]!);
+    // Structural payloads look like `[0]` / `[1],[2]` / empty. Anything else is alien.
+    const structural = rest === "" || /^(\[\d+(?:\.\d+)*\])(,\[\d+(?:\.\d+)*\])*$/.test(rest);
+    if (!structural) alien.add(`${kind}:${rest}`);
+    if (DECISION_OP.has(kind) && paths.length) decision.add(`${kind}:[${paths.join(",")}]`);
   }
-  return hit / Math.max(aa.length, bb.length) >= 0.45;
+  return { decision, kinds, alien };
 }
 
-/** Op kinds — adapters differ in density; require ≥50% kind overlap. */
+/** Soft kind-bag helper kept for dump-plans / diagnostics. */
 export function opsClose(a: string[], b: string[]): boolean {
-  const kinds = (ops: string[]) => ops.map((o) => o.split(":")[0]!).filter((k) => k && k !== "none" && k !== "highlight" && k !== "create");
-  const A = kinds(a);
-  const B = kinds(b);
-  if (!A.length && !B.length) return true;
-  if (!A.length || !B.length) return false;
-  const shared = A.filter((k) => B.includes(k)).length;
-  return shared / Math.max(A.length, B.length) >= 0.5;
+  const A = opMilestones(a);
+  const B = opMilestones(b);
+  if (!setEq(A.decision, B.decision)) return false;
+  if (!setEq(A.alien, B.alien)) return false;
+  for (const k of DECISION_OP) {
+    if (A.kinds.has(k) !== B.kinds.has(k)) return false;
+  }
+  return true;
 }
 
-/** Relationship role bags — ignore order/density skew. */
+/**
+ * Identifier-normalized causal shapes: `_ = _[0]`, `loop`, `if _[_] > _`, …
+ * Aligns equivalent milestones across languages without requiring identical source.
+ */
+export function causalShape(line: string): string | null {
+  let s = normLine(line);
+  if (!s || /^print\b/.test(s) || /^return 0$/.test(s) || /^system\.out\b/.test(s)) return null;
+  s = s.replace(/\b[a-z_][a-z0-9_]*\b/g, (t) => (CAUSAL_KEEP.has(t) ? t : "_"));
+  s = s.replace(/_\s*\.\s*(size|length)\s*\(\s*\)/g, "_.len");
+  s = s.replace(/\blen\s*\(\s*_\s*\)/g, "_.len");
+  s = s.replace(/\+\+\s*_|_ \+\+|_ \+= 1/g, "incr");
+  s = s.replace(/--\s*_|_ --|_ \-= 1/g, "incr");
+  if (/^for\b/.test(s) || /^while\b/.test(s)) return "loop";
+  if (/^if\b/.test(s)) {
+    let rest = s.replace(/^if\s*/, "").replace(/:\s*$/, "").trim();
+    let cond = rest;
+    if (rest.startsWith("(")) {
+      let depth = 0;
+      let end = -1;
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === "(") depth++;
+        else if (rest[i] === ")") {
+          depth--;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
+        }
+      }
+      if (end >= 0) cond = rest.slice(1, end).trim();
+    }
+    return `if ${cond}`;
+  }
+  if (!/[=<>]|return|incr|loop|if /.test(s)) return null;
+  return s.replace(/\s+/g, " ").trim();
+}
+
+/** All shapes found on a line (if-guard plus fused then-assignment when present). */
+export function causalShapesOn(line: string): string[] {
+  const out: string[] = [];
+  let s = normLine(line);
+  if (!s || /^print\b/.test(s) || /^return 0$/.test(s)) return out;
+  const primary = causalShape(line);
+  if (primary) out.push(primary);
+  // C/Java: if (cond) lhs = rhs — also record the then-assignment as a milestone.
+  if (/^if\s*\(/.test(s)) {
+    let depth = 0;
+    let end = -1;
+    const rest = s.replace(/^if\s*/, "");
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "(") depth++;
+      else if (rest[i] === ")") {
+        depth--;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    if (end >= 0) {
+      const thenPart = rest.slice(end + 1).trim();
+      if (thenPart && !/^if\b/.test(thenPart)) {
+        const thenShape = causalShape(thenPart);
+        if (thenShape && thenShape !== primary) out.push(thenShape);
+      }
+    }
+  }
+  return out;
+}
+
+export function causalMilestones(lines: string[]): Set<string> {
+  const out = new Set<string>();
+  for (const line of lines) for (const sh of causalShapesOn(line)) out.add(sh);
+  return out;
+}
+
+/**
+ * Cross-language causal agreement on algorithm milestones:
+ * loop presence, if-guards, and indexed init `_ = _[0]`.
+ * Language-specific loop bookkeeping (`i = 1`, `incr`, bare `return`) is ignored.
+ */
+export function causalClose(a: string[], b: string[]): boolean {
+  const core = (lines: string[]) => {
+    const S = causalMilestones(lines);
+    const c = new Set<string>();
+    for (const s of S) {
+      if (s === "loop") c.add("loop");
+      else if (s.startsWith("if ")) c.add(s);
+      else if (s === "_ = _[0]") c.add(s);
+      else if (s === "_ = _[_]") c.add(s);
+    }
+    return c;
+  };
+  const A = core(a);
+  const B = core(b);
+  if (!A.size && !B.size) return true;
+  return setEq(A, B);
+}
+
+/** Relationship role bags — oid-normalized role types. */
 export function relsClose(a: string[], b: string[]): boolean {
   if (!a.length && !b.length) return true;
   if (!a.length || !b.length) return a.length + b.length < 4;
-  const roles = (xs: string[]) => xs.flatMap((row) => row.split("|").map((p) => p.split(":")[0]!));
-  return opsClose(roles(a).map((r) => `${r}:`), roles(b).map((r) => `${r}:`));
+  const roles = (xs: string[]) => new Set(xs.flatMap((row) => row.split("|").map((p) => p.split(":")[0]!)));
+  return setEq(roles(a), roles(b));
 }
 
 export type ParityMode = "strict" | "crosslang";
@@ -162,34 +318,59 @@ export type ParityDiff = {
 
 /**
  * Compare two semantic fingerprints. Returns specific diffs (empty = parity OK).
- * - `strict`: exact sequence match (mutation tests / same-language clones)
- * - `crosslang`: soft matchers for adapter density skew
+ *
+ * Both modes reject wrong operands, missing required ops, wrong causal shapes,
+ * and wrong reconstructed checkpoint contents. `strict` additionally requires
+ * exact sequence equality (same-language clones). `crosslang` aligns milestones
+ * across adapter density / naming. Mutation harness uses `crosslang` — the same
+ * acceptance contract as cross-language CI.
  */
 export function diffSemantic(a: SemanticFp, b: SemanticFp, mode: ParityMode = "strict"): ParityDiff[] {
   const fail: ParityDiff[] = [];
   if (a.scene !== b.scene) fail.push({ dimension: "scene", detail: `${a.scene}≠${b.scene}` });
 
+  const A = opMilestones(a.ops);
+  const B = opMilestones(b.ops);
+  if (!setEq(A.alien, B.alien)) {
+    fail.push({ dimension: "ops_value", detail: `operands ${[...A.alien].join("|") || "∅"}≠${[...B.alien].join("|") || "∅"}` });
+  } else if (!setEq(A.decision, B.decision)) {
+    fail.push({ dimension: "ops", detail: `decision ${[...A.decision].sort().join(",") || "∅"}≠${[...B.decision].sort().join(",") || "∅"}` });
+  } else {
+    for (const k of DECISION_OP) {
+      if (A.kinds.has(k) !== B.kinds.has(k)) {
+        fail.push({ dimension: "ops", detail: `missing kind ${k}` });
+        break;
+      }
+    }
+  }
+
   if (mode === "strict") {
-    if (!sameSeq(a.ops, b.ops)) {
-      // Distinguish kind-only vs operand/value mutations when lengths match.
+    if (!fail.some((d) => d.dimension === "ops" || d.dimension === "ops_value") && !sameSeq(a.ops, b.ops)) {
       const kindsA = a.ops.map((o) => o.split(":")[0]!);
       const kindsB = b.ops.map((o) => o.split(":")[0]!);
       if (sameSeq(kindsA, kindsB) && a.ops.some((o, i) => o !== b.ops[i])) {
         const i = a.ops.findIndex((o, j) => o !== b.ops[j]);
-        fail.push({ dimension: "ops_value", detail: `at[${i}] ${a.ops[i]}≠${b.ops[i]}` });
-      } else {
+        if (!fail.some((d) => d.dimension === "ops_value")) {
+          fail.push({ dimension: "ops_value", detail: `at[${i}] ${a.ops[i]}≠${b.ops[i]}` });
+        }
+      } else if (!fail.some((d) => d.dimension === "ops")) {
         fail.push({ dimension: "ops", detail: `len ${a.ops.length}/${b.ops.length}; first diverge ${firstDiverge(a.ops, b.ops)}` });
       }
     }
     if (!sameSeq(a.causal, b.causal)) fail.push({ dimension: "causal", detail: firstDiverge(a.causal, b.causal) });
     if (!sameSeq(a.rels, b.rels)) fail.push({ dimension: "rels", detail: firstDiverge(a.rels, b.rels) });
-    if (!sameSeq(a.checks, b.checks)) fail.push({ dimension: "checks", detail: firstDiverge(a.checks, b.checks) });
   } else {
-    if (!opsClose(a.ops, b.ops)) fail.push({ dimension: "ops", detail: "op-kind overlap below threshold" });
-    if (!causalClose(a.causal, b.causal)) fail.push({ dimension: "causal", detail: "causal token overlap below threshold" });
+    if (!causalClose(a.causal, b.causal)) {
+      fail.push({
+        dimension: "causal",
+        detail: `shapes ${[...causalMilestones(a.causal)].sort().join(" | ")}≠${[...causalMilestones(b.causal)].sort().join(" | ")}`,
+      });
+    }
     if (!relsClose(a.rels, b.rels)) fail.push({ dimension: "rels", detail: "relationship role bags diverge" });
-    if (!sameSeq(a.checks, b.checks)) fail.push({ dimension: "checks", detail: firstDiverge(a.checks, b.checks) });
   }
+
+  // Checkpoints always compare reconstructed contents (both modes).
+  if (!sameSeq(a.checks, b.checks)) fail.push({ dimension: "checks", detail: firstDiverge(a.checks, b.checks) });
   return fail;
 }
 
@@ -215,16 +396,18 @@ export function mutateDimension(
   };
   switch (dim) {
     case "ops": {
-      // Drop a compare (or first non-empty op) so the operation sequence changes.
-      const i = out.ops.findIndex((o) => o.startsWith("compare:"));
+      // Drop a path-bearing decision op, or inject a spurious one — must change milestones.
+      const i = out.ops.findIndex((o) => {
+        const k = o.split(":")[0]!;
+        return DECISION_OP.has(k) && /\[[^\]]+\]/.test(o);
+      });
       if (i >= 0) out.ops.splice(i, 1);
-      else if (out.ops.length) out.ops.pop();
-      else out.ops = ["compare:MUTATED"];
+      else out.ops = [...out.ops, "compare:[999]"];
       break;
     }
     case "ops_value": {
-      // Keep kind, alter operand/value payload.
-      const i = out.ops.findIndex((o) => o.includes(":"));
+      // Keep kind, alter operand/value payload — acceptance must reject this.
+      const i = out.ops.findIndex((o) => o.includes("["));
       if (i >= 0) {
         const kind = out.ops[i]!.split(":")[0]!;
         out.ops[i] = `${kind}:MUTATED_VALUE`;
@@ -234,13 +417,13 @@ export function mutateDimension(
       break;
     }
     case "causal": {
-      if (out.causal.length) out.causal[0] = `WRONG_LINE ${out.causal[0]}`;
-      else out.causal = ["WRONG_LINE missing"];
+      // Inject a guard that cannot appear in an honest plan (same contract as crosslang).
+      out.causal = ["if MUTATED_GUARD != OK", ...out.causal];
       break;
     }
     case "rels": {
-      if (out.rels.length) out.rels[0] = `focus:MUTATED`;
-      else out.rels = ["focus:MUTATED"];
+      // New role type — role-bag equality must fail under the acceptance contract.
+      out.rels = ["alien_role:MUTATED", ...out.rels];
       break;
     }
     case "checks": {

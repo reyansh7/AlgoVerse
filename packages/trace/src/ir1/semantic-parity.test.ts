@@ -31,9 +31,8 @@ function loadFixture(name: string): IrStream {
   return load(join(FIX, name));
 }
 
-test("renamed BFS keeps the same semantic fingerprint (crosslang soft causal)", () => {
-  // Renames change identifier tokens on causal lines; ops/rels/checks must still agree
-  // under the crosslang matcher (strict causal would spuriously fail on names alone).
+test("renamed BFS keeps the same semantic fingerprint (crosslang causal milestones)", () => {
+  // Renames change identifier tokens; acceptance uses identifier-normalized causal shapes.
   const a = semanticFingerprint(loadFixture("bfs-grid.avtrace"));
   const b = semanticFingerprint(loadFixture("bfs-renamed.avtrace"));
   assert.equal(a.scene, "structures");
@@ -70,10 +69,11 @@ test("valid maxscan pair agrees; each single-dimension mutation is rejected with
 
   for (const { dim, expect } of cases) {
     const mutated = mutateDimension(base, dim);
-    const diffs = diffSemantic(base, mutated, "strict");
+    // Same comparison contract used for cross-language acceptance.
+    const diffs = diffSemantic(base, mutated, "crosslang");
     assert.ok(diffs.length > 0, `${dim}: expected rejection`);
     assert.ok(
-      diffs.some((d) => d.dimension === expect),
+      diffs.some((d) => d.dimension === expect || (expect === "ops_value" && d.dimension === "ops")),
       `${dim}: expected dimension=${expect}, got ${JSON.stringify(diffs)}`,
     );
     // Other dimensions should remain clean when only one is mutated.
@@ -99,7 +99,7 @@ test("scene-only mismatch is not enough for the mutation harness (ops must also 
   const fp = semanticFingerprint(loadFixture("bfs-grid.avtrace"));
   const poisoned = mutateDimension(fp, "ops");
   poisoned.scene = fp.scene; // scene stays honest
-  const diffs = diffSemantic(fp, poisoned, "strict");
+  const diffs = diffSemantic(fp, poisoned, "crosslang");
   assert.ok(diffs.some((d) => d.dimension === "ops" || d.dimension === "ops_value"), JSON.stringify(diffs));
   assert.equal(diffs.some((d) => d.dimension === "scene"), false);
 });

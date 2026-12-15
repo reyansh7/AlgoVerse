@@ -40,7 +40,9 @@ test("Java jump highlights the causing statement and explains an unchanged maxim
     await expect(page.locator(".code-line.on")).toContainText("Math.max");
     await expect(page.getByTestId("stage")).toHaveAttribute("data-line", "13");
     await expect(page.locator("[data-cursor='i']")).toBeVisible();
-    await expect(page.locator("[data-testid='index-span']")).toBeVisible();
+    // Jump Game keeps both [l,r] and [r,n] windows live on the Keep step.
+    await expect(page.getByTestId("index-span").first()).toBeVisible();
+    await expect(page.getByTestId("index-span")).toHaveCount(2);
     await page.screenshot({ path: join(here, "..", "test-results", "java-jump-keep.png") });
     const moved = await seekSentence(page, "l = r + 1");
     expect(moved).toContain("→ 3");

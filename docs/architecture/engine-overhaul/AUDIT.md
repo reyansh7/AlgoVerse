@@ -43,22 +43,25 @@ array panel (Engine sole producer). Evidence: `evidence/jump-*-mid.png`,
 `dump-plans.mts` PARITY OK (ops/causal/rels/checkpoints).
 
 Single numeric arrays use Engine steps + `arrayPresentationMeta` (legend only).
-Graphs use Engine + `graphPresentationMeta`. Generic uses `Engine.genericSteps`.
+Graphs use Engine + `graphPresentationMeta`. Generic uses
+`plan({ presentation: "generic" })` via thin `Engine.genericSteps` /
+`analyseGeneric` adapters (shared state reconstruction, grain, indexed
+`causalLoc` — not a second event loop).
 
 ## Workstream status
 
 | Stream | Status | Notes |
 | --- | --- | --- |
-| Cross-lang parity | pass | Full suite + held-out; dump-plans semantic parity; Jump fixtures committed fail-loud; list-adj + map BFS → `structures`+graph |
-| A. Unified engine | pass | Engine sole step producer for array/graph/generic; M2 planners deleted |
+| Cross-lang parity | pass | Acceptance contract rejects wrong operands / missing decision paths / wrong causal core / wrong checkpoint contents; mutations use the same `crosslang` contract |
+| A. Unified engine | pass | Structure + generic share `Engine.plan`; M2 planners deleted |
 | B. Relationships / windows | pass | slice/while/for windows; `role=range`; Jump `l`/`r`; Studio strwindow evidence |
 | C. Step planning grains | pass | Cap omitted includes current+tail (loop index); grain tests; recursive `npm test` |
 | D. Animation primitives | pass | CAP_CELLS; contentViewBox; empty map/set muted rect; browser non-blank probes |
 | E. CR-05/27 scans | pass | `atIndex` into causalLoc; next-store indexes in recognize/semantics; readsByLine |
-| F. Plan dump harness | pass | `semanticParity.ts` + `dump-plans.mts`; per-dimension mutation tests reject with specific diffs |
+| F. Plan dump harness | pass | `semanticParity.ts` + `dump-plans.mts`; content fingerprints; mutations vs acceptance contract |
 | G. Held-out / broader visual | pass | `benchmarks/crosslang` + `heldout/`; Studio mid captures |
 | H. Perf (broader) | pass | `evidence/perf-after.json`; Studio gzip ~162 KiB |
-| I. CI | partial | Hub idle: keep 4+20; flake was PID reuse after hub.json unlink (identity assert). Playback motion=full scoped; reduced-motion has its own e2e. Matrix pending this SHA |
+| I. CI | partial | Hub macOS cmdline via ps; Jump cursor+spans; BFS playback sampling; live FIRST_PAINT so latency gate sees real marks without raising timeout. Matrix pending this SHA |
 | C# | deferred | out of scope; CI does not install SDK 10 |
 
 ## CodeRabbit

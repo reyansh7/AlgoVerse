@@ -21,12 +21,11 @@
  * - Generic scene (fallback): variable and container changes.
  */
 import { IrStream } from "./stream";
-import { display, numeric, valueKey, type State } from "./replay";
+import { display, numeric, valueKey } from "./replay";
 import type { IrEvent, Value } from "./types";
 import { findFault, type Fault } from "./fault";
 import { Replay } from "./replay";
-import { explainAssignment, recognize, type Recognition } from "./recognize";
-import { assignsName, causalLoc } from "./attribution";
+import { recognize, type Recognition } from "./recognize";
 import { opRef, streamHasString, wantsStructureScene, choosePanels, type OpRef } from "./structures";
 import { Engine, type EngineStep } from "./engine/engine";
 import type { StepNote } from "./engine/note";
@@ -190,14 +189,6 @@ export interface Analysis {
 const SCALAR = new Set(["int", "str", "bool", "float", "none"]);
 const isScalar = (v?: Value) => !!v && SCALAR.has(v.t);
 
-function sourceLine(stream: IrStream, fid: number | undefined, line: number | undefined): string | null {
-  if (!fid || !line) return null;
-  const src = stream.sources.get(fid);
-  if (!src?.text) return null;
-  const lines = src.text.split("\n");
-  return lines[line - 1] ?? null;
-}
-
 // ------------------------------------------------------------------ helpers
 interface Scan {
   objects: Map<number, { kind: string; typeName: string; snapItems: Value[]; snapEntries: [Value, Value][]; trunc?: boolean }>;
@@ -319,31 +310,6 @@ function findArray(sc: Scan): number | null {
   return best;
 }
 
-function nameOf(state: State, fr: number | undefined, oid: number): string | undefined {
-  const frames = fr ? state.frames.filter((f) => f.fr === fr) : state.frames.slice().reverse();
-  const order = frames.concat(state.frames.slice().reverse());
-  for (const f of order) {
-    for (const [k, v] of Object.entries(f.locals)) if (v.t === "ref" && v.oid === oid) return k;
-  }
-  // one hop: an attribute of a local object (`self.order`) or a str-keyed dict entry
-  for (const f of order) {
-    for (const [k, v] of Object.entries(f.locals)) {
-      if (v.t !== "ref") continue;
-      const o = state.objects.get(v.oid);
-      if (!o || (o.kind !== "object" && o.kind !== "dict")) continue;
-      for (const [ek, ev] of o.entries)
-        if (ev.t === "ref" && ev.oid === oid && ek.t === "str")
-          return o.kind === "object" ? `${k}.${ek.v}` : `${k}[${JSON.stringify(ek.v)}]`;
-    }
-  }
-  return undefined;
-}
-
-function currentLine(state: State, fr?: number): { fid?: number; line?: number } {
-  const f = fr ? state.frames.find((x) => x.fr === fr) : state.frames[state.frames.length - 1];
-  return f ? { fid: f.fid, line: f.line } : {};
-}
-
 function isUserFn(name: string | undefined, implicit?: boolean): boolean {
   return !!name && !implicit && !name.startsWith("<");
 }
@@ -354,71 +320,15 @@ function isUserFn(name: string | undefined, implicit?: boolean): boolean {
 // analyseArray / analyseGraph previously produced parallel planners; they are gone.
 // arrayPresentationMeta / graphPresentationMeta below attach legend/meta only.
 
-// ------------------------------------------------------------------ generic scene
-/** Short, display-only preview of a value using the reconstructed object state. */
-function preview(state: State, v: Value | undefined, depth = 0): string {
-  if (!v) return "?";
-  if (v.t !== "ref") return display(v);
-  const o = state.objects.get(v.oid);
-  if (!o) return "object";
-  if (o.kind === "object") {
-    const tn = o.type?.name ?? "object";
-    if (depth > 1) return `${tn}(…)`;
-    const parts = o.entries.slice(0, 3).map(([k, x]) => `${k.t === "str" ? k.v : "?"}=${preview(state, x, depth + 1)}`);
-    return `${tn}(${parts.join(", ")}${o.entries.length > 3 ? ", …" : ""})`;
-  }
-  if (depth > 1) return o.kind === "dict" ? "{…}" : o.type?.name === "tuple" ? "(…)" : "[…]";
-  if (o.kind === "dict") {
-    const parts = o.entries.slice(0, 4).map(([k, x]) => `${preview(state, k, depth + 1)}: ${preview(state, x, depth + 1)}`);
-    return `{${parts.join(", ")}${o.entries.length > 4 ? ", …" : ""}}`;
-  }
-  const parts = o.items.slice(0, 5).map((x) => preview(state, x, depth + 1));
-  const more = o.items.length > 5 ? ", …" : "";
-  const tn = o.type?.name;
-  if (tn === "tuple") return `(${parts.join(", ")}${o.items.length === 1 ? "," : ""}${more})`;
-  if (tn === "set" || tn === "frozenset") return o.items.length ? `{${parts.join(", ")}${more}}` : "set()";
-  return `[${parts.join(", ")}${more}]`;
-}
-
-/** A returned object that is held by a local of the exiting frame is named by
- * that local (display only; identity decides, never the name). */
-function describeReturn(state: State, v: Value, locals: Record<string, Value> | undefined): string {
-  const byOid = new Map<number, string>();
-  for (const [k, x] of Object.entries(locals ?? {})) if (x.t === "ref" && !byOid.has(x.oid)) byOid.set(x.oid, k);
-  const one = (x: Value): string => {
-    if (x.t === "ref" && byOid.has(x.oid)) {
-      const o = state.objects.get(x.oid);
-      if (o?.kind === "object") return `${byOid.get(x.oid)} (${o.type?.name ?? "object"} object)`;
-      const n = o ? (o.kind === "dict" ? o.entries.length : o.items.length) : 0;
-      return `${byOid.get(x.oid)} (${o?.type?.name ?? o?.kind ?? "object"} of ${n})`;
-    }
-    return preview(state, x);
-  };
-  if (v.t === "ref") {
-    const o = state.objects.get(v.oid);
-    if (o && o.type?.name === "tuple" && !byOid.has(v.oid) && o.items.length <= 4) return o.items.map(one).join(" and ");
-  }
-  return one(v);
-}
-
 /**
  * Generic-scene steps for any trace.
  *
- * Not a separate planner: a thin adapter that injects semantics helpers into
- * {@link Engine.genericSteps} (the sole generic step producer). Call chain:
- * `analyseScenes` fallback → `analyseGeneric` → `Engine.genericSteps`.
+ * Thin adapter over {@link Engine.genericSteps} → `plan({ presentation: "generic" })`.
+ * Same state reconstruction, grain, and indexed causalLoc as structured plans.
+ * Call chain: `analyseScenes` fallback → `analyseGeneric` → `Engine.genericSteps` → `plan`.
  */
-export function analyseGeneric(stream: IrStream): GenericStep[] {
-  return Engine.genericSteps(stream, {
-    sourceLine: (fid, line) => sourceLine(stream, fid, line),
-    preview,
-    nameOf,
-    describeReturn,
-    currentLine,
-    explainAssignment,
-    assignsName,
-    causalLoc,
-  });
+export function analyseGeneric(stream: IrStream, opts?: { grain?: AnalyseOptions["grain"] }): GenericStep[] {
+  return Engine.genericSteps(stream, { grain: opts?.grain });
 }
 
 /** Array legend meta only — no step list. Settled slots approximate last touch when sorted. */
@@ -704,7 +614,7 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
   }
 
   // Structure gate returned null (no drawable panels / too few steps). Generic
-  // fallback still goes through Engine — analyseGeneric → Engine.genericSteps.
+  // fallback: analyseGeneric → Engine.genericSteps → plan({ presentation: "generic" }).
   // Never revive the deleted M2 analyseArray / analyseGraph planners.
   return {
     ...base,

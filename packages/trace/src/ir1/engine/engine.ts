@@ -16,7 +16,7 @@ import type { IrStream } from "../stream";
 import { cursorTargets, discoverCursors, discoverWindows } from "../cursors";
 import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
 import type { IrEvent, Value } from "../types";
-import { explainAssignment, explainBranch, explainLoopLine, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
+import { explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
 import { causalLoc, assignsName } from "../attribution";
 
 function scalarShown(v: Value): string {
@@ -86,6 +86,12 @@ export interface EngineOptions {
    * `raw` stops on every recorded event. The recording is not re-run.
    */
   grain?: "semantic" | "detailed" | "raw";
+  /**
+   * Generic presentation: same plan() pipeline (state apply, push, indexed
+   * causalLoc, grain), no structure panels. Narrates var.set / obj.mut / frames
+   * as generic steps instead of structure ops. Not a second planner.
+   */
+  presentation?: "structure" | "generic";
 }
 
 const OP_PRIMITIVE: Record<string, Primitive> = {
@@ -176,6 +182,8 @@ export class Engine {
 
   // ---------------------------------------------------------------- panels
   private choose(opts: EngineOptions) {
+    // Generic presentation shares plan() but draws no structure panels.
+    if (opts.presentation === "generic") return;
     const rec = this.rec;
     const budget = opts.maxStructures && opts.maxStructures > 0 ? opts.maxStructures : Number.POSITIVE_INFINITY;
     const ps = choosePanels(rec, budget);
@@ -224,7 +232,8 @@ export class Engine {
     const onPanel = (o: SemanticOpV1) => o.targets.some((t) => panelOids.has(t.oid) || this.rowParent(t.oid) !== undefined);
     // ops worth a step: anything on a drawn panel, every compare (they narrate decisions), visits (graph roles).
     // string panels have no object ids, so index/read/write/compare on a character still become steps.
-    const ops = rec.ops
+    // Generic presentation: no structure ops — narration is genericPresent only.
+    const ops = this.opts.presentation === "generic" ? [] : rec.ops
       .filter((o) => (o.op === "read" ? onPanel(o) || hasString : o.op === "compare" || o.op === "visit" || onPanel(o) || (hasString && o.op === "write") || panelOids.size === 0))
       .sort((a, b) => Math.max(...a.evidence) - Math.max(...b.evidence) || a.seq - b.seq);
     const opAt = new Map<number, SemanticOpV1[]>();
@@ -597,8 +606,13 @@ export class Engine {
         }
       }
       if (!anchored.has(e.seq)) {
-        if (grain !== "semantic") this.extraStep(e, before, state, loc, cursors, grain, push, q);
-        else this.promoteSemantic(e, before, state, loc, cursors, progress, loopSeen, events, opAt, push, q);
+        if (this.opts.presentation === "generic") {
+          this.genericPresent(e, before, state, loc, grain, push, q);
+        } else if (grain !== "semantic") {
+          this.extraStep(e, before, state, loc, cursors, grain, push, q);
+        } else {
+          this.promoteSemantic(e, before, state, loc, cursors, progress, loopSeen, events, opAt, push, q);
+        }
       }
       // Early-exit: once the step cap is reached, do not apply the rest of a huge write-heavy stream.
       if (this.steps.length >= maxSteps) {
@@ -1018,6 +1032,122 @@ export class Engine {
   }
 
   /**
+   * Generic presentation narration over the shared plan() pipeline.
+   * Same events as the former independent genericSteps loop; causalLoc is
+   * indexed. Respects grain: semantic = var/obj/frame; detailed/raw add extraStep.
+   */
+  private genericPresent(
+    e: IrEvent,
+    before: State,
+    state: State,
+    loc: { f: number; l: number } | undefined,
+    grain: "semantic" | "detailed" | "raw",
+    push: (s: Omit<EngineStep, "i">) => boolean,
+    atIndex: number,
+  ): void {
+    const exiting = e.k === "frame.exit" ? before.frames.find((f) => f.fr === e.fr)?.locals : undefined;
+    const leavingAt = e.k === "frame.exit"
+      ? (() => {
+          const f = before.frames.find((x) => x.fr === e.fr) ?? before.frames[before.frames.length - 1];
+          return f && f.fid !== undefined && f.line !== undefined ? { f: f.fid, l: f.line } : undefined;
+        })()
+      : undefined;
+    let sentence: string | null = null;
+    let label = "Step";
+    let at = e.loc ? { f: e.loc.f, l: e.loc.l } : undefined;
+    let primitive: Primitive = "none";
+    if (e.k === "var.set") {
+      if (e.v?.t === "none") return;
+      const cause = causalLoc(this.stream.events, e, (here) => this.lineOf(here?.f, here?.l) ?? "", atIndex);
+      const causeText = cause ? this.lineOf(cause.f, cause.l) : undefined;
+      const sel = causeText ? explainAssignment(causeText, before, e.fr) : null;
+      const shown = short(state, e.v, 48);
+      const agreed = sel !== null && sel.name === e.name && numeric(e.v) === sel.result;
+      const statement = causeText && assignsName(causeText, e.name) ? causeText.trim().replace(/;\s*$/, "") : "";
+      sentence = agreed ? sel!.sentence : statement ? `${statement} → ${shown}` : `${e.name} = ${shown}`;
+      label = agreed ? (sel!.kept ? "Keep" : "Update") : "Assign";
+      if (cause) at = { f: cause.f, l: cause.l };
+      primitive = "write";
+    } else if (e.k === "obj.mut") {
+      const who = this.genericNameOf(state, e.fr, e.oid) ?? "an object";
+      const val = e.v ? short(state, e.v, 48) : "";
+      const p0 = e.path?.[0];
+      const sub = p0 === undefined ? "" : typeof p0 === "number" ? String(p0) : short(state, p0 as Value, 24);
+      sentence =
+        e.op === "append" ? `Append ${val} to ${who}` :
+        e.op === "set" && sub ? `Set ${who}[${sub}] = ${val}` :
+        e.op === "attr.set" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Set ${who}.${(p0 as { v: string }).v} = ${val}` :
+        e.op === "attr.del" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Delete ${who}.${(p0 as { v: string }).v}` :
+        e.op === "insert" ? `Insert ${val} into ${who}` :
+        e.op === "delete" || e.op === "pop" ? `Remove from ${who}` :
+        `${who}: ${e.op}${val ? " " + val : ""}`;
+      label = ({ append: "Append", set: "Update item", "attr.set": "Set attribute", "attr.del": "Delete attribute", insert: "Insert",
+        delete: "Remove", pop: "Remove", extend: "Extend", add: "Add to set", discard: "Remove from set", clear: "Clear",
+        reorder: "Reorder", replace: "Replace contents" } as Record<string, string>)[e.op] ?? "Mutate";
+      primitive = "write";
+    } else if (e.k === "frame.enter") {
+      label = "Call";
+      const args = (e.args ?? []).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 24)}`).join(", ");
+      sentence = `Call ${e.fn.name}(${args})`;
+      primitive = "frame-enter";
+    } else if (e.k === "frame.exit" && e.how === "return") {
+      sentence = `Return ${e.v ? this.genericDescribeReturn(state, e.v, exiting) : ""}`.trim();
+      label = "Return";
+      primitive = "frame-exit";
+      if (!at && leavingAt) at = leavingAt;
+    }
+    if (sentence) {
+      push({
+        seq: e.seq, primitive, label, sentence, evidence: [e.seq],
+        fid: at?.f ?? loc?.f, line: at?.l ?? loc?.l, hl: [], ids: [],
+      });
+      return;
+    }
+    if (grain === "detailed" || grain === "raw") {
+      this.extraStep(e, before, state, loc, new Set(), grain, push, atIndex);
+    }
+  }
+
+  /** Local / attribute name for an oid (generic captions only). */
+  private genericNameOf(state: State, fr: number | undefined, oid: number): string | undefined {
+    const frames = fr ? state.frames.filter((f) => f.fr === fr) : state.frames.slice().reverse();
+    const order = frames.concat(state.frames.slice().reverse());
+    for (const f of order) {
+      for (const [k, v] of Object.entries(f.locals)) if (v.t === "ref" && v.oid === oid) return k;
+    }
+    for (const f of order) {
+      for (const [k, v] of Object.entries(f.locals)) {
+        if (v.t !== "ref") continue;
+        const o = state.objects.get(v.oid);
+        if (!o || (o.kind !== "object" && o.kind !== "dict")) continue;
+        for (const [ek, ev] of o.entries)
+          if (ev.t === "ref" && ev.oid === oid && ek.t === "str")
+            return o.kind === "object" ? `${k}.${ek.v}` : `${k}[${JSON.stringify(ek.v)}]`;
+      }
+    }
+    return undefined;
+  }
+
+  private genericDescribeReturn(state: State, v: Value, locals: Record<string, Value> | undefined): string {
+    const byOid = new Map<number, string>();
+    for (const [k, x] of Object.entries(locals ?? {})) if (x.t === "ref" && !byOid.has(x.oid)) byOid.set(x.oid, k);
+    const one = (x: Value): string => {
+      if (x.t === "ref" && byOid.has(x.oid)) {
+        const o = state.objects.get(x.oid);
+        if (o?.kind === "object") return `${byOid.get(x.oid)} (${o.type?.name ?? "object"} object)`;
+        const n = o ? (o.kind === "dict" ? o.entries.length : o.items.length) : 0;
+        return `${byOid.get(x.oid)} (${o?.type?.name ?? o?.kind ?? "object"} of ${n})`;
+      }
+      return short(state, x, 48);
+    };
+    if (v.t === "ref") {
+      const o = state.objects.get(v.oid);
+      if (o && o.type?.name === "tuple" && !byOid.has(v.oid) && o.items.length <= 4) return o.items.map(one).join(" and ");
+    }
+    return one(v);
+  }
+
+  /**
    * A stop the semantic plan did not already make.
    * Detailed mode keeps source-level operations. Raw mode keeps every event.
    * Neither one invents an event: the sentence is the recorded kind and values.
@@ -1338,84 +1468,41 @@ export class Engine {
   }
 
   /**
-   * Generic-scene step producer (sole planner for object dumps / scalars).
-   * Helpers are injected so this module does not import semantics.ts.
+   * Generic-scene steps: thin adapter over plan({ presentation: "generic" }).
+   * Same state reconstruction, push, grain, and indexed causalLoc as structure plans.
    */
   static genericSteps(
     stream: IrStream,
-    h: {
-      sourceLine: (fid: number | undefined, line: number | undefined) => string | null;
-      preview: (state: State, v: Value | undefined, depth?: number) => string;
-      nameOf: (state: State, fr: number | undefined, oid: number) => string | undefined;
-      describeReturn: (state: State, v: Value, locals: Record<string, Value> | undefined) => string;
-      currentLine: (state: State, fr?: number) => { fid?: number; line?: number };
-      explainAssignment: typeof explainAssignment;
-      assignsName: typeof assignsName;
-      causalLoc: typeof causalLoc;
-    },
+    opts: { grain?: EngineOptions["grain"]; maxSteps?: number } = {},
   ): {
     i: number; scene: "generic"; tone: "start" | "note"; label?: string; p: "inferred";
     confidence: number; evidence: number[]; seq: number; fr?: number; fid?: number; line?: number; sentence: string;
   }[] {
-    type GStep = {
-      i: number; scene: "generic"; tone: "start" | "note"; label?: string; p: "inferred";
-      confidence: number; evidence: number[]; seq: number; fr?: number; fid?: number; line?: number; sentence: string;
-    };
-    const steps: GStep[] = [];
-    const state = emptyState();
-    steps.push({ i: 0, scene: "generic", tone: "start", p: "inferred", confidence: 1, evidence: [], seq: 0, sentence: "Start" });
-    for (const e of stream.events) {
-      const exiting = e.k === "frame.exit" ? state.frames[state.frames.length - 1]?.locals : undefined;
-      const leavingAt = e.k === "frame.exit" ? h.currentLine(state, e.fr) : undefined;
-      const cause = e.k === "var.set" ? h.causalLoc(stream.events, e, (at) => h.sourceLine(at?.f, at?.l) ?? "") : undefined;
-      const causeText = cause ? h.sourceLine(cause.f, cause.l) : null;
-      const sel = e.k === "var.set" && causeText ? h.explainAssignment(causeText, state, e.fr) : null;
-      apply(state, e);
-      let sentence: string | null = null;
-      let label = "Step";
-      let at = e.loc ? { fid: e.loc.f, line: e.loc.l } : undefined;
-      if (e.k === "var.set") {
-        if (e.v?.t === "none") continue;
-        const shown = h.preview(state, e.v);
-        const agreed = sel !== null && sel.name === e.name && numeric(e.v) === sel.result;
-        const statement = causeText && h.assignsName(causeText, e.name) ? causeText.trim().replace(/;\s*$/, "") : "";
-        sentence = agreed ? sel!.sentence : statement ? `${statement} → ${shown}` : `${e.name} = ${shown}`;
-        label = agreed ? (sel!.kept ? "Keep" : "Update") : "Assign";
-        if (cause) at = { fid: cause.f, line: cause.l };
-      } else if (e.k === "obj.mut") {
-        const who = h.nameOf(state, e.fr, e.oid) ?? "an object";
-        const val = e.v ? h.preview(state, e.v) : "";
-        const p0 = e.path?.[0];
-        const sub = p0 === undefined ? "" : typeof p0 === "number" ? String(p0) : h.preview(state, p0 as Value);
-        sentence =
-          e.op === "append" ? `Append ${val} to ${who}` :
-          e.op === "set" && sub ? `Set ${who}[${sub}] = ${val}` :
-          e.op === "attr.set" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Set ${who}.${(p0 as { v: string }).v} = ${val}` :
-          e.op === "attr.del" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Delete ${who}.${(p0 as { v: string }).v}` :
-          e.op === "insert" ? `Insert ${val} into ${who}` :
-          e.op === "delete" || e.op === "pop" ? `Remove from ${who}` :
-          `${who}: ${e.op}${val ? " " + val : ""}`;
-        label = ({ append: "Append", set: "Update item", "attr.set": "Set attribute", "attr.del": "Delete attribute", insert: "Insert",
-          delete: "Remove", pop: "Remove", extend: "Extend", add: "Add to set", discard: "Remove from set", clear: "Clear",
-          reorder: "Reorder", replace: "Replace contents" } as Record<string, string>)[e.op] ?? "Mutate";
-      } else if (e.k === "frame.enter") {
-        label = "Call";
-        const args = (e.args ?? []).slice(0, 3).map((a) => `${a.name}=${h.preview(state, a.v)}`).join(", ");
-        sentence = `Call ${e.fn.name}(${args})`;
-      } else if (e.k === "frame.exit" && e.how === "return") {
-        sentence = `Return ${e.v ? h.describeReturn(state, e.v, exiting) : ""}`.trim();
-        label = "Return";
-      }
-      if (sentence) {
-        const fr = (e as { fr?: number }).fr;
-        steps.push({
-          i: steps.length, scene: "generic", tone: "note", label, p: "inferred", confidence: 1, evidence: [e.seq], seq: e.seq, fr,
-          ...(at ?? (leavingAt && leavingAt.line !== undefined ? leavingAt : h.currentLine(state, fr))), sentence,
-        });
-      }
-      if (steps.length > 50_000) break;
-    }
-    return steps;
+    const eng = new Engine(stream, recognize(stream), {
+      presentation: "generic",
+      done: false,
+      maxSteps: opts.maxSteps ?? 50_000,
+      grain: opts.grain ?? "semantic",
+    });
+    const bySeq = new Map(stream.events.map((ev) => [ev.seq, ev]));
+    return eng.steps.map((s) => {
+      const ev = bySeq.get(s.seq);
+      const fr = ev && "fr" in ev ? (ev as { fr?: number }).fr : undefined;
+      return {
+        i: s.i,
+        scene: "generic" as const,
+        tone: (s.i === 0 ? "start" : "note") as "start" | "note",
+        label: s.label,
+        p: "inferred" as const,
+        confidence: 1,
+        evidence: s.evidence,
+        seq: s.seq,
+        fr,
+        fid: s.fid,
+        line: s.line,
+        sentence: s.sentence,
+      };
+    });
   }
 }
 

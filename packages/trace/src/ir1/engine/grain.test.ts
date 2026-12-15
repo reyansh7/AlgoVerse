@@ -27,6 +27,24 @@ const list = {
   snap: { kind: "list", len: 1, items: [int(1)] },
 };
 
+test("generic presentation respects grain via the shared plan pipeline", () => {
+  const stream = new IrStream();
+  stream.sources.set(1, { fid: 1, path: "t.py", text: "x = 1\nx = 2\n" });
+  stream.events = [
+    { k: "frame.enter", fr: 1, lane: 0, fn: { name: "f", fid: 1, line: 1 }, args: [] },
+    { k: "var.set", scope: "local", name: "x", v: int(1), fr: 1, loc: { f: 1, l: 1 } },
+    { k: "line", fr: 1, loc: { f: 1, l: 1 } },
+    { k: "var.set", scope: "local", name: "x", v: int(2), fr: 1, loc: { f: 1, l: 2 } },
+    { k: "line", fr: 1, loc: { f: 1, l: 2 } },
+  ].map((e, i) => ({ seq: i + 1, t: i + 1, p: "observed", ...e })) as IrEvent[];
+  const semantic = Engine.genericSteps(stream, { grain: "semantic" });
+  const detailed = Engine.genericSteps(stream, { grain: "detailed" });
+  assert.ok(semantic.some((s) => /x/.test(s.sentence)), semantic.map((s) => s.sentence).join(" | "));
+  assert.equal(semantic.some((s) => s.label === "Line"), false);
+  assert.ok(detailed.some((s) => s.label === "Line"), detailed.map((s) => s.sentence).join(" | "));
+  assert.ok(detailed.length > semantic.length);
+});
+
 test("a scalar assignment is recorded but not a semantic step", () => {
   const stream = trace(list,
     { k: "frame.enter", fr: 1, lane: 0, fn: { name: "f", fid: 1, line: 1 }, args: [] },

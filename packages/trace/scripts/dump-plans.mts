@@ -61,7 +61,7 @@ for (const path of paths) {
   };
   let sem: Sem = { path, key: stemKey(path), steps: a.steps.length, ...fp };
   // Deliberate defect on the first sibling only. Prefer `checks` — exact-matched even
-  // under crosslang soft ops/causal — so `--broken` cannot slip past opsClose overlap.
+  // under the crosslang acceptance contract — so `--broken` cannot slip past milestone checks.
   if (broken && !brokenOnce) {
     brokenOnce = true;
     const mut = mutateDimension(fp, "checks");

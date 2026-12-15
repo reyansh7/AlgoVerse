@@ -11,7 +11,14 @@ import type { IrEvent } from "@ir1/types";
 import type { DiagView, FromWorker, OutputView, ToWorker } from "./protocol";
 import { framesForInspector } from "./inspectorFrames";
 
+/** While live, freeze recognition at this many events once the first paint exists. */
 const LIVE_PREFIX = 60_000;
+/**
+ * First live analyse uses a short prefix so heavy workloads (bubble 1000, deep
+ * recursion) paint evidence-backed marks before the worker spends minutes on
+ * the full growing stream. Expanded to LIVE_PREFIX on the next snapshot.
+ */
+const FIRST_PAINT = 2_000;
 
 export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWorker): void } {
   let stream = new IrStream();
@@ -90,19 +97,23 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
     }
     const n = stream.events.length;
     const live = !stream.complete;
-    // Cache is keyed by both prefix and grain so a grain switch re-analyses.
-    if (
-      live &&
-      n > LIVE_PREFIX &&
-      analysedPrefix === LIVE_PREFIX &&
-      analysedGrain === grain &&
-      current
-    ) {
+    // Live first-paint: analyse a short prefix so heavy programs show marks quickly.
+    // Grow only to FIRST_PAINT, then once to LIVE_PREFIX — never re-analyse every
+    // SSE batch of the unbounded live stream (that starved the latency gate).
+    let cap = n;
+    if (live) {
+      if (!current || analysedPrefix < FIRST_PAINT) cap = Math.min(n, FIRST_PAINT);
+      else if (analysedPrefix < LIVE_PREFIX && n >= LIVE_PREFIX) cap = LIVE_PREFIX;
+      else cap = analysedPrefix;
+    }
+    if (live && analysedPrefix === cap && analysedGrain === grain && current) {
       return;
     }
     lastPost = performance.now();
-    const view = live && n > LIVE_PREFIX ? (Object.create(stream, { events: { value: stream.events.slice(0, LIVE_PREFIX) } }) as typeof stream) : stream;
-    analysedPrefix = view === stream ? -1 : LIVE_PREFIX;
+    const view = cap < n
+      ? (Object.create(stream, { events: { value: stream.events.slice(0, cap) } }) as typeof stream)
+      : stream;
+    analysedPrefix = live ? cap : -1;
     analysedGrain = grain;
     let analysis: Analysis;
     try {

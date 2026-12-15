@@ -186,11 +186,11 @@ test("cross-lang maxscan semantic fingerprints agree; per-dimension mutations fa
     assert.ok(fp.causal.length > 0, "expected causal lines");
     assert.ok(fp.checks.length > 0, "expected checkpoints");
   }
-  // Mutation harness: each dimension alone must produce a named diff (not a scene-only assert).
+  // Mutation harness: same acceptance contract as crosslang (not a weaker strict-only path).
   const base = fps[0]!;
   for (const dim of ["ops", "ops_value", "causal", "rels", "checks"] as const) {
     const mutated = mutateDimension(base, dim);
-    const diffs = diffSemantic(base, mutated, "strict");
+    const diffs = diffSemantic(base, mutated, "crosslang");
     assert.ok(diffs.length > 0, `${dim}: expected rejection`);
     const expectDim = dim === "ops_value" ? "ops_value" : dim;
     assert.ok(
