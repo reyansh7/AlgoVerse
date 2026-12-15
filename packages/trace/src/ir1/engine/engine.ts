@@ -13,7 +13,7 @@
  * user code or delays it.
  */
 import type { IrStream } from "../stream";
-import { cursorTargets, discoverCursors } from "../cursors";
+import { cursorTargets, discoverCursors, discoverWindows } from "../cursors";
 import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
 import type { IrEvent, Value } from "../types";
 import { explainAssignment, explainBranch, explainLoopLine, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
@@ -144,6 +144,8 @@ export class Engine {
   private rowOf = new Map<number, [number, number]>();
   /** int variables that index a drawn sequence: used inside a subscript in the executed source AND in range (evidence, never names) */
   cursors: string[] = [];
+  /** Evidence-backed window pairs (slice / while lo<=hi); drawn only while both ends are live. */
+  windows: [string, string][] = [];
   /** matrix cell key -> seq of its first observed write, so computed cells stay distinct from the initial fill */
   private cellWritten = new Map<string, number>();
   private targets = new Map<string, Set<string>>();
@@ -602,7 +604,11 @@ export class Engine {
       push({ seq: events.length, primitive: "highlight", label: "Done", sentence: answer.text ? `Finished · ${answer.text}` : "Finished", evidence, fid: answer.fid, line: answer.line, hl: [], ids: out });
     }
 
-    if (this.panels.some((p) => p.kind === "array" || p.kind === "string")) { this.cursors = discoverCursors(events, this.stream.sources.values()); this.targets = cursorTargets(this.stream.sources.values()); }
+    if (this.panels.some((p) => p.kind === "array" || p.kind === "string")) {
+      this.cursors = discoverCursors(events, this.stream.sources.values());
+      this.targets = cursorTargets(this.stream.sources.values());
+      this.windows = discoverWindows(this.stream.sources.values());
+    }
     for (const p of this.panels) {
       if (p.kind === "heap") { const [b0, b1] = heapVotes.get(p.oids[0]) ?? [0, 0]; p.base = b1 > b0 ? 1 : 0; }
       if (p.kind === "array") p.bars = (maxLen.get(p.oids[0]) ?? 0) > 24 && (this.maxAbs.get(p.oids[0]) ?? 0) > 0;
@@ -662,7 +668,7 @@ export class Engine {
 
   /** Slide a labelled marker under the cell each cursor currently names (same id every step: it glides). */
   private cursorMarks(state: State, ids: Map<number, string[]>, marks: Mark[]) {
-    if (!this.cursors.length) return;
+    if (!this.cursors.length && !this.windows.length) return;
     const top = state.frames[state.frames.length - 1];
     if (!top) return;
     const taken = new Map<string, number>();
@@ -696,6 +702,26 @@ export class Engine {
         const q = taken.get(slot) ?? 0;
         taken.set(slot, q + 1);
         marks.push({ id: `cur:${name}`, kind: "text", panel: p.id, x: ax, y: ay + q * 14, w: 0, h: 0, label: `▲ ${name}`, role: "current", fs: 12, anchor: "middle" });
+        break;
+      }
+    }
+    // Evidence-backed windows (slice / while lo<=hi): span only while both ends are live.
+    for (const [wa, wb] of this.windows) {
+      const va = top.locals[wa], vb = top.locals[wb];
+      if (!va || va.t !== "int" || !vb || vb.t !== "int") continue;
+      const ia = Number((va as { v: unknown }).v), ib = Number((vb as { v: unknown }).v);
+      if (!Number.isInteger(ia) || !Number.isInteger(ib) || ia < 0 || ib < 0 || ia === ib) continue;
+      const lo = Math.min(ia, ib), hi = Math.max(ia, ib);
+      for (const p of this.panels) {
+        if (p.kind !== "array" && p.kind !== "string") continue;
+        const prefix = p.kind === "string" ? "s:" : null;
+        const aMark = marks.find((m) => m.id === (prefix ? `${prefix}${lo}` : itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], state.objects.get(p.oids[0])?.items.length ?? 0)[lo]));
+        const bMark = marks.find((m) => m.id === (prefix ? `${prefix}${hi}` : itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], state.objects.get(p.oids[0])?.items.length ?? 0)[hi]));
+        if (!aMark || !bMark) continue;
+        const x1 = Math.min(aMark.x, bMark.x);
+        const x2 = Math.max(aMark.x + aMark.w, bMark.x + bMark.w);
+        const y = Math.max(aMark.y + aMark.h, bMark.y + bMark.h) + 4;
+        marks.push({ id: `win:${wa}:${wb}`, kind: "rect", panel: p.id, x: x1, y, w: Math.max(4, x2 - x1), h: 5, role: "focus", fs: 10 });
         break;
       }
     }

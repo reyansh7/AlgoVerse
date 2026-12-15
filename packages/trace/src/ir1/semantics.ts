@@ -30,7 +30,7 @@ import { assignsName, causalLoc } from "./attribution";
 import { opRef, streamHasString, wantsStructureScene, choosePanels, type OpRef } from "./structures";
 import { Engine, type EngineStep } from "./engine/engine";
 import type { StepNote } from "./engine/note";
-import { cursorsAt, cursorTargets, discoverCursors } from "./cursors";
+import { cursorsAt, cursorTargets, discoverCursors, discoverWindows } from "./cursors";
 
 export type StepProvenance = "observed" | "reconstructed" | "inferred";
 export type SceneKind = "array" | "graph" | "structures" | "generic";
@@ -162,6 +162,8 @@ export interface Analysis {
   series?: NumSeries[];
   /** M9: int variables that index a sequence (observed subscripts + bounded values) */
   cursors?: string[];
+  /** Evidence-backed index windows (slice / substring / while lo <= hi pairs). */
+  windows?: [string, string][];
   scene: SceneKind;
   steps: Step[];
   array?: ArrayMeta;
@@ -239,6 +241,10 @@ function scan(events: IrEvent[]): Scan {
       s.entryName = e.fn.name;
       s.entryFid = e.fn.fid;
       s.entryLine = e.fn.line;
+    } else if (e.k === "var.set" && e.v?.t === "ref") {
+      // C++/by-value containers often arrive opaque on frame.enter and bind later.
+      // A local/arg binding is the same evidence as an entry-arg ref for scene choice.
+      s.argOids.add(e.v.oid);
     } else if (e.k === "frame.exit" && e.fr === s.entryFr && e.how === "return" && e.v?.t === "ref") {
       s.returnRef = e.v.oid;
     }
@@ -276,7 +282,8 @@ function findGraph(sc: Scan): number | null {
 }
 
 function findArray(sc: Scan): number | null {
-  const argRefs = sc.argOids;
+  // argOids = entry-arg refs and later var.set bindings (language-neutral).
+  const bound = sc.argOids;
   let best: number | null = null;
   let bestScore = -1;
   for (const [oid, o] of sc.objects) {
@@ -285,9 +292,11 @@ function findArray(sc: Scan): number | null {
     const m = sc.muts.get(oid);
     if (m?.nonNum) continue; // bars need numbers: a list that receives non-numbers is not an array scene
     const count = m ? m.set + m.reorder + m.add + m.remove + m.other : 0;
-    const isArg = argRefs.has(oid);
-    if (!count && !(isArg && o.snapItems.length > 0)) continue;
-    const score = count * 2 + (isArg ? 1 : 0);
+    const isBound = bound.has(oid);
+    // A bound numeric list is an array even when the program only reads it
+    // (Jump Game / scans). Mutations still outrank a silent input.
+    if (!count && !(isBound && o.snapItems.length > 0)) continue;
+    const score = count * 2 + (isBound ? 1 : 0);
     if (score > bestScore) {
       best = oid;
       bestScore = score;
@@ -1016,6 +1025,9 @@ export function analyseGeneric(stream: IrStream): GenericStep[] {
     let label = "Step";
     let at = e.loc ? { fid: e.loc.f, line: e.loc.l } : undefined;
     if (e.k === "var.set") {
+      // Unread/uninit locals are recorded as none so adapters never invent a value.
+      // They are not algorithm state — do not narrate "x = None" as an Assign step.
+      if (e.v?.t === "none") continue;
       const shown = preview(state, e.v);
       const agreed = sel !== null && sel.name === e.name && numeric(e.v) === sel.result;
       const statement = causeText && assignsName(causeText, e.name) ? causeText.trim().replace(/;\s*$/, "") : "";
@@ -1229,6 +1241,7 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
   const gapDetails = [...new Set(gapEvents.map((e) => (e.k === "gap" && e.detail) || (e.k === "gap" ? e.reason.replace(/_/g, " ") : "")))];
   const base = {
     cursors: discoverCursors(stream.events, stream.sources.values()),
+    windows: discoverWindows(stream.sources.values()),
     entry: withScope(programEntry(stream, sc)),
     complete: stream.complete,
     outcome: stream.end?.outcome,
@@ -1278,8 +1291,17 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
       const built = engineScene(stream, rec, {});
       if (built) return { ...base, ...built };
     }
+    // Single numeric array: shared analyseArray planner for all languages.
+    // Scene selection here is presentation (bars); computations come from the
+    // same step builder regardless of list vs vector type.name.
     const { steps, meta } = analyseArray(stream, sc, aid);
     return { ...base, scene: "array", steps, array: meta };
+  }
+  // Recognised array that findArray missed (should be rare after binding oids):
+  // still prefer the structure engine over generic so computations stay shared.
+  if (rec && choosePanels(rec).some((p) => p.kind === "array")) {
+    const built = engineScene(stream, rec, {});
+    if (built) return { ...base, ...built };
   }
   // An indexed comparison. The generic scene only has the cursor, so the
   // comparison itself never appears. One slot against a value is enough;

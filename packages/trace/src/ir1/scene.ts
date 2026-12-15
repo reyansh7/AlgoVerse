@@ -23,6 +23,8 @@ export interface ArrayScene {
   settled: number[]; // bar ids
   tone: Step["tone"];
   cursors?: Record<string, number>; // M9: evidence-derived index variables -> slot
+  /** Evidence-backed windows (lo/hi) that are live at this step. */
+  spans?: { from: number; to: number }[];
 }
 export type NodeRole = "idle" | "frontier" | "visited" | "current" | "path";
 export interface GraphScene {
@@ -147,8 +149,25 @@ export class Timeline {
       settled,
       tone: step.tone,
       cursors: step.cursors,
+      spans: liveSpans(this.analysis.windows, step.cursors),
     };
   }
+}
+
+/** Window pairs whose both ends are currently in-bounds ints. */
+export function liveSpans(
+  windows: [string, string][] | undefined,
+  cursors: Record<string, number> | undefined,
+): { from: number; to: number }[] | undefined {
+  if (!windows?.length || !cursors) return undefined;
+  const out: { from: number; to: number }[] = [];
+  for (const [a, b] of windows) {
+    if (!(a in cursors) || !(b in cursors)) continue;
+    const from = Math.min(cursors[a], cursors[b]);
+    const to = Math.max(cursors[a], cursors[b]);
+    if (to > from) out.push({ from, to });
+  }
+  return out.length ? out : undefined;
 }
 
 function trailIsPath(trail: string[], edges: [string, string, string?][]): boolean {
@@ -189,6 +208,8 @@ export interface ArrayFrame {
   t: number;
   /** slot position (fractional while gliding) and opacity per cursor name */
   cursors: { name: string; x: number; opacity: number }[];
+  /** Live evidence-backed windows; empty when a bound leaves range (lifetime ended). */
+  spans: { from: number; to: number }[];
 }
 
 export function interpolateArray(a: ArrayScene, b: ArrayScene, tRaw: number): ArrayFrame {
@@ -225,7 +246,9 @@ export function interpolateArray(a: ArrayScene, b: ArrayScene, tRaw: number): Ar
     else if (name in cb) cur.push({ name, x: cb[name], opacity: t });
     else cur.push({ name, x: ca[name], opacity: 1 - t });
   }
-  return { kind: "array", bars: out, slots: Math.max(a.bars.length, b.bars.length, 1), arc, fromStep: a.step, toStep: b.step, t: tRaw, cursors: cur };
+  // Prefer the destination step's spans (lifetime ends when a bound leaves).
+  const spans = (t >= 0.5 ? b.spans : a.spans) ?? [];
+  return { kind: "array", bars: out, slots: Math.max(a.bars.length, b.bars.length, 1), arc, fromStep: a.step, toStep: b.step, t: tRaw, cursors: cur, spans };
 }
 
 export interface GraphFrame {

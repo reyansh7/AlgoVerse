@@ -1,32 +1,28 @@
 # Acceptance checklist
 
-Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked`
+Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 
 | Gate | Status | Evidence |
 | --- | --- | --- |
 | No algorithm-specific handlers | pass | architecture gate clean |
-| No fabricated execution evidence | pass | attribution/transfer honesty fixes + unit coverage |
-| Specialised labels only when scene matches | pass | array-vs-graph; map Insert/Set matcher |
-| Raw grain keeps all recorded events | pass | by construction + cap reporting |
-| Oversized structure placeholders | partial | viewBox floor; browser re-check via jump evidence |
-| Causal source attribution | pass | unit tests + Java fixture e2e |
-| Playback mode / reverse / seek equivalence | partial | m5 seek specs green locally |
-| Cross-language semantic parity | partial | jump py/cpp/java evidence; presentation still differs |
-| Pointer / relationship correctness | partial | blocked transfers without read evidence; lifetimes open |
-| Animation quality in browser | pass | evidence/ screenshots; stage populated |
-| Unfamiliar-program generalisation (150) | pass | CI ground-truth aggregate green on this branch |
-| Required CI checks green | partial | lint/studio/oracle/150/pack/perf green; Python+Playwright awaited after latest push |
-| Packaging / clean install without Node | pass | CI wheel job green |
-| Perf before/after recorded | pass | import overhead median 5.07 ms after (gate PASS; baseline was ~7.6 ms on earlier audit) |
+| No fabricated execution evidence | pass | none locals not narrated; transfer needs read evidence |
+| Cross-language semantic parity | pass | Jump py/cpp/java → `array` bars; dump-plans PARITY OK; crosslang-parity.test.ts |
+| Unified planner (scene=presentation) | partial | Single-array path shared; Engine for multi-structure/grains |
+| Relationship lifetimes / string windows | partial | discoverWindows + liveSpans; engine win marks |
+| Raw/Detailed/Semantic step honesty | unverified | |
+| Animation quality (no giant LIST / blank) | unverified | Jump bars look populated |
+| Causal source attribution | pass | unit + Java fixture |
+| Unfamiliar-program generalisation (150) | pass | CI ground-truth (prior push) |
+| Held-out corpus | unverified | |
+| Required CI checks green | partial | re-run after this push |
+| Packaging / clean install without Node | pass | CI wheel job |
+| Perf before/after (broader) | partial | import only; tracing/analysis/memory TBD |
+| C# | deferred | owner: out of scope |
 
 ## Decisions log
 
 | When | Decision |
 | --- | --- |
-| start | Branch `cursor/engine-overhaul-a460` from `02e4f80`; draft PR → `codex/engine-studio` |
-| start | Fixture path `studio/fixtures/java-jump/Main.java` for Jump Game II |
-| start | Owner scratch / timing artifacts not committed |
-| mid | m6 mobile snapshots updated for grain chrome only |
-| mid | C# stderr hook built Debug to preserve stdout parity |
-| mid | Phone controls stacked ≤520px instead of weakening the overflow test |
-| mid | Visual evidence stored under `docs/architecture/engine-overhaul/evidence/` |
+| start | Branch from `02e4f80`; draft PR → `codex/engine-studio` |
+| mid | C# deferred; parity via IR binding not language branches |
+| mid | Plan dump harness only as parity prover |

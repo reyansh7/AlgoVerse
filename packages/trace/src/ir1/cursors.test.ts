@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cursorTargets, discoverCursors } from "./cursors";
+import { cursorTargets, discoverCursors, discoverWindows } from "./cursors";
 import type { IrEvent } from "./types";
 
 const set = (seq: number, name: string, n: number) =>
@@ -45,6 +45,13 @@ test("cursors: a one-shot iterator of sources is fully consumed (regression: der
   assert.ok(discoverCursors(ev, it).includes("hi"));
 });
 
+
+test("windows: slice and while lo<=hi pairs are discovered from source evidence", () => {
+  assert.deepEqual(discoverWindows([{ text: "while lo <= hi:\n    mid = (lo + hi) // 2\n" }]), [["lo", "hi"]]);
+  assert.deepEqual(discoverWindows([{ text: "s = t[left:right]\n" }]), [["left", "right"]]);
+  assert.deepEqual(discoverWindows([{ text: "t.substring(i, j)\n" }]), [["i", "j"]]);
+  assert.deepEqual(discoverWindows([{ text: "print(a[k])\n" }]), []);
+});
 
 test("a bound that never moved is a cursor when the source can move it from an index", () => {
   const set = (name: string, v: number) => ({ k: "var.set", name, v: { t: "int", v } }) as never;
