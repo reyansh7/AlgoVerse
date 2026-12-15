@@ -55,10 +55,10 @@ Graphs use Engine + `graphPresentationMeta`. Generic uses `Engine.genericSteps`.
 | C. Step planning grains | pass | Cap omitted includes current+tail (loop index); grain tests; recursive `npm test` |
 | D. Animation primitives | pass | CAP_CELLS; contentViewBox; empty map/set muted rect; browser non-blank probes |
 | E. CR-05/27 scans | pass | `atIndex` into causalLoc; next-store indexes in recognize/semantics; readsByLine |
-| F. Plan dump harness | pass | `dump-plans.mts` scene+ops+causal+rels+checkpoints; `--broken` fails |
+| F. Plan dump harness | pass | `semanticParity.ts` + `dump-plans.mts`; per-dimension mutation tests reject with specific diffs |
 | G. Held-out / broader visual | pass | `benchmarks/crosslang` + `heldout/`; Studio mid captures |
 | H. Perf (broader) | pass | `evidence/perf-after.json`; Studio gzip ~162 KiB |
-| I. CI | pass | Re-verify matrix on consolidation SHA |
+| I. CI | partial | Re-verify matrix after mutation harness + evidence-backed latency gate |
 | C# | deferred | out of scope; CI does not install SDK 10 |
 
 ## CodeRabbit

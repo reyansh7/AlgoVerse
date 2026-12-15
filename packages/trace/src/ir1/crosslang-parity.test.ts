@@ -10,10 +10,10 @@ import { readFileSync, existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { analyse, engineOf } from "./semantics";
+import { analyse } from "./semantics";
 import { IrStream } from "./stream";
-import { Replay } from "./replay";
 import type { AvtraceLine } from "./types";
+import { diffSemantic, mutateDimension, semanticFingerprint as fpOf } from "./semanticParity";
 
 function ev(seq: number, rest: Record<string, unknown>): AvtraceLine {
   return { seq, t: seq, p: "observed", ...rest } as AvtraceLine;
@@ -35,59 +35,6 @@ function loadNdjson(path: string): IrStream {
   const s = new IrStream();
   assert.ok(s.pushText(readFileSync(path, "utf8")), s.problems.join("; "));
   return s;
-}
-
-function normLine(s: string): string {
-  return s
-    .replace(/\/\/.*$/, "").replace(/#.*$/, "")
-    .replace(/\b(std::|Math\.|Integer\.|Arrays\.)/g, "")
-    .replace(/\b(int|long|auto|var|final|const|let)\b/g, "")
-    .replace(/[{};]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
-}
-
-function semanticFingerprint(path: string, broken = false) {
-  const stream = loadNdjson(path);
-  const a = analyse(stream);
-  const eng = engineOf(a);
-  const ops = eng
-    ? eng.steps.map((st) => {
-        const op = st.op;
-        const kind = op?.op ?? st.primitive;
-        const vals = (op?.targets ?? []).map((t) => {
-          const path = t.path?.map((p) => (typeof p === "number" ? String(p) : "?")).join(".") ?? "";
-          return `${t.oid}${path ? `[${path}]` : ""}`;
-        }).join(",");
-        return `${kind}:${vals}`;
-      })
-    : a.steps.map((st) => `${st.tone}`);
-  const causal: string[] = [];
-  for (const st of a.steps) {
-    if (st.fid === undefined || st.line === undefined) continue;
-    const src = stream.sources.get(st.fid)?.text;
-    if (!src) continue;
-    const line = src.replace(/\r\n?/g, "\n").split("\n")[st.line - 1];
-    if (line) causal.push(normLine(line));
-  }
-  const rels = eng
-    ? eng.steps.flatMap((st) => st.hl.map(([id, role]) => `${role}:${id}`)).sort()
-    : [];
-  const mid = stream.events[Math.floor(stream.events.length / 2)];
-  const state = mid ? new Replay(stream.events).seek(mid.seq) : null;
-  const check = a.array?.oid !== undefined && state
-    ? (state.objects.get(a.array.oid)?.items ?? []).map((v) => (v.t === "int" || v.t === "float" ? String(v.v) : v.t)).join(",")
-    : a.engine?.panels?.map((p) => p.kind).sort().join(",") ?? a.scene;
-  if (broken) {
-    // Deliberate defect: drop compares and poison the first causal line.
-    return {
-      scene: a.scene,
-      panels: (a.engine?.panels ?? []).map((p) => p.kind),
-      ops: ops.filter((o) => !o.startsWith("compare:")),
-      causal: causal.map((c, i) => (i === 0 ? `BROKEN ${c}` : c)),
-      rels,
-      check: `wrong:${check}`,
-    };
-  }
-  return { scene: a.scene, panels: (a.engine?.panels ?? []).map((p) => p.kind), ops, causal, rels, check };
 }
 
 /** Synthetic Jump-like IR: numeric list bound by var.set (C++ shape), not frame.enter arg. */
@@ -225,29 +172,32 @@ test("recorded cross-lang suite shares dump-plans scene per stem", () => {
   }
 });
 
-test("cross-lang maxscan semantic fingerprints agree; a broken variant fails", () => {
+test("cross-lang maxscan semantic fingerprints agree; per-dimension mutations fail with specific diffs", () => {
   const paths = ["py", "cpp", "java"].map((lang) => `${CROSSLANG_DIR}/maxscan-${lang}.avtrace`);
   for (const p of paths) assert.ok(existsSync(p), `missing ${p}`);
-  const fps = paths.map((p) => semanticFingerprint(p));
+  const fps = paths.map((p) => fpOf(loadNdjson(p)));
   assert.equal(fps[0]!.scene, "structures");
-  const kinds = (ops: string[]) => ops.map((o) => o.split(":")[0]!).filter((k) => k && k !== "none" && k !== "highlight");
-  const bag = (xs: string[]) => [...xs].sort().join("|");
   for (const fp of fps.slice(1)) {
-    assert.equal(fp.scene, fps[0]!.scene);
-    assert.deepEqual([...fp.panels].sort(), [...fps[0]!.panels].sort(), "panels must match");
-    // Adapter density differs (Python emits more branch compares); require shared op-kind multiset overlap.
-    const a = kinds(fps[0]!.ops);
-    const b = kinds(fp.ops);
-    const shared = a.filter((k) => b.includes(k));
-    assert.ok(shared.length / Math.max(a.length, b.length) >= 0.5, `op-kind overlap low: ${bag(a)} vs ${bag(b)}`);
-    assert.ok(a.includes("compare") && b.includes("compare"), "each language must expose compares");
-    assert.deepEqual(fp.check, fps[0]!.check, "checkpoint state must match");
+    const diffs = diffSemantic(fps[0]!, fp, "crosslang");
+    assert.deepEqual(diffs, [], `crosslang parity failed: ${JSON.stringify(diffs)}`);
   }
-  for (const fp of fps) assert.ok(fp.causal.length > 0, "expected causal lines");
-  const broken = semanticFingerprint(paths[0]!, true);
-  assert.notDeepEqual(broken.ops, fps[0]!.ops, "broken variant must drop compares");
-  assert.notEqual(broken.causal[0], fps[0]!.causal[0], "broken variant must poison causal line");
-  assert.notEqual(broken.check, fps[0]!.check, "broken variant must alter checkpoint");
+  for (const fp of fps) {
+    assert.ok(fp.ops.length > 0, "expected ops");
+    assert.ok(fp.causal.length > 0, "expected causal lines");
+    assert.ok(fp.checks.length > 0, "expected checkpoints");
+  }
+  // Mutation harness: each dimension alone must produce a named diff (not a scene-only assert).
+  const base = fps[0]!;
+  for (const dim of ["ops", "ops_value", "causal", "rels", "checks"] as const) {
+    const mutated = mutateDimension(base, dim);
+    const diffs = diffSemantic(base, mutated, "strict");
+    assert.ok(diffs.length > 0, `${dim}: expected rejection`);
+    const expectDim = dim === "ops_value" ? "ops_value" : dim;
+    assert.ok(
+      diffs.some((d) => d.dimension === expectDim || (dim === "ops_value" && d.dimension === "ops")),
+      `${dim}: expected specific diff, got ${JSON.stringify(diffs)}`,
+    );
+  }
 });
 
 /** Non-numeric working list + string input must stay generic (not steal structures). */

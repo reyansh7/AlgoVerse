@@ -6,7 +6,7 @@ Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 | --- | --- | --- |
 | No algorithm-specific handlers | pass | architecture gate clean |
 | No fabricated execution evidence | pass | none locals not narrated; transfer needs read evidence |
-| Cross-language semantic parity | pass | dump-plans compares scene + op kinds + causal lines + relationships + checkpoints; `--broken` must FAIL; crosslang-parity.test.ts (Jump fixtures under `packages/trace/fixtures/crosslang`, fail loud if missing) |
+| Cross-language semantic parity | pass | dump-plans + `semanticParity.ts` compare scene + ops + causal + rels + checkpoints; per-dimension mutation tests (`semantic-parity.test.ts`) reject ops/value/causal/rels/checks with specific diffs; Jump fixtures fail loud if missing |
 | Unified planner (scene=presentation) | pass | Engine is the sole step producer for array, graph, and generic; `arrayPresentationMeta` / `graphPresentationMeta` / `analyseGeneric` are presentation adapters only; scene=`structures` (+ array/graph panels) or `generic` |
 | Relationship lifetimes / string windows | pass | discoverWindows (slice/while/for); liveSpans; engine `role=range` + `data-testid=index-span`; Studio capture strwindow-py-mid.png |
 | Raw/Detailed/Semantic step honesty | pass | grain.test omitted/cap/extent; coderabbit-regressions |
@@ -14,7 +14,7 @@ Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 | Causal source attribution | pass | unit + Java fixture; Jump for-loop window (`l`/`r`) for index-span |
 | Unfamiliar-program generalisation (150) | pass | CI ground-truth jobs |
 | Held-out corpus | pass | `benchmarks/crosslang/heldout/` twosum py/cpp/java; dump-plans PARITY OK |
-| Required CI checks green | pass | Dijkstra drain + GenericStage + Engine consolidation + ArrayList FIFO→queue; re-check matrix on this SHA |
+| Required CI checks green | partial | Pending full matrix on SHA after mutation + evidence-backed latency gate; prior consolidation SHA fixed Lint/Studio unused helpers |
 | Browser proof (unfamiliar py/java/cpp) | pass | `evidence/browser-proof/` mid/seek/reverse + `map_reach-py-seek-reverse.webm`; Java RingRotate FIFO→queue (recognize front-replace key=0 + plainEnds) |
 | Packaging / clean install without Node | pass | CI wheel job (prior) |
 | Perf before/after (broader) | pass | evidence/perf-after.json + Studio captures |
@@ -36,7 +36,7 @@ Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 | mid | Java ArrayList front-replace+append rotates as queue (not heap) — evidence key=0, not name heuristics |
 | mid | Cross-lang fixtures committed under `packages/trace/fixtures/crosslang`; parity test fails loud if missing |
 | mid | JavaTrace drains stdout/stderr pumps fully (no 2s join cut-off) so oracle I/O cannot drop `#s`/`#r` under CI load |
-| mid | GenericStage always exposes `data-testid` + a drawable chip so scalar_heavy latency never sees a blank first frame |
+| mid | Latency gate measures time to evidence-backed viz (`data-meaningful=1` / real marks), not placeholder chips; GenericStage keeps an honest loading chip with `data-placeholder` + `data-meaningful=0` |
 | mid | m6 mobile baselines refreshed for phone transport stack (≤520px), not content redraw |
 | mid | ArrayDeque / deque declared types map to queue; scan keeps latest obj.mut replace snaps for findGraph |
 | mid | C++ `unordered_map<K,vector<V>>` captured via node-base offset (Hash_node cast unreliable in DWARF) |
