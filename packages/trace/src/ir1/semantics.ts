@@ -1262,68 +1262,79 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
     problems: stream.problems.slice(),
   };
   const gid = findGraph(sc);
-  // A graph walked with a recognised stack or heap is drawn by the engine (graph + frontier panels);
-  // queue-driven walks keep the M2 graph scene. An array of adjacency rows is not a dict,
-  // so findGraph misses it; the recogniser's graph is the same structure.
+  // Dict adjacency or a recognised list-backed graph — same structure.
   const drives = (k: string) => !!rec?.structures.some((s) => s.kind === k && rec.ops.some((o) => o.op !== "read" && o.targets.some((t) => s.oids.includes(t.oid))));
   const listed = rec?.structures.find((s) => s.kind === "graph")?.oids[0];
   const withFrontier = gid ?? listed;
-  // Detailed and raw grains are stops on the same recording, so they use the
-  // structure engine even when the semantic view would pick a specialised scene.
-  if (opts.grain && opts.grain !== "semantic" && rec) {
-    const built = engineScene(stream, rec, { grain: opts.grain, callStack: true, graphOid: withFrontier });
-    if (built) return { ...base, ...built };
+  const aid = findArray(sc);
+  const panels = rec ? choosePanels(rec) : [];
+  const multi = panels.length > 1;
+  const hasString = streamHasString(stream.events);
+  const grainEngine = !!(opts.grain && opts.grain !== "semantic");
+  const indexedCompare = !!rec?.ops.some((o) => o.op === "compare" && o.targets.some((t) => typeof t.path?.[0] === "number"));
+  const callTree = !!rec?.structures.some((s) => s.kind === "call_tree");
+  const wantsStruct = !!(rec && wantsStructureScene(rec));
+  const pureQueueBfs = withFrontier !== undefined && drives("queue")
+    && !drives("stack") && !drives("heap") && !drives("tree") && !drives("linked_list");
+  // Graph + tree/list/stack/heap → Engine. Pure queue BFS keeps M2 graph roles
+  // under semantic grain (visit/frontier/trail). Detailed/raw still use Engine.
+  const graphNeedsEngine = withFrontier !== undefined && !pureQueueBfs && (
+    drives("tree") || drives("linked_list") || drives("stack") || drives("heap")
+  );
+
+  // Pure queue-driven graph walk (semantic only): M2 graph presentation.
+  // Runs before wantsStructureScene so a queue+set BFS does not jump to Engine.
+  if (!grainEngine && gid !== null && pureQueueBfs) {
+    const { steps, meta } = analyseGraph(stream, sc, gid);
+    return { ...base, scene: "graph", steps, graph: meta };
   }
-  // Linked nodes the program also builds (a tree, a chain) would be left off the single graph scene.
-  const besides = drives("tree") || drives("linked_list");
-  if (withFrontier !== undefined && rec && (besides || ((drives("stack") || drives("heap")) && !drives("queue")))) {
-    const built = engineScene(stream, rec, { graphOid: withFrontier });
-    if (built) return { ...base, ...built };
+
+  // One Engine planner for multi-structure, graph+frontier, string+array,
+  // specialised structures, indexed compares (when no array scene), recursion,
+  // and detailed/raw grains on programs that already have a structure scene.
+  // Grain only changes stop density — it must not pull a generic object dump
+  // onto the structure stage (e.g. non-numeric working lists).
+  if (rec) {
+    // A recognised matrix must not fall through to findArray just because
+    // coverage < 50% (C++ DP tables were losing to bars). Tree/list/heap
+    // only need that bypass when a numeric array would otherwise steal the
+    // scene. Queue/stack/map alone must not bypass wantsStructureScene —
+    // object dumps such as LRU keep the generic scene when coverage is low.
+    const specialPanel = panels.some((p) => p.kind === "matrix")
+      || (aid !== null && panels.some((p) =>
+        p.kind === "tree" || p.kind === "linked_list" || p.kind === "heap"));
+    const useMulti = wantsStruct || specialPanel || (aid !== null && (multi || hasString));
+    // Indexed compares divert to Engine only when there is no numeric array to host them.
+    const useCompare = indexedCompare && aid === null;
+    const wantEngine = graphNeedsEngine || useMulti || useCompare || callTree;
+    const grainOnStructure = grainEngine && (wantEngine || aid !== null || (gid !== null && pureQueueBfs));
+    if (grainOnStructure || wantEngine) {
+      const built = engineScene(stream, rec, {
+        grain: opts.grain,
+        callStack: grainEngine || callTree,
+        graphOid: withFrontier !== undefined && (graphNeedsEngine || grainEngine || (useMulti && !!withFrontier))
+          ? withFrontier : undefined,
+      });
+      if (built) return { ...base, ...built };
+    }
   }
+
+  // Single numeric array, semantic grain: M2 bars presentation.
+  if (aid !== null) {
+    const { steps, meta } = analyseArray(stream, sc, aid);
+    return { ...base, scene: "array", steps, array: meta };
+  }
+
+  // Remaining dict-adjacency graphs (no pure-queue short path above).
   if (gid !== null) {
     const { steps, meta } = analyseGraph(stream, sc, gid);
     return { ...base, scene: "graph", steps, graph: meta };
   }
-  if (rec && wantsStructureScene(rec)) {
-    const built = engineScene(stream, rec, {});
-    if (built) return { ...base, ...built };
-  }
-  const aid = findArray(sc);
-  if (aid !== null) {
-    // A list next to a string argument (scan + hits) is the engine's string+array scene,
-    // not the M2 array view. Programs without a list still fall through (generic stays generic).
-    if (rec && streamHasString(stream.events)) {
-      const built = engineScene(stream, rec, {});
-      if (built) return { ...base, ...built };
-    }
-    // A second recognised structure (a list of objects, a dict, a set) is drawn
-    // with the numeric array. One array alone keeps the array scene.
-    if (rec && choosePanels(rec).length > 1) {
-      const built = engineScene(stream, rec, {});
-      if (built) return { ...base, ...built };
-    }
-    // Single numeric array: shared analyseArray planner for all languages.
-    // Scene selection here is presentation (bars); computations come from the
-    // same step builder regardless of list vs vector type.name.
-    const { steps, meta } = analyseArray(stream, sc, aid);
-    return { ...base, scene: "array", steps, array: meta };
-  }
+
   // Do not force the structure engine merely because recognition labelled a
   // list "array". findArray already covers late-bound numeric inputs via
   // argOids; a non-numeric working list (runs of tuples, etc.) must stay
   // generic so every object mutation remains on stage.
-  // An indexed comparison. The generic scene only has the cursor, so the
-  // comparison itself never appears. One slot against a value is enough;
-  // a pair of slots is the same rule.
-  if (rec && rec.ops.some((o) => o.op === "compare" && o.targets.some((t) => typeof t.path?.[0] === "number"))) {
-    const built = engineScene(stream, rec, {});
-    if (built) return { ...base, ...built };
-  }
-  // recursion with nothing else to draw: the call stack is the structure
-  if (rec?.structures.some((s) => s.kind === "call_tree")) {
-    const built = engineScene(stream, rec, { callStack: true });
-    if (built) return { ...base, ...built };
-  }
   return { ...base, scene: "generic", steps: analyseGeneric(stream), series: numericSeries(stream.events) };
 }
 

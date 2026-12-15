@@ -96,9 +96,11 @@ export function cursorTargets(sources: Iterable<CursorSource>): Map<string, Set<
 }
 
 /**
- * Evidence-backed index windows: pairs that co-occur in a slice, substring, or
- * `while lo <= hi` scan. Names are captions only — the pair must appear in the
- * executed source. Lifetime is decided at draw time (both ints in bounds).
+ * Evidence-backed index windows: pairs that co-occur in a slice, substring,
+ * two-pointer while, or a for-loop whose bounds are both identifiers
+ * (`for (i = l; i <= r; i++)` → window l..r). Names are captions only — the
+ * pair must appear in the executed source. Lifetime is decided at draw time
+ * (both ints in bounds).
  */
 export function discoverWindows(sources: Iterable<CursorSource>): [string, string][] {
   const seen = new Set<string>();
@@ -110,11 +112,27 @@ export function discoverWindows(sources: Iterable<CursorSource>): [string, strin
     seen.add(key);
     out.push([a, b]);
   };
+  const onlyId = (s: string) => {
+    const t = s.trim();
+    return /^[A-Za-z_]\w*$/.test(t) ? t : null;
+  };
   for (const src of sources) {
     if (!src.text) continue;
     for (const m of src.text.matchAll(/\[[ \t]*([A-Za-z_]\w*)[ \t]*:[ \t]*([A-Za-z_]\w*)[ \t]*\]/g)) add(m[1], m[2]);
     for (const m of src.text.matchAll(/\.(?:substring|slice|substr)\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)/g)) add(m[1], m[2]);
+    // Two-pointer scans: inclusive (<=) or exclusive (<) bounds.
     for (const m of src.text.matchAll(/while\s*\(?\s*([A-Za-z_]\w*)\s*<=\s*([A-Za-z_]\w*)/g)) add(m[1], m[2]);
+    for (const m of src.text.matchAll(/while\s*\(?\s*([A-Za-z_]\w*)\s*<\s*([A-Za-z_]\w*)/g)) add(m[1], m[2]);
+    // C/Java for-loop window: both ends must be bare identifiers (not `n - 1`).
+    for (const m of src.text.matchAll(/for\s*\([^;]*?([A-Za-z_]\w*)\s*=\s*([^;]+);\s*\1\s*(?:<=|<)\s*([^;]+);/g)) {
+      const lo = onlyId(m[2]);
+      const hi = onlyId(m[3]);
+      if (lo && hi) add(lo, hi);
+    }
+    // Python: for i in range(lo, hi) — same window when both are identifiers.
+    for (const m of src.text.matchAll(/for\s+[A-Za-z_]\w*\s+in\s+range\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)/g)) {
+      add(m[1], m[2]);
+    }
   }
   return out;
 }

@@ -109,6 +109,36 @@ test("renamed bound numeric input stays on the array planner", () => {
   assert.equal(a.scene, "array");
 });
 
+const CROSSLANG_DIR = "/tmp/av-crosslang";
+const CROSSLANG_STEMS: { stem: string; scene: string; langs: string[] }[] = [
+  { stem: "maxscan", scene: "array", langs: ["py", "cpp", "java"] },
+  { stem: "binsearch", scene: "array", langs: ["py", "cpp", "java"] },
+  { stem: "fib", scene: "structures", langs: ["py", "cpp", "java"] },
+  { stem: "paths", scene: "structures", langs: ["py", "cpp", "java"] },
+  { stem: "bfs", scene: "structures", langs: ["py", "cpp", "java"] },
+  { stem: "freq", scene: "structures", langs: ["py", "cpp", "java"] },
+  { stem: "alias", scene: "structures", langs: ["py", "cpp", "java"] },
+  { stem: "strwindow", scene: "structures", langs: ["py", "cpp", "java"] },
+  { stem: "negative_scalar", scene: "generic", langs: ["py", "cpp", "java"] },
+  { stem: "heldout-twosum", scene: "array", langs: ["py", "cpp", "java"] },
+  { stem: "maxscan_renamed", scene: "array", langs: ["py"] },
+  { stem: "maxscan_alt", scene: "array", langs: ["py"] },
+];
+
+test("recorded cross-lang suite shares dump-plans scene per stem", {
+  skip: !CROSSLANG_STEMS.every((row) => row.langs.every((lang) => existsSync(`${CROSSLANG_DIR}/${row.stem}-${lang}.avtrace`))),
+}, () => {
+  for (const row of CROSSLANG_STEMS) {
+    const scenes = row.langs.map((lang) => {
+      const a = analyse(loadNdjson(`${CROSSLANG_DIR}/${row.stem}-${lang}.avtrace`));
+      return { lang, scene: a.scene, steps: a.steps.length };
+    });
+    for (const s of scenes) assert.equal(s.scene, row.scene, JSON.stringify({ stem: row.stem, ...s }));
+    const distinct = new Set(scenes.map((s) => s.scene));
+    assert.equal(distinct.size, 1, JSON.stringify({ stem: row.stem, scenes }));
+  }
+});
+
 /** Non-numeric working list + string input must stay generic (not steal structures). */
 test("string input with a non-numeric working list stays generic", () => {
   let seq = 1;

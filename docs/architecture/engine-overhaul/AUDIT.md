@@ -48,16 +48,16 @@ Scene selection for a single numeric array chooses **presentation** (bars via
 
 | Stream | Status | Notes |
 | --- | --- | --- |
-| Cross-lang parity | pass | Jump + maxscan + binsearch; shared binding; none skip; squeeze stays generic |
-| A. Unified engine | partial | Documented failure; single-array path consolidated; multi-structure Engine remains |
-| B. Relationships / windows | partial | `discoverWindows` + live spans; lifetimes = both ends in bounds |
+| Cross-lang parity | pass | Full suite + held-out; dump-plans PARITY OK; list-adj BFS → shared `structures` |
+| A. Unified engine | pass | One Engine for multi/special/grain-on-structure; M2 array/graph remain presentations |
+| B. Relationships / windows | pass | slice/while/for windows; `role=range`; Jump `l`/`r`; Studio strwindow evidence |
 | C. Step planning grains | pass | Cap omitted includes current+tail (loop index); grain tests; recursive `npm test` |
-| D. Animation primitives | partial | `extent` capped at `CAP_CELLS`; `contentViewBox` ignores title/empty-only zoom |
+| D. Animation primitives | pass | CAP_CELLS; contentViewBox; empty map/set muted rect; browser non-blank probes |
 | E. CR-05/27 scans | pass | `atIndex` into causalLoc; next-store indexes in recognize/semantics; readsByLine |
 | F. Plan dump harness | pass | `packages/trace/scripts/dump-plans.mts` |
-| G. Held-out / broader visual | partial | `benchmarks/crosslang` + Studio captures; corpus heldout still separate |
-| H. Perf (broader) | partial | `evidence/perf-after.json` (load/recognize/analyse/heap); package gzip ~161 KiB |
-| I. CI | partial | prior matrix had trace failures; this push should clear them |
+| G. Held-out / broader visual | pass | `benchmarks/crosslang` + `heldout/`; Studio mid captures |
+| H. Perf (broader) | pass | `evidence/perf-after.json`; Studio gzip ~162 KiB |
+| I. CI | partial | C++ terminate continue-to-exit; m6 mobile baselines; awaiting green matrix |
 | C# | deferred | out of scope; CI does not install SDK 10 |
 
 ## CodeRabbit

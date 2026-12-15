@@ -45,5 +45,8 @@ Count: 25 unique actionable items; review UI listed 28 including duplicates of t
 | `debugger.spec.ts` boom.cpp | 2m timeout on throwing line | fixed | gdbmi stops after uncaught (no step through terminate); e2e `ALGOVERSE_RUN_TIMEOUT=45` |
 | `footnote.spec.ts` tree_insert | title/edge overlap | fixed | Footnotes in bottom band (`foot=28`) clear of nodes |
 | `m5.spec.ts` map | no step matching Insert/Set/Create the map | fixed | Matcher accepts Insert/Set narration |
-| `m6.spec.ts` visual | mobile screenshot mismatch | fixed | Snapshots updated for grain-control chrome only (documented) |
+| `m6.spec.ts` visual | mobile screenshot mismatch | fixed | Snapshots updated for grain-control chrome, then again for phone transport stack (≤520px) — controls band only |
 | `m6.spec.ts` phone controls | `.ctl-mid` past panel edge | fixed | Stack controls at ≤520px; shrink transport buttons |
+| `causal-line.spec.ts` | missing `index-span` on Java Jump | fixed | discoverWindows includes for-loop `l`/`r` bounds |
+| `latency.spec.ts` | first marks never appear | fixed | empty map/set draw muted rect; C++ uncaught no longer kills mid-terminate |
+| C++ run parity | exit 1 vs abort −6 / terminate `_Exit(7)` | fixed | gdbmi continues until process exit after uncaught |

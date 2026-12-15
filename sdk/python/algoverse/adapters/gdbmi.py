@@ -1368,13 +1368,18 @@ def _fatal_status(name: str, fault: int | None, exit_code: int) -> int:
 
 
 def _exit_from(recs: list[dict[str, Any]]) -> int | None:
-    # thread-group-exited has exit-code; *stopped reason=exited-normally / exited
+    # Prefer an explicit exit-code / normal exit. A bare thread-group-exited (no
+    # code) often arrives with exited-signalled — do not treat that as status 0
+    # before the signalled stop is seen. exited-signalled itself has no numeric
+    # code here; callers map signal-name via _fatal_status.
+    bare_group_exit = False
     for r in recs:
         if r.get("kind") == "=" and r.get("cls") == "thread-group-exited":
             code = _parse_exit_code((r.get("results") or {}).get("exit-code"))
             if code is not None:
                 return code
-            return 0
+            bare_group_exit = True
+            continue
         if r.get("kind") == "*" and r.get("cls") == "stopped":
             results = r.get("results") or {}
             reason = str(results.get("reason") or "")
@@ -1385,7 +1390,9 @@ def _exit_from(recs: list[dict[str, Any]]) -> int | None:
                 if code is not None:
                     return code
             if reason == "exited-signalled":
-                return 1
+                return None
+    if bare_group_exit:
+        return 0
     return None
 
 
@@ -2717,29 +2724,46 @@ def trace_native(
                         elif not handled:
                             log.add("exc.handled", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, **user_site(), "exc": {"type": "exception"}})
                             handled = True
-                # Uncaught C++: do not keep next/finish through std::terminate.
-                # On GDB 17 that path can hang each step for run_timeout (Playwright boom.cpp).
+                # Uncaught C++: do not next/finish through std::terminate (GDB 17
+                # can hang each step for run_timeout). Keep -exec-continue until
+                # the process actually exits — one continue only reaches the next
+                # catchpoint / SIGABRT stop, and killing there forces status 1
+                # instead of abort (-6) or a custom terminate _Exit.
                 if uncaught:
-                    try:
-                        current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
-                    except Exception:  # noqa: BLE001 - debugger may already be dying
-                        current = []
-                    maybe = _exit_from(current)
-                    if maybe is not None:
-                        exit_code = maybe
-                    stop_now = last_stop(current)
-                    if _stop_reason(stop_now) == "exited-signalled":
-                        exit_code = _fatal_status(
-                            str((stop_now.get("results") or {}).get("signal-name") or last_signal or "SIGABRT"),
-                            last_fault,
-                            exit_code,
-                        )
-                    if not exit_code:
+                    finished = False
+                    for _ in range(64):
+                        try:
+                            current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+                        except Exception:  # noqa: BLE001 - debugger may already be dying
+                            current = []
+                        maybe = _exit_from(current)
+                        stop_now = last_stop(current)
+                        reason_now = _stop_reason(stop_now)
+                        if reason_now == "signal-received":
+                            last_signal = str((stop_now.get("results") or {}).get("signal-name") or last_signal or "SIGABRT")
+                            continue
+                        if reason_now == "exited-signalled":
+                            exit_code = _fatal_status(
+                                str((stop_now.get("results") or {}).get("signal-name") or last_signal or "SIGABRT"),
+                                last_fault,
+                                maybe if maybe is not None else exit_code,
+                            )
+                            finished = True
+                            break
+                        if reason_now in {"exited-normally", "exited"} or maybe is not None:
+                            if maybe is not None:
+                                exit_code = maybe
+                            finished = True
+                            break
+                        if not stop_now and not current:
+                            break
+                    if not finished:
                         try:
                             sess.cli("kill")
                         except Exception:  # noqa: BLE001
                             pass
-                        exit_code = exit_code or 1
+                        if not exit_code:
+                            exit_code = _fatal_status(last_signal or "SIGABRT", last_fault, 0) if last_signal else 1
                     break
             elif exception_kind == "rust":
                 frame = _stop_frame(stop)

@@ -48,9 +48,14 @@ test("cursors: a one-shot iterator of sources is fully consumed (regression: der
 
 test("windows: slice and while lo<=hi pairs are discovered from source evidence", () => {
   assert.deepEqual(discoverWindows([{ text: "while lo <= hi:\n    mid = (lo + hi) // 2\n" }]), [["lo", "hi"]]);
+  assert.deepEqual(discoverWindows([{ text: "while left < right:\n    pass\n" }]), [["left", "right"]]);
   assert.deepEqual(discoverWindows([{ text: "s = t[left:right]\n" }]), [["left", "right"]]);
   assert.deepEqual(discoverWindows([{ text: "t.substring(i, j)\n" }]), [["i", "j"]]);
   assert.deepEqual(discoverWindows([{ text: "print(a[k])\n" }]), []);
+  // Jump-style for-loop window: both ends must be bare identifiers.
+  assert.deepEqual(discoverWindows([{ text: "for (int i = l; i <= r; i++) {\n  farthest = Math.max(i + nums[i], farthest);\n}\n" }]), [["l", "r"]]);
+  assert.deepEqual(discoverWindows([{ text: "for (int i = 0; i < n; i++) {}\n" }]), []);
+  assert.deepEqual(discoverWindows([{ text: "for i in range(lo, hi):\n  pass\n" }]), [["lo", "hi"]]);
 });
 
 test("a bound that never moved is a cursor when the source can move it from an index", () => {

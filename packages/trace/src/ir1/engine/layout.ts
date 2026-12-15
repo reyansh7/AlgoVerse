@@ -598,7 +598,8 @@ export function layoutString(ctx: Ctx, text: string, box: Box, focus?: number): 
   }
   const n = Math.min(text.length, CAP_CELLS);
   const gap = n > 40 ? 2 : 6;
-  const top = 40, bottom = 22;
+  // Extra bottom room for index labels and evidence-backed window spans.
+  const top = 40, bottom = 36;
   const w = Math.max(14, Math.min(52, (box.w - 20 - (n - 1) * gap) / Math.max(1, n)));
   const h = Math.max(24, Math.min(56, box.h - top - bottom));
   const total = n * w + (n - 1) * gap;
@@ -625,7 +626,11 @@ export function layoutSet(ctx: Ctx, oid: number, box: Box): Mark[] {
   const items = o?.items ?? [];
   const out: Mark[] = [];
   if (!items.length) {
-    out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" });
+    out.push({
+      id: `empty:${ctx.panel}`, kind: "rect", panel: ctx.panel,
+      x: box.x + 6, y: box.y + 6, w: Math.max(24, box.w - 12), h: Math.min(40, Math.max(24, box.h - 12)),
+      label: "empty", role: "muted", fs: 13, anchor: "start",
+    });
     return out;
   }
   const show = items.slice(0, CAP_CELLS);
@@ -649,7 +654,13 @@ export function layoutMap(ctx: Ctx, oid: number, box: Box): Mark[] {
   const entries = o?.entries ?? [];
   const out: Mark[] = [];
   if (!entries.length) {
-    out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" });
+    // A real empty card body (not text-only) so first frames are not a blank stage
+    // while streaming — latency e2e and seek both need drawable marks immediately.
+    out.push({
+      id: `empty:${ctx.panel}`, kind: "rect", panel: ctx.panel,
+      x: box.x + 6, y: box.y + 6, w: Math.max(24, box.w - 12), h: Math.min(40, Math.max(24, box.h - 12)),
+      label: "empty", role: "muted", fs: 13, anchor: "start",
+    });
     return out;
   }
   const show = entries.slice(0, CAP_GRID * 2);

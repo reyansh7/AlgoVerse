@@ -1,25 +1,38 @@
 # Cross-language equivalent programs
 
 Small programs with the same observable computation in Python, C++, and Java.
-Used to prove scene/plan parity (not step-count equality).
+Used to prove scene/plan parity (not step-count equality) via `dump-plans.mts`.
 
-| Stem | Idea |
-| --- | --- |
-| `maxscan` | linear max over a numeric array (unfamiliar vs Jump) |
-| `binsearch` | binary search with `lo`/`hi` window |
-| Jump (local `/tmp/av-visual/jump-*`) | Jump Game II |
+| Stem | Idea | Expected scene |
+| --- | --- | --- |
+| `maxscan` | linear max over a numeric array | `array` |
+| `binsearch` | binary search with `lo`/`hi` window | `array` |
+| `fib` | recursion / call tree | `structures` |
+| `paths` | 2D DP table (unique paths) | `structures` |
+| `bfs` | queue BFS over list-of-lists adjacency | `structures` |
+| `freq` | map/dict counting | `structures` |
+| `alias` | linked nodes with an aliasing ref | `structures` |
+| `strwindow` | two-pointer string window (`left < right`) | `structures` |
+| `maxscan_renamed` | renamed variables (Python) | `array` |
+| `maxscan_alt` | alternative implementation (Python) | `array` |
+| `negative_scalar` | negative recognition (scalars only) | `generic` |
+| `heldout/twosum` | held-out pair sum (not in training fixtures) | `array` |
+
+Jump Game II (local `/tmp/av-visual/jump-*`) remains the original cross-lang bar fixture.
 
 Generate traces and check parity:
 
 ```bash
 export ALGOVERSE_OPEN=0
-algoverse run --no-open --save /tmp/av-crosslang/maxscan-py.avtrace benchmarks/crosslang/maxscan.py
-algoverse run --no-open --save /tmp/av-crosslang/maxscan-cpp.avtrace benchmarks/crosslang/maxscan.cpp
-algoverse run --no-open --save /tmp/av-crosslang/maxscan-java.avtrace benchmarks/crosslang/MaxScan.java
-algoverse run --no-open --save /tmp/av-crosslang/binsearch-py.avtrace benchmarks/crosslang/binsearch.py
-algoverse run --no-open --save /tmp/av-crosslang/binsearch-cpp.avtrace benchmarks/crosslang/binsearch.cpp
-algoverse run --no-open --save /tmp/av-crosslang/binsearch-java.avtrace benchmarks/crosslang/BinSearch.java
-cd packages/trace && npx tsx scripts/dump-plans.mts /tmp/av-crosslang/maxscan-*.avtrace /tmp/av-crosslang/binsearch-*.avtrace
+mkdir -p /tmp/av-crosslang
+for stem in maxscan binsearch fib paths bfs freq alias strwindow negative_scalar; do
+  algoverse run --no-open --save /tmp/av-crosslang/${stem}-py.avtrace benchmarks/crosslang/${stem}.py
+  algoverse run --no-open --save /tmp/av-crosslang/${stem}-cpp.avtrace benchmarks/crosslang/${stem}.cpp
+  # Java: PascalCase source next to the stem
+done
+# Held-out
+algoverse run --no-open --save /tmp/av-crosslang/heldout-twosum-py.avtrace benchmarks/crosslang/heldout/twosum.py
+cd packages/trace && npx tsx scripts/dump-plans.mts /tmp/av-crosslang/*.avtrace
 ```
 
-Studio screenshots (reduced motion, seek/reverse): `docs/architecture/engine-overhaul/evidence/{maxscan,binsearch}-*-{mid,end}.png`.
+Studio screenshots (reduced motion, seek/reverse): `docs/architecture/engine-overhaul/evidence/`.

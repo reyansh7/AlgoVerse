@@ -715,24 +715,34 @@ export class Engine {
         break;
       }
     }
-    // Evidence-backed windows (slice / while lo<=hi): span only while both ends are live.
+    // Evidence-backed windows (slice / while lo<=hi / lo<hi): span while both ends are live.
+    // Exclusive hi == length uses the last cell's right edge (no invented index cell).
     for (const [wa, wb] of this.windows) {
       const va = top.locals[wa], vb = top.locals[wb];
       if (!va || va.t !== "int" || !vb || vb.t !== "int") continue;
       const ia = Number((va as { v: unknown }).v), ib = Number((vb as { v: unknown }).v);
-      if (!Number.isInteger(ia) || !Number.isInteger(ib) || ia < 0 || ib < 0 || ia === ib) continue;
+      if (!Number.isInteger(ia) || !Number.isInteger(ib) || ia < 0 || ib < 0) continue;
+      if (ia === ib) continue;
       const lo = Math.min(ia, ib), hi = Math.max(ia, ib);
-      for (const p of this.panels) {
+      const ordered = [...this.panels].sort((a, b) => Number(b.kind === "string") - Number(a.kind === "string"));
+      for (const p of ordered) {
         if (p.kind !== "array" && p.kind !== "string") continue;
-        const prefix = p.kind === "string" ? "s:" : null;
-        const aMark = marks.find((m) => m.id === (prefix ? `${prefix}${lo}` : itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], state.objects.get(p.oids[0])?.items.length ?? 0)[lo]));
-        const bMark = marks.find((m) => m.id === (prefix ? `${prefix}${hi}` : itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], state.objects.get(p.oids[0])?.items.length ?? 0)[hi]));
+        const txt = p.kind === "string" ? this.pickStringVar(state)?.[1] : undefined;
+        const len = p.kind === "string" ? (txt?.length ?? 0) : (state.objects.get(p.oids[0])?.items.length ?? 0);
+        const cell = (k: number) => {
+          if (p.kind === "string") return marks.find((m) => m.id === `s:${k}`);
+          return marks.find((m) => m.id === itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], len)[k]);
+        };
+        const aMark = cell(lo);
+        let bMark = cell(hi);
+        if (!bMark && hi === len && len > 0) bMark = cell(len - 1);
         if (!aMark || !bMark) continue;
         const x1 = Math.min(aMark.x, bMark.x);
         const x2 = Math.max(aMark.x + aMark.w, bMark.x + bMark.w);
-        const y = Math.max(aMark.y + aMark.h, bMark.y + bMark.h) + 4;
-        marks.push({ id: `win:${wa}:${wb}`, kind: "rect", panel: p.id, x: x1, y, w: Math.max(4, x2 - x1), h: 5, role: "focus", fs: 10 });
-        break;
+        // Below index labels (string cells put si:k at h+14) so the span is not a cell highlight.
+        const y = Math.max(aMark.y + aMark.h, bMark.y + bMark.h) + 18;
+        marks.push({ id: `win:${wa}:${wb}`, kind: "rect", panel: p.id, x: x1, y, w: Math.max(4, x2 - x1), h: 6, role: "range", fs: 10 });
+        break; // one span per window pair
       }
     }
   }

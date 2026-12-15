@@ -1,47 +1,14 @@
 [
   {
-    "path": "jump-py.avtrace",
-    "events": 52,
-    "scene": "array",
-    "steps": 20,
-    "load_ms": 0.48,
-    "recognize_ms": 8.47,
-    "analyse_ms": 10.53,
-    "seek_all_ms": 0,
-    "heap_delta_kb": -1209
-  },
-  {
-    "path": "jump-cpp.avtrace",
-    "events": 49,
-    "scene": "array",
-    "steps": 16,
-    "load_ms": 0.18,
-    "recognize_ms": 1,
-    "analyse_ms": 3.17,
-    "seek_all_ms": 0,
-    "heap_delta_kb": 1096
-  },
-  {
-    "path": "jump-java.avtrace",
-    "events": 46,
-    "scene": "array",
-    "steps": 16,
-    "load_ms": 0.15,
-    "recognize_ms": 0.96,
-    "analyse_ms": 1.51,
-    "seek_all_ms": 0,
-    "heap_delta_kb": 860
-  },
-  {
     "path": "maxscan-py.avtrace",
     "events": 63,
     "scene": "array",
     "steps": 28,
-    "load_ms": 0.16,
-    "recognize_ms": 0.99,
-    "analyse_ms": 2.04,
-    "seek_all_ms": 0,
-    "heap_delta_kb": 1218
+    "load_ms": 0.42,
+    "recognize_ms": 9.63,
+    "analyse_ms": 11.33,
+    "seek_all_ms": 2.01,
+    "heap_delta_kb": 134
   },
   {
     "path": "binsearch-py.avtrace",
@@ -49,31 +16,75 @@
     "scene": "array",
     "steps": 18,
     "load_ms": 0.12,
-    "recognize_ms": 0.58,
-    "analyse_ms": 2.2,
-    "seek_all_ms": 0,
-    "heap_delta_kb": 867
+    "recognize_ms": 1.92,
+    "analyse_ms": 2.63,
+    "seek_all_ms": 0.12,
+    "heap_delta_kb": 74
+  },
+  {
+    "path": "paths-py.avtrace",
+    "events": 68,
+    "scene": "structures",
+    "steps": 28,
+    "load_ms": 0.16,
+    "recognize_ms": 1.5,
+    "analyse_ms": 9.34,
+    "seek_all_ms": 0.29,
+    "heap_delta_kb": 178
+  },
+  {
+    "path": "fib-py.avtrace",
+    "events": 86,
+    "scene": "structures",
+    "steps": 34,
+    "load_ms": 0.13,
+    "recognize_ms": 0.75,
+    "analyse_ms": 3.05,
+    "seek_all_ms": 0.46,
+    "heap_delta_kb": 334
+  },
+  {
+    "path": "bfs-py.avtrace",
+    "events": 98,
+    "scene": "structures",
+    "steps": 41,
+    "load_ms": 0.19,
+    "recognize_ms": 1.23,
+    "analyse_ms": 5.12,
+    "seek_all_ms": 0.56,
+    "heap_delta_kb": 372
+  },
+  {
+    "path": "strwindow-py.avtrace",
+    "events": 43,
+    "scene": "structures",
+    "steps": 18,
+    "load_ms": 0.09,
+    "recognize_ms": 0.84,
+    "analyse_ms": 3.53,
+    "seek_all_ms": 0.11,
+    "heap_delta_kb": 64
   },
   {
     "path": "bubble40-reversed.avtrace",
     "events": 4808,
     "scene": "array",
     "steps": 1602,
-    "load_ms": 7.31,
-    "recognize_ms": 71.4,
-    "analyse_ms": 84.04,
-    "seek_all_ms": 0,
-    "heap_delta_kb": 12729
+    "load_ms": 5.5,
+    "recognize_ms": 65.37,
+    "analyse_ms": 95.48,
+    "seek_all_ms": 94.38,
+    "heap_delta_kb": 5645
   },
   {
     "path": "generic-squeeze.avtrace",
     "events": 178,
     "scene": "generic",
     "steps": 48,
-    "load_ms": 0.38,
-    "recognize_ms": 1.86,
-    "analyse_ms": 4.21,
-    "seek_all_ms": 0,
-    "heap_delta_kb": 1925
+    "load_ms": 0.32,
+    "recognize_ms": 1.57,
+    "analyse_ms": 4.07,
+    "seek_all_ms": 0.86,
+    "heap_delta_kb": 531
   }
 ]

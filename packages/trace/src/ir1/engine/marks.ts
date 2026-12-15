@@ -13,7 +13,7 @@ export const PRIMITIVES = [
 ] as const;
 export type Primitive = (typeof PRIMITIVES)[number] | "none";
 
-export type Role = "idle" | "focus" | "swap" | "write" | "compare" | "match" | "differ" | "error" | "link" | "visit" | "visited" | "frontier" | "current" | "frame" | "frame-top" | "muted" | "title" | "index" | "ghost";
+export type Role = "idle" | "focus" | "swap" | "write" | "compare" | "match" | "differ" | "error" | "link" | "visit" | "visited" | "frontier" | "current" | "frame" | "frame-top" | "muted" | "title" | "index" | "ghost" | "range";
 
 export interface Mark {
   id: string;

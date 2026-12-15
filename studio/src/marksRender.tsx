@@ -95,9 +95,10 @@ function SvgMark({ m, marker }: { m: FrameMark; marker: string }) {
     );
   }
   const start = m.anchor === "start";
+  const isWindow = m.id.startsWith("win:");
   return (
-    <g className={cls} opacity={op} data-id={m.id} data-role={m.role} data-panel={m.panel} data-kind={m.kind}>
-      <rect x={m.x} y={m.y} width={Math.max(0, m.w)} height={Math.max(0, m.h)} rx={Math.max(0, Math.min(10, m.w * 0.2, m.h * 0.3))} />
+    <g className={cls} opacity={op} data-id={m.id} data-role={m.role} data-panel={m.panel} data-kind={m.kind} data-testid={isWindow ? "index-span" : undefined}>
+      <rect x={m.x} y={m.y} width={Math.max(0, m.w)} height={Math.max(0, m.h)} rx={isWindow ? 3 : Math.max(0, Math.min(10, m.w * 0.2, m.h * 0.3))} />
       {m.label !== undefined && <text x={start ? m.x + 12 : m.x + m.w / 2} y={m.y + m.h / 2} dy="0.35em" textAnchor={start ? "start" : "middle"} fontSize={start ? fs : fitFs(m.label, m.w - 12, fs)}>{start ? m.label : fitText(m.label, m.w - 12)}</text>}
       {m.sub && <text className="m-sub" x={m.x + m.w - 10} y={m.y + m.h / 2} dy="0.35em" textAnchor="end" fontSize={Math.max(10, fs - 2)}>{m.sub}</text>}
     </g>
