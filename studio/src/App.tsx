@@ -88,6 +88,8 @@ export function App() {
   const [dragging, setDragging] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [grain, setGrain] = useState<"semantic" | "detailed" | "raw">("semantic");
+  const holdSeq = useRef<number | null>(null);
   const [workerReady, setWorkerReady] = useState(false);
   snapRef.current = snap;
   const fileRef = useRef<HTMLInputElement>(null);
@@ -169,6 +171,7 @@ export function App() {
   const loadText = useCallback((text: string) => {
     rawRef.current = text;
     setLoadError(null);
+    setGrain("semantic");
     send({ type: "reset" });
     const kind = classifyTrace(text);
     if (kind.kind === "empty") {
@@ -253,6 +256,23 @@ export function App() {
   const pb = usePlayback(n, complete, autoplay);
   const si = timeline ? stepIndexAt(timeline, pb.p) : 0;
   const step = timeline?.steps[si];
+  const pbRef = useRef(pb);
+  pbRef.current = pb;
+  // A grain change rebuilds the steps from the recording already loaded.
+  // Land on the step that covers the event the user was looking at.
+  useEffect(() => {
+    const target = holdSeq.current;
+    if (target == null || !timeline) return;
+    holdSeq.current = null;
+    let best = 0;
+    let dist = Number.POSITIVE_INFINITY;
+    timeline.steps.forEach((s, i) => {
+      const d = Math.abs(s.seq - target);
+      if (d < dist) { dist = d; best = i; }
+    });
+    pbRef.current.pause();
+    pbRef.current.seek(best);
+  }, [snap?.ver, timeline]);
   const fault = step?.tone === "error" ? step.fault : undefined;
   const stepLines = useMemo(() => timeline?.steps.map((s) => s.line) ?? [], [timeline]);
   const shownLine = currentLine(stepLines, si);
@@ -417,8 +437,9 @@ export function App() {
   }, [help]);
 
   // inspector data
-  const [stateView, setStateView] = useState<StateView | null>(null);
-  const [events, setEvents] = useState<IrEvent[]>([]);
+  const [inspection, setInspection] = useState<{ step: Step; state: StateView; events: IrEvent[] } | null>(null);
+  const current = inspection?.step === step ? inspection : null;
+  const stateView = current?.state ?? null;
   const needState = inspector || snap?.analysis.scene === "generic";
   useEffect(() => {
     if (!needState || !step) return;
@@ -427,17 +448,16 @@ export function App() {
     const t = setTimeout(async () => {
       const r = await ask<Extract<FromWorker, { type: "state" }>>({ type: "state", id, seq: step.seq, evidence: step.evidence });
       if (!live) return;
-      setStateView(r.state);
-      if (!inspector) return;
-      const ev = step.evidence.length ? step.evidence : [step.seq];
-      const e = await ask<Extract<FromWorker, { type: "events" }>>({ type: "events", id: ++reqId.current, from: Math.min(...ev) - 3, to: Math.max(...ev) + 3 });
-      if (live) setEvents(e.events);
+      setInspection({ step, state: r.state, events: [] });
+      if (!inspector || tab !== "events") return;
+      const e = await ask<Extract<FromWorker, { type: "events" }>>({ type: "events", id: ++reqId.current, from: step.seq - 3, to: step.seq + 3 });
+      if (live) setInspection({ step, state: r.state, events: e.events });
     }, 0);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [needState, inspector, step, ask]);
+  }, [needState, inspector, tab, step, ask]);
 
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault();
@@ -451,6 +471,7 @@ export function App() {
   const file = snap?.sources.find((s) => s.fid === a?.entry?.fid)?.path?.split(/[\\/]/).pop();
   const title = !a?.entry?.name ? "Waiting for a trace" : a.entry.moduleScope && file ? file : prettyName(a.entry.name);
   const live = status === "live" && !complete;
+  const stdout = step?.tone === "done" && complete ? snap?.output?.find((o) => o.stream === "stdout") : undefined;
 
   return (
     <div
@@ -520,7 +541,7 @@ export function App() {
             <div className="panel-label">Algorithm</div>
             <Code text={src?.text} entryLine={a.entry?.line} line={shownLine} fileFid={src?.fid} error={step?.tone === "error"} bps={bps} onToggle={(l) => setBps((s) => toggleBreak(s, l))} />
             <div className="op-box" data-testid="operation">
-              <span className="op-label">Current operation</span>
+              <span className="op-label">Current operation{shownLine ? ` · line ${shownLine}` : ""}</span>
               <span className={`op-value tone-${step?.tone}`}>{step ? (((step.scene === "generic" || step.scene === "structures") && step.label) || TONE_LABEL[step.tone]) : ""}</span>
             </div>
           </section>
@@ -612,15 +633,31 @@ export function App() {
                   {step?.tone === "error" && <span className="err-dot" aria-hidden />}
                   {step?.sentence}
                 </p>
-                {step && <Story step={step} />}
+                {stdout?.text ? (
+                  <button className="stdout-preview" onClick={() => { setTab("output"); setInspector(true); }}>
+                    Standard output · {stdout.text.slice(0, 160)}{stdout.truncated || stdout.text.length > 160 ? "…" : ""}
+                  </button>
+                ) : step && <Story step={step} />}
               </div>
               <span className="counter" data-testid="counter">
                 Step {si + 1} <span className="of">/ {n}{live ? "+" : ""}</span>
               </span>
             </div>
-            <Scrubber p={pb.p} n={n} onSeek={pb.seek} steps={timeline.steps} />
+            <Scrubber p={si} n={n} onSeek={pb.seek} steps={timeline.steps} />
             <div className="controls">
               <div className="ctl-left">
+                <select className="speed" value={grain} aria-label="Timeline detail" data-testid="grain" title="Semantic groups structure operations. Detailed adds assignments, lines and branches. Raw stops on every recorded event. The program is not run again." onChange={(e) => {
+                  const next = e.target.value as "semantic" | "detailed" | "raw";
+                  if (next === grain) return;
+                  holdSeq.current = step?.seq ?? null;
+                  setGrain(next);
+                  pb.pause();
+                  send({ type: "grain", grain: next });
+                }}>
+                  <option value="semantic">Semantic</option>
+                  <option value="detailed">Detailed</option>
+                  <option value="raw">Raw events</option>
+                </select>
                 <select className="speed" value={pb.speed} onChange={(e) => pb.setSpeed(Number(e.target.value))} aria-label="Playback speed" data-testid="speed">
                   {SPEEDS.map((s) => (
                     <option key={s} value={s}>{s}×</option>
@@ -637,7 +674,7 @@ export function App() {
                 <button className="ctl" onClick={pb.end} aria-label="Last step" title="Last (End)"><Icon.end /></button>
               </div>
               <div className="ctl-right">
-                <span className="meta">{snap!.received.toLocaleString()} events{a.gaps ? ` · ${a.gaps} gap${a.gaps > 1 ? "s" : ""}` : ""}</span>
+                <span className="meta" title="A step can group several recorded events. Raw events stops on each one. Open Evidence to inspect the inputs.">{step && !a.legacy ? `Event ${step.seq}${step.evidence.length > 1 ? ` · ${step.evidence.length} events in this step` : ""} · ` : ""}{snap!.received.toLocaleString()} events{a.gaps ? ` · ${a.gaps} gap${a.gaps > 1 ? "s" : ""}` : ""}{!complete ? " · incomplete" : ""}</span>
               </div>
             </div>
           </section>
@@ -664,7 +701,7 @@ export function App() {
                 {tab === "vars" && <Vars view={stateView} />}
                 {tab === "step" && step && <Evidence step={step} events={stateView?.evidence ?? []} />}
                 {tab === "stack" && <Stack view={stateView} />}
-                {tab === "events" && <Events events={events} evidence={step?.evidence ?? []} />}
+                {tab === "events" && <Events events={current?.events ?? []} evidence={step?.evidence ?? []} />}
               </div>
             </div>
           )}
@@ -738,12 +775,15 @@ function statusText(s: LinkStatus, complete: boolean, snap: Snapshot | null): st
   if (s === "connecting") return "Connecting";
   if (s === "reconnecting") return "Reconnecting";
   if (s === "denied") return "Not authorised";
+  if (s === "unreachable") return "Hub not running";
   if (s === "offline") return "Hub offline";
   return "Local session";
 }
 function statusTitle(s: LinkStatus, complete: boolean): string {
   if (complete) return "Program finished; the full trace is loaded.";
   if (s === "live") return "Receiving events from the running program.";
+  if (s === "unreachable") return "This page cannot reach AlgoVerse. The hub for this window has exited.";
+  if (s === "connecting") return "Opening the connection. Not connected yet.";
   return s;
 }
 
@@ -828,17 +868,21 @@ function Empty({ status, hasToken, dragging, onOpen }: { status: LinkStatus; has
     ? "Open a trace"
     : status === "denied"
       ? "This link has expired"
-      : status === "offline"
-        ? "The local hub is offline"
+      : status === "unreachable"
+        ? "AlgoVerse is not running"
+        : status === "offline"
+        ? "This recording is gone"
         : "Waiting for your program";
   const detail = !hasToken
     ? "Run a function decorated with @trace, or open an .avtrace or legacy v0.x JSON file."
     : status === "denied"
-      ? "Run your program again to get a fresh link."
-      : status === "offline"
-        ? "The program finished before Studio could connect, or the hub exited. Run the traced function again."
+      ? "This link was already used or it belongs to an older run. Run the program again; a new window opens."
+      : status === "unreachable"
+        ? "Nothing is listening at this address, so this window is from a run that has exited. Run the program again, or open the saved .avtrace file."
+        : status === "offline"
+        ? "The hub is up, but it no longer has this recording. Run the program again, or open the saved .avtrace file."
         : status === "connecting" || status === "reconnecting"
-          ? "Connected to the local hub. The first animation appears as soon as events arrive."
+          ? "Reaching the local hub. The first animation appears once events arrive."
           : "The first step appears here as soon as your traced function starts.";
   return (
     <main className={`empty ${dragging ? "drag" : ""}`}>
@@ -870,7 +914,7 @@ function Code({ text, entryLine, line, fileFid, error, bps, onToggle }: { text?:
       const delta = el.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2 + el.clientHeight / 2;
       const top = Math.max(0, box.scrollTop + delta);
       if (Math.abs(delta) < 2) return;
-      box.scrollTo({ top, behavior: "smooth" });
+      box.scrollTop = top;
     };
     center();
     const id = requestAnimationFrame(center);
@@ -913,6 +957,7 @@ function Evidence({ step, events }: { step: Step; events: IrEvent[] }) {
               <div key={q} className="rop">
                 <b>{o.op}</b> <span className={`pbadge ${o.p}`}>{o.p}</span> <span className="muted">basis {o.basis} · {Math.round(o.confidence * 100)}% · seq {o.evidence.join(", ")}</span>
                 <div className="muted">{o.why}</div>
+                {o.decision && <div>{o.decision.confirmed ? "Confirmed by a branch event" : "Reconstructed from captured operands"}{o.decision.effect && ` · ${o.decision.effect}`}</div>}
               </div>
             ))}
           </dd>

@@ -5,19 +5,21 @@
  */
 import { display, type ObjState, type State } from "./replay";
 import type { IrEvent, Value } from "./types";
-import type { Recognition, SemanticOpV1, StructureKind, OpTarget } from "./recognize";
+import { STR_CELL, type Recognition, type SemanticOpV1, type StructureKind, type OpTarget } from "./recognize";
 
 export type PanelKind = "array" | "stack" | "queue" | "heap" | "matrix" | "linked_list" | "tree" | "string" | "set" | "map";
 export interface OpRef {
   op: string; p: "inferred" | "annotated"; basis: "observed" | "reconstructed"; confidence: number;
   evidence: number[]; why: string; structure?: StructureKind;
+  decision?: SemanticOpV1["decision"];
+  targets?: OpTarget[];
 }
 
 const DRAWN: ReadonlySet<StructureKind> = new Set(["heap", "linked_list", "tree", "stack", "queue", "matrix", "array", "string", "set", "map"]);
 const SPECIAL: ReadonlySet<StructureKind> = new Set(["heap", "linked_list", "tree", "stack", "queue", "matrix"]);
 const PREFERRED: ReadonlySet<StructureKind> = new Set(["heap", "linked_list", "tree", "stack", "queue", "matrix", "string", "set", "map"]);
 
-export const opRef = (o: SemanticOpV1): OpRef => ({ op: o.op, p: o.p, basis: o.basis, confidence: o.confidence, evidence: o.evidence, why: o.why, structure: o.structure });
+export const opRef = (o: SemanticOpV1): OpRef => ({ op: o.op, p: o.p, basis: o.basis, confidence: o.confidence, evidence: o.evidence, why: o.why, structure: o.structure, decision: o.decision, targets: o.targets });
 
 /** Frame arguments that are strings: enough to draw a text panel without a recognised string oid. */
 export function streamHasString(events: IrEvent[]): boolean {
@@ -179,6 +181,15 @@ function oneEntryChange(prev: [Value, Value][] | undefined, next: [Value, Value]
   return undefined;
 }
 
+/** Longest string in the topmost frame that has one. Character reads are recorded against that text. */
+function drawnText(s: State): string {
+  for (let i = s.frames.length - 1; i >= 0; i--) {
+    let best = "";
+    for (const v of Object.values(s.frames[i].locals)) if (v.t === "str" && !("trunc" in v && v.trunc) && v.v.length > best.length) best = v.v;
+    if (best) return best;
+  }
+  return "";
+}
 function listItems(st: State, oid: number | undefined): Value[] | undefined {
   if (oid === undefined) return undefined;
   const o = st.objects.get(oid);
@@ -192,6 +203,10 @@ const LABEL: Record<string, string> = {
 };
 
 export function describe(o: SemanticOpV1, s: State, before: State): { sentence: string; label: string } {
+  if (o.why.startsWith("selection kept ") || o.why.startsWith("selection updated ")) {
+    const kept = o.why.startsWith("selection kept ");
+    return { label: kept ? "Keep" : "Update", sentence: o.why.slice(kept ? "selection kept ".length : "selection updated ".length) };
+  }
   const label = LABEL[o.op] ?? o.op;
   const t0: OpTarget | undefined = o.targets[0];
   const t1: OpTarget | undefined = o.targets[1];
@@ -206,6 +221,12 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       return { label, sentence: "Swap two values" };
     }
     case "compare": {
+      if (o.decision) {
+        const { expression, operands, outcome, effect } = o.decision;
+        const action = effect === "continue" ? "skip this iteration" : effect === "skip branch" ? "run the next statement" : effect;
+        const subject = t0?.path?.length === 2 && !t1 ? `Cell [${idx}][${t0.path[1]}]` : `Compare ${expression}`;
+        return { label, sentence: `${subject} · ${operands} — ${outcome}${action ? " → " + action : ""}` };
+      }
       const m = /(?:agrees with|operands of) (.*?) evaluated on replayed state(?: · (.+?) · (match|differ))?$/.exec(o.why);
       if (!m) return { label, sentence: "Compare two values" };
       const expr = m[1].trim();
@@ -230,6 +251,9 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         const which = o.why.includes("max-heap") ? "max-heap" : o.why.includes("min-heap") ? "min-heap" : "heap";
         return { label: "Insert", sentence: `Insert ${shown} into the ${which}` };
       }
+      const name = Object.entries(s.frames.find((f) => f.fr === o.fr)?.locals ?? {}).find(([, value]) => refOid(value) === t0?.oid)?.[0];
+      const pos = idx ?? changed?.at;
+      if (name && pos !== undefined && o.op === "insert") return { label, sentence: `Insert ${shown} into ${name}[${pos}]` };
       const where = o.op === "push" ? "onto the top" : o.op === "enqueue" ? "at the back" : idx !== undefined ? `at position ${idx}` : changed ? `at position ${changed.at}` : "";
       return { label, sentence: `${label} ${shown}${where ? " " + where : ""}` };
     }
@@ -259,7 +283,14 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       return { label, sentence: `${label} ${shown}${where}` };
     }
     case "read": {
+      if (t0?.oid === STR_CELL && typeof idx === "number") {
+        const text = drawnText(s);
+        const ch = idx >= 0 && idx < text.length ? text[idx] : undefined;
+        return { label: "Read", sentence: ch !== undefined ? `Read character ${idx} '${ch}'` : `Read character ${idx}` };
+      }
       const v = t0 && idx !== undefined ? at(s, t0.oid, idx) : undefined;
+      if (v?.t === "ref" && t0?.path?.length === 1 && s.objects.get(v.oid)?.kind === "list")
+        return { label: "Read row", sentence: `Read row ${idx} = ${short(s, v)}` };
       if (t0 && typeof t0.path?.[0] === "number" && typeof t0.path?.[1] === "number") {
         const row = s.objects.get(refOid(s.objects.get(t0.oid)?.items[t0.path[0]]) ?? -1);
         return { label: "Read", sentence: `Read cell [${t0.path[0]}][${t0.path[1]}] = ${short(s, row?.items[t0.path[1]])}` };

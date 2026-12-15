@@ -16,7 +16,7 @@ import type { IrStream } from "../stream";
 import { cursorTargets, discoverCursors } from "../cursors";
 import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
 import type { IrEvent, Value } from "../types";
-import { STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
+import { explainBranch, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
 import { choosePanels, describe, streamHasString } from "../structures";
 import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
 import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote } from "./note";
@@ -47,6 +47,7 @@ export interface EngineStep {
   line?: number;
   hl: [string, Role][];
   ids: IdOp[];
+  shift?: { oid: number; from: number; to: number };
   /** Values read and written, from the replayed frame. Absent when nothing was bound. */
   note?: StepNote;
 }
@@ -62,6 +63,13 @@ export interface EngineOptions {
   done?: boolean;
   /** How many structures to track. Unset means every recognised structure. */
   maxStructures?: number;
+  /**
+   * How finely the timeline stops.
+   * `semantic` (default) stops on recognised structure operations.
+   * `detailed` also stops on assignments, comparisons, branches and source lines.
+   * `raw` stops on every recorded event. The recording is not re-run.
+   */
+  grain?: "semantic" | "detailed" | "raw";
 }
 
 const OP_PRIMITIVE: Record<string, Primitive> = {
@@ -69,7 +77,7 @@ const OP_PRIMITIVE: Record<string, Primitive> = {
   insert: "insert", delete: "delete", link: "link", unlink: "unlink", visit: "visit", relax: "write", cell_update: "cell-update",
 };
 const OP_ROLE: Record<string, Role> = {
-  swap: "swap", compare: "compare", read: "compare", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
+  swap: "swap", compare: "compare", read: "focus", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
   insert: "write", pop: "focus", dequeue: "focus", delete: "focus", link: "link", unlink: "link", visit: "visit",
 };
 const TITLE: Record<PanelKind, string> = { array: "List", stack: "Stack", queue: "Queue", heap: "Heap", matrix: "Table", linked_list: "Linked list", tree: "Tree", graph: "Graph", callstack: "Call stack", calltree: "Call tree", string: "Text", set: "Set", map: "Map" };
@@ -113,17 +121,15 @@ export class Engine {
   private replay: Replay;
   private idCheckpoints: Map<number, string[]>[] = [];
   private K = 128;
-  private boxes = new Map<string, Box>();
-  private graph?: GraphLayout & { oid: number; containers: Set<number> };
+  private graphPositions?: GraphLayout["pos"];
   private maxAbs = new Map<number, number>();
   private matrixCells = new Map<number, number>();
+  private sourceLines = new Map<number, string[]>();
   private rowOf = new Map<number, [number, number]>();
   /** int variables that index a drawn sequence: used inside a subscript in the executed source AND in range (evidence, never names) */
   cursors: string[] = [];
   /** matrix cell key -> seq of its first observed write, so computed cells stay distinct from the initial fill */
   private cellWritten = new Map<string, number>();
-  /** visit order of graph keys collected into a result list at the state being drawn */
-  private visitOrder = new Map<string, number>();
   private targets = new Map<string, Set<string>>();
   /** observed calls (implicit scopes such as <genexpr> / <module> are folded away) */
   private calls = new Map<number, CallNode>();
@@ -146,7 +152,6 @@ export class Engine {
     this.choose(opts);
     this.omitted = this.plan(opts.maxSteps ?? 20000);
     this.addCallTree();
-    this.place();
   }
 
   // ---------------------------------------------------------------- panels
@@ -186,9 +191,8 @@ export class Engine {
     const nodePanelOids = new Set(this.panels.filter((p) => p.kind === "linked_list" || p.kind === "tree").flatMap((p) => p.oids));
     const panelOids = new Set(this.panels.flatMap((p) => p.oids));
     const hasFrames = this.panels.some((p) => p.kind === "callstack");
+    const matrixInput = !hasFrames && this.panels[0]?.kind === "matrix";
     const graphPanel = this.panels.find((p) => p.kind === "graph");
-    const visitContainers = new Set<number>();
-    for (const o of rec.ops) if (o.op === "visit") for (const t of o.targets) visitContainers.add(t.oid);
 
     const hasString = this.panels.some((p) => p.kind === "string");
     const onPanel = (o: SemanticOpV1) => o.targets.some((t) => panelOids.has(t.oid) || this.rowParent(t.oid) !== undefined);
@@ -237,16 +241,21 @@ export class Engine {
     let usedOps = 0;
     let capped = false;
     let resultText = "";
+    let resultSeq: number | undefined;
     const liveBinds: Map<string, LiveBind> = new Map();
     const pending: Map<string, StepChange> = new Map();
 
+    const grain = this.opts.grain ?? "semantic";
+    const cursors = new Set(discoverCursors(events, this.stream.sources.values()));
+    const anchored = new Set<number>();
     const push = (s: Omit<EngineStep, "i">) => {
       if (this.steps.length >= maxSteps) return false;
       if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
       const live = this.pickString(state);
       this.stringAt.push(live || this.stringAt[this.stringAt.length - 1] || "");
-      const note = finishNote(pending, state, this.lineOf(s.fid, s.line), s.sentence, resultText);
+      const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, resultText);
       this.steps.push({ ...s, note, i: this.steps.length });
+      anchored.add(s.seq);
       for (const op of s.ids) applyId(ids, op);
       return true;
     };
@@ -281,7 +290,10 @@ export class Engine {
       apply(state, e);
       if (e.k === "frame.exit" && e.how === "return" && e.v && e.v.t !== "none") {
         const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "";
-        if (name && !name.startsWith("<")) resultText = `${name} returns ${short(state, e.v, 24)}`;
+        if (name && !name.startsWith("<")) {
+          resultText = `${name} returns ${short(state, e.v, 96)}`;
+          resultSeq = e.seq;
+        }
       }
       absorb(liveBinds, pending, snapLive(state));
       this.track(e, state, panelOids, maxLen);
@@ -292,7 +304,7 @@ export class Engine {
       // A tree or linked structure that arrives as an argument is complete at the call,
       // not at the first object allocation. Starting there shows the input, not an empty frame.
       const deferInput = nodePanelOids.size > 0 && !hasFrames;
-      if (!deferInput && (e.seq === firstSeq || (q === 0 && firstSeq > events.length))) {
+      if (!matrixInput && !deferInput && (e.seq === firstSeq || (q === 0 && firstSeq > events.length))) {
         const out: IdOp[] = [];
         reconcile(out);
         push({ seq: e.seq, primitive: "none", label: "Start", sentence: "Start", evidence: [], fid: loc?.f, line: loc?.l, hl: [], ids: out });
@@ -306,14 +318,46 @@ export class Engine {
       // ---- creation of drawn objects (the panel object itself, or a node joining a node structure)
       if (e.k === "line") sawLine = true;
       // objects first seen while the call is being set up (arguments) existed before: part of Start
-      if (e.k === "obj.new" && panelOids.has(e.oid) && !created.has(e.oid) && e.seq > firstSeq && sawLine) {
+      if (e.k === "obj.new" && panelOids.has(e.oid) && !created.has(e.oid) && ((e.seq > firstSeq && sawLine) || (matrixInput && this.panelOf(e.oid)?.kind === "matrix"))) {
         created.add(e.oid);
         const out: IdOp[] = [];
         reconcile(out);
         const node = nodePanelOids.has(e.oid);
         const spec = this.panelOf(e.oid)!;
-        push({ seq: e.seq, primitive: node ? "allocate" : "create", label: node ? "Allocate" : "Create", sentence: node ? `Allocate a ${e.type.name}` : `Create the ${TITLE[spec.kind].toLowerCase()}`,
+        const items = state.objects.get(e.oid)?.items ?? [];
+        const shape = spec.kind === "matrix" ? ` with ${items.length} rows` : "";
+        const input = !sawLine && matrixInput;
+        let sentence = input ? `Input table${shape}` : node ? `Allocate a ${e.type.name}` : `Create the ${TITLE[spec.kind].toLowerCase()}${shape}`;
+        // A new outer list may reuse the exact row objects of a live local.
+        // Identity, order and length must all agree before describing sharing.
+        if (spec.kind === "array" && items.length && items.every((v) => v.t === "ref") && top) {
+          for (const [name, v] of Object.entries(top.locals)) {
+            if (v.t !== "ref" || v.oid === e.oid) continue;
+            const source = state.objects.get(v.oid);
+            if (source?.kind !== "list" || source.trunc || source.items.length !== items.length) continue;
+            if (!items.every((x, i) => refOid(x) === refOid(source.items[i]))) continue;
+            sentence = `Create a new list sharing ${items.length} ${items.length === 1 ? "item" : "items"} with ${name}`;
+            break;
+          }
+        }
+        push({ seq: e.seq, primitive: node ? "allocate" : "create", label: input ? "Input" : node ? "Allocate" : "Create", sentence,
           evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: node ? [[`n:${e.oid}`, "focus"]] : [], ids: out });
+      }
+      // A single-line loop can update an index before the next line stop.
+      // Require the actual binding change as well as the source increment.
+      if (e.k === "var.set" && e.scope === "local" && e.v.t === "int") {
+        const prev = this.steps.at(-1);
+        const op = prev?.op;
+        if (prev && op?.decision?.effect === "enter loop" && op.fr === e.fr && prev.seq === e.seq - 1) {
+          const line = this.lineOf(prev.fid, prev.line) ?? "";
+          const inc = /\)\s*(?:([a-zA-Z_]\w*)\s*(\+\+|--)|(\+\+|--)\s*([a-zA-Z_]\w*))\s*;\s*$/.exec(line);
+          const from = numeric(before.frames.find((f) => f.fr === e.fr)?.locals[e.name]);
+          const to = numeric(e.v);
+          if (inc && (inc[1] ?? inc[4]) === e.name && from !== null && to !== null && to - from === ((inc[2] ?? inc[3]) === "++" ? 1 : -1)) {
+            push({ seq: e.seq, primitive: "pointer", label: "Update", sentence: `${e.name} changes from ${from} to ${to}`,
+              evidence: [prev.seq, e.seq], fid: prev.fid, line: prev.line, hl: prev.hl.slice(), ids: [] });
+          }
+        }
       }
       // ---- pointer moves inside node structures (cur = cur.next): names are captions only
       if (e.k === "var.set" && nodePanelOids.has(refOid(e.v) ?? -1) && e.seq > firstSeq && !opAt.has(e.seq)) {
@@ -324,6 +368,7 @@ export class Engine {
         // a tuple assignment (prev, cur = cur, cur.next) binds several names on one line: one step
         if (prev && prev.primitive === "pointer" && prev.line === loc?.l && e.seq - prev.seq <= 4 && this.steps.length < maxSteps) {
           prev.seq = e.seq;
+          anchored.add(e.seq);
           prev.evidence.push(e.seq);
           prev.sentence += `, ${what}`;
           prev.hl.push([`n:${target}`, "current"]);
@@ -395,6 +440,7 @@ export class Engine {
         reconcile(out);
         const { sentence, label } = describe(o, state, before);
         let primitive: Primitive = OP_PRIMITIVE[o.op] ?? "highlight";
+        let shift: EngineStep["shift"];
         let sent = sentence, lab = label;
         if (o.op === "write" && t0 && i0(t0) !== undefined && this.rowParent(t0.oid) !== undefined) primitive = "cell-update";
         // a write that copies the neighbour's old value is a shift: show it as a move
@@ -402,7 +448,11 @@ export class Engine {
           const k = i0(t0)!;
           const pv = before.objects.get(t0.oid)?.items ?? [];
           const nv = state.objects.get(t0.oid)?.items[k];
-          for (const nb of [k - 1, k + 1]) if (nv && pv[nb] && pv[k] && valueKey(pv[nb]) === valueKey(nv) && valueKey(pv[k]) !== valueKey(nv)) { primitive = "move"; lab = "Shift"; sent = `Shift ${short(state, nv)} from slot ${nb} to slot ${k}`; break; }
+          const matches = [k - 1, k + 1].filter((nb) => nv && pv[nb] && pv[k] && valueKey(pv[nb]) === valueKey(nv) && valueKey(pv[k]) !== valueKey(nv));
+          if (matches.length === 1) {
+            shift = { oid: t0.oid, from: matches[0], to: k };
+            primitive = "move"; lab = "Shift"; sent = `Slot ${k} now holds ${short(state, nv)}, matching slot ${matches[0]}`;
+          }
         }
         // a node with no pointer in or out has left the structure
         const gone = [t0, t1].find((t) => t && nodePanelOids.has(t.oid) && this.detached(state, t.oid, nodePanelOids));
@@ -419,7 +469,7 @@ export class Engine {
           if (spec) touched.add(spec);
         }
         for (const spec of touched) spec.heat = (spec.heat ?? 0) + 1;
-        const role: Role = o.op === "compare" ? compareRole(o.why) : (OP_ROLE[o.op] ?? "focus");
+        const role: Role = o.decision ? (o.decision.outcome ? "match" : "differ") : o.op === "compare" ? compareRole(o.why) : (OP_ROLE[o.op] ?? "focus");
         const graphKeys = graphPanel ? new Set(adjacency(state, graphPanel.oids[0]).keys) : null;
         for (const t of o.targets) {
           const parent = this.rowParent(t.oid);
@@ -466,7 +516,7 @@ export class Engine {
           for (const [oid, ix] of byOid) if (ix.length >= 2) hl.push([`arc:${oid}:${ix[0]}>${ix[1]}`, role]);
         }
         if (SHARE_OPS.has(o.op)) lightHolders(this.panels, state, o.targets, hl, role);
-        if (push({ seq: e.seq, primitive, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl, ids: out })) usedOps++;
+        if (push({ seq: e.seq, primitive, shift, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl, ids: out })) usedOps++;
       }
       // ---- run-wide facts for stable layout: heap root slot, slots, bar scale
       if (e.k === "obj.mut" || e.k === "obj.new") {
@@ -488,6 +538,7 @@ export class Engine {
           if (s.length >= (slotSeen.get(spec.id)?.length ?? 0)) slotSeen.set(spec.id, s);
         }
       }
+      if (grain !== "semantic" && !anchored.has(e.seq)) this.extraStep(e, before, state, loc, cursors, grain, push);
       // Early-exit: once the step cap is reached, do not apply the rest of a huge write-heavy stream.
       if (this.steps.length >= maxSteps) {
         omitted += Math.max(0, ops.length - usedOps);
@@ -501,8 +552,9 @@ export class Engine {
     if (this.opts.done && !capped) {
       const out: IdOp[] = [];
       reconcile(out);
-      const answer = this.finishedAnswer(state);
-      push({ seq: events.length, primitive: "highlight", label: "Done", sentence: answer.text ? `Finished · ${answer.text}` : "Finished", evidence: this.stream.end ? [this.stream.end.seq] : [], fid: answer.fid, line: answer.line, hl: [], ids: out });
+      const answer = this.finishedAnswer(resultText);
+      const evidence = [resultSeq, this.stream.end?.seq].filter((s): s is number => s !== undefined);
+      push({ seq: events.length, primitive: "highlight", label: "Done", sentence: answer.text ? `Finished · ${answer.text}` : "Finished", evidence, fid: answer.fid, line: answer.line, hl: [], ids: out });
     }
 
     if (this.panels.some((p) => p.kind === "array" || p.kind === "string")) { this.cursors = discoverCursors(events, this.stream.sources.values()); this.targets = cursorTargets(this.stream.sources.values()); }
@@ -515,12 +567,10 @@ export class Engine {
     if (graphPanel) {
       const oid = graphPanel.oids[0];
       const adj = adjacency(state, oid);
-      const pairs = new Set(adj.edges.map(([a, b]) => `${a}>${b}`));
-      const directed = adj.edges.some(([a, b]) => !pairs.has(`${b}>${a}`));
-      this.graph = { ...adj, oid, directed, pos: layoutGraphLayers(adj.keys, adj.edges), containers: visitContainers };
+      this.graphPositions = layoutGraphLayers(adj.keys, adj.edges);
     }
     for (const p of this.panels) {
-      if (p.kind === "graph") p.extent = Math.max(1, this.graph?.keys.length ?? 1);
+      if (p.kind === "graph") p.extent = Math.max(1, this.graphPositions?.size ?? 1);
       else if (p.kind === "matrix") p.extent = Math.max(1, this.matrixCells.get(p.oids[0]) ?? 1);
       else if (p.kind === "tree" || p.kind === "linked_list") p.extent = Math.max(1, p.oids.length);
       else p.extent = Math.max(1, maxLen.get(p.oids[0]) ?? (p.oids.length || 1));
@@ -660,16 +710,6 @@ export class Engine {
     return valueKey(v);
   }
 
-  // ---------------------------------------------------------------- placement (once per run)
-  private weight(k: PanelKind): number {
-    if (k === "string") return 1.2;
-    if (k === "calltree") return 4;
-    if (k === "array" || k === "queue" || k === "set") return 1.4;
-    if (k === "map" || k === "linked_list") return 1.8;
-    if (k === "heap") return 3.6;
-    return 3;
-  }
-
   /** Longest string local in the topmost frame that has one (string panels have no object id). */
   private pickString(state: State): string | undefined { return this.pickStringVar(state)?.[1]; }
   private pickStringVar(state: State): [string, string] | undefined {
@@ -692,123 +732,11 @@ export class Engine {
     return undefined;
   }
 
-  private panelEmpty(p: PanelSpec, state: State, step?: number): boolean {
-    if (p.kind === "callstack") return state.frames.length === 0;
-    if (p.kind === "calltree") return false;
-    if (p.kind === "string") return !(this.pickString(state) || (step !== undefined && this.stringAt[step]));
-    if (p.kind === "graph") return !this.graph;
-    const o = p.oids[0] !== undefined ? state.objects.get(p.oids[0]) : undefined;
-    if (!o) return p.kind === "linked_list" || p.kind === "tree" ? p.oids.every((id) => !state.objects.has(id)) : true;
-    if (p.kind === "map") return o.entries.length === 0;
-    if (p.kind === "linked_list" || p.kind === "tree") return false;
-    return o.items.length === 0;
-  }
-
-  /**
-   * More than four structures. Space follows shape and how often each
-   * structure was touched, not a fixed combination. Two-dimensional
-   * structures share the tall region in proportion to that score. One
-   * linear structure takes a full-width band. Stacks and the call stack
-   * take a side rail. A pin is drawn even when its score is low, and the
-   * first pin of a class is placed first in that class. The rest stay in
-   * the pin row. Scores are run-wide, so the boxes do not move between steps.
-   */
-  private layoutMany(): Map<string, Box> {
-    return packStage(this.panels.map((p) => ({
-      id: p.id,
-      kind: p.kind,
-      extent: p.kind === "graph" ? Math.max(1, this.graph?.keys.length ?? p.extent ?? 1) : Math.max(1, p.extent ?? 1),
-      heat: p.heat ?? 0,
+  /** Allocate space only to live structures. Hidden metadata keeps panel ids stable on seek. */
+  private layoutBoxes(live: PanelSpec[]): Map<string, Box> {
+    return packStage(live.map((p) => ({
+      id: p.id, kind: p.kind, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0,
     })), this.pinned, this.width, this.height);
-  }
-
-  private layoutBoxes(state: State, step?: number): Map<string, Box> {
-    const pool = this.panels.filter((p) => p.kind !== "callstack" && p.kind !== "calltree");
-    if (pool.length > 4) return this.layoutMany();
-    const W = this.width, H = this.height, pad = 18, top = 30, COLLAPSED = 28;
-    const side = this.panels.filter((p) => p.kind === "callstack" || p.kind === "stack");
-    const main = this.panels.filter((p) => !side.includes(p));
-    const primary = main[0]?.id;
-    const empty = (p: PanelSpec) => p.id !== primary && this.panelEmpty(p, state, step);
-    const boxes = new Map<string, Box>();
-    let right = W - pad;
-    for (const p of side.slice().reverse()) {
-      const collapsed = empty(p);
-      const w = collapsed ? COLLAPSED : (main.length ? (p.kind === "callstack" ? 230 : 200) : Math.floor((W - 2 * pad - 24 * (side.length - 1)) / side.length));
-      const x = Math.max(pad, right - w);
-      boxes.set(p.id, { x, y: top, w: right - x, h: H - top - pad });
-      right = x - (collapsed ? 10 : 24);
-    }
-    const width = Math.max(40, right - pad);
-    // Three or more structures share the stage as a grid, so a graph and the
-    // collections it updates stay visible together. Two or fewer stay stacked.
-    if (main.length >= 3) {
-      const show = [...main].sort((a, b) => this.gridRank(a.kind) - this.gridRank(b.kind));
-      const live = show.filter((p) => !empty(p));
-      const dead = show.filter((p) => empty(p));
-      // Rows need room for the lower panel's title, which sits above its box.
-      const gap = 16, rowGap = 32;
-      const deadH = dead.length ? dead.length * COLLAPSED + (dead.length - 1) * 8 + rowGap : 0;
-      const gridH = Math.max(COLLAPSED, H - top - pad - deadH);
-      const cols = 2;
-      const rows = Math.max(1, Math.ceil(live.length / cols));
-      const cw = (width - gap * (cols - 1)) / cols;
-      const ch = (gridH - rowGap * (rows - 1)) / rows;
-      live.forEach((p, i) => {
-        const c = i % cols;
-        const r = Math.floor(i / cols);
-        boxes.set(p.id, { x: pad + c * (cw + gap), y: top + r * (ch + rowGap), w: cw, h: ch });
-      });
-      let y = top + gridH + (dead.length ? rowGap : 0);
-      for (const p of dead) {
-        boxes.set(p.id, { x: pad, y, w: width, h: COLLAPSED });
-        y += COLLAPSED + 8;
-      }
-      return boxes;
-    }
-    const live: boolean[] = main.map((p) => !empty(p));
-    const total = main.reduce((s, p, i) => s + (live[i] ? this.weight(p.kind) : 0), 0) || 1;
-    const gaps = Math.max(0, main.length - 1) * (top + 6);
-    let collapsedH = 0; for (let i = 0; i < main.length; i++) if (!live[i]) collapsedH += COLLAPSED;
-    const avail = Math.max(COLLAPSED, H - top - pad - gaps - collapsedH);
-    let y = top;
-    for (let i = 0; i < main.length; i++) {
-      const p = main[i];
-      const h = live[i] ? (avail * this.weight(p.kind)) / total : COLLAPSED;
-      boxes.set(p.id, { x: pad, y, w: width, h });
-      y += h + top + 6;
-    }
-    return boxes;
-  }
-
-  /** Reading order for a shared stage: the structure, then what drives it, then tables. */
-  private gridRank(k: PanelKind): number {
-    if (k === "graph" || k === "tree" || k === "linked_list" || k === "calltree") return 0;
-    if (k === "heap" || k === "stack" || k === "queue") return 1;
-    if (k === "array" || k === "matrix" || k === "string") return 2;
-    return 3;
-  }
-
-  private place() {
-    // Default packing (all panels treated as occupied); sceneAt uses layoutBoxes per step.
-    const W = this.width, H = this.height, pad = 18, top = 30;
-    const side = this.panels.filter((p) => p.kind === "callstack" || p.kind === "stack");
-    const main = this.panels.filter((p) => !side.includes(p));
-    let right = W - pad;
-    for (const p of side.slice().reverse()) {
-      const w = main.length ? (p.kind === "callstack" ? 230 : 200) : Math.floor((W - 2 * pad - 24 * (side.length - 1)) / side.length);
-      const x = Math.max(pad, right - w);
-      this.boxes.set(p.id, { x, y: top, w: right - x, h: H - top - pad });
-      right = x - 24;
-    }
-    const total = main.reduce((s, p) => s + this.weight(p.kind), 0) || 1;
-    let y = top;
-    const avail = H - top - pad - (main.length - 1) * (top + 6);
-    for (const p of main) {
-      const h = (avail * this.weight(p.kind)) / total;
-      this.boxes.set(p.id, { x: pad, y, w: right - pad, h });
-      y += h + top + 6;
-    }
   }
 
   // ---------------------------------------------------------------- seek
@@ -820,11 +748,102 @@ export class Engine {
     return ids;
   }
 
+  /**
+   * A stop the semantic plan did not already make.
+   * Detailed mode keeps source-level operations. Raw mode keeps every event.
+   * Neither one invents an event: the sentence is the recorded kind and values.
+   */
+  private extraStep(
+    e: IrEvent,
+    before: State,
+    state: State,
+    loc: { f: number; l: number } | undefined,
+    cursors: Set<string>,
+    grain: "detailed" | "raw",
+    push: (s: Omit<EngineStep, "i">) => boolean,
+  ): void {
+    let sentence = "";
+    let label: string = e.k;
+    let primitive: Primitive = "none";
+    const hl: [string, Role][] = [];
+    if (e.k === "var.set") {
+      const prev = before.frames.find((f) => f.fr === e.fr)?.locals[e.name];
+      const now = short(state, e.v, 32);
+      const was = prev ? short(before, prev, 32) : undefined;
+      const bound = e.name;
+      sentence = was && was !== now ? `${bound} changes from ${was} to ${now}` : `${bound} is ${now}`;
+      label = "Assign";
+      primitive = e.v.t === "int" && cursors.has(bound) ? "pointer" : "write";
+      if (primitive === "pointer" && e.v.t === "int" && "v" in e.v && Number.isInteger(e.v.v) && e.v.v >= 0) {
+        if (this.panels.some((p) => p.kind === "string")) hl.push([`s:${e.v.v}`, "current"]);
+        const lists = this.panels.filter((p) => p.kind === "array");
+        if (lists.length === 1 && lists[0].oids[0] !== undefined) hl.push([`o:${lists[0].oids[0]}:${e.v.v}`, "current"]);
+      }
+    } else if (e.k === "branch") {
+      const jumpIf = (e as { x?: { py?: { jump_if?: boolean } } }).x?.py?.jump_if;
+      const jumped = e.dir === "taken" || e.dir === "left";
+      const held = typeof jumpIf === "boolean" ? (jumped ? jumpIf : !jumpIf) : jumped;
+      const text = (this.lineOf(e.loc?.f, e.loc?.l) ?? "").trim();
+      sentence = explainBranch(text, held, state, e.fr) ?? (held ? "The branch is taken" : "The branch is not taken");
+      label = "Branch";
+      primitive = "compare";
+    } else if (e.k === "compare") {
+      sentence = `Compare ${short(state, e.l, 16)} ${e.op} ${short(state, e.r, 16)}, which is ${e.result ? "true" : "false"}`;
+      label = "Compare";
+      primitive = "compare";
+    } else if (e.k === "line") {
+      const text = (this.lineOf(e.loc.f, e.loc.l) ?? "").trim();
+      sentence = text ? text.slice(0, 160) : `Line ${e.loc.l}`;
+      label = "Line";
+      primitive = "read";
+    } else if (e.k === "exc.raise") {
+      sentence = `Raises ${e.exc.type}`;
+      label = "Exception";
+      primitive = "highlight";
+    } else if (e.k === "frame.enter") {
+      sentence = `Call ${e.fn.name}`;
+      label = "Call";
+      primitive = "frame-enter";
+    } else if (e.k === "frame.exit") {
+      sentence = e.how === "unwind" ? "The call unwinds" : `Returns ${e.v ? short(state, e.v, 24) : ""}`.trim();
+      label = "Return";
+      primitive = "frame-exit";
+    } else if (grain === "raw" && e.k === "obj.mut") {
+      const slot = (e.path ?? []).filter((p): p is number => typeof p === "number").join(",");
+      sentence = slot ? `${e.op} slot ${slot}` : e.op;
+      label = "Update";
+      primitive = "write";
+    } else if (grain === "raw" && e.k === "obj.new") {
+      sentence = `Create ${e.type.name}`;
+      label = "Create";
+      primitive = "create";
+    } else if (grain === "raw" && e.k === "gap") {
+      sentence = e.detail ? `Gap: ${e.detail}` : `Gap: ${e.reason.replace(/_/g, " ")}`;
+      label = "Gap";
+      primitive = "highlight";
+    } else if (grain === "raw" && e.k === "diag") {
+      sentence = e.message;
+      label = "Diagnostic";
+      primitive = "highlight";
+    } else if (grain === "raw") {
+      sentence = e.k.startsWith("x-") ? "Recorded output" : e.k;
+    } else {
+      return;
+    }
+    push({
+      seq: e.seq, primitive, label, sentence, evidence: [e.seq],
+      fid: e.loc?.f ?? loc?.f, line: e.loc?.l ?? loc?.l, hl, ids: [],
+    });
+  }
+
   private lineOf(fid: number | undefined, line: number | undefined): string | undefined {
     if (fid === undefined || line === undefined || line < 1) return undefined;
-    const text = this.stream.sources.get(fid)?.text;
-    if (!text) return undefined;
-    return text.split("\n")[line - 1];
+    if (!this.sourceLines.has(fid)) {
+      const text = this.stream.sources.get(fid)?.text;
+      if (!text) return undefined;
+      this.sourceLines.set(fid, text.split(/\r\n?|\n/));
+    }
+    return this.sourceLines.get(fid)?.[line - 1];
   }
 
   /**
@@ -837,7 +856,7 @@ export class Engine {
    * returned), that value is only the last call's return, and the text says so instead of passing
    * it off as the result.
    */
-  private finishedAnswer(state: State): { text: string; fid?: number; line?: number } {
+  private finishedAnswer(resultText: string): { text: string; fid?: number; line?: number } {
     const names = new Map<number, { name: string; fid?: number; line?: number }>();
     const at = new Map<number, { f: number; l: number }>();
     let end: { fr: number; seq: number; loc: { f: number; l: number } } | undefined;
@@ -852,7 +871,8 @@ export class Engine {
       const label = fn?.name;
       if (!fn || !label || label.startsWith("<")) continue;
       const loc = at.get(e.fr);
-      hit = { text: `${fn.name} returns ${short(state, e.v, 24)}`, fr: e.fr, fid: loc?.f ?? fn.fid, line: loc?.l ?? fn.line };
+      // Freeze the value at return. The caller can mutate the same object later.
+      hit = { text: resultText, fr: e.fr, fid: loc?.f ?? fn.fid, line: loc?.l ?? fn.line };
     }
     // Where execution ended: the later of the last step already shown and the last located event.
     const shown = this.steps[this.steps.length - 1];
@@ -870,31 +890,71 @@ export class Engine {
 
   sceneAt(i: number): Scene {
     const k = Math.max(0, Math.min(this.steps.length - 1, i));
-    const step = this.steps[k];
+    return this.draw(this.steps[k], k);
+  }
+
+  /** Seek exact event state. Earlier semantic steps supply identity, never stale highlights. */
+  sceneAtEvent(seq: number): Scene {
+    const target = Math.max(0, Math.min(this.stream.events.length, Math.trunc(seq)));
+    let lo = 0, hi = this.steps.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.steps[mid].seq <= target) lo = mid + 1;
+      else hi = mid;
+    }
+    const k = lo - 1;
+    const event = this.stream.events[target - 1];
+    let step: EngineStep = { i: target, seq: target, primitive: "none", label: "", sentence: "", evidence: [], hl: [], ids: [] };
+    const candidate = this.steps[k];
+    if (candidate?.seq === target && candidate.evidence.every((s) => s <= target)) {
+      step = { ...candidate, i: target };
+    } else if (event?.k === "obj.mut") {
+      step.primitive = OP_PRIMITIVE[event.op] ?? "write";
+      const i = keyPart(event.path?.[0]);
+      if (i !== undefined) step.hl.push([`o:${event.oid}:${i}`, "write"]);
+    } else if (event?.k === "frame.enter" || event?.k === "frame.exit") {
+      step.primitive = event.k === "frame.enter" ? "frame-enter" : "frame-exit";
+    }
+    return this.draw(step, k, true);
+  }
+
+  private draw(step: EngineStep, k: number, raw = false): Scene {
     const state = this.replay.seek(step.seq);
-    const ids = this.idsAt(k);
+    const ids = k < 0 ? new Map<number, string[]>() : this.idsAt(k);
     const hl = new Map(step.hl);
     for (const [cell, seq] of this.cellWritten) if (seq <= step.seq && !hl.has(cell)) hl.set(cell, "visited");
     const marks: Mark[] = [];
     const panels: PanelBox[] = [];
-    const boxes = this.layoutBoxes(state, k);
+    const text = this.pickString(state) || (raw ? "" : this.stringAt[k]) || "";
+    const live = this.panels.filter((p) => {
+      if (p.kind === "string") return !!text;
+      if (p.kind === "callstack") return state.frames.length > 0;
+      if (p.kind === "calltree") return this.tree?.nodes.some((n) => n.enter <= step.seq);
+      return p.oids.some((id) => state.objects.has(id));
+    });
+    const boxes = this.layoutBoxes(live);
     for (const p of this.panels) {
+      const oid = p.oids[0];
+      // A list becomes a heap at the first heap call, including while the panel is hidden or only a chip.
+      const heapLive = p.kind !== "heap" || this.heapFrom.get(oid) === undefined || step.seq > (this.heapFrom.get(oid) ?? 0);
+      const drawnKind = p.kind === "heap" && !heapLive ? "array" : p.kind;
       const box = boxes.get(p.id);
-      if (!box) continue;
+      if (!box) {
+        panels.push({ id: p.id, kind: drawnKind, title: drawnKind === "array" && p.kind === "heap" ? "List" : p.title, x: 0, y: 0, w: 0, h: 0, hidden: true });
+        continue;
+      }
+      const caption = raw ? Object.entries(state.frames.at(-1)?.locals ?? {}).find(([, v]) => refOid(v) === p.oids[0] && v.t === "ref")?.[0] : p.caption;
+      const title = caption ? `${p.title} · ${caption}` : p.title;
+      const drawnTitle = drawnKind === "array" && p.kind === "heap" ? "List" : title;
       if (box.h <= 40) {
-        const o = p.oids[0] !== undefined ? state.objects.get(p.oids[0]) : undefined;
+        const o = oid !== undefined ? state.objects.get(oid) : undefined;
         const n = o ? (p.kind === "map" ? o.entries.length : o.items.length) : 0;
-        const title = p.caption ? `${p.title} · ${p.caption}` : p.title;
-        marks.push({ id: `chip:${p.id}`, kind: "rect", panel: p.id, x: box.x, y: box.y, w: box.w, h: box.h, label: `${title} · ${n}`, role: "muted", fs: 13, anchor: "start" });
-        panels.push({ id: p.id, kind: p.kind, title, ...box });
+        marks.push({ id: `chip:${p.id}`, kind: "rect", panel: p.id, x: box.x, y: box.y, w: box.w, h: box.h, label: `${drawnTitle} · ${n}`, role: "muted", fs: 13, anchor: "start" });
+        panels.push({ id: p.id, kind: drawnKind, title: drawnTitle, ...box });
         continue;
       }
       const ctx: Ctx = { state, ids, hl, panel: p.id };
       let note: string | undefined;
-      const oid = p.oids[0];
-      const heapLive = p.kind !== "heap" || this.heapFrom.get(oid) === undefined || step.seq > (this.heapFrom.get(oid) ?? 0);
-      const drawnKind = p.kind === "heap" && !heapLive ? "array" : p.kind;
-      const drawnTitle = drawnKind === "array" && p.kind === "heap" ? "List" : (p.caption ? `${p.title} · ${p.caption}` : p.title);
       switch (p.kind) {
         case "array": marks.push(...(p.bars ? layoutBars(ctx, oid, box, this.maxAbs.get(oid) ?? 1) : layoutRow(ctx, oid, box))); break;
         case "queue": marks.push(...layoutRow(ctx, oid, box, { ends: ["front", "back"] })); break;
@@ -908,14 +968,18 @@ export class Engine {
         case "linked_list": marks.push(...layoutList(ctx, p.oids, box, p.slots ?? [])); break;
         case "tree": marks.push(...layoutTree(ctx, p.oids, box, p.slots ?? [])); break;
         case "graph": {
-          const roles = this.graphRoles(state, step);
-          marks.push(...layoutGraph(ctx, oid, this.graph!, roles, box, this.visitOrder));
+          // Keep a stable coordinate system but only draw edges that exist at this seq.
+          const adj = adjacency(state, oid);
+          const pos = this.graphPositions && adj.keys.every((key) => this.graphPositions!.has(key))
+            ? this.graphPositions : layoutGraphLayers(adj.keys, adj.edges);
+          const graph = { ...adj, oid, pos, directed: true };
+          const { roles, order } = this.graphRoles(state, step, graph);
+          marks.push(...layoutGraph(ctx, oid, graph, roles, box, order));
           break;
         }
         case "callstack": marks.push(...layoutCallStack(ctx, box)); break;
         case "calltree": if (this.tree) marks.push(...layoutCallTree(ctx, this.tree.nodes, this.tree.leaves, this.tree.depth, step.seq, box)); break;
         case "string": {
-          const text = this.pickString(state) || this.stringAt[k] || "";
           marks.push(...layoutString(ctx, text, box, this.stringFocus(hl)));
           if (text.length > CAP_CELLS) note = `${text.length} characters, first ${CAP_CELLS} drawn`;
           break;
@@ -930,7 +994,13 @@ export class Engine {
     }
     this.pointers(state, marks);
     this.cursorMarks(state, ids, marks);
-    return { step: k, primitive: step.primitive, width: this.width, height: this.height, panels, marks };
+    const scene: Scene = { step: step.i, primitive: step.primitive, width: this.width, height: this.height, panels, marks, available: live.map((p) => p.id) };
+    if (step.shift) {
+      const { oid, from, to } = step.shift;
+      const items = ids.get(oid);
+      if (items?.[from] && items[to]) scene.transfer = { from: items[from], to: items[to] };
+    }
+    return scene;
   }
 
   /** Local variables (top frame) that point at drawn nodes: small labels under the node. */
@@ -950,9 +1020,8 @@ export class Engine {
     }
   }
 
-  private graphRoles(state: State, step: EngineStep): Map<string, Role> {
+  private graphRoles(state: State, step: EngineStep, g: GraphLayout & { oid: number }) {
     const roles = new Map<string, Role>();
-    const g = this.graph!;
     const keys = new Set(g.keys);
     const markVisited = (o: { kind: string; items: Value[]; entries: [Value, Value][] }) => {
       if (o.kind === "set" || o.kind === "frozenset") for (const v of o.items) { const k = valueKey(v); if (keys.has(k)) roles.set(k, "visited"); }
@@ -961,8 +1030,9 @@ export class Engine {
     };
     // visit-op targets, plus any live set/dict that currently holds graph node keys
     // (a seen-set's adds may be recognised as insert, not visit)
-    const considered = new Set<number>([...g.containers, ...state.objects.keys()]);
-    for (const oid of considered) { const o = state.objects.get(oid); if (o && o.oid !== g.oid) markVisited(o); }
+    const container = state.objects.get(g.oid);
+    const adjacencyRows = new Set([...(container?.items ?? []), ...(container?.entries.map(([, v]) => v) ?? [])].map(refOid));
+    for (const [oid, o] of state.objects) if (oid !== g.oid && !adjacencyRows.has(oid)) markVisited(o);
     for (const p of this.panels) if (p.kind === "stack" || p.kind === "queue" || p.kind === "heap") {
       for (const v of state.objects.get(p.oids[0])?.items ?? []) { const k = this.graphKey(state, v); if (k && keys.has(k) && !roles.has(k)) roles.set(k, "frontier"); }
     }
@@ -975,15 +1045,14 @@ export class Engine {
     const frontierOids = new Set(this.panels.filter((p) => p.kind === "stack" || p.kind === "queue" || p.kind === "heap").map((p) => p.oids[0]));
     let best: string[] = [];
     for (const [oid, o] of state.objects) {
-      if (o.kind !== "list" || oid === g.oid || frontierOids.has(oid)) continue;
+      if (o.kind !== "list" || oid === g.oid || adjacencyRows.has(oid) || frontierOids.has(oid)) continue;
       const seq = o.items.map((v) => this.graphKey(state, v)).filter((k): k is string => !!k && keys.has(k));
       if (seq.length >= 2 && seq.length === o.items.length && seq.length > best.length) best = seq;
     }
     const touch = new Set(g.edges.flatMap(([a, b]) => [`${a}>${b}`, `${b}>${a}`]));
     const isPath = best.length > 1 && best.every((k, i) => i === 0 || touch.has(`${best[i - 1]}>${k}`));
     if (isPath) for (let i = 1; i < best.length; i++) if (!roles.has(`e:${best[i - 1]}>${best[i]}`)) roles.set(`e:${best[i - 1]}>${best[i]}`, "link");
-    this.visitOrder = new Map(best.map((k, i) => [k, i + 1]));
-    return roles;
+    return { roles, order: new Map(best.map((k, i) => [k, i + 1])) };
   }
 }
 

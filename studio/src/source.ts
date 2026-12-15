@@ -4,7 +4,14 @@
  * .avtrace file. The token arrives in the URL fragment, is moved to
  * sessionStorage for this tab and stripped from the address bar.
  */
-export type LinkStatus = "idle" | "connecting" | "live" | "reconnecting" | "complete" | "offline" | "denied" | "file";
+export type LinkStatus = "idle" | "connecting" | "live" | "reconnecting" | "complete" | "offline" | "unreachable" | "denied" | "file";
+
+/** A failed fetch with no HTTP status: nothing is listening. A 404 is the hub, not this. */
+export function isUnreachable(err: unknown): boolean {
+  if (err instanceof TypeError) return true;
+  const msg = err instanceof Error ? err.message : "";
+  return /failed to fetch|networkerror|econnrefused|fetch failed/i.test(msg);
+}
 
 export interface HubParams { session: string | null; token: string | null; code: string | null }
 
@@ -85,10 +92,7 @@ export async function follow(
         onStatus("denied");
         return;
       }
-      if (res.status === 404) {
-        onStatus("connecting");
-        throw new Error("HTTP 404");
-      }
+      if (res.status === 404) throw new Error("HTTP 404");
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       onStatus("live");
       failures = 0;
@@ -138,11 +142,14 @@ export async function follow(
         }
       }
       throw new Error("stream closed");
-    } catch {
+    } catch (err) {
       if (signal.aborted) return;
       failures++;
-      onStatus(failures > 40 ? "offline" : failures > 3 ? "reconnecting" : "connecting");
-      if (failures > 40) return;
+      const missing = err instanceof Error && err.message === "HTTP 404";
+      if (isUnreachable(err)) onStatus("unreachable");
+      else if (missing) onStatus(failures > 8 ? "offline" : "reconnecting");
+      else onStatus(failures > 40 ? "offline" : failures > 3 ? "reconnecting" : "connecting");
+      if ((isUnreachable(err) && failures > 8) || failures > 40 || (missing && failures > 8)) return;
       await new Promise((r) => setTimeout(r, Math.min(1500, 100 * failures)));
     }
   }

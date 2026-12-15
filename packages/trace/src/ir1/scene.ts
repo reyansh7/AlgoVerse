@@ -253,7 +253,7 @@ export function frameAt(tl: Timeline, p: number): Frame {
   const t = pc - i;
   // at an integer position we show the completed step i (transition (i-1 -> i) at t=1)
   const fromIdx = t === 0 ? Math.max(0, i - 1) : i;
-  const toIdx = t === 0 ? i : i + 1;
+  const toIdx = stepIndexAt(tl, pc);
   const tt = t === 0 ? 1 : t;
   const a = tl.sceneAt(fromIdx);
   const b = tl.sceneAt(toIdx);
@@ -264,11 +264,11 @@ export function frameAt(tl: Timeline, p: number): Frame {
 }
 
 /** Index of the step whose sentence/line is shown at position p. */
-export function stepIndexAt(tl: Timeline, p: number): number {
+export function stepIndexAt(tl: Pick<Timeline, "length">, p: number): number {
   const n = tl.length;
   if (!n) return 0;
   const pc = Math.max(0, Math.min(n - 1, p));
-  return pc === Math.floor(pc) ? pc : Math.floor(pc) + 1;
+  return Math.ceil(pc);
 }
 
 // ------------------------------------------------------------------ deterministic graph layout

@@ -13,7 +13,7 @@ export const PRIMITIVES = [
 ] as const;
 export type Primitive = (typeof PRIMITIVES)[number] | "none";
 
-export type Role = "idle" | "focus" | "swap" | "write" | "compare" | "match" | "differ" | "link" | "visit" | "visited" | "frontier" | "current" | "frame" | "frame-top" | "muted" | "title" | "index" | "ghost";
+export type Role = "idle" | "focus" | "swap" | "write" | "compare" | "match" | "differ" | "error" | "link" | "visit" | "visited" | "frontier" | "current" | "frame" | "frame-top" | "muted" | "title" | "index" | "ghost";
 
 export interface Mark {
   id: string;
@@ -35,7 +35,7 @@ export interface Mark {
   anchor?: "start" | "middle" | "end";
 }
 
-export interface PanelBox { id: string; kind: string; title: string; x: number; y: number; w: number; h: number; note?: string }
+export interface PanelBox { id: string; kind: string; title: string; x: number; y: number; w: number; h: number; note?: string; hidden?: boolean }
 
 export interface Scene {
   step: number;
@@ -44,10 +44,13 @@ export interface Scene {
   height: number;
   panels: PanelBox[];
   marks: Mark[];
+  available?: string[];
+  /** Animate a copied value without moving the original object. */
+  transfer?: { from: string; to: string };
 }
 
 export interface FrameMark extends Mark { opacity: number }
-export interface Frame { step: number; t: number; primitive: Primitive; width: number; height: number; panels: PanelBox[]; marks: FrameMark[] }
+export interface Frame extends Scene { t: number; marks: FrameMark[] }
 
 const lerp = (a: number, b: number, t: number) => (t <= 0 ? a : t >= 1 ? b : a + (b - a) * t);
 
@@ -66,14 +69,15 @@ export function ease(t: number): number {
 
 /** Where a mark that only exists in `b` comes from, per primitive (pure). */
 function enterOffset(p: Primitive, m: Mark): [number, number] {
+  if (m.id.startsWith("branch:")) return [m.role === "match" ? -18 : 18, 0];
+  if (m.id.startsWith("cur:") || m.id.startsWith("ptr:")) return [0, 12];
   switch (p) {
     case "push": return [0, -28];
     case "enqueue": return [28, 0];
     case "insert": case "allocate": case "create": return [0, -16];
-    case "frame-enter": return [36, 0];
+    case "collapse": case "frame-enter": return [36, 0];
     default: return [0, 0];
   }
-  void m;
 }
 /** Where a mark that only exists in `a` goes, per primitive (pure). */
 function exitOffset(p: Primitive): [number, number] {
@@ -81,7 +85,7 @@ function exitOffset(p: Primitive): [number, number] {
     case "pop": return [0, -28];
     case "dequeue": return [-28, 0];
     case "delete": case "release": case "remove": return [0, 16];
-    case "frame-exit": return [36, 0];
+    case "expand": case "frame-exit": return [36, 0];
     default: return [0, 0];
   }
 }
@@ -94,8 +98,14 @@ function exitOffset(p: Primitive): [number, number] {
  */
 export function interpolate(a: Scene, b: Scene, tRaw: number): Frame {
   const t = Math.max(0, Math.min(1, tRaw));
+  if (t === 0 || t === 1) {
+    const end = t === 0 ? a : b;
+    return { ...end, t, marks: end.marks.map(frameOf) };
+  }
   const p = b.primitive;
   const byA = indexOf(a);
+  const source = b.transfer && byA.get(b.transfer.from);
+  let flying: FrameMark | undefined;
   const out: FrameMark[] = [];
   const am = a.marks, bm = b.marks;
   for (let i = 0; i < bm.length; i++) {
@@ -103,7 +113,7 @@ export function interpolate(a: Scene, b: Scene, tRaw: number): Frame {
     // scenes of one structure keep their mark order, so the same index is almost always the same mark
     const ma = am[i] !== undefined && am[i].id === mb.id ? am[i] : byA.get(mb.id);
     if (ma) {
-      if (t > 0 && t < 1 && ma !== mb && ma.x === mb.x && ma.y === mb.y && ma.w === mb.w && ma.h === mb.h && ma.x2 === mb.x2 && ma.y2 === mb.y2 && ma.role === mb.role && ma.label === mb.label && ma.sub === mb.sub && ma.fs === mb.fs && ma.anchor === mb.anchor && ma.arrow === mb.arrow) {
+      if (ma !== mb && ma.x === mb.x && ma.y === mb.y && ma.w === mb.w && ma.h === mb.h && ma.x2 === mb.x2 && ma.y2 === mb.y2 && ma.role === mb.role && ma.label === mb.label && ma.sub === mb.sub && ma.fs === mb.fs && ma.anchor === mb.anchor && ma.arrow === mb.arrow) {
         // unchanged mark: reuse its (immutable) frame form instead of allocating one per frame
         out.push(frameOf(mb));
         continue;
@@ -123,17 +133,30 @@ export function interpolate(a: Scene, b: Scene, tRaw: number): Frame {
       if (ma.x2 !== undefined && mb.x2 !== undefined) m.x2 = lerp(ma.x2, mb.x2, t);
       if (ma.y2 !== undefined && mb.y2 !== undefined) m.y2 = lerp(ma.y2, mb.y2, t);
       const dx = mb.x - ma.x;
-      if ((p === "swap" || p === "move") && t > 0 && t < 1 && Math.abs(dx) > 1 && mb.kind !== "edge") {
+      if (p === "swap" && mb.role === "swap" && Math.abs(dx) > 1 && mb.kind !== "edge") {
         // exchange on an arc: the element visibly travels, it does not teleport
         // rightward over the top, leftward underneath: the two never collide mid-swap
         m.y -= Math.sign(dx) * Math.sin(Math.PI * t) * Math.min(64, 18 + Math.abs(dx) * 0.35);
       }
       // Motion between the two recorded scenes only. t = 0 and t = 1 stay exact.
-      if (t > 0 && t < 1 && mb.kind !== "text") {
+      if (source && mb.id === b.transfer?.to) {
+        flying = { ...mb, id: `transfer:${mb.id}`, x: lerp(source.x, mb.x, t),
+          y: lerp(source.y, mb.y, t) - Math.sin(Math.PI * t) * Math.min(32, mb.h * 0.6),
+          opacity: Math.min(1, t * 5, (1 - t) * 5) };
+        m.opacity = 1 - 0.85 * Math.sin(Math.PI * t);
+      } else if (mb.kind === "text") {
+        if (mb.id.startsWith("cur:") || mb.id.startsWith("ptr:")) m.y += Math.sin(Math.PI * t) * 10;
+      } else {
         const wave = Math.sin(Math.PI * t);
         const changed = ma.role !== mb.role || ma.label !== mb.label;
-        if ((p === "compare" || p === "read") && mb.kind !== "edge" && (mb.role === "compare" || mb.role === "match" || mb.role === "differ")) pulse(m, wave, 0.16);
-        else if ((p === "write" || p === "cell-update" || p === "insert" || p === "push" || p === "enqueue") && mb.role === "write" && changed) pulse(m, wave, 0.1);
+        if ((p === "compare" || p === "read") && mb.kind !== "edge" && (mb.role === "focus" || mb.role === "compare" || mb.role === "match" || mb.role === "differ")) pulse(m, wave, 0.12);
+        else if ((p === "write" || p === "cell-update" || p === "insert" || p === "push" || p === "enqueue") && mb.role === "write" && changed) {
+          pulse(m, wave, 0.1);
+          if (ma.label !== mb.label) {
+            m.y += (t < 0.5 ? -1 : 1) * wave * Math.min(12, mb.h / 4);
+            m.opacity = 1 - 0.5 * wave;
+          }
+        }
         else if (p === "visit" && mb.role === "current" && mb.kind === "circle") m.y -= wave * 8;
         else if (p === "pointer" && mb.role === "current") m.y -= wave * 10;
         if (mb.kind === "edge" && mb.x2 !== undefined && mb.y2 !== undefined && ma.role !== mb.role && (mb.role === "current" || mb.role === "link" || mb.role === "visit") && (p === "visit" || p === "link" || p === "write" || p === "unlink")) {
@@ -163,7 +186,15 @@ export function interpolate(a: Scene, b: Scene, tRaw: number): Frame {
       out.push(m);
     }
   }
-  return { step: b.step, t, primitive: p, width: b.width, height: b.height, panels: t < 0.5 ? a.panels : b.panels, marks: out };
+  if (flying) out.push(flying);
+  const oldPanels = new Map(a.panels.map((panel) => [panel.id, panel]));
+  const panels = b.panels.map((next) => {
+    const prev = oldPanels.get(next.id);
+    if (!prev || prev.hidden || next.hidden) return next;
+    return { ...next, x: lerp(prev.x, next.x, t), y: lerp(prev.y, next.y, t),
+      w: lerp(prev.w, next.w, t), h: lerp(prev.h, next.h, t) };
+  });
+  return { ...b, t, panels, marks: out };
 }
 
 const INDEX = new WeakMap<Scene, Map<string, Mark>>();

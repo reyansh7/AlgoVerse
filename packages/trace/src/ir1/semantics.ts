@@ -1074,14 +1074,19 @@ function terminalSteps(stream: IrStream, steps: Step[]): void {
     sentence: `${name}${msg}${exc?.loc ? ` · line ${exc.loc.l}` : ""}`, ...(fault ? { fault } : {}) });
 }
 
-export function analyse(stream: IrStream): Analysis {
+export interface AnalyseOptions {
+  /** Passed to the structure engine. The default keeps today's semantic scrubber. */
+  grain?: "semantic" | "detailed" | "raw";
+}
+
+export function analyse(stream: IrStream, opts: AnalyseOptions = {}): Analysis {
   let rec: Recognition | null = null;
   try {
     rec = recognize(stream);
   } catch {
     rec = null; // recognition is optional; the evidence scenes never depend on it
   }
-  const a = analyseScenes(stream, rec);
+  const a = analyseScenes(stream, rec, opts);
   terminalSteps(stream, a.steps);
   assignProvenance(stream, a.steps);
   if (rec) {
@@ -1156,7 +1161,7 @@ function programEntry(stream: IrStream, sc: Scan): { name: string; fid?: number;
   return chosen ? { name: chosen.fn.name, fid: chosen.fn.fid, line: chosen.fn.line } : first;
 }
 
-function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
+function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseOptions = {}): Analysis {
   const sc = scan(stream.events);
   const gapEvents = stream.events.filter((e) => e.k === "gap");
   const gaps = gapEvents.length;
@@ -1178,6 +1183,12 @@ function analyseScenes(stream: IrStream, rec: Recognition | null): Analysis {
   const drives = (k: string) => !!rec?.structures.some((s) => s.kind === k && rec.ops.some((o) => o.op !== "read" && o.targets.some((t) => s.oids.includes(t.oid))));
   const listed = rec?.structures.find((s) => s.kind === "graph")?.oids[0];
   const withFrontier = gid ?? listed;
+  // Detailed and raw grains are stops on the same recording, so they use the
+  // structure engine even when the semantic view would pick a specialised scene.
+  if (opts.grain && opts.grain !== "semantic" && rec) {
+    const built = engineScene(stream, rec, { grain: opts.grain, callStack: true, graphOid: withFrontier });
+    if (built) return { ...base, ...built };
+  }
   // Linked nodes the program also builds (a tree, a chain) would be left off the single graph scene.
   const besides = drives("tree") || drives("linked_list");
   if (withFrontier !== undefined && rec && (besides || ((drives("stack") || drives("heap")) && !drives("queue")))) {
@@ -1236,7 +1247,7 @@ const PRIM_TONE: Record<string, Tone> = {
   highlight: "done", pointer: "look", "frame-enter": "structure", "frame-exit": "structure", expand: "structure", collapse: "structure",
 };
 
-function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; callStack?: boolean }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted"> | null {
+function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; callStack?: boolean; grain?: AnalyseOptions["grain"] }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted"> | null {
   const done = stream.complete && stream.end?.outcome === "return";
   const engine = new Engine(stream, rec, { ...opts, done });
   if (engine.steps.length < 2 || !engine.panels.length) return null;

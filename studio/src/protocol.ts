@@ -10,7 +10,8 @@ export type ToWorker =
   | { type: "v0"; json: string }
   | { type: "state"; id: number; seq: number; evidence?: number[] }
   | { type: "events"; id: number; from: number; to: number }
-  | { type: "scenes"; id: number; ver: number; steps: number[]; pinned?: string[] };
+  | { type: "scenes"; id: number; ver: number; steps: number[]; pinned?: string[] }
+  | { type: "grain"; grain: "semantic" | "detailed" | "raw" };
 
 export interface DiagView {
   level: string;

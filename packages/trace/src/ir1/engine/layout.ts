@@ -28,11 +28,12 @@ export function short(state: State, v: Value | undefined, max = 10, seen?: Set<n
     const o = state.objects.get(v.oid);
     if (!o) return "…";
     const visiting = seen ?? new Set<number>();
+    if (visiting.size >= 5 || o.trunc) return "…";
     if (visiting.has(v.oid)) return o.kind === "dict" ? "{…}" : "[…]";
     visiting.add(v.oid);
     let text: string | undefined;
     if (o.kind === "tuple" && o.items.length <= 3) text = `(${o.items.map((x) => short(state, x, 6, visiting)).join(", ")})`;
-    else if (o.kind === "list" && o.items.length <= 4) text = `[${o.items.map((x) => short(state, x, 6, visiting)).join(", ")}]`;
+    else if (o.kind === "list" && o.items.length <= 4) text = `[${o.items.map((x) => short(state, x, max >= 48 ? 24 : 6, visiting)).join(", ")}]`;
     else if (o.kind === "dict" && o.entries.length === 1) {
       const [k, val] = o.entries[0];
       text = `{${short(state, k, 6, visiting)}: ${short(state, val, 8, visiting)}}`;
@@ -114,7 +115,8 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
   }
   const gap = n > 24 ? 4 : 10;
   const fit = (box.w - 28 - gap * Math.max(0, n - 1)) / Math.max(1, n);
-  const w = Math.min(86, Math.max(14, fit));
+  const nested = items.slice(0, n).some((v) => v.t === "ref" && ctx.state.objects.get(v.oid)?.kind === "list");
+  const w = Math.min(nested ? 196 : 86, Math.max(14, fit));
   const h = Math.min(72, Math.max(32, Math.min(box.h - 36, w * 0.9)));
   const total = n * w + (n - 1) * gap;
   const x0 = box.x + (box.w - total) / 2;
@@ -235,13 +237,30 @@ export function layoutMatrix(ctx: Ctx, oid: number, box: Box): Mark[] {
   const rows = (o?.items ?? []).slice(0, CAP_GRID).map((r) => ctx.state.objects.get(refOid(r) ?? -1));
   const nr = Math.max(1, rows.length);
   const nc = Math.max(1, ...rows.map((r) => Math.min(CAP_GRID, r?.items.length ?? 0)));
-  const s = Math.max(10, Math.min(54, (box.w - 40) / nc - 4, (box.h - 4) / nr - 4));
-  const x0 = box.x + (box.w - nc * (s + 4)) / 2;
-  const y0 = box.y + (box.h - nr * (s + 4)) / 2;
+  const s = Math.max(10, Math.min(100, (box.w - 56) / nc - 4, (box.h - 40) / nr - 4));
+  const x0 = box.x + (box.w - nc * (s + 4)) / 2 + 10;
+  const y0 = box.y + (box.h - nr * (s + 4)) / 2 + 10;
   const out: Mark[] = [];
+  const axis = (id: string, x: number, y: number, label: string, active = false) => {
+    out.push({ id: `axis:${oid}:${id}`, kind: "text", panel: ctx.panel, x, y, w: 0, h: 0, label,
+      role: active ? "current" : "index", fs: active ? 16 : 13, anchor: "middle" });
+  };
+  if (s >= 20 && rows.length) {
+    for (let ci = 0; ci < nc; ci++) axis(`col:${ci}`, x0 + ci * (s + 4) + s / 2, y0 - 13, String(ci));
+    for (let ri = 0; ri < rows.length; ri++) axis(`row:${ri}`, x0 - 16, y0 + ri * (s + 4) + s / 2, String(ri));
+  }
+  let pointed = false;
   rows.forEach((row, ri) => {
     (row?.items ?? []).slice(0, CAP_GRID).forEach((v, ci) => {
-      out.push({ id: `m:${oid}:${ri},${ci}`, kind: "rect", panel: ctx.panel, x: x0 + ci * (s + 4), y: y0 + ri * (s + 4), w: s, h: s, label: s >= 16 ? short(ctx.state, v, 4) : undefined, role: roleOf(ctx, `o:${oid}:${ri},${ci}`), fs: Math.max(9, Math.min(20, s * 0.4)) });
+      const x = x0 + ci * (s + 4), y = y0 + ri * (s + 4);
+      const role = roleOf(ctx, `o:${oid}:${ri},${ci}`, roleOf(ctx, `o:${oid}:${ri}`));
+      out.push({ id: `m:${oid}:${ri},${ci}`, kind: "rect", panel: ctx.panel, x, y, w: s, h: s, label: s >= 16 ? short(ctx.state, v, 4) : undefined, role, fs: Math.max(9, Math.min(30, s * 0.4)) });
+      if (!pointed && s >= 20 && role !== "idle" && role !== "visited" && ctx.hl.has(`o:${oid}:${ri},${ci}`)) {
+        // Stable IDs let the two axis markers travel between accessed cells.
+        axis("col", x + s / 2, y0 + nr * (s + 4) + 8, "▲", true);
+        axis("row", x0 + nc * (s + 4) + 10, y + s / 2, "◀", true);
+        pointed = true;
+      }
     });
   });
   const hidden = Math.max(0, (o?.items.length ?? 0) - CAP_GRID);

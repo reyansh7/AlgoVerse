@@ -29,6 +29,15 @@ export type Basis = "observed" | "reconstructed";
 
 export interface OpTarget { oid: number; path?: (number | Value)[] }
 
+/** The predicate is replayed. Only an explicit branch event confirms its result. */
+export interface Decision {
+  expression: string;
+  operands: string;
+  outcome: boolean;
+  confirmed: boolean;
+  effect?: "continue" | "enter loop" | "exit loop" | "check next condition" | "skip branch";
+}
+
 /** A character of the string drawn on the text panel. Strings are values, not heap objects. */
 export const STR_CELL = -1;
 
@@ -45,6 +54,7 @@ export interface SemanticOpV1 extends SemanticOp {
   fid?: number;
   line?: number;
   structure?: StructureKind;
+  decision?: Decision;
   why: string;
 }
 
@@ -66,8 +76,8 @@ export interface Recognition {
 // ---------------------------------------------------------------- facts
 interface Mut { seq: number; p: string; oid: number; op: string; key?: number | Value; key2?: number | Value; v?: Value; old?: Value; lenBefore: number; lenAfter?: number; existed: boolean }
 interface Batch { seq: number; fr?: number; fid?: number; line?: number; muts: Mut[] }
-interface CompareFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; text: string; partial?: boolean; values?: string; hit?: boolean; /** false when no branch event confirmed the outcome */ confirmed?: boolean }
-interface ReadFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; conditional: boolean }
+interface CompareFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; text: string; partial?: boolean; values?: string; hit?: boolean; confirmed?: boolean; effect?: Decision["effect"]; lineSeq?: number; narration?: string }
+interface ReadFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; conditional: boolean; narration?: string }
 interface HeapCheck { minOk: boolean; maxOk: boolean; min1: boolean; max1: boolean; sorted: boolean; len: number }
 
 const REL_SRC = ["===", "!==", "<=", ">=", "==", "!=", "<", ">"] as const;
@@ -141,6 +151,32 @@ class Parser {
     if (m) { this.i += m[0].length; return { kind: "str", v: m[2] }; }
     if (this.eat("float('inf')") || this.eat('float("inf")')) return { kind: "num", v: Infinity };
     if (this.eat("(")) { const a = this.expr(); return this.eat(")") ? a : null; }
+    // min/max of numbers already stored on the frame. This is the mathematical
+    // result of those values, not a second call. A local with the same name is left alone.
+    m = /^(Math\.|std::)?(max|min)\s*\(/.exec(rest);
+    if (m) {
+      const qual = m[1] ?? "";
+      const fn = m[2];
+      const frame = this.ctx.state.frames.find((x) => x.fr === this.ctx.fr);
+      const shadowName = qual === "Math." ? "Math" : qual === "std::" ? "" : fn;
+      const shadowed = shadowName !== "" && !!frame && Object.hasOwn(frame.locals, shadowName);
+      if (!shadowed) {
+        this.i += m[0].length;
+        const args: EV[] = [];
+        if (!this.peek(")")) {
+          for (;;) {
+            const a = this.expr();
+            if (!a || a.kind !== "num" || !Number.isSafeInteger(a.v)) return null;
+            args.push(a);
+            if (this.eat(",")) continue;
+            break;
+          }
+        }
+        if (!this.eat(")") || args.length < 2) return null;
+        const vals = args.map((a) => (a as { kind: "num"; v: number }).v);
+        return { kind: "num", v: fn === "max" ? Math.max(...vals) : Math.min(...vals) };
+      }
+    }
     m = /^len\(/.exec(rest);
     if (m) {
       this.i += 4;
@@ -164,13 +200,26 @@ class Parser {
     return null;
   }
   postfix(a: EV | null): EV | null {
+    let parent: OpTarget | undefined;
     for (;;) {
       if (this.peek("[")) {
         this.ws(); this.i++;
         const k = this.expr();
         if (!this.eat("]")) return null;
+        const reads = this.ctx.reads;
+        const start = reads.length;
         a = subscript(this.ctx, a, k);
+        const target = reads[start];
+        // Only combine consecutive subscripts of this expression. A row may
+        // be shared by several matrices, or itself be read via a local alias.
+        if (parent && typeof target?.path?.[0] === "number" && target.oid !== STR_CELL) {
+          parent.path!.push(target.path[0]);
+          reads.pop();
+        } else {
+          parent = typeof target?.path?.[0] === "number" && a?.kind === "ref" ? target : undefined;
+        }
       } else if (this.peek(".") && /^\.[A-Za-z_]/.test(this.s.slice(this.i))) {
+        parent = undefined;
         const m = /^\.([A-Za-z_][A-Za-z_0-9]*)/.exec(this.s.slice(this.i))!;
         const call = this.s[this.i + m[0].length] === "(";
         // One integer argument on a recorded string is an index (`s.charAt(i)`, `s.at(i)`).
@@ -388,7 +437,8 @@ export function recognize(stream: IrStream): Recognition {
   const batches: Batch[] = [];
   const compares: CompareFact[] = [];
   const lineFacts: CompareFact[] = [];
-  const branched = new Set<string>();
+  const branched = new Set<number>();
+  const lastLine = new Map<number, { line: number; seq: number }>();
   const reads: ReadFact[] = [];
   const heapChecks = new Map<number, HeapCheck[]>();
   const recursion: number[] = [];
@@ -442,11 +492,13 @@ export function recognize(stream: IrStream): Recognition {
   };
 
   const superseded = new Set<number>();
+  let at = 0;
   for (let i = 0; i + 1 < events.length; i++) {
     const a = events[i], b = events[i + 1];
     if (a.k === "branch" && b.k === "branch" && a.fr === b.fr && a.loc?.l === b.loc?.l && a.loc?.f === b.loc?.f) superseded.add(a.seq);
   }
   for (const e of events) {
+    const here = at++;
     if (e.k !== "obj.mut") flush();
     switch (e.k) {
       case "frame.enter": {
@@ -458,6 +510,7 @@ export function recognize(stream: IrStream): Recognition {
         break;
       }
       case "frame.exit": {
+        lastLine.delete(e.fr);
         // a "rest state": the frame that changed a list hands control back
         for (const oid of mutatedBy.get(e.fr) ?? []) check(oid, restChecks);
         break;
@@ -486,11 +539,27 @@ export function recognize(stream: IrStream): Recognition {
         break;
       }
       case "obj.mut": {
-        const key = `${e.fr ?? ""}|${e.loc?.f ?? ""}|${e.loc?.l ?? ""}`;
+        // Older JDI recordings located list replacements at the *next* stop.
+        // Recover a direct receiver call only when the preceding stop and
+        // replayed binding agree. Never rewrite the original event.
+        let line = e.loc?.l;
+        if (e.fr !== undefined && e.op === "replace" && e.p === "reconstructed" &&
+            stream.header?.producer.backend === "jdi" && !e.x?.java) {
+          const prior = lastLine.get(e.fr);
+          const source = lineText(e.loc?.f, prior?.line);
+          const receiver = source && /^\s*([\w$]+)\s*\.\s*[\w$]+\s*\(/.exec(source)?.[1];
+          const bound = receiver && state.frames.find((f) => f.fr === e.fr)?.locals[receiver];
+          if (prior && bound && isRef(bound) && bound.oid === e.oid) line = prior.line;
+        }
+        const key = `${e.fr ?? ""}|${e.loc?.f ?? ""}|${line ?? ""}`;
         if (cur && `${cur.fr ?? ""}|${cur.fid ?? ""}|${cur.line ?? ""}` !== key) flush();
-        if (!cur) cur = { seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, muts: [] };
+        if (!cur) cur = { seq: e.seq, fr: e.fr, fid: e.loc?.f, line, muts: [] };
         const o = state.objects.get(e.oid);
-        const k0 = e.path?.[0];
+        let k0 = e.path?.[0];
+        if (e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" &&
+            e.snap.items?.length === o.items.length + 1 && o.items.every((v, i) => valueKey(v) === valueKey(e.snap?.items?.[i]))) {
+          k0 = o.items.length;
+        }
         let existed = false;
         if (o && (o.kind === "dict" || o.kind === "object") && k0 !== undefined) {
           const kk = valueKey(k0 as Value);
@@ -511,21 +580,39 @@ export function recognize(stream: IrStream): Recognition {
       }
       case "branch": {
         const text = lineText(e.loc?.f, e.loc?.l);
-        if (e.loc?.l !== undefined) branched.add(`${e.fr}|${e.loc.l}`);
+        const stop = lastLine.get(e.fr);
+        const lineSeq = stop && stop.line === e.loc?.l ? stop.seq : undefined;
+        if (lineSeq !== undefined) branched.add(lineSeq);
         const jumpIf = (e.x as { py?: { jump_if?: boolean } } | undefined)?.py?.jump_if;
         const cond = text ? conditionOf(text) : null;
         if (cond && typeof jumpIf === "boolean" && !superseded.has(e.seq)) {
           const outcome = e.dir === "taken" ? jumpIf : !jumpIf;
           const fact = compareFact(cond, outcome, { state, fr: e.fr, reads: [] }, derived.get(e.fr ?? -1), state);
-          if (fact) compares.push({ seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, targets: fact.targets, text: fact.text, partial: fact.partial, values: fact.values, hit: fact.hit, confirmed: true });
+          if (fact) compares.push({ seq: e.seq, lineSeq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, ...fact, confirmed: true });
         }
         break;
       }
       case "line": {
-        const text = lineText(e.loc.f, e.loc.l);
+        lastLine.set(e.fr, { line: e.loc.l, seq: e.seq });
+        let text = lineText(e.loc.f, e.loc.l);
         if (text) {
-          const r = scanReads(text, { state, fr: e.fr, reads: [] });
-          if (r.targets.length || r.strRead) reads.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: r.targets, conditional: r.conditional });
+          // A debugger often reports only the first line of a compound condition.
+          // Stop at the closing parenthesis and bound work on incomplete source.
+          if (/^\s*(?:if|while)\s*\(/.test(text) && !conditionOf(text)) {
+            for (let d = 1; d <= 16 && text.length < 4096; d++) {
+              const next = lineText(e.loc.f, e.loc.l + d);
+              if (!next || /[;{}]/.test(text)) break;
+              text += "\n" + next;
+              if (conditionOf(text)) break;
+            }
+          }
+          const cond = conditionOf(text);
+          const gate = cond ? liveParts(cond, { state, fr: e.fr, reads: [] }) : undefined;
+          const r = scanReads(text, { state, fr: e.fr, reads: [] }, gate?.parts.map((p) => p.text));
+          const sel = e.fr !== undefined ? selectionOf(text, { state, fr: e.fr, reads: [] }) : null;
+          const narration = sel && storeAgrees(events, here, e.fr, sel.name, sel.result, sel.previous) ? selectionNarration(sel) : undefined;
+          if (r.targets.length || r.strRead) reads.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: r.targets, conditional: r.conditional, narration });
+          else if (narration) compares.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: [], text: text.trim(), narration, hit: sel!.previous !== sel!.result });
           if (r.strRead) strRead.push(e.seq);
           for (const t of r.touched) touchedOids.add(t);
           // A one-line comparison (`return a.x == b.y + c.z`) has no `if` statement, so the
@@ -545,14 +632,21 @@ export function recognize(stream: IrStream): Recognition {
           }
           // C, C++, and Java stop on the line and do not emit a branch event.
           // A single comparison is reconstructed from values already stored on the frame.
-          const cond = conditionOf(text);
-          if (cond && e.fr !== undefined) {
-            const gate = { state, fr: e.fr, reads: [] as OpTarget[] };
-            const parts = /&&|\|\||\b(?:and|or)\b/.test(cond) ? liveParts(cond, gate) : [cond];
-            for (const part of parts) {
-              if (/&&|\|\||\b(?:and|or)\b/.test(part)) continue;
-              const fact = replayedCompare(part, { state, fr: e.fr, reads: [] }, derived.get(e.fr ?? -1), state);
-              if (fact && fact.targets.length) lineFacts.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: fact.targets, text: fact.text, values: fact.values, hit: fact.hit, confirmed: false });
+          if (gate && e.fr !== undefined) {
+            const loop = /^\s*while\b/.test(text);
+            const next = lineText(e.loc.f, e.loc.l + text.split("\n").length);
+            const skips = /\)\s*\{?\s*continue\s*;/.test(text) || (/\)\s*\{?\s*$/.test(text) && /^\s*continue\s*;/.test(next ?? ""));
+            const begin = lineFacts.length;
+            for (const part of gate.parts) {
+              const fact = replayedCompare(part.text, { state, fr: e.fr, reads: [] }, derived.get(e.fr), state);
+              if (!fact?.targets.length) continue;
+              if (lineFacts.length > begin) lineFacts[lineFacts.length - 1].effect = "check next condition";
+              lineFacts.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l + part.offset, ...fact, confirmed: false });
+            }
+            if (lineFacts.length > begin && gate.outcome !== null) {
+              const last = lineFacts[lineFacts.length - 1];
+              if (loop) last.effect = gate.outcome ? "enter loop" : "exit loop";
+              else if (skips) last.effect = gate.outcome ? "continue" : "skip branch";
             }
           }
         }
@@ -589,7 +683,7 @@ export function recognize(stream: IrStream): Recognition {
     }
   }
   flush();
-  for (const f of lineFacts) if (!branched.has(`${f.fr}|${f.line}`)) compares.push(f);
+  for (const f of lineFacts) if (!branched.has(f.seq)) compares.push(f);
   const native = nativeRoles(events);
   return classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin, native.heap, native.queue, native.lookup, events, heapCalls, native.set);
 }
@@ -652,7 +746,7 @@ function compareFact(cond: string, outcome: boolean, ctx: Ctx, der: Set<string> 
     // short-circuit: an `or` that held was decided by its first true disjunct; one that failed, by all of them (the last is reported)
     if (!outcome) return compareFact(ors[ors.length - 1], false, ctx, der, state);
     for (const d of ors) {
-      const v = clauseTruth(d, ctx);
+      const v = liveParts(d, ctx).outcome;
       if (v === false) continue;
       return v === true ? compareFact(d, true, ctx, der, state) : null;
     }
@@ -689,45 +783,34 @@ function splitOp(s: string, op: string): string[] {
   const parts = out.map((x) => x.trim()).filter((x) => x.length > 0);
   return parts.length ? parts : [s.trim()];
 }
-/** Truth of an `and` / `&&` chain, or null when any part cannot be evaluated. */
-function clauseTruth(src: string, ctx: Ctx): boolean | null {
-  let all = true;
-  const pieces = splitOp(src, "&&").flatMap((p) => splitOp(p, "and"));
-  for (const p of pieces) {
-    const v = evalCond(p, ctx);
-    if (v === false) return false;
-    if (v === null) all = false;
-  }
-  return all ? true : null;
-}
-/** Operands the recorded values show must have run.
-
- * The first operand ran. A later `and` / `&&` operand ran only when every
- * earlier one held, and a later `or` / `||` operand ran only when every
- * earlier one failed. An operand that cannot be decided from stored values
- * stops the walk.
- */
-function liveAnd(cond: string, ctx: Ctx): string[] {
-  let parts = splitOp(cond, "&&");
-  if (parts.length === 1) parts = splitOp(cond, "and");
-  const ran: string[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    ran.push(parts[i]);
-    if (i === parts.length - 1) break;
-    if (evalCond(parts[i], ctx) !== true) break;
-  }
-  return ran;
-}
-function liveParts(cond: string, ctx: Ctx): string[] {
-  let ors = splitOp(cond, "||");
-  if (ors.length === 1) ors = splitOp(cond, "or");
-  if (ors.length === 1) return liveAnd(cond, ctx);
-  const ran: string[] = [];
-  for (const d of ors) {
-    ran.push(...liveAnd(d, ctx));
-    if (clauseTruth(d, ctx) !== false) break;
-  }
-  return ran;
+/** Visit only operands reached through known, side-effect-free guards.
+ * Preserve their source lines even when a single stop spans several lines. */
+function liveParts(cond: string, ctx: Ctx) {
+  const parts: { text: string; offset: number }[] = [];
+  const walk = (src: string, start: number, depth: number): boolean | null => {
+    if (depth > 16 || parts.length >= 64) return null;
+    const text = src.trim();
+    start += src.indexOf(text);
+    for (const op of ["||", "or", "&&", "and"]) {
+      const group = splitOp(text, op);
+      if (group.length < 2) continue;
+      const stop = op === "||" || op === "or";
+      let pos = 0;
+      for (const child of group) {
+        const at = text.indexOf(child, pos);
+        const value = walk(child, start + at, depth + 1);
+        if (value === null || value === stop) return value;
+        pos = at + child.length;
+      }
+      return !stop;
+    }
+    if (text.startsWith("(") && text.endsWith(")") && conditionOf("if " + text) === text.slice(1, -1).trim())
+      return walk(text.slice(1, -1), start + 1, depth + 1);
+    const leaf = text.replace(/\s+/g, " ");
+    parts.push({ text: leaf, offset: cond.slice(0, start).split("\n").length - 1 });
+    return evalCond(leaf, ctx);
+  };
+  return { parts, outcome: walk(cond, 0, 0) };
 }
 function decideOne(last0: string, outcome0: boolean, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string; partial?: boolean; values?: string; hit?: boolean } | null {
   let last = last0, outcome = outcome0;
@@ -771,27 +854,112 @@ function replayedCompare(cond: string, ctx: Ctx, der: Set<string> | undefined, s
   return null;
 }
 
+function splitArgs(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0, q = "", start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === q && s[i - 1] !== "\\") q = ""; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if ("([{".includes(c)) depth++;
+    else if (")]}".includes(c)) depth--;
+    else if (c === "," && depth === 0) { out.push(s.slice(start, i)); start = i + 1; }
+  }
+  out.push(s.slice(start));
+  return out.map((x) => x.trim()).filter((x) => x.length > 0);
+}
+function argText(src: string, v: number, ctx: Ctx): string {
+  const shown = Number.isInteger(v) ? String(v) : String(v);
+  const bits = splitTop(src, "+");
+  if (bits.length === 2) {
+    const blank: Ctx = { state: ctx.state, fr: ctx.fr, reads: [] };
+    const l = evalFull(bits[0], blank), r = evalFull(bits[1], blank);
+    if (l?.kind === "num" && r?.kind === "num" && l.v + r.v === v) return `${src} = ${l.v} + ${r.v} = ${shown}`;
+  }
+  return `${src} is ${shown}`;
+}
+/** Assignment of min/max whose operands are numbers already on the frame. */
+function selectionOf(text: string, ctx: Ctx): { name: string; fn: "max" | "min"; previous: number | null; result: number; detail: string } | null {
+  let body = text.replace(/#.*$/, "").replace(/\/\/.*$/, "").trim();
+  if (body.endsWith(";")) body = body.slice(0, -1).trim();
+  const m = /^(?:(?:const|int|long|double|float|auto|var)\s+)?([A-Za-z_][A-Za-z_0-9]*)\s*=\s*((?:Math\.|std::)?(max|min)\s*\([\s\S]*\))$/.exec(body);
+  if (!m) return null;
+  const name = m[1], call = m[2], fn = m[3] as "max" | "min";
+  const open = call.indexOf("(");
+  let depth = 0, inner = "";
+  for (let i = open; i < call.length; i++) {
+    if (call[i] === "(") { depth++; if (depth === 1) continue; }
+    else if (call[i] === ")") { depth--; if (depth === 0) { inner = call.slice(open + 1, i); break; } }
+  }
+  const parts = splitArgs(inner);
+  if (parts.length < 2) return null;
+  const args: { src: string; v: number }[] = [];
+  for (const src of parts) {
+    const v = evalFull(src, { state: ctx.state, fr: ctx.fr, reads: [] });
+    if (!v || v.kind !== "num" || !Number.isSafeInteger(v.v)) return null;
+    args.push({ src, v: v.v });
+  }
+  const result = fn === "max" ? Math.max(...args.map((a) => a.v)) : Math.min(...args.map((a) => a.v));
+  if (!Number.isSafeInteger(result)) return null;
+  const frame = ctx.state.frames.find((x) => x.fr === ctx.fr);
+  const previous = num(frame?.locals[name]);
+  const detail = args.map((a) => argText(a.src, a.v, ctx)).join(", ");
+  return { name, fn, previous: previous !== null && Number.isSafeInteger(previous) ? previous : null, result, detail };
+}
+/** The next store of this name, before the next line, must equal the reconstructed result.
+ * No store means the tracer omitted a write of the value already held. */
+function storeAgrees(events: IrEvent[], here: number, fr: number | undefined, name: string, result: number, previous: number | null): boolean {
+  for (let j = here + 1; j < events.length; j++) {
+    const n = events[j];
+    if (n.k === "line" && n.fr === fr) break;
+    if (n.k === "frame.exit" && n.fr === fr) break;
+    if (n.k === "var.set" && n.fr === fr && n.name === name) return num(n.v) === result;
+  }
+  return previous !== null && previous === result;
+}
+function selectionNarration(s: { name: string; fn: "max" | "min"; previous: number | null; result: number; detail: string }): string {
+  const kept = s.previous !== null && s.previous === s.result;
+  const sentence = kept
+    ? `${s.name} stays ${s.result}. ${s.detail}; ${s.fn} keeps ${s.result}.`
+    : `${s.name} becomes ${s.result}${s.previous === null ? "" : ` (was ${s.previous})`}. ${s.detail}.`;
+  return `selection ${kept ? "kept" : "updated"} ${sentence}`;
+}
+/**
+ * What a recorded branch did. `held` is the condition's result after Python's
+ * jump polarity. The expression is included only when replay agrees with that result.
+ */
+export function explainBranch(text: string, held: boolean, state: State, fr?: number): string | null {
+  const cond = conditionOf(text);
+  if (!cond) return null;
+  const loop = /^\s*(while|for)\b/.test(text);
+  const flow = loop ? (held ? "the loop continues" : "the loop ends") : (held ? "this branch runs" : "this branch is skipped");
+  const verdict = evalCond(cond, { state, fr, reads: [] });
+  if (verdict === null || verdict !== held) return `The condition is ${held ? "true" : "false"}, so ${flow}`;
+  return `${cond.trim()} is ${held ? "true" : "false"}, so ${flow}`;
+}
 const ASSIGN_LHS = /^\s*([^=]+?)\s*(\+=|-=|\*=|\/\/=|=)(?!=)/;
 /** Subscript loads on an executed line, resolved against replayed state. */
-function scanReads(text: string, ctx: Ctx): { targets: OpTarget[]; conditional: boolean; strRead: boolean; touched: number[] } {
+function scanReads(text: string, ctx: Ctx, reached?: string[]): { targets: OpTarget[]; conditional: boolean; strRead: boolean; touched: number[] } {
   let body = text.replace(/#.*$/, "");
   const m = ASSIGN_LHS.exec(body);
   if (m && !/^\s*(if|elif|while|for|return)\b/.test(body)) body = body.slice(m[0].length);
   const fm = FOR_RE.exec(text);
   if (fm) body = fm[2];
-  const cond = conditionOf(text);
-  if (cond) body = liveParts(cond, { state: ctx.state, fr: ctx.fr, reads: [] }).join("\n");
+  if (reached) body = reached.join("\n");
   const targets: OpTarget[] = [];
   let strRead = false;
   const re = /([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*)\[/g;
   let mm: RegExpExecArray | null;
   while ((mm = re.exec(body))) {
-    // evaluate the base and its first subscript only
+    // Resolve the complete subscript chain against this stop's snapshot.
     const start = mm.index;
     let depth = 0, end = -1;
     for (let i = start + mm[1].length; i < body.length; i++) {
       if (body[i] === "[") depth++;
-      else if (body[i] === "]") { depth--; if (depth === 0) { end = i; break; } }
+      else if (body[i] === "]") {
+        depth--;
+        if (depth === 0 && !/^\s*\[/.test(body.slice(i + 1))) { end = i; break; }
+      }
     }
     if (end < 0) continue;
     const expr = body.slice(start, end + 1);
@@ -941,6 +1109,11 @@ function classify(
   // ---- matrices (list of row lists with cell access)
   const rowOf = new Map<number, { outer: number; row: number }>();
   const matrixOids: number[] = [];
+  const cellReads = new Map<number, number[]>();
+  for (const facts of [reads, compares]) for (const fact of facts) for (const t of fact.targets) {
+    if (t.path?.length !== 2 || typeof t.path[1] !== "number") continue;
+    if (!cellReads.has(t.oid)) cellReads.set(t.oid, [fact.seq]);
+  }
   for (const o of objs.values()) {
     if (o.kind !== "list" || o.items.length < 2 || !o.items.every(isRef)) continue;
     const rows = o.items.map((v) => objs.get((v as { oid: number }).oid));
@@ -950,12 +1123,12 @@ function classify(
     const outerGrows = (mutsBy.get(o.oid) ?? []).some((m) => m.op === "append" || m.op === "insert" || m.op === "extend");
     const rectangular = rows.length >= 3 && lens.size === 1 && [...lens][0] >= 3 && !outerGrows;
     const rowsAppended = rows.some((r) => (mutsBy.get(r!.oid) ?? []).some((m) => m.op === "append" || m.op === "insert"));
-    if ((rowSet && !rowsAppended) || rectangular) {
+    if (((rowSet || cellReads.has(o.oid)) && !rowsAppended) || rectangular) {
       matrixOids.push(o.oid);
       rows.forEach((r, i) => rowOf.set(r!.oid, { outer: o.oid, row: i }));
     }
   }
-  if (matrixOids.length) label("matrix", matrixOids, 0.85, matrixOids.flatMap((m) => (mutsBy.get(m) ?? []).map((x) => x.seq)), "reconstructed", "a list of equal-role row lists accessed cell by cell");
+  if (matrixOids.length) label("matrix", matrixOids, 0.85, matrixOids.flatMap((m) => [...(cellReads.get(m) ?? []), ...(mutsBy.get(m) ?? []).map((x) => x.seq)]), "reconstructed", "nested scalar rows with a table shape or indexed cell access");
 
   // ---- graphs and dict trees
   const graphNodes = new Set<string>();
@@ -1257,7 +1430,7 @@ function classify(
         const why = mined
           ? (grow ? "an element is inserted into a min-heap; the internal rearrangement is not observed" : "an element is removed from a min-heap; the internal rearrangement is not observed")
           : `inferred from a whole-list replacement whose length changed by ${m.lenAfter - m.lenBefore}`;
-        const made = op(kind, b, [m], mined ? 0.75 : 0.6, [{ oid: m.oid }], why);
+        const made = op(kind, b, [m], mined ? 0.75 : 0.6, [kind === "insert" && m.key !== undefined ? tgt : { oid: m.oid }], why);
         ops.push(r === "heap" ? { ...made, structure: "heap" } : made);
       } else if (m.op === "reorder" || m.op === "replace" || m.op === "clear") {
         ops.push(op("write", b, [m], 0.6, [{ oid: m.oid }], "the list contents are rewritten in bulk"));
@@ -1267,19 +1440,25 @@ function classify(
   for (const x of libraryOps) ops.push(x);
 
   // ---- compares and reads
+  const comparedAt = new Map<number, OpTarget[]>();
   for (const c of compares) {
+    const stop = c.lineSeq ?? c.seq;
+    const targets = comparedAt.get(stop) ?? [];
+    targets.push(...c.targets);
+    comparedAt.set(stop, targets);
     const verdict = !c.partial && c.values && c.hit !== undefined ? ` · ${c.values} · ${c.hit ? "match" : "differ"}` : "";
     const lead = c.confirmed === false ? `operands of ${c.text}` : `branch outcome agrees with ${c.text}`;
     ops.push({ op: "compare", p: "inferred", basis: "reconstructed", confidence: c.partial ? 0.7 : c.confirmed === false ? 0.8 : 0.9, evidence: [c.seq], targets: c.targets, seq: c.seq, fr: c.fr, fid: c.fid, line: c.line,
-      why: c.partial ? `branch on ${c.text}: one operand is not a local of the traced frame, so only the data side was evaluated` : `${lead} evaluated on replayed state${verdict}` });
+      decision: c.narration || !(c.values && c.hit !== undefined) ? undefined : { expression: c.text, operands: c.values, outcome: c.hit, confirmed: c.confirmed === true, effect: c.effect },
+      why: c.narration ?? (c.partial ? `branch on ${c.text}: one operand is not a local of the traced frame, so only the data side was evaluated` : `${lead} evaluated on replayed state${verdict}`) });
   }
-  const sameEnd = (a: OpTarget, b: OpTarget) => a.oid === b.oid && a.path?.[0] === b.path?.[0];
+  const sameEnd = (a: OpTarget, b: OpTarget) => a.oid === b.oid && a.path?.length === b.path?.length && (a.path ?? []).every((v, i) => v === b.path?.[i]);
   for (const r of reads) {
     // A comparison on this line already names these operands. A separate read would only flash one side.
-    const covered = r.targets.length > 0 && compares.some((c) => c.line === r.line && c.fr === r.fr && r.targets.every((t) => c.targets.some((u) => sameEnd(u, t))));
+    const covered = !r.narration && r.targets.length > 0 && r.targets.every((t) => comparedAt.get(r.seq)?.some((u) => sameEnd(u, t)));
     if (covered) continue;
     ops.push({ op: "read", p: "inferred", basis: "reconstructed", confidence: r.conditional ? 0.6 : 0.8, evidence: [r.seq], targets: r.targets, seq: r.seq, fr: r.fr, fid: r.fid, line: r.line,
-      why: r.conditional ? "a subscript on this executed line (short-circuit or conditional: may not have been evaluated)" : "a subscript loaded on this executed line" });
+      why: r.narration ?? (r.conditional ? "a subscript on this executed line (short-circuit or conditional: may not have been evaluated)" : "a subscript loaded on this executed line") });
   }
   for (const hit of nativeLookup) {
     ops.push({ op: "read", p: "inferred", basis: "observed", confidence: 0.9, evidence: [hit.seq], targets: [{ oid: hit.oid }], seq: hit.seq, fr: hit.fr,

@@ -34,7 +34,6 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
   const cachePin = useRef(pinKey);
   const inflight = useRef(new Set<number>());
   const [tick, setTick] = useState(0);
-  const last = useRef<Frame | null>(null);
   if (cacheVer.current !== ver || cachePin.current !== pinKey) {
     cacheVer.current = ver;
     cachePin.current = pinKey;
@@ -50,13 +49,13 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
     if (!want.length) return;
     want.forEach((q) => inflight.current.add(q));
     fetch(ver, want).then((r) => {
+      if (r.ver !== cacheVer.current || pinKey !== cachePin.current) return;
       want.forEach((q) => inflight.current.delete(q));
-      if (r.ver !== cacheVer.current) return;
       for (const [q, s] of r.scenes) cache.current.set(q, s);
       if (cache.current.size > KEEP) for (const k of [...cache.current.keys()]) if (Math.abs(k - b) > KEEP / 2) cache.current.delete(k);
       setTick((x) => x + 1);
     });
-  }, [a, b, ver, fetch]);
+  }, [a, b, ver, fetch, pinKey]);
 
   const wrap = useRef<HTMLDivElement>(null);
   const [narrow, setNarrow] = useState(false);
@@ -86,14 +85,11 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
   }, [narrow]);
   const sa = cache.current.get(a), sb = cache.current.get(b);
   const ready = !!(sa && sb);
-  const out = useMemo<Frame | null>(() => {
-    if (sa && sb) return reduced ? still(frame.t < 0.5 ? sa : sb) : interpolate(sa, sb, frame.t);
-    const one = sb ?? sa;
-    return one ? still(one) : null;
+  const f = useMemo<Frame | null>(() => {
+    if (!sb) return null;
+    return reduced || !sa ? still(sb) : interpolate(sa, sb, frame.t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sa, sb, frame.t, reduced, tick]);
-  if (out) last.current = out;
-  const f = out ?? last.current;
   const marks = f?.marks.length ?? 0;
   const use: "svg" | "canvas" = renderer === "auto" ? (marks > SVG_MAX_MARKS ? "canvas" : "svg") : renderer;
   useEffect(() => { if (f) onRenderer?.(use, marks); }, [use, marks, f, onRenderer]);

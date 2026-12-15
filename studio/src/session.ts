@@ -5,7 +5,7 @@
  */
 import { IrStream } from "@ir1/stream";
 import { Replay } from "@ir1/replay";
-import { analyse, engineOf, type Analysis } from "@ir1/semantics";
+import { analyse, engineOf, type AnalyseOptions, type Analysis } from "@ir1/semantics";
 import { loadLegacyV0, type LegacyLoad } from "@ir1/legacyV0";
 import type { IrEvent } from "@ir1/types";
 import type { DiagView, FromWorker, OutputView, ToWorker } from "./protocol";
@@ -23,6 +23,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
   let current: Analysis | null = null;
   let legacy: LegacyLoad | null = null;
   let analysedPrefix = -1;
+  let grain: AnalyseOptions["grain"] = "semantic";
 
   function post(m: FromWorker) {
     emit(m);
@@ -40,6 +41,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
     current = null;
     legacy = null;
     analysedPrefix = -1;
+    grain = "semantic";
   }
 
   function diagsOf(events: IrEvent[]): DiagView[] {
@@ -88,7 +90,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
     analysedPrefix = view === stream ? -1 : LIVE_PREFIX;
     let analysis: Analysis;
     try {
-      analysis = analyse(view);
+      analysis = analyse(view, { grain });
     } catch (e) {
       // Say so. An exception here used to leave the page on "Open a trace" with no message.
       post({ type: "error", message: `Studio could not analyse this recording: ${e instanceof Error ? e.message : String(e)}` });
@@ -162,6 +164,12 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
         } catch (e) {
           post({ type: "error", message: e instanceof Error ? e.message : String(e) });
         }
+        return;
+      }
+      if (m.type === "grain") {
+        if (m.grain === grain) return;
+        grain = m.grain;
+        if (stream.events.length) snapshot();
         return;
       }
       if (m.type === "lines") {

@@ -59,6 +59,20 @@ test("when the returning frame is the one that ended the program the result read
   assert.equal(done.line, 2);
 });
 
+test("a returned list is described at the return even when the caller mutates it later", () => {
+  const eng = build("java", SRC, (n) => [
+    ev(n(), { k: "frame.enter", fr: 1, lane: 0, fn: { name: "main", fid: 1, line: 4 } }),
+    ev(n(), { k: "frame.enter", fr: 2, lane: 0, fn: { name: "helper", fid: 1, line: 1 } }),
+    ev(n(), { k: "obj.new", oid: 1, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: 1, items: [{ t: "int", v: 5 }] } }),
+    ev(n(), { k: "frame.exit", fr: 2, how: "return", v: { t: "ref", oid: 1 } }),
+    ev(n(), { k: "line", fr: 1, loc: { f: 1, l: 7 } }),
+    ev(n(), { k: "obj.mut", fr: 1, oid: 1, op: "append", v: { t: "int", v: 8 } }),
+    ev(n(), { k: "frame.exit", fr: 1, how: "return" }),
+  ]);
+  assert.equal(eng.steps.at(-1)?.sentence, "Finished · last call helper returned [5]");
+  assert.ok(eng.steps.at(-1)?.evidence.includes(5));
+});
+
 test("a program with no returned value finishes on its last executed line", () => {
   const eng = build("cpp", SRC, (n) => [
     ev(n(), { k: "frame.enter", fr: 1, lane: 0, fn: { name: "main", fid: 1, line: 4 }, args: [] }),

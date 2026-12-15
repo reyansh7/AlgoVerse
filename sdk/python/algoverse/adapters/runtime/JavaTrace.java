@@ -106,6 +106,13 @@ public class JavaTrace {
     private int curFr = 0;
     private Map<String, Object> curLoc = Map.of("f", 1);
     private final Map<Integer, Integer> lastLineAt = new HashMap<>();
+    private final Map<Integer, Map<String, LocalVariable>> visibleLocals = new HashMap<>();
+    private static final Object NULL_VALUE = new Object();
+    // An unchanged object still has a new observation boundary. Keep that
+    // separate from the event which last supplied its contents.
+    private final Map<Integer, Map<String, Object>> lastSample = new HashMap<>();
+    private final Map<Integer, Integer> lastState = new HashMap<>();
+    private Map<String, Object> sample;
     private final Map<String, Object> objects = new HashMap<>();
     private final Map<Long, Map<String, Object>> identities = new HashMap<>();
     private final Set<Long> expanding = new HashSet<>();
@@ -401,6 +408,10 @@ public class JavaTrace {
             }
         } catch (Exception ignored) {}
         int fr = currentFr(ev.thread());
+        if (thrownHere && fr != 0) {
+            walked.clear();
+            snapshotFrame(ev.thread(), ev.location(), fr);
+        }
         Map<String, Object> exc = new LinkedHashMap<>();
         exc.put("type", typeName);
         exc.put("msg", msg);
@@ -432,9 +443,8 @@ public class JavaTrace {
         OpenFrame top = framesOpen.get(framesOpen.size() - 1);
         if (!top.name().equals(frameName(ev.method()))) return;
         framesOpen.remove(framesOpen.size() - 1);
-        curFr = top.fr();
-        curLoc = locOf(ev.location());
         walked.clear();
+        snapshotFrame(ev.thread(), ev.location(), top.fr());
         String name = ev.method().name();
         Object rv = "<init>".equals(name) || "<clinit>".equals(name) ? null : decodeValue(ev.returnValue());
         drainObjects();
@@ -455,11 +465,25 @@ public class JavaTrace {
         return at >= 0 && below < framesOpen.size() ? below : -1;
     }
 
+    private void forgetFrame(int fr) {
+        Map<String, LocalVariable> locals = visibleLocals.remove(fr);
+        if (locals != null) for (String name : locals.keySet()) forgetLocal(fr, name);
+        forgetLocal(fr, "this");
+        lastLineAt.remove(fr);
+    }
+
+    private boolean forgetLocal(int fr, String name) {
+        boolean bound = objects.remove("ref:" + fr + ":" + name) != null;
+        return (objects.remove("var:" + fr + ":" + name) != null) || bound;
+    }
+
     private void emitUnwind(int fr) {
+        forgetFrame(fr);
         addEvent("frame.exit", "observed", mapOf("lane", 0, "fr", fr, "how", "unwind"));
     }
 
     private void emitExit(int fr, Object returned) {
+        forgetFrame(fr);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("lane", 0);
         payload.put("fr", fr);
@@ -481,21 +505,27 @@ public class JavaTrace {
         syncFrames(thread, stack);
         if (stack.isEmpty()) return;
         int fr = framesOpen.isEmpty() ? 0 : framesOpen.get(framesOpen.size() - 1).fr();
-        Map<String, Object> locm = locOf(loc);
-        Object lineObj = locm.get("l");
-        int line = lineObj instanceof Integer i ? i : 0;
-        boolean newLine = line > 0 && !Integer.valueOf(line).equals(lastLineAt.get(fr));
-        if (newLine) lastLineAt.put(fr, line);
-        curFr = fr;
-        curLoc = locm;
-        snapshotStatics(loc.declaringType(), fr, locm);
-        snapshotLocals(thread, 0, fr, locm);
-        drainObjects();
-        if (newLine) {
+        snapshotFrame(thread, loc, fr);
+        int line = loc.lineNumber();
+        if (line > 0 && !Integer.valueOf(line).equals(lastLineAt.put(fr, line))) {
             // After the snapshot, so a comparison on this line sees the values
             // the debugger is showing for it.
-            addEvent("line", "observed", mapOf("lane", 0, "fr", fr, "loc", locm));
+            sample.put("seq", seq);
+            addEvent("line", "observed", mapOf("lane", 0, "fr", fr, "loc", curLoc));
         }
+    }
+
+    private void beginSample(int fr, Location loc) {
+        curFr = fr;
+        curLoc = locOf(loc);
+        sample = mapOf("fr", fr, "loc", curLoc);
+    }
+
+    private void snapshotFrame(ThreadReference thread, Location loc, int fr) {
+        beginSample(fr, loc);
+        snapshotStatics(loc.declaringType(), fr, curLoc);
+        snapshotLocals(thread, 0, fr, curLoc);
+        drainObjects();
     }
 
     private List<String> userStack(ThreadReference thread) {
@@ -528,17 +558,19 @@ public class JavaTrace {
             // A call in the middle of a line (a one-line loop): the caller's
             // locals must be current before the callee starts.
             if (i > 0 && i == newRoot.size() - 1 && !framesOpen.isEmpty()) snapshotCaller(thread);
-            curFr = framesOpen.isEmpty() ? nextFr : framesOpen.get(framesOpen.size() - 1).fr();
             int fr = nextFr++;
             framesOpen.add(new OpenFrame(name, fr));
             try {
-                curLoc = locOf(thread.frame(0).location());
-            } catch (Exception ignored) {}
+                beginSample(fr, thread.frame(0).location());
+            } catch (Exception e) {
+                beginSample(fr, null);
+                unrecorded("the entry location of " + name);
+            }
             List<Object> args = new ArrayList<>();
             try {
                 if (!thread.frames().isEmpty()) {
                     StackFrame top = thread.frame(0);
-                    if (top.location() != null && name.equals(top.location().method().name())) {
+                    if (top.location() != null && name.equals(frameName(top.location().method()))) {
                         args = encodeArgs(top);
                     }
                 }
@@ -589,8 +621,7 @@ public class JavaTrace {
                 Location at = frames.get(index).location();
                 if (at == null || !isUserLocation(at) || at.method() == null) continue;
                 if (seen++ == 0) continue;
-                curFr = framesOpen.get(framesOpen.size() - 1).fr();
-                curLoc = locOf(at);
+                beginSample(framesOpen.get(framesOpen.size() - 1).fr(), at);
                 snapshotLocals(thread, index, curFr, curLoc);
                 drainObjects();
                 return;
@@ -611,6 +642,14 @@ public class JavaTrace {
             List<Value> values = new ArrayList<>();
             StackFrame fresh = thread.frame(index);
             for (LocalVariable lv : vars) values.add(fresh.getValue(lv));
+            Map<String, LocalVariable> visible = new LinkedHashMap<>();
+            for (LocalVariable lv : vars) visible.put(lv.name(), lv);
+            Map<String, LocalVariable> previous = visibleLocals.put(fr, visible);
+            if (previous != null) for (String name : previous.keySet()) {
+                if (previous.get(name).equals(visible.get(name))) continue;
+                if (forgetLocal(fr, name)) addEvent("var.del", "observed", mapOf(
+                    "lane", 0, "fr", fr, "scope", "local", "name", name, "loc", loc));
+            }
             for (int v = 0; v < vars.size(); v++) {
                 try { recordValue(fr, vars.get(v).name(), "local", values.get(v), loc); }
                 catch (Exception e) { unrecorded("the local " + vars.get(v).name()); }
@@ -640,10 +679,8 @@ public class JavaTrace {
                 bindVar(fr, name, scope, loc, ref);
             }
         } else if (val == null) {
-            // A variable set to null no longer refers to what it did.
-            boolean wasBound = objects.remove(refKey) != null;
-            wasBound |= objects.remove(varKey) != null;
-            if (wasBound) bindVar(fr, name, scope, loc, null);
+            objects.remove(refKey);
+            if (objects.put(varKey, NULL_VALUE) != NULL_VALUE) bindVar(fr, name, scope, loc, null);
         } else if (decoded instanceof Handle) {
             objects.remove(refKey);
             objects.remove(varKey);
@@ -727,7 +764,8 @@ public class JavaTrace {
                     if (old != null) mut.put("old", old);
                     addEvent("obj.mut", "reconstructed", mut);
                 }
-            } catch (Exception ignored) {}
+                lastSample.put(state.oid, sample);
+            } catch (Exception e) { unrecorded("the fields of a user object"); }
         }
     }
 
@@ -947,7 +985,11 @@ public class JavaTrace {
         } else if (!old.equals(sig)) {
             List<?> before = (List<?>) old;
             List<?> after = (List<?>) sig;
-            if (!dict && before.size() == after.size()) {
+            if (("java.util.ArrayList".equals(type) || "java.util.LinkedList".equals(type))
+                    && after.size() == before.size() + 1 && after.subList(0, before.size()).equals(before)) {
+                addEvent("obj.mut", "reconstructed", mapOf("lane", 0, "fr", curFr, "loc", curLoc, "oid", oid,
+                    "op", "append", "path", List.of(before.size()), "v", after.get(before.size())));
+            } else if (!dict && before.size() == after.size()) {
                 // Same length: one write per changed slot.
                 for (int i = 0; i < after.size(); i++) {
                     if (after.get(i).equals(before.get(i))) continue;
@@ -959,6 +1001,7 @@ public class JavaTrace {
                     "op", "replace", "snap", snap));
             }
         }
+        lastSample.put(oid, sample);
         return new Ref(oid, type);
     }
 
@@ -1303,6 +1346,20 @@ public class JavaTrace {
         if (!"session".equals(k)) ev.put("t", Math.max(0L, System.nanoTime() - t0));
         ev.put("p", p);
         ev.putAll(payload);
+        if ("obj.new".equals(k) || "obj.mut".equals(k)) {
+            int oid = (Integer) payload.get("oid");
+            Map<String, Object> from = lastSample.get(oid);
+            List<Integer> evidence = new ArrayList<>();
+            Integer prior = lastState.put(oid, (Integer) ev.get("seq"));
+            if (prior != null) evidence.add(prior);
+            Map<String, Object> attribution = mapOf("observedAt", curLoc, "status", "unknown", "evidence", evidence);
+            if (from != null && from != sample) {
+                attribution.put("status", "interval");
+                attribution.put("from", from);
+                if (from.get("seq") instanceof Integer line) evidence.add(line);
+            }
+            ev.put("x", mapOf("attribution", attribution));
+        }
         events.add(toJson(ev) + "\n");
     }
 
