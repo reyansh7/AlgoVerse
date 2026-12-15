@@ -196,8 +196,11 @@ def stderr_hook(dotnet: str, exe: Path, work: Path) -> Path | None:
     )
 
     def build(dest: Path) -> bool:
+        # Debug, not Release: netcoredbg prints a "Just My Code" warning onto the
+        # inferior's stdout for Release hooks, which would break byte-for-byte
+        # stdout parity with an untraced run.
         proc = subprocess.run(
-            [dotnet, "build", str(project / "hook.csproj"), "-c", "Release", "-o", str(dest)],
+            [dotnet, "build", str(project / "hook.csproj"), "-c", "Debug", "-o", str(dest)],
             check=False, capture_output=True, text=True, env=dotnet_env(),
         )
         return proc.returncode == 0 and (dest / "AlgoverseHook.dll").is_file()
@@ -206,7 +209,7 @@ def stderr_hook(dotnet: str, exe: Path, work: Path) -> Path | None:
     # copy at a fixed place in the user's own cache, never in the shared temp.
     keyed = cache_dir() / "csharp-stderr-hook.cs"
     keyed.write_text(_STDERR_HOOK, encoding="utf-8")
-    ok, _hit = cached_classes(dotnet, keyed, work / "hook", std="csharp-hook", flags=("Release",), build=build)
+    ok, _hit = cached_classes(dotnet, keyed, work / "hook", std="csharp-hook", flags=("Debug",), build=build)
     if not ok:
         return None
     # A file-based build turns startup hooks off.
