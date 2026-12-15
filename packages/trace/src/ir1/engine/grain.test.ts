@@ -154,3 +154,38 @@ test("a false comparison is a branch outcome, not an error", () => {
   assert.match(step!.sentence, /false/);
   assert.doesNotMatch(step!.sentence, /error/i);
 });
+
+test("step cap omitted count includes the current event and the unplanned tail", () => {
+  const events: Record<string, unknown>[] = [
+    list,
+    { k: "frame.enter", fr: 1, lane: 0, fn: { name: "f", fid: 1, line: 1 }, args: [] },
+    { k: "var.set", scope: "local", name: "a", v: { t: "ref", oid: 1 }, fr: 1 },
+  ];
+  for (let i = 0; i < 30; i++) {
+    events.push({ k: "line", fr: 1, loc: { f: 1, l: 2 } });
+    events.push({ k: "var.set", scope: "local", name: "i", v: int(i), fr: 1 });
+  }
+  const stream = trace(...events);
+  const eng = new Engine(stream, rec, { maxSteps: 4, grain: "raw" });
+  assert.equal(eng.steps.length, 4);
+  assert.ok(eng.omitted >= stream.events.length - 4, `omitted=${eng.omitted} events=${stream.events.length}`);
+});
+
+test("array panel extent never exceeds CAP_CELLS for stage scoring", () => {
+  const items = Array.from({ length: 200 }, (_, i) => int(i));
+  const stream = trace({
+    k: "obj.new", oid: 1, gen: 1, type: { name: "list", kind: "list" },
+    snap: { kind: "list", len: items.length, items },
+  }, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "f", fid: 1, line: 1 }, args: [{ name: "a", v: { t: "ref", oid: 1 } }] });
+  const big: Recognition = {
+    structures: [{ p: "inferred", basis: "observed", confidence: 1, why: "fixture", evidence: [1], kind: "array", oids: [1] }],
+    ops: [{
+      seq: 1, op: "read", p: "inferred", basis: "observed", confidence: 1, why: "fixture", evidence: [1],
+      targets: [{ oid: 1, path: [0] }], fr: 1, line: 1,
+    }],
+  };
+  const eng = new Engine(stream, big, { grain: "semantic" });
+  const array = eng.panels.find((p) => p.kind === "array");
+  assert.ok(array, eng.panels.map((p) => p.kind).join(","));
+  assert.ok((array!.extent ?? 0) <= 64, `extent=${array!.extent}`);
+});

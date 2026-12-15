@@ -11,7 +11,7 @@ Revalidated against tree at overhaul start (`02e4f80`).
 | CR-02 | Provide the Java jump program for the handoff | Major | fixed | Same fixture; update ENGINE_HANDOFF paths |
 | CR-03 | Restore working directory between handoff checks | Major | fixed | Fix ENGINE_HANDOFF PowerShell with Push/Pop-Location |
 | CR-04 | Report when step cap cuts off raw events | Major | fixed | engine.ts: track unplanned events past cap |
-| CR-05 | Avoid rescanning recording per line/store | Major | partial | Indexes / bounded search in engine + attribution |
+| CR-05 | Avoid rescanning recording per line/store | Major | fixed | next-store indexes (recognize/semantics); readsByLine; causalLoc atIndex; loop-index omitted |
 | CR-06 | Attach branch action to deciding predicate | Minor | fixed | recognize.ts `decidingDrawable`; regression in compare.visual.test.ts |
 | CR-07 | Rebuild cached live prefix when grain changes | Minor | fixed | session.ts cache key includes grain |
 | CR-08 | Exclude hidden panels from stacked stage | Minor | fixed | EngineStage.tsx filter `hidden` |
@@ -33,7 +33,7 @@ Revalidated against tree at overhaul start (`02e4f80`).
 | CR-24 | Describe token lifetime accurately | Minor | docs | README.md |
 | CR-25 | Do not promise every printed line is recorded | Minor | docs | README.md |
 | CR-26 | Report step-cap cut-off (inline duplicate of CR-04) | Major | fixed | Same as CR-04 |
-| CR-27 | Rescan performance (inline duplicate of CR-05) | Major | partial | Same as CR-05 |
+| CR-27 | Rescan performance (inline duplicate of CR-05) | Major | fixed | Same as CR-05 |
 | CR-28 | Grain cache (inline duplicate of CR-07) | Minor | fixed | Same as CR-07 |
 
 Count: 25 unique actionable items; review UI listed 28 including duplicates of the six inline comments. All rows tracked above.

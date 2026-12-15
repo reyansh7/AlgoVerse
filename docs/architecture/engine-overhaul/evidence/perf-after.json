@@ -1,0 +1,79 @@
+[
+  {
+    "path": "jump-py.avtrace",
+    "events": 52,
+    "scene": "array",
+    "steps": 20,
+    "load_ms": 0.48,
+    "recognize_ms": 8.47,
+    "analyse_ms": 10.53,
+    "seek_all_ms": 0,
+    "heap_delta_kb": -1209
+  },
+  {
+    "path": "jump-cpp.avtrace",
+    "events": 49,
+    "scene": "array",
+    "steps": 16,
+    "load_ms": 0.18,
+    "recognize_ms": 1,
+    "analyse_ms": 3.17,
+    "seek_all_ms": 0,
+    "heap_delta_kb": 1096
+  },
+  {
+    "path": "jump-java.avtrace",
+    "events": 46,
+    "scene": "array",
+    "steps": 16,
+    "load_ms": 0.15,
+    "recognize_ms": 0.96,
+    "analyse_ms": 1.51,
+    "seek_all_ms": 0,
+    "heap_delta_kb": 860
+  },
+  {
+    "path": "maxscan-py.avtrace",
+    "events": 63,
+    "scene": "array",
+    "steps": 28,
+    "load_ms": 0.16,
+    "recognize_ms": 0.99,
+    "analyse_ms": 2.04,
+    "seek_all_ms": 0,
+    "heap_delta_kb": 1218
+  },
+  {
+    "path": "binsearch-py.avtrace",
+    "events": 44,
+    "scene": "array",
+    "steps": 18,
+    "load_ms": 0.12,
+    "recognize_ms": 0.58,
+    "analyse_ms": 2.2,
+    "seek_all_ms": 0,
+    "heap_delta_kb": 867
+  },
+  {
+    "path": "bubble40-reversed.avtrace",
+    "events": 4808,
+    "scene": "array",
+    "steps": 1602,
+    "load_ms": 7.31,
+    "recognize_ms": 71.4,
+    "analyse_ms": 84.04,
+    "seek_all_ms": 0,
+    "heap_delta_kb": 12729
+  },
+  {
+    "path": "generic-squeeze.avtrace",
+    "events": 178,
+    "scene": "generic",
+    "steps": 48,
+    "load_ms": 0.38,
+    "recognize_ms": 1.86,
+    "analyse_ms": 4.21,
+    "seek_all_ms": 0,
+    "heap_delta_kb": 1925
+  }
+]

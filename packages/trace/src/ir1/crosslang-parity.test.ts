@@ -91,3 +91,37 @@ test("recorded Jump Game II traces share the array scene across languages", { sk
     assert.equal(row.none, 0, JSON.stringify(row));
   }
 });
+
+/** Renamed variables + nested list: still array scene when the outer list is numeric. */
+test("renamed bound numeric input stays on the array planner", () => {
+  let seq = 1;
+  const int = (v: number) => ({ t: "int" as const, v });
+  const ref = (oid: number) => ({ t: "ref" as const, oid });
+  const s = stream([
+    ev(seq++, { k: "source", fid: 1, path: "scan.cpp", sha256: "0", lang: "cpp", text: "int scan(std::vector<int> xs) {\n  int lo = 0;\n  return xs[lo];\n}\n" }),
+    ev(seq++, { k: "obj.new", oid: 1, gen: 1, type: { name: "vector", kind: "list" }, snap: { kind: "list", len: 3, items: [int(9), int(1), int(4)] } }),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "scan", fid: 1, line: 1 }, args: [{ name: "xs", v: { t: "opaque", type: "vector" } }] }),
+    ev(seq++, { k: "var.set", fr: 1, name: "xs", scope: "local", v: ref(1), loc: { f: 1, l: 1 } }),
+    ev(seq++, { k: "var.set", fr: 1, name: "lo", scope: "local", v: int(0), loc: { f: 1, l: 2 } }),
+    ev(seq++, { k: "session.end", outcome: "return", complete: true, events: seq - 1, dropped: 0 }),
+  ]);
+  const a = analyse(s);
+  assert.equal(a.scene, "array");
+});
+
+/** Non-numeric working list + string input must stay generic (not steal structures). */
+test("string input with a non-numeric working list stays generic", () => {
+  let seq = 1;
+  const ref = (oid: number) => ({ t: "ref" as const, oid });
+  const s = stream([
+    ev(seq++, { k: "source", fid: 1, path: "runs.py", sha256: "0", lang: "python", text: "def runs(text):\n  out = []\n  out.append((text[0], 1))\n  return out\n" }),
+    ev(seq++, { k: "obj.new", oid: 1, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: 0, items: [] } }),
+    ev(seq++, { k: "obj.new", oid: 2, gen: 1, type: { name: "tuple", kind: "tuple" }, snap: { kind: "tuple", len: 2, items: [{ t: "str", v: "a" }, { t: "int", v: 1 }] } }),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "runs", fid: 1, line: 1 }, args: [{ name: "text", v: { t: "str", v: "aa", len: 2 } }] }),
+    ev(seq++, { k: "var.set", fr: 1, name: "out", scope: "local", v: ref(1), loc: { f: 1, l: 2 } }),
+    ev(seq++, { k: "obj.mut", fr: 1, oid: 1, op: "append", v: ref(2), loc: { f: 1, l: 3 } }),
+    ev(seq++, { k: "session.end", outcome: "return", complete: true, events: seq - 1, dropped: 0 }),
+  ]);
+  const a = analyse(s);
+  assert.equal(a.scene, "generic", a.scene);
+});

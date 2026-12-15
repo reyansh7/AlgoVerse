@@ -302,6 +302,16 @@ export class Engine {
       }
     };
 
+    // CR-05: reads keyed by frame:line so transfer checks do not scan every op.
+    const readsByLine = new Map<string, typeof ops>();
+    for (const r of ops) {
+      if (r.op !== "read" || r.fr === undefined || r.line === undefined) continue;
+      const key = `${r.fr}:${r.line}`;
+      const list = readsByLine.get(key) ?? [];
+      list.push(r);
+      readsByLine.set(key, list);
+    }
+
     // Start step: the scene at the first recorded event (structures appear through create steps)
     const firstSeq = events.length ? events[0].seq : 0;
     for (let q = 0; q < events.length; q++) {
@@ -474,8 +484,8 @@ export class Engine {
           for (const t of o.targets) {
             if (t.oid === t0.oid && typeof t.path?.[0] === "number" && t.path[0] !== k) readSlots.add(t.path[0]);
           }
-          for (const r of ops) {
-            if (r.op !== "read" || r.fr !== o.fr || r.line !== o.line || r.seq > o.seq) continue;
+          for (const r of readsByLine.get(`${o.fr}:${o.line}`) ?? []) {
+            if (r.seq > o.seq) continue;
             for (const t of r.targets) {
               if (t.oid === t0.oid && typeof t.path?.[0] === "number" && t.path[0] !== k) readSlots.add(t.path[0]);
             }
@@ -579,15 +589,14 @@ export class Engine {
         }
       }
       if (!anchored.has(e.seq)) {
-        if (grain !== "semantic") this.extraStep(e, before, state, loc, cursors, grain, push);
-        else this.promoteSemantic(e, before, state, loc, cursors, progress, loopSeen, events, opAt, push);
+        if (grain !== "semantic") this.extraStep(e, before, state, loc, cursors, grain, push, q);
+        else this.promoteSemantic(e, before, state, loc, cursors, progress, loopSeen, events, opAt, push, q);
       }
       // Early-exit: once the step cap is reached, do not apply the rest of a huge write-heavy stream.
       if (this.steps.length >= maxSteps) {
         const unusedOps = Math.max(0, ops.length - usedOps);
-        // Raw/line-heavy recordings may hit the cap with no remaining ops; still
-        // report the unplanned tail so Studio can show a "More" stop.
-        const remainingEvents = Math.max(0, events.length - (events.indexOf(e) + 1));
+        // Include the current event and the unplanned tail (use loop index, not indexOf).
+        const remainingEvents = Math.max(0, events.length - q);
         omitted += Math.max(unusedOps, remainingEvents);
         capped = true;
         break;
@@ -624,6 +633,7 @@ export class Engine {
       if (p.kind === "graph") p.extent = Math.max(1, this.graphPositions?.size ?? 1);
       else if (p.kind === "matrix") p.extent = Math.max(1, this.matrixCells.get(p.oids[0]) ?? 1);
       else if (p.kind === "tree" || p.kind === "linked_list") p.extent = Math.max(1, p.oids.length);
+      else if (p.kind === "array") p.extent = Math.max(1, Math.min(CAP_CELLS, maxLen.get(p.oids[0]) ?? (p.oids.length || 1)));
       else p.extent = Math.max(1, maxLen.get(p.oids[0]) ?? (p.oids.length || 1));
     }
     return omitted;
@@ -924,6 +934,7 @@ export class Engine {
     events: IrEvent[],
     opAt: Map<number, SemanticOpV1[]>,
     push: (s: Omit<EngineStep, "i">) => boolean,
+    atIndex?: number,
   ): void {
     if (e.k === "line" && !this.lineBranched(events, e)) {
       const text = (this.lineOf(e.loc?.f, e.loc?.l) ?? "").trim();
@@ -950,10 +961,10 @@ export class Engine {
       const exit = said.includes("the loop ends");
       if (!exit && prev !== undefined && prev === now) return;
       loopSeen.set(key, now);
-      this.extraStep(e, before, state, loc, cursors, "detailed", push);
+      this.extraStep(e, before, state, loc, cursors, "detailed", push, atIndex);
       return;
     }
-    if (e.k !== "var.set" || this.sameStatementOp(events, e, opAt)) return;
+    if (e.k !== "var.set" || this.sameStatementOp(events, e, opAt, atIndex)) return;
     const bound = e.name;
     if (!progress.has(bound)) return;
     if (e.v.t !== "int" && e.v.t !== "str" && e.v.t !== "bool") return;
@@ -969,7 +980,7 @@ export class Engine {
       return;
     }
     const beforeLen = this.steps.length;
-    this.extraStep(e, before, state, loc, cursors, "detailed", push);
+    this.extraStep(e, before, state, loc, cursors, "detailed", push, atIndex);
     if (this.steps.length > beforeLen) this.lastProgress = { fr: e.fr, name: bound, key };
   }
 
@@ -986,6 +997,7 @@ export class Engine {
     cursors: Set<string>,
     grain: "detailed" | "raw",
     push: (s: Omit<EngineStep, "i">) => boolean,
+    atIndex?: number,
   ): void {
     let sentence = "";
     let label: string = e.k;
@@ -997,7 +1009,7 @@ export class Engine {
       const now = short(state, e.v, 32);
       const was = prev ? short(before, prev, 32) : undefined;
       const bound = e.name;
-      cause = causalLoc(this.stream.events, e, (at) => this.lineOf(at?.f, at?.l) ?? "");
+      cause = causalLoc(this.stream.events, e, (at) => this.lineOf(at?.f, at?.l) ?? "", atIndex);
       const sel = explainAssignment(cause ? this.lineOf(cause.f, cause.l) ?? "" : "", before, e.fr);
       const agreed = sel !== null && sel.name === bound && e.v.t === "int" && "v" in e.v && e.v.v === sel.result;
       sentence = agreed ? sel.sentence : was && was !== now ? `${bound} changes from ${was} to ${now}` : `${bound} is ${now}`;

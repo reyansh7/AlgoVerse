@@ -34,8 +34,12 @@ Same algorithm, different surviving computations.
 
 **Root fix (language-neutral):** `scan()` treats `var.set` ref bindings like entry-arg
 refs; `findArray` scores bound numeric lists. Generic skips narrating `{t:none}`
-uninit locals. All three Jump traces now share `scene=array` (bars). Evidence:
-`evidence/jump-*-mid.png` (C++ bars + `end → 0`); `dump-plans.mts` PARITY OK.
+uninit locals. Do **not** force the structure engine merely because recognition
+labelled a working list “array” (that stole `generic-squeeze` → structures).
+
+All three Jump / maxscan / binsearch traces share `scene=array` (bars). Evidence:
+`evidence/jump-*-mid.png`, `evidence/maxscan-*-mid.png`, `evidence/binsearch-*-mid.png`;
+`dump-plans.mts` PARITY OK.
 
 Scene selection for a single numeric array chooses **presentation** (bars via
 `analyseArray`); multi-structure / grains use the structure `Engine`.
@@ -44,28 +48,28 @@ Scene selection for a single numeric array chooses **presentation** (bars via
 
 | Stream | Status | Notes |
 | --- | --- | --- |
-| Cross-lang parity | pass (Jump) | Shared binding + none skip; bars for py/cpp/java |
-| A. Unified engine | partial | Documented failure; single-array path consolidated; multi-structure Engine remains for richer scenes |
-| B. Relationships / windows | partial | `discoverWindows` + live spans (array + engine); lifetimes = both ends in bounds |
-| C. Step planning grains | open | |
-| D. Animation primitives | open | |
-| E. CR-05/27 scans | partial | indexes earlier; remaining scans TBD |
+| Cross-lang parity | pass | Jump + maxscan + binsearch; shared binding; none skip; squeeze stays generic |
+| A. Unified engine | partial | Documented failure; single-array path consolidated; multi-structure Engine remains |
+| B. Relationships / windows | partial | `discoverWindows` + live spans; lifetimes = both ends in bounds |
+| C. Step planning grains | pass | Cap omitted includes current+tail (loop index); grain tests; recursive `npm test` |
+| D. Animation primitives | partial | `extent` capped at `CAP_CELLS`; `contentViewBox` ignores title/empty-only zoom |
+| E. CR-05/27 scans | pass | `atIndex` into causalLoc; next-store indexes in recognize/semantics; readsByLine |
 | F. Plan dump harness | pass | `packages/trace/scripts/dump-plans.mts` |
-| G. Held-out corpus / broader visual | open | |
-| H. Perf (broader) | open | import gate only so far |
-| I. CI | partial | awaiting full matrix after pushes |
+| G. Held-out / broader visual | partial | `benchmarks/crosslang` + Studio captures; corpus heldout still separate |
+| H. Perf (broader) | partial | `evidence/perf-after.json` (load/recognize/analyse/heap); package gzip ~161 KiB |
+| I. CI | partial | prior matrix had trace failures; this push should clear them |
 | C# | deferred | out of scope; CI does not install SDK 10 |
 
 ## CodeRabbit
 
-See `CODERABBIT.md` (all 28). CR-05/27 still partial.
+See `CODERABBIT.md` (all 28). CR-05/27 now fixed with indexes.
 
 ## Limitations
 
 - Step counts still differ across languages (OK per brief); sentences differ by source text.
 - Windows/spans need more Studio coverage for string panels in the M2 path.
 - Full M2↔Engine consolidation for every grain not claimed complete.
-- Held-out corpus and unfamiliar multi-program visual suite still open.
+- Animation: empty secondary panels still reserve space (intentional seek stability).
 - C# deferred by owner decision.
 
 ## Decisions log
@@ -76,3 +80,5 @@ See `CODERABBIT.md` (all 28). CR-05/27 still partial.
 | mid | C# out of scope for this brief |
 | mid | Parity via shared `argOids` binding + skip none Assign; not language `if` |
 | mid | ArrayStage spans only evidence-backed windows, not all cursors min–max |
+| mid | Do not force Engine when recognition has array but findArray correctly rejects non-numeric lists |
+| mid | Recursive `find src -name '*.test.ts'` so nested engine tests run in CI |

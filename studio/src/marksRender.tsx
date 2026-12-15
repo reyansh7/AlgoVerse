@@ -34,8 +34,12 @@ function contentViewBox(frame: Frame, panels: Frame["panels"], marks: Frame["mar
   }
   if (!Number.isFinite(x0)) return `0 0 ${frame.width} ${frame.height}`;
   // A title or an empty card is not a structure. Stretching it to the stage turns the word into a banner.
+  // Structure marks (cells, bars, nodes) must be present; title/empty text alone must not zoom.
+  const hasStructure = marks.some((m) => m.kind !== "text" && m.kind !== "edge" && (m.w > 0 || m.h > 0));
   const contentW = x1 - x0, contentH = y1 - y0;
-  if (contentW < frame.width * 0.45 || contentH < frame.height * 0.45) return `0 0 ${frame.width} ${frame.height}`;
+  if (!hasStructure || contentW < frame.width * 0.45 || contentH < frame.height * 0.45) {
+    return `0 0 ${frame.width} ${frame.height}`;
+  }
   const pad = 16;
   return `${x0 - pad} ${y0 - pad} ${Math.max(48, x1 - x0 + pad * 2)} ${Math.max(48, y1 - y0 + pad * 2)}`;
 }

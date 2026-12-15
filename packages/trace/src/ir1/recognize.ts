@@ -497,6 +497,9 @@ export function recognize(stream: IrStream): Recognition {
     const a = events[i], b = events[i + 1];
     if (a.k === "branch" && b.k === "branch" && a.fr === b.fr && a.loc?.l === b.loc?.l && a.loc?.f === b.loc?.f) superseded.add(a.seq);
   }
+  // Next store of each (fr, name) after index i, before the next line/exit in that frame.
+  // Built once (CR-05) so selection checks do not rescan the recording per line.
+  const nextStoreAfter = buildNextStoreIndex(events);
   for (const e of events) {
     const here = at++;
     if (e.k !== "obj.mut") flush();
@@ -610,7 +613,7 @@ export function recognize(stream: IrStream): Recognition {
           const gate = cond ? liveParts(cond, { state, fr: e.fr, reads: [] }) : undefined;
           const r = scanReads(text, { state, fr: e.fr, reads: [] }, gate?.parts.map((p) => p.text));
           const sel = e.fr !== undefined ? selectionOf(text, { state, fr: e.fr, reads: [] }) : null;
-          const narration = sel && storeAgrees(events, here, e.fr, sel.name, sel.result, sel.previous) ? selectionNarration(sel) : undefined;
+          const narration = sel && storeAgrees(nextStoreAfter, here, e.fr, sel.name, sel.result, sel.previous) ? selectionNarration(sel) : undefined;
           if (r.targets.length || r.strRead) reads.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: r.targets, conditional: r.conditional, narration });
           else if (narration) compares.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: [], text: text.trim(), narration, hit: sel!.previous !== sel!.result });
           if (r.strRead) strRead.push(e.seq);
@@ -919,15 +922,40 @@ function selectionOf(text: string, ctx: Ctx): { name: string; fn: "max" | "min";
   const detail = args.map((a) => argText(a.src, a.v, ctx)).join(", ");
   return { name, fn, previous: previous !== null && Number.isSafeInteger(previous) ? previous : null, result, detail };
 }
+/** Index: for each event i, the first store of each `fr:name` when scanning forward from i. */
+function buildNextStoreIndex(events: IrEvent[]): Array<Map<string, number>> {
+  const out: Array<Map<string, number>> = new Array(events.length);
+  const frontier = new Map<string, number>();
+  const clearFr = (fr: number | undefined) => {
+    if (fr === undefined) return;
+    const prefix = `${fr}:`;
+    for (const key of frontier.keys()) if (key.startsWith(prefix)) frontier.delete(key);
+  };
+  for (let i = events.length - 1; i >= 0; i--) {
+    out[i] = new Map(frontier);
+    const e = events[i];
+    if (e.k === "line" || e.k === "frame.exit") clearFr(e.fr);
+    else if (e.k === "var.set" && e.fr !== undefined) {
+      const n = num(e.v);
+      if (n !== null) frontier.set(`${e.fr}:${e.name}`, n);
+    }
+  }
+  return out;
+}
+
 /** The next store of this name, before the next line, must equal the reconstructed result.
  * No store means the tracer omitted a write of the value already held. */
-function storeAgrees(events: IrEvent[], here: number, fr: number | undefined, name: string, result: number, previous: number | null): boolean {
-  for (let j = here + 1; j < events.length; j++) {
-    const n = events[j];
-    if (n.k === "line" && n.fr === fr) break;
-    if (n.k === "frame.exit" && n.fr === fr) break;
-    if (n.k === "var.set" && n.fr === fr && n.name === name) return num(n.v) === result;
-  }
+function storeAgrees(
+  nextStoreAfter: Array<Map<string, number>>,
+  here: number,
+  fr: number | undefined,
+  name: string,
+  result: number,
+  previous: number | null,
+): boolean {
+  if (fr === undefined) return previous !== null && previous === result;
+  const hit = nextStoreAfter[here]?.get(`${fr}:${name}`);
+  if (hit !== undefined) return hit === result;
   return previous !== null && previous === result;
 }
 /** A min/max assignment reconstructed from values already on the frame. */

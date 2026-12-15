@@ -212,6 +212,24 @@ interface Scan {
   returnRef?: number;
 }
 
+/** For each event index, names (`fr:name`) that have a store before the next line/branch/exit. */
+function buildNextStoreNameIndex(events: IrEvent[]): Array<Set<string>> {
+  const out: Array<Set<string>> = new Array(events.length);
+  const frontier = new Set<string>();
+  const clearFr = (fr: number | undefined) => {
+    if (fr === undefined) return;
+    const prefix = `${fr}:`;
+    for (const key of frontier) if (key.startsWith(prefix)) frontier.delete(key);
+  };
+  for (let i = events.length - 1; i >= 0; i--) {
+    out[i] = new Set(frontier);
+    const e = events[i];
+    if (e.k === "line" || e.k === "branch" || e.k === "frame.exit") clearFr(e.fr);
+    else if (e.k === "var.set" && e.fr !== undefined) frontier.add(`${e.fr}:${e.name}`);
+  }
+  return out;
+}
+
 function scan(events: IrEvent[]): Scan {
   const s: Scan = { objects: new Map(), muts: new Map(), entryArgs: [], argOids: new Set() };
   for (const e of events) {
@@ -467,6 +485,8 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
   // write. A list that is only read needs those assignments as their own steps.
   const readsOnly = !events.some((ev) => ev.k === "obj.mut" && ev.oid === oid);
   const entered = new Map<number, number>();
+  // CR-05: next store of each fr:name after index k, before the next line/branch/exit.
+  const nextStoreName = buildNextStoreNameIndex(events);
   const stackNow = () => state.frames.filter((f) => isUserFn(f.name, f.implicit)).map((f) => ({ fr: f.fr, name: f.name, line: f.line, at: entered.get(f.fr) ?? 0 }));
   const push = (s: Omit<ArrayStep, "i" | "scene" | "p">) => {
     // a cursor that indexes some other sequence (left[i]) is not drawn on this one
@@ -531,16 +551,7 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
       // A nearby store of the same name owns the step, after the value is visible.
       // Match a store to this statement execution (same frame/name, at or after
       // this line, before the next line/branch in the frame), not a seq window.
-      const stored = !!sel && (() => {
-        for (let j = k + 1; j < events.length; j++) {
-          const n = events[j];
-          if (n.fr !== undefined && e.fr !== undefined && n.fr !== e.fr) continue;
-          if ((n.k === "line" || n.k === "branch") && n.fr === e.fr) return false;
-          if (n.k === "frame.exit" && n.fr === e.fr) return false;
-          if (n.k === "var.set" && n.fr === e.fr && n.name === sel.name) return true;
-        }
-        return false;
-      })();
+      const stored = !!sel && e.fr !== undefined && nextStoreName[k]?.has(`${e.fr}:${sel.name}`);
       if (sel && !stored && last?.sentence !== sel.sentence) {
         const f = state.frames.find((x) => x.fr === e.fr);
         const names = new Set(Object.entries(f?.locals ?? {}).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n));
@@ -1297,12 +1308,10 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
     const { steps, meta } = analyseArray(stream, sc, aid);
     return { ...base, scene: "array", steps, array: meta };
   }
-  // Recognised array that findArray missed (should be rare after binding oids):
-  // still prefer the structure engine over generic so computations stay shared.
-  if (rec && choosePanels(rec).some((p) => p.kind === "array")) {
-    const built = engineScene(stream, rec, {});
-    if (built) return { ...base, ...built };
-  }
+  // Do not force the structure engine merely because recognition labelled a
+  // list "array". findArray already covers late-bound numeric inputs via
+  // argOids; a non-numeric working list (runs of tuples, etc.) must stay
+  // generic so every object mutation remains on stage.
   // An indexed comparison. The generic scene only has the cursor, so the
   // comparison itself never appears. One slot against a value is enough;
   // a pair of slots is the same rule.
