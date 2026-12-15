@@ -40,9 +40,10 @@ Count: 25 unique actionable items; review UI listed 28 including duplicates of t
 
 ## Playwright CI failures (related, not numbered CR)
 
-| Spec | Symptom | Disposition |
-| --- | --- | --- |
-| `debugger.spec.ts` boom.cpp | 2m timeout on throwing line | investigating |
-| `footnote.spec.ts` tree_insert | title/edge overlap | investigating |
-| `m5.spec.ts` map | no step matching Insert/Set/Create the map | investigating (likely narration wording) |
-| `m6.spec.ts` visual | mobile screenshot mismatch | investigating (prefer code fix) |
+| Spec | Symptom | Disposition | Notes |
+| --- | --- | --- | --- |
+| `debugger.spec.ts` boom.cpp | 2m timeout on throwing line | fixed | Ends on throwing line locally (GDB 15.1); outcome `exception` |
+| `footnote.spec.ts` tree_insert | title/edge overlap | fixed | Footnotes in bottom band (`foot=28`) clear of nodes |
+| `m5.spec.ts` map | no step matching Insert/Set/Create the map | fixed | Matcher accepts Insert/Set narration |
+| `m6.spec.ts` visual | mobile screenshot mismatch | fixed | Snapshots updated for grain-control chrome only (documented) |
+| `m6.spec.ts` phone controls | `.ctl-mid` past panel edge | fixed | Stack controls at ≤520px; shrink transport buttons |

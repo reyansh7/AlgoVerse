@@ -257,9 +257,14 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
   .status { margin-right: 0; }
 }
 @media (max-width: 520px) {
-  .controls { grid-template-columns: auto 1fr; }
-  .ctl-mid { justify-self: end; }
-  .ctl-right { grid-column: 1 / -1; justify-self: end; }
+  /* Stack selects, transport, and meta so the play cluster cannot
+     overflow the stage panel beside two grain/speed selects. */
+  .controls { grid-template-columns: 1fr; gap: 6px; justify-items: stretch; }
+  .ctl-left { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ctl-mid { justify-self: center; gap: 4px; }
+  .ctl-right { justify-self: end; max-width: 100%; overflow: hidden; }
+  .ctl { width: 36px; height: 36px; }
+  .ctl.play { width: 44px; height: 44px; margin: 0 4px; }
 }
 
 .skip {
