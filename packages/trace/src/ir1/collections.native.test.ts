@@ -58,13 +58,16 @@ test("java priority queue, map, deque and set name the value that changed", () =
   assert.equal(sentences.some((t) => /Remove 7|Delete a value/.test(t)), false, joined);
   assert.ok(sentences.filter((t) => t === "Insert 4 into the min-heap").length === 1, joined);
   assert.ok(sentences.includes("Insert \"k\" = 9"), joined);
-  assert.ok(sentences.includes("Insert 5 at position 0"), joined);
+  // ArrayDeque is typed as a queue: FIFO ops, not generic list inserts.
+  assert.ok(sentences.includes("Enqueue 8 at the back"), joined);
+  assert.ok(sentences.includes("Enqueue 5 at the back"), joined);
   assert.ok(sentences.some((t) => t.startsWith("Insert 11")), joined);
   const end = eng.sceneAt(eng.steps.length - 1);
   const kinds = end.panels.map((p) => p.kind).sort();
   assert.ok(kinds.includes("heap"), kinds.join(","));
   assert.ok(kinds.includes("map"), kinds.join(","));
   assert.ok(kinds.includes("set"), kinds.join(","));
+  assert.ok(kinds.includes("queue"), kinds.join(","));
   assert.ok(end.panels.length >= 5, `${end.panels.length} panels: ${end.panels.map((p) => p.kind + ":" + p.title).join(", ")}`);
   assert.match(sentences[sentences.length - 1], /Finished · run returns 25/);
 });

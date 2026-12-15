@@ -209,8 +209,9 @@ def typed_items(items: list[Any], type_text: str, book: TypeBook, pointer: Point
 
 
 def map_entries(evaluate: Callable[[str], "str | None"], expr: str, type_text: str, limit: int) -> list[str] | None:
-    """Lvalues of a libstdc++ ``std::map``'s pairs in key order, by walking the tree. No inferior call."""
-    _, args = template_parts(type_text)
+    """Lvalues of a libstdc++ map's pairs. Tree maps walk the red-black tree;
+    unordered maps walk the ``_M_before_begin`` chain. No inferior call."""
+    head, args = template_parts(type_text)
     if len(args) < 2:
         return None
 
@@ -218,18 +219,40 @@ def map_entries(evaluate: Callable[[str], "str | None"], expr: str, type_text: s
         hit = re.search(r"0x[0-9a-fA-F]+|^-?\d+", (evaluate(text) or "").strip())
         return None if hit is None else int(hit[0], 0)
 
+    key = args[0] if "const" in args[0] else f"{args[0]} const"
+    pair = f"std::pair<{key}, {args[1]}{' ' if args[1].endswith('>') else ''}>"  # ``>>`` would parse as a shift
+
+    if head in {"unordered_map", "unordered_multimap"}:
+        count = number(f"({expr})._M_h._M_element_count")
+        node = number(f"({expr})._M_h._M_before_begin._M_nxt")
+        if count is None or not 0 <= count <= limit or (count and not node):
+            return None
+        found: list[str] = []
+        seen: set[int] = set()
+        # GDB often cannot resolve ``_Hash_node<pair<K, vector<…>>>`` in DWARF
+        # (the cast then evaluates as garbage). The value sits immediately after
+        # ``_Hash_node_base::_M_nxt``; use that fixed offset instead.
+        while node and len(found) < count:
+            if node in seen:
+                return None
+            seen.add(node)
+            cell = f"(*({pair}*)({node:#x} + sizeof(std::__detail::_Hash_node_base)))"
+            if evaluate(f"({cell}).first") is None:
+                return None
+            found.append(cell)
+            node = number(f"((std::__detail::_Hash_node_base*){node:#x})->_M_nxt") or 0
+        return found if len(found) == count else None
+
     base = f"({expr})._M_t._M_impl"
     count = number(f"{base}._M_node_count")
     header, node = number(f"&({base}._M_header)"), number(f"{base}._M_header._M_left")
     if count is None or not 0 <= count <= limit or not header or (count and not node):
         return None
-    key = args[0] if "const" in args[0] else f"{args[0]} const"
-    pair = f"std::pair<{key}, {args[1]}{' ' if args[1].endswith('>') else ''}>"  # ``>>`` would parse as a shift
 
     def link(at: int, side: str) -> int | None:
         return number(f"((std::_Rb_tree_node_base*){at:#x})->_M_{side}")
 
-    found: list[str] = []
+    found = []
     while node and node != header and len(found) < count:
         found.append(f"(*({pair}*)((std::_Rb_tree_node<{pair} >*){node:#x})->_M_storage._M_storage)")
         if (right := link(node, "right")) and right != header:

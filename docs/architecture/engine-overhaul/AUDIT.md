@@ -48,7 +48,7 @@ Scene selection for a single numeric array chooses **presentation** (bars via
 
 | Stream | Status | Notes |
 | --- | --- | --- |
-| Cross-lang parity | pass | Full suite + held-out; dump-plans PARITY OK; list-adj BFS → shared `structures` |
+| Cross-lang parity | pass | Full suite + held-out; dump-plans PARITY OK; list-adj BFS → `structures`; map+queue BFS → `graph` (all langs) |
 | A. Unified engine | pass | One Engine for multi/special/grain-on-structure; M2 array/graph remain presentations |
 | B. Relationships / windows | pass | slice/while/for windows; `role=range`; Jump `l`/`r`; Studio strwindow evidence |
 | C. Step planning grains | pass | Cap omitted includes current+tail (loop index); grain tests; recursive `npm test` |
@@ -82,3 +82,6 @@ See `CODERABBIT.md` (all 28). CR-05/27 now fixed with indexes.
 | mid | ArrayStage spans only evidence-backed windows, not all cursors min–max |
 | mid | Do not force Engine when recognition has array but findArray correctly rejects non-numeric lists |
 | mid | Recursive `find src -name '*.test.ts'` so nested engine tests run in CI |
+| mid | BFS presentation is data-shape, not language: list-adj → `structures`; map+queue → `graph` (py/java/cpp) |
+| mid | `unordered_map` of vectors: pair lvalues via `_Hash_node_base` size (DWARF Hash_node cast fails) |
+| mid | Java ArrayDeque declared type → queue; scan applies mut replace snaps for findGraph |

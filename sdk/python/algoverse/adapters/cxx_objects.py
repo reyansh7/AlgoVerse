@@ -199,7 +199,7 @@ class ObjectGraph:
                 stars or dims or not (self._book.kind(kind) or template_parts(kind)[0] in {"basic_string", "string"})
                 for _, kind, stars, dims in self.members(element) or []
             )
-        return head == "map" and len(args) >= 2 and template_parts(args[1])[0] == "vector"
+        return head in {"map", "unordered_map"} and len(args) >= 2 and template_parts(args[1])[0] == "vector"
 
     def _spelled(self, type_name: str) -> str:
         return f"struct {type_name}" if type_name in self._tags else type_name
@@ -314,7 +314,7 @@ class ObjectGraph:
                     return None
                 items = [read(f"({lvalue})._M_impl._M_start[{i}]", args[0]) for i in range(min(int(size), MAX_ELEMENTS))]
                 return None if any(item is None for item in items) else sequence("list", items, int(size))
-            if elem.startswith("std::") and head == "map":
+            if elem.startswith("std::") and head in {"map", "unordered_map"}:
                 pairs = map_entries(self._evaluate, lvalue, elem, MAX_ELEMENTS)
                 if pairs is None:
                     return None

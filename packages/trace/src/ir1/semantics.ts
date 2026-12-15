@@ -239,6 +239,20 @@ function scan(events: IrEvent[]): Scan {
       let m = s.muts.get(e.oid);
       if (!m) s.muts.set(e.oid, (m = { set: 0, reorder: 0, add: 0, remove: 0, other: 0, addKeys: [], removeKeys: [], nonNum: false }));
       if (e.v && (e.op === "set" || e.op === "insert" || e.op === "append") && e.v.t !== "int" && e.v.t !== "float") m.nonNum = true;
+      // Keep the latest full snap so late-built maps/lists (Java HashMap puts,
+      // C++ map inserts) are visible to findGraph / findArray.
+      if (e.op === "replace" && e.snap) {
+        const o = s.objects.get(e.oid);
+        if (o) {
+          o.kind = e.snap.kind;
+          o.snapItems = e.snap.items ?? o.snapItems;
+          o.snapEntries = e.snap.entries ?? o.snapEntries;
+          o.trunc = e.snap.trunc ?? o.trunc;
+        }
+      } else if ((e.op === "append" || e.op === "insert" || e.op === "extend") && e.v) {
+        const o = s.objects.get(e.oid);
+        if (o && e.op === "append") o.snapItems = [...o.snapItems, e.v];
+      }
       if (e.op === "set") {
         m.set++;
         if (e.path && typeof e.path[0] !== "number") m.addKeys.push(e.path[0] as Value);

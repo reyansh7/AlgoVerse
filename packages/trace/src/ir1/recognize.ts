@@ -1335,9 +1335,16 @@ function classify(
     // A recorded heapq call wins over a FIFO reading of the same before/after diff.
     if (nativeHeap.has(oid)) { role.set(oid, "heap"); continue; }
     if (nativeQueue.has(oid)) { role.set(oid, "queue"); continue; }
-    // The container's own type says so (``std::stack``, ``java.util.Stack``), whatever one line did to it.
-    const declared = o.type?.name?.toLowerCase();
-    if (declared === "queue" || declared === "stack") { role.set(oid, declared); continue; }
+    // The container's own type says so (``std::stack``, ``java.util.Stack``,
+    // ``java.util.ArrayDeque``), whatever one line did to it.
+    // Do not match ``priority_queue`` here — that stays a heap via native/heuristic paths.
+    const declared = o.type?.name?.toLowerCase() ?? "";
+    const declaredLeaf = declared.includes(".") ? declared.slice(declared.lastIndexOf(".") + 1) : declared;
+    if (declaredLeaf === "stack") { role.set(oid, "stack"); continue; }
+    if (declaredLeaf === "queue" || declaredLeaf === "deque" || declaredLeaf === "arraydeque") {
+      role.set(oid, "queue");
+      continue;
+    }
     const adds = ms.filter((m) => m.op === "append" || m.op === "insert" || (m.op === "replace" && (m.lenAfter ?? 0) > m.lenBefore));
     const rems = ms.filter((m) => m.op === "pop" || m.op === "delete" || (m.op === "replace" && (m.lenAfter ?? Infinity) < m.lenBefore));
     const hc0 = heapChecks.get(oid) ?? [];

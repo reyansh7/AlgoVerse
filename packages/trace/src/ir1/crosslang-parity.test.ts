@@ -116,6 +116,7 @@ const CROSSLANG_STEMS: { stem: string; scene: string; langs: string[] }[] = [
   { stem: "fib", scene: "structures", langs: ["py", "cpp", "java"] },
   { stem: "paths", scene: "structures", langs: ["py", "cpp", "java"] },
   { stem: "bfs", scene: "structures", langs: ["py", "cpp", "java"] },
+  { stem: "bfs_map", scene: "graph", langs: ["py", "cpp", "java"] },
   { stem: "freq", scene: "structures", langs: ["py", "cpp", "java"] },
   { stem: "alias", scene: "structures", langs: ["py", "cpp", "java"] },
   { stem: "strwindow", scene: "structures", langs: ["py", "cpp", "java"] },

@@ -10,6 +10,7 @@ Used to prove scene/plan parity (not step-count equality) via `dump-plans.mts`.
 | `fib` | recursion / call tree | `structures` |
 | `paths` | 2D DP table (unique paths) | `structures` |
 | `bfs` | queue BFS over list-of-lists adjacency | `structures` |
+| `bfs_map` | queue BFS over dict/map adjacency (Python dict, Java HashMap+ArrayDeque, C++ unordered_map+queue) | `graph` |
 | `freq` | map/dict counting | `structures` |
 | `alias` | linked nodes with an aliasing ref | `structures` |
 | `strwindow` | two-pointer string window (`left < right`) | `structures` |
@@ -25,10 +26,10 @@ Generate traces and check parity:
 ```bash
 export ALGOVERSE_OPEN=0
 mkdir -p /tmp/av-crosslang
-for stem in maxscan binsearch fib paths bfs freq alias strwindow negative_scalar; do
+for stem in maxscan binsearch fib paths bfs bfs_map freq alias strwindow negative_scalar; do
   algoverse run --no-open --save /tmp/av-crosslang/${stem}-py.avtrace benchmarks/crosslang/${stem}.py
   algoverse run --no-open --save /tmp/av-crosslang/${stem}-cpp.avtrace benchmarks/crosslang/${stem}.cpp
-  # Java: PascalCase source next to the stem
+  # Java: PascalCase source next to the stem (Bfs.java, BfsMap.java, …)
 done
 # Held-out
 algoverse run --no-open --save /tmp/av-crosslang/heldout-twosum-py.avtrace benchmarks/crosslang/heldout/twosum.py

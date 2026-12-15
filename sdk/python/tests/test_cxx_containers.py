@@ -100,3 +100,26 @@ def test_unordered_map_walks_the_element_chain():
     assert _cxx_hash(evaluate, "m", text) == ("map", [(2, 9)])
     assert _cxx_container(evaluate, "m", text) == ([(2, 9)], "map")
     assert _tmpl_args(text, "map") is None
+
+
+def test_unordered_map_of_vectors_pair_lvalues_use_node_base_offset():
+    """Nested vector values: GDB cannot cast ``_Hash_node<pair<K,vector>>``; use base size."""
+    from algoverse.adapters.cxx_values import map_entries
+
+    text = (
+        "type = std::unordered_map<int, std::vector<int, std::allocator<int> >, std::hash<int>, "
+        "std::equal_to<int>, std::allocator<std::pair<int const, std::vector<int, std::allocator<int> > > > >"
+    )
+    pair = "std::pair<int const, std::vector<int, std::allocator<int> > >"
+    cell = f"(*({pair}*)(0x40 + sizeof(std::__detail::_Hash_node_base)))"
+    mem = {
+        "(m)._M_h._M_element_count": "1",
+        "(m)._M_h._M_before_begin._M_nxt": "0x40",
+        f"({cell}).first": "0",
+        "((std::__detail::_Hash_node_base*)0x40)->_M_nxt": "0x0",
+    }
+
+    def evaluate(expr: str):
+        return mem.get(expr)
+
+    assert map_entries(evaluate, "m", text, 64) == [cell]
