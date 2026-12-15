@@ -15,6 +15,15 @@ algoverse doctor
 
 `npm run build` copies Studio into `sdk/python/algoverse/_studio`. That directory is gitignored. A wheel built without it has no Studio.
 
+To build and install a wheel from source instead of an editable install (needs Node 22 or newer for
+Studio only):
+
+```bash
+cd studio && npm ci && npm run build && cd ..
+python -m pip wheel ./sdk/python --no-deps -w dist
+python -m pip install dist/algoverse-0.2.0b1-py3-none-any.whl
+```
+
 ## Checks
 
 Run each from the repository root.
