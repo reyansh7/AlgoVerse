@@ -69,3 +69,12 @@ See `CODERABBIT.md` for the full table (all findings from review 6351916353).
 - Fable’s unpushed code is gone; only a direction hint remains.
 - Full product gates (browser parity across languages, relationship lifetimes, animation vocabulary) are not claimed verified until screenshots and CI say so.
 - This environment uses OpenJDK 21 (CI uses 25); C#/dotnet installed locally for the toolchain gate.
+
+## Playwright visual snapshot disposition (m6 mobile)
+
+Updated `bubble-*-mobile-linux.png` only. Desktop snapshots unchanged.
+
+Reason: intentional Studio grain control (Semantic / Detailed / Raw) from the
+engine-studio checkpoint consumes mobile chrome; the array scene, Finished
+state, and step 19/19 content match. Diff was ~5% pixels in chrome chrome only
+(maxDiffPixelRatio 0.03). Not a silent regen of failing content.
