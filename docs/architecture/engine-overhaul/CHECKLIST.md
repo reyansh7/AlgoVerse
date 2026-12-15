@@ -7,7 +7,7 @@ Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 | No algorithm-specific handlers | pass | architecture gate clean |
 | No fabricated execution evidence | pass | none locals not narrated; transfer needs read evidence |
 | Cross-language semantic parity | pass | dump-plans + `semanticParity.ts` compare scene + ops + causal + rels + checkpoints; per-dimension mutation tests (`semantic-parity.test.ts`) reject ops/value/causal/rels/checks with specific diffs; Jump fixtures fail loud if missing |
-| Unified planner (scene=presentation) | pass | Engine is the sole step producer for array, graph, and generic; `arrayPresentationMeta` / `graphPresentationMeta` / `analyseGeneric` are presentation adapters only; scene=`structures` (+ array/graph panels) or `generic` |
+| Unified planner (scene=presentation) | pass | Engine sole step producer for array/graph/generic. Generic fallback call chain: `analyseScenes` → `analyseGeneric` → `Engine.genericSteps` (adapter only, not a second planner). `arrayPresentationMeta` / `graphPresentationMeta` attach legend meta only |
 | Relationship lifetimes / string windows | pass | discoverWindows (slice/while/for); liveSpans; engine `role=range` + `data-testid=index-span`; Studio capture strwindow-py-mid.png |
 | Raw/Detailed/Semantic step honesty | pass | grain.test omitted/cap/extent; coderabbit-regressions |
 | Animation quality (no giant LIST / blank) | pass | contentViewBox structure guard; CAP_CELLS; empty map/set draw muted rect; browser probes non-blank for paths/fib/freq/bfs/alias/strwindow |
@@ -40,6 +40,7 @@ Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 | mid | m6 mobile baselines refreshed for phone transport stack (≤520px), not content redraw |
 | mid | ArrayDeque / deque declared types map to queue; scan keeps latest obj.mut replace snaps for findGraph |
 | mid | C++ `unordered_map<K,vector<V>>` captured via node-base offset (Hash_node cast unreliable in DWARF) |
-| mid | Hub idle gate: measured exit ~4.27s with idle=4; CI flake was `_alive(pid)` after hub.json unlink (PID reuse). Keep 4+20; assert hub.json+cmdline identity |
+| mid | Hub idle gate: measured exit ~4.27s with idle=4; CI flake was `_alive(pid)` after hub.json unlink (PID reuse). Keep 4+20; assert hub.json+cmdline (`/proc` Linux, `ps` macOS) |
+| mid | `analyseGeneric` is Engine-backed: thin helper injection into `Engine.genericSteps`, not a competing step producer |
 | mid | Playback `motion=full` only for intermediate-frame sampling; reduced-motion playback has its own e2e (still frames, ≤2 distinct samples, seek equality) |
 | mid | M2 e2e asserts rewritten to Engine selectors without dropping UX: 20 cells+settled; 24 circles + 10 path-role + 9 link edges; Done/Finished narration |

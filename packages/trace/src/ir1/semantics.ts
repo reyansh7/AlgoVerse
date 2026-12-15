@@ -401,8 +401,13 @@ function describeReturn(state: State, v: Value, locals: Record<string, Value> | 
   return one(v);
 }
 
-/** The generic (fallback) narration, available for any trace. */
-/** Presentation adapter: generic steps are produced by Engine (sole planner). */
+/**
+ * Generic-scene steps for any trace.
+ *
+ * Not a separate planner: a thin adapter that injects semantics helpers into
+ * {@link Engine.genericSteps} (the sole generic step producer). Call chain:
+ * `analyseScenes` fallback → `analyseGeneric` → `Engine.genericSteps`.
+ */
 export function analyseGeneric(stream: IrStream): GenericStep[] {
   return Engine.genericSteps(stream, {
     sourceLine: (fid, line) => sourceLine(stream, fid, line),
@@ -698,9 +703,9 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
     }
   }
 
-  // Engine is the sole step producer for array, graph, and generic. When the
-  // structure gate returns null (no drawable panels / too few steps), fall
-  // through to the generic Engine path — never revive the deleted M2 planners.
+  // Structure gate returned null (no drawable panels / too few steps). Generic
+  // fallback still goes through Engine — analyseGeneric → Engine.genericSteps.
+  // Never revive the deleted M2 analyseArray / analyseGraph planners.
   return {
     ...base,
     scene: "generic",
