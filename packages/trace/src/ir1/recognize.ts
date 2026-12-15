@@ -639,7 +639,9 @@ export function recognize(stream: IrStream): Recognition {
             const begin = lineFacts.length;
             for (const part of gate.parts) {
               const fact = replayedCompare(part.text, { state, fr: e.fr, reads: [] }, derived.get(e.fr), state);
-              if (!fact?.targets.length) continue;
+              if (!fact) continue;
+              // Keep a reached predicate even without a visual target so continue/
+              // skip attaches to the deciding operand, not an earlier false one.
               if (lineFacts.length > begin) lineFacts[lineFacts.length - 1].effect = "check next condition";
               lineFacts.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l + part.offset, ...fact, confirmed: false });
             }

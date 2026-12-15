@@ -520,7 +520,18 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
       const sel = explainAssignment(text, state, e.fr);
       const last = steps[steps.length - 1];
       // A nearby store of the same name owns the step, after the value is visible.
-      const stored = !!sel && events.some((n) => n.k === "var.set" && n.fr === e.fr && n.name === sel.name && Math.abs(n.seq - e.seq) <= 2);
+      // Match a store to this statement execution (same frame/name, at or after
+      // this line, before the next line/branch in the frame), not a seq window.
+      const stored = !!sel && (() => {
+        for (let j = k + 1; j < events.length; j++) {
+          const n = events[j];
+          if (n.fr !== undefined && e.fr !== undefined && n.fr !== e.fr) continue;
+          if ((n.k === "line" || n.k === "branch") && n.fr === e.fr) return false;
+          if (n.k === "frame.exit" && n.fr === e.fr) return false;
+          if (n.k === "var.set" && n.fr === e.fr && n.name === sel.name) return true;
+        }
+        return false;
+      })();
       if (sel && !stored && last?.sentence !== sel.sentence) {
         const f = state.frames.find((x) => x.fr === e.fr);
         const names = new Set(Object.entries(f?.locals ?? {}).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n));
@@ -663,10 +674,11 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
         const line = sourceLine(stream, cause?.f, cause?.l) ?? "";
         const sel = explainAssignment(line, state, e.fr);
         const agreed = sel !== null && sel.name === e.name && numeric(e.v) === sel.result;
+        // Read indexes from pre-store locals; apply afterwards for the new binding.
+        const names = new Set(Object.entries(fr.locals).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n));
+        const active = readSlots(line, names, fr.locals, arr.length);
         apply(state, e);
         if (next !== prev) {
-          const names = new Set(Object.entries(fr.locals).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n));
-          const active = readSlots(line, names, fr.locals, arr.length);
           const change = { name: e.name, prev: prev ?? "—", next };
           const said = agreed ? sel.sentence : active.length ? `${e.name} = ${next} · read index ${active.join(", ")}` : assignsName(line, e.name) ? `${line.trim().replace(/;\s*$/, "")} → ${next}` : `${e.name} = ${next}`;
           const last = steps[steps.length - 1];
@@ -1071,9 +1083,20 @@ function terminalSteps(stream: IrStream, steps: Step[]): void {
     // Evidence-based: if program events were still recorded after the gap, recording
     // only lost some detail (e.g. a limit degraded line events); otherwise it stopped.
     const partial = stream.events.some((x) => x.seq > e.seq && PROGRAM.has(x.k));
+    const lost = e.scope === "events" ? "Line-by-line detail" : `Some ${e.scope}`;
+    const sentence = partial
+      ? `${lost} no longer recorded (${why}); data changes are still recorded`
+      : `Recording stopped (${why}); the program kept running`;
+    // Decorate an existing raw/engine stop for this gap instead of appending a
+    // duplicate that would send the scrubber backwards past session.end.
+    const existing = steps.findIndex((s) => s.seq === e.seq && (s.tone === "gap" || s.evidence.includes(e.seq)));
+    if (existing >= 0) {
+      const cur = steps[existing];
+      steps[existing] = { ...cur, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [...new Set([...cur.evidence, e.seq])], sentence };
+      continue;
+    }
     if (!partial) {
-      steps.push({ ...carry(), i: steps.length, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq,
-        sentence: `Recording stopped (${why}); the program kept running` });
+      steps.push({ ...carry(), i: steps.length, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, sentence });
       continue;
     }
     const at = steps.findIndex((s) => s.seq > e.seq);
@@ -1082,9 +1105,7 @@ function terminalSteps(stream: IrStream, steps: Step[]): void {
     const c = { ...prev } as Step & { delta?: unknown; arc?: unknown; focusEdge?: unknown; result?: unknown };
     delete c.delta; delete c.arc; delete c.focusEdge; delete c.result;
     if (c.scene === "array") (c as ArrayStep).active = [];
-    const lost = e.scope === "events" ? "Line-by-line detail" : `Some ${e.scope}`;
-    steps.splice(pos, 0, { ...c, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq,
-      sentence: `${lost} no longer recorded (${why}); data changes are still recorded` });
+    steps.splice(pos, 0, { ...c, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, sentence });
     steps.forEach((s, i) => { s.i = i; });
   }
   const end = stream.end;

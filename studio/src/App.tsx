@@ -310,7 +310,9 @@ export function App() {
   }, [si, step, bps, pb]);
 
   const frame = useMemo(() => (timeline && n ? frameAt(timeline, pb.p) : null), [timeline, n, pb.p]);
-  const lo = timeline && n ? frameAt(timeline, Math.floor(pb.p)) : null;
+  // Reduced motion shows the narrated step (si), not Math.floor(p), so the
+  // stage matches the sentence when p is between integers.
+  const lo = timeline && n ? frameAt(timeline, si) : null;
 
   const maxAbs = useMemo(() => {
     const a = snap?.analysis.array;
@@ -464,7 +466,10 @@ export function App() {
       if (!live) return;
       setInspection({ step, state: r.state, events: [] });
       if (!inspector || tab !== "events") return;
-      const e = await ask<Extract<FromWorker, { type: "events" }>>({ type: "events", id: ++reqId.current, from: step.seq - 3, to: step.seq + 3 });
+      const cited = step.evidence.length ? step.evidence : [step.seq];
+      const from = Math.min(step.seq - 3, ...cited);
+      const to = Math.max(step.seq + 3, ...cited);
+      const e = await ask<Extract<FromWorker, { type: "events" }>>({ type: "events", id: ++reqId.current, from, to });
       if (live) setInspection({ step, state: r.state, events: e.events });
     }, 0);
     return () => {

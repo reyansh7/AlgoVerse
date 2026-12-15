@@ -132,6 +132,8 @@ export class Engine {
   readonly omitted: number = 0;
   readonly width: number;
   readonly height: number;
+  /** Last progress var.set that earned its own semantic step (structured de-dupe). */
+  private lastProgress: { fr?: number; name: string; key: string } | null = null;
   private replay: Replay;
   private idCheckpoints: Map<number, string[]>[] = [];
   private K = 128;
@@ -459,12 +461,32 @@ export class Engine {
         let shift: EngineStep["shift"];
         let sent = sentence, lab = label;
         if (o.op === "write" && t0 && i0(t0) !== undefined && this.rowParent(t0.oid) !== undefined) primitive = "cell-update";
-        // a write that copies the neighbour's old value is a shift: show it as a move
+        // A write that copies a neighbour is a shift only when a recorded read of
+        // that neighbour on the same statement names the source. Equal neighbours
+        // alone (e.g. a literal a[1] = 7 next to a 7) are not enough.
         if (o.op === "write" && t0 && listOids.has(t0.oid) && i0(t0) !== undefined) {
           const k = i0(t0)!;
           const pv = before.objects.get(t0.oid)?.items ?? [];
           const nv = state.objects.get(t0.oid)?.items[k];
-          const matches = [k - 1, k + 1].filter((nb) => nv && pv[nb] && pv[k] && valueKey(pv[nb]) === valueKey(nv) && valueKey(pv[k]) !== valueKey(nv));
+          const readSlots = new Set<number>();
+          for (const t of o.targets) {
+            if (t.oid === t0.oid && typeof t.path?.[0] === "number" && t.path[0] !== k) readSlots.add(t.path[0]);
+          }
+          for (const r of ops) {
+            if (r.op !== "read" || r.fr !== o.fr || r.line !== o.line || r.seq > o.seq) continue;
+            for (const t of r.targets) {
+              if (t.oid === t0.oid && typeof t.path?.[0] === "number" && t.path[0] !== k) readSlots.add(t.path[0]);
+            }
+          }
+          const matches = [k - 1, k + 1].filter(
+            (nb) =>
+              readSlots.has(nb) &&
+              nv &&
+              pv[nb] &&
+              pv[k] &&
+              valueKey(pv[nb]) === valueKey(nv) &&
+              valueKey(pv[k]) !== valueKey(nv),
+          );
           if (matches.length === 1) {
             shift = { oid: t0.oid, from: matches[0], to: k };
             primitive = "move"; lab = "Shift"; sent = `Slot ${k} now holds ${short(state, nv)}, matching slot ${matches[0]}`;
@@ -560,7 +582,11 @@ export class Engine {
       }
       // Early-exit: once the step cap is reached, do not apply the rest of a huge write-heavy stream.
       if (this.steps.length >= maxSteps) {
-        omitted += Math.max(0, ops.length - usedOps);
+        const unusedOps = Math.max(0, ops.length - usedOps);
+        // Raw/line-heavy recordings may hit the cap with no remaining ops; still
+        // report the unplanned tail so Studio can show a "More" stop.
+        const remainingEvents = Math.max(0, events.length - (events.indexOf(e) + 1));
+        omitted += Math.max(unusedOps, remainingEvents);
         capped = true;
         break;
       }
@@ -803,18 +829,39 @@ export class Engine {
     return out;
   }
 
+  /** Branch events keyed by frame:file:line for O(1) lineBranched checks. */
+  private branchLines: Set<string> | null = null;
+
+  private branchKey(fr: number | undefined, f: number | undefined, l: number | undefined): string {
+    return `${fr ?? ""}:${f ?? ""}:${l ?? ""}`;
+  }
+
+  private ensureBranchIndex(events: IrEvent[]): Set<string> {
+    if (this.branchLines) return this.branchLines;
+    const set = new Set<string>();
+    for (const n of events) {
+      if (n.k === "branch" && n.loc) set.add(this.branchKey(n.fr, n.loc.f, n.loc.l));
+    }
+    this.branchLines = set;
+    return set;
+  }
+
   /** Python records a branch for this line, so the line itself is not a second loop step. */
   private lineBranched(events: IrEvent[], e: IrEvent): boolean {
     if (e.k !== "line" || e.loc === undefined) return false;
-    return events.some((n) => n.k === "branch" && n.fr === e.fr && n.loc?.f === e.loc?.f && n.loc?.l === e.loc?.l);
+    return this.ensureBranchIndex(events).has(this.branchKey(e.fr, e.loc.f, e.loc.l));
   }
 
   /** A later structure operation on this statement already explains the store. */
-  private sameStatementOp(events: IrEvent[], e: IrEvent, opAt: Map<number, SemanticOpV1[]>): boolean {
+  private sameStatementOp(events: IrEvent[], e: IrEvent, opAt: Map<number, SemanticOpV1[]>, atIndex?: number): boolean {
     if (e.k !== "var.set" || e.loc === undefined) return false;
-    let seen = false;
-    for (const n of events) {
-      if (!seen) { if (n.seq === e.seq) seen = true; continue; }
+    let i = atIndex ?? -1;
+    if (i < 0 || events[i] !== e) {
+      i = events.findIndex((n) => n.seq === e.seq);
+      if (i < 0) return false;
+    }
+    for (let j = i + 1; j < events.length; j++) {
+      const n = events[j];
       if (n.k === "line" && n.fr === e.fr) return false;
       if (n.k === "frame.exit" && n.fr === e.fr) return false;
       if (opAt.has(n.seq)) return true;
@@ -884,11 +931,20 @@ export class Engine {
     const bound = e.name;
     if (!progress.has(bound)) return;
     if (e.v.t !== "int" && e.v.t !== "str" && e.v.t !== "bool") return;
-    const shown = e.v.t === "str" ? e.v.v : scalarShown(e.v);
-    const prevStep = this.steps.at(-1);
-    const name = bound.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (prevStep && new RegExp(`\\b${name}\\b`).test(prevStep.sentence) && prevStep.sentence.includes(shown)) return;
+    const key = valueKey(e.v);
+    // De-dupe only when the previous progress step is the same binding/value,
+    // not when the new shown text merely appears as a substring of a sentence.
+    if (
+      this.lastProgress &&
+      this.lastProgress.fr === e.fr &&
+      this.lastProgress.name === bound &&
+      this.lastProgress.key === key
+    ) {
+      return;
+    }
+    const beforeLen = this.steps.length;
     this.extraStep(e, before, state, loc, cursors, "detailed", push);
+    if (this.steps.length > beforeLen) this.lastProgress = { fr: e.fr, name: bound, key };
   }
 
   /**

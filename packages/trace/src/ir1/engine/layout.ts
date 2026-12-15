@@ -470,9 +470,9 @@ export function adjacency(state: State, oid: number): { keys: string[]; labels: 
         edges.push([`i:${i}`, to, weight]);
       }
     }
-    if (edges.length) return { keys, labels, edges };
-    keys.length = 0;
-    labels.clear();
+    // Keep row-index vertices even before the first edge so seeking early does
+    // not draw an empty panel for a known list-backed graph.
+    return { keys, labels, edges };
   }
   for (const [k] of o?.entries ?? []) { const kk = valueKey(k); keys.push(kk); labels.set(kk, short(state, k, 6)); }
   const known = new Set(keys);
