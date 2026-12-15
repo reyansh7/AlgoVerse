@@ -15,7 +15,7 @@ Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 | Unfamiliar-program generalisation (150) | pass | CI ground-truth jobs |
 | Held-out corpus | pass | `benchmarks/crosslang/heldout/` twosum py/cpp/java; dump-plans PARITY OK |
 | Required CI checks green | partial | Hub idle: macOS `ps` cmdline + hub.json identity (4+20 kept). Jump: `data-cursor` + multi window spans. BFS: cx/cy sampling + Visit/Discover. Latency: live first-paint prefix (not a raised timeout). Full matrix pending this SHA |
-| Browser proof (unfamiliar py/java/cpp) | pass | `evidence/browser-proof/` mid/seek/reverse + `map_reach-py-seek-reverse.webm`; Java RingRotate FIFO→queue (recognize front-replace key=0 + plainEnds) |
+| Browser proof (unfamiliar py/java/cpp) | pass | Re-verified on this SHA: `browser-proof` mid/seek/reverse (reduced) for map_reach + ring_rotate py/cpp/java; local `playback.spec` full-motion bubble/BFS + reduced-motion; NOTES.json non-blank |
 | Packaging / clean install without Node | pass | CI wheel job (prior) |
 | Perf before/after (broader) | pass | evidence/perf-after.json + Studio captures |
 | C# | deferred | owner: out of scope |
