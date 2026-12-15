@@ -10,6 +10,12 @@ import { EVIDENCE, openRun, root, stopHub } from "./helpers";
 
 test.use({ video: { mode: "on", size: { width: 1440, height: 900 } } });
 
+test.beforeEach(async ({ page }) => {
+  // Intermediate-frame sampling requires real transitions; CI images often
+  // prefer reduced motion. Force full motion for this suite.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+});
+
 function rng(seed: number) {
   let x = seed >>> 0 || 1;
   return () => ((x = (x * 1664525 + 1013904223) >>> 0) / 2 ** 32);
@@ -53,9 +59,14 @@ for (const wl of [
     const run = await openRun(page, join(root, wl.script));
     try {
       expect(await run.exited).toBe(0);
+      // Re-open with motion=full so EngineStage interpolates (not still()).
+      const u = new URL(page.url());
+      u.searchParams.set("motion", "full");
+      await page.goto(u.toString(), { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
       await page.getByTestId("play").click(); // pause autoplay
       await page.getByTestId("speed").selectOption("4");
+      await expect(page.locator(".engine-wrap")).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
       const events: Record<string, unknown>[] = await page.evaluate(async () => {
         const token = sessionStorage.getItem("algoverse.token")!;
         const sid = new URLSearchParams(location.hash.slice(1)).get("session")!;
@@ -99,8 +110,8 @@ for (const wl of [
       const samples: string[] = await page.evaluate(async (kind) => {
         const out: string[] = [];
         const read = () => kind === "bubble"
-          ? [...document.querySelectorAll("[data-bar-id] rect")].map((r) => Number(r.getAttribute("x")).toFixed(2)).join(",")
-          : [...document.querySelectorAll("[data-node] circle.node")].map((c) => `${c.getAttribute("fill")}:${c.getAttribute("opacity") ?? 1}`).join(",");
+          ? [...document.querySelectorAll('.engine-stage [data-kind="rect"] rect, .engine-stage [data-kind="bar"] rect, [data-bar-id] rect')].map((r) => Number(r.getAttribute("x")).toFixed(2)).join(",")
+          : [...document.querySelectorAll('.engine-stage [data-kind="circle"] circle, [data-node] circle.node')].map((c) => `${c.getAttribute("fill")}:${c.getAttribute("opacity") ?? 1}`).join(",");
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
         const t0 = performance.now();
         await new Promise<void>((res) => {

@@ -6,11 +6,18 @@ import { here, record, root, serveStudio } from "./helpers";
 
 async function seekSentence(page: import("@playwright/test").Page, part: string) {
   const sentence = page.getByTestId("sentence");
-  for (let i = 0; i < 40; i++) {
+  const stage = page.getByTestId("stage");
+  for (let i = 0; i < 80; i++) {
     const text = await sentence.innerText();
     if (text.includes(part)) return text;
+    // Engine can emit consecutive steps with the same sentence; advance by step index.
+    const step = await stage.getAttribute("data-step");
     await page.getByTestId("next").click();
-    await expect(sentence).not.toHaveText(text, { timeout: 4_000 });
+    if (step !== null) {
+      await expect(stage).not.toHaveAttribute("data-step", step, { timeout: 4_000 });
+    } else {
+      await expect(sentence).not.toHaveText(text, { timeout: 4_000 });
+    }
   }
   return sentence.innerText();
 }

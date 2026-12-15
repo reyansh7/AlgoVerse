@@ -477,6 +477,11 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .engine-stage .m.r-link rect, .engine-stage .m.r-link circle { stroke: var(--node-path); stroke-width: 2.6; }
 .engine-stage .m.r-visited rect, .engine-stage .m.r-visited circle { fill: var(--node-visited); stroke: var(--node-visited-stroke); stroke-width: 2; }
 .engine-stage .m.r-visited text { fill: var(--text); }
+.engine-stage .m.r-settled rect, .engine-stage .m.r-settled circle { fill: var(--settled); stroke: var(--settled); stroke-width: 1.4; }
+.engine-stage .m.r-settled text { fill: var(--settled-text); }
+.engine-stage .m-bar.r-settled text { fill: var(--settled-text); }
+.engine-stage .m.r-path rect, .engine-stage .m.r-path circle { fill: var(--node-path); stroke: var(--node-path); stroke-width: 2.4; }
+.engine-stage .m.r-path text { fill: var(--on-active, #0a0e13); }
 .engine-stage .m.r-frontier rect, .engine-stage .m.r-frontier circle { fill: var(--node-frontier); stroke: var(--node-frontier); stroke-width: 2.2; }
 .engine-stage .m.r-frontier text { fill: var(--on-frontier); }
 .engine-stage .m.r-frame rect { fill: var(--panel-2); stroke: var(--line-2); stroke-width: 1.2; }

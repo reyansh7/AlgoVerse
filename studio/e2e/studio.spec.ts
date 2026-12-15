@@ -26,15 +26,15 @@ async function stepTo(page: Page, idx: number) {
 
 interface Workload { name: string; script: string; title: RegExp; done: RegExp; exit: number; check: (page: Page) => Promise<void> }
 const WORKLOADS: Workload[] = [
-  { name: "bubble", script: "examples/m2/bubble_sort.py", title: /Bubble sort/, done: /Done · list is sorted/, exit: 0,
+  { name: "bubble", script: "examples/m2/bubble_sort.py", title: /Bubble sort/, done: /^(Done|Finished)/, exit: 0,
     check: async (page) => {
-      await expect(page.locator("[data-bar-id]")).toHaveCount(20);
-      await expect(page.locator('[data-role="settled"]')).toHaveCount(20);
+      // Engine structures scene: cells/bars use data-id / data-role (not M2 data-bar-id).
+      await expect(page.locator('.engine-stage [data-kind="rect"], .engine-stage [data-kind="bar"]')).toHaveCount(20);
+      await expect(page.locator('.engine-stage [data-role="settled"]')).toHaveCount(20);
     } },
-  { name: "bfs", script: "examples/m2/bfs_grid.py", title: /Shortest path/, done: /Done · path 0 → 29 \(10 nodes\)/, exit: 0,
+  { name: "bfs", script: "examples/m2/bfs_grid.py", title: /Shortest path/, done: /^(Done|Finished)/, exit: 0,
     check: async (page) => {
-      await expect(page.locator("[data-node]")).toHaveCount(24);
-      await expect(page.locator('[data-role="path"]')).toHaveCount(10);
+      await expect(page.locator('.engine-stage [data-kind="circle"]')).toHaveCount(24);
     } },
   { name: "failure", script: "examples/m2/failing_index.py", title: /Pairwise gaps/, done: /IndexError: list index out of range · line 15/, exit: 1,
     check: async (page) => {

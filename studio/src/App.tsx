@@ -45,14 +45,16 @@ function initialTheme(): Theme {
 }
 
 function useReducedMotion(): boolean {
-  const forced = new URLSearchParams(location.search).get("motion") === "reduce";
-  const [rm, setRm] = useState(() => forced || matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const motion = new URLSearchParams(location.search).get("motion");
+  const forcedReduce = motion === "reduce";
+  const forcedFull = motion === "full";
+  const [rm, setRm] = useState(() => forcedReduce || (!forcedFull && matchMedia("(prefers-reduced-motion: reduce)").matches));
   useEffect(() => {
     const mq = matchMedia("(prefers-reduced-motion: reduce)");
-    const on = () => setRm(forced || mq.matches);
+    const on = () => setRm(forcedReduce || (!forcedFull && mq.matches));
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
-  }, [forced]);
+  }, [forcedReduce, forcedFull]);
   return rm;
 }
 

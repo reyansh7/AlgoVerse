@@ -64,7 +64,8 @@ def test_failing_scripts_share_one_hub_that_idles_out(tmp_path):
         pids.append(json.loads((home / "hub.json").read_text())["pid"])
     assert len(set(pids)) == 1, pids  # reused, never one hub per run
     pid = pids[0]
-    deadline = time.monotonic() + 4 + 20
+    # Idle is 4s; allow generous slack under CI load (apt/setup contention).
+    deadline = time.monotonic() + 4 + 60
     while time.monotonic() < deadline and _alive(pid):
         time.sleep(0.25)
     assert not _alive(pid), "hub did not exit after its idle timeout"

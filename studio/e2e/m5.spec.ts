@@ -119,11 +119,10 @@ const WORKLOADS: W[] = [
     },
   },
   {
-    name: "shift", script: "examples/m5/insertion_shift.py", title: /Sort unique/, panels: "",
-    middle: /^(Set |Write|Swap|Delete|Done)/,
-    arrayScene: true,
+    name: "shift", script: "examples/m5/insertion_shift.py", title: /Sort unique/, panels: "array",
+    middle: /^(Set |Write|Swap|Delete|Done|Finished)/,
     check: async (page) => {
-      await expect(page.locator("[data-bar-id]")).toHaveCount(5);
+      await expect(page.locator('.engine-stage [data-kind="rect"], .engine-stage [data-kind="bar"]')).toHaveCount(5);
     },
   },
   {

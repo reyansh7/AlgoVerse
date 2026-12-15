@@ -611,7 +611,9 @@ export class Engine {
       }
     }
     if (!this.steps.length) push({ seq: 0, primitive: "none", label: "Start", sentence: "Start", evidence: [], hl: [], ids: [] });
-    // Done: the final replayed state, no leftover highlights (the result is the layout itself)
+    // Done: the final replayed state. Sorted array slots get settled roles so the
+    // legend/colour match M2 array presentation (presentation adapter meta alone
+    // does not paint Engine marks).
     // A capped plan stops at maxSteps and does not pretend the program finished.
     if (this.opts.done && !capped) {
       const out: IdOp[] = [];
@@ -619,7 +621,19 @@ export class Engine {
       const answer = this.finishedAnswer(resultText);
       const evidence = [resultSeq, this.stream.end?.seq].filter((s): s is number => s !== undefined);
       const doneSeq = this.stream.end?.seq ?? resultSeq ?? (events[events.length - 1]?.seq ?? 0);
-      push({ seq: doneSeq, primitive: "highlight", label: "Done", sentence: answer.text ? `Finished · ${answer.text}` : "Finished", evidence, fid: answer.fid, line: answer.line, hl: [], ids: out });
+      const hl: [string, Role][] = [];
+      for (const p of this.panels) {
+        if (p.kind !== "array") continue;
+        const oid = p.oids[0];
+        if (oid === undefined) continue;
+        const items = state.objects.get(oid)?.items ?? [];
+        if (!items.length) continue;
+        const nums = items.map((v) => numeric(v));
+        if (nums.some((n) => n === null)) continue;
+        if (!nums.every((v, q) => q === 0 || (nums[q - 1] as number) <= (v as number))) continue;
+        for (let k = 0; k < items.length; k++) hl.push([`o:${oid}:${k}`, "settled"]);
+      }
+      push({ seq: doneSeq, primitive: "highlight", label: "Done", sentence: answer.text ? `Finished · ${answer.text}` : "Finished", evidence, fid: answer.fid, line: answer.line, hl, ids: out });
     }
 
     if (this.panels.some((p) => p.kind === "array" || p.kind === "string")) {
