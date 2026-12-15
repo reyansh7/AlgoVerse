@@ -2717,6 +2717,30 @@ def trace_native(
                         elif not handled:
                             log.add("exc.handled", "observed", {"lane": 0, "fr": frames_open.get(last_user_stack[0], 0) if last_user_stack else 0, **user_site(), "exc": {"type": "exception"}})
                             handled = True
+                # Uncaught C++: do not keep next/finish through std::terminate.
+                # On GDB 17 that path can hang each step for run_timeout (Playwright boom.cpp).
+                if uncaught:
+                    try:
+                        current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+                    except Exception:  # noqa: BLE001 - debugger may already be dying
+                        current = []
+                    maybe = _exit_from(current)
+                    if maybe is not None:
+                        exit_code = maybe
+                    stop_now = last_stop(current)
+                    if _stop_reason(stop_now) == "exited-signalled":
+                        exit_code = _fatal_status(
+                            str((stop_now.get("results") or {}).get("signal-name") or last_signal or "SIGABRT"),
+                            last_fault,
+                            exit_code,
+                        )
+                    if not exit_code:
+                        try:
+                            sess.cli("kill")
+                        except Exception:  # noqa: BLE001
+                            pass
+                        exit_code = exit_code or 1
+                    break
             elif exception_kind == "rust":
                 frame = _stop_frame(stop)
                 func = str(frame.get("func") or "")

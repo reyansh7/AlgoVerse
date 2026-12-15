@@ -12,7 +12,7 @@ Revalidated against tree at overhaul start (`02e4f80`).
 | CR-03 | Restore working directory between handoff checks | Major | fixed | Fix ENGINE_HANDOFF PowerShell with Push/Pop-Location |
 | CR-04 | Report when step cap cuts off raw events | Major | fixed | engine.ts: track unplanned events past cap |
 | CR-05 | Avoid rescanning recording per line/store | Major | partial | Indexes / bounded search in engine + attribution |
-| CR-06 | Attach branch action to deciding predicate | Minor | fixed | recognize.ts |
+| CR-06 | Attach branch action to deciding predicate | Minor | fixed | recognize.ts `decidingDrawable`; regression in compare.visual.test.ts |
 | CR-07 | Rebuild cached live prefix when grain changes | Minor | fixed | session.ts cache key includes grain |
 | CR-08 | Exclude hidden panels from stacked stage | Minor | fixed | EngineStage.tsx filter `hidden` |
 | CR-09 | Do not reuse assignment from expired interval | Minor | fixed | attribution.ts |
@@ -42,7 +42,7 @@ Count: 25 unique actionable items; review UI listed 28 including duplicates of t
 
 | Spec | Symptom | Disposition | Notes |
 | --- | --- | --- | --- |
-| `debugger.spec.ts` boom.cpp | 2m timeout on throwing line | fixed | Ends on throwing line locally (GDB 15.1); outcome `exception` |
+| `debugger.spec.ts` boom.cpp | 2m timeout on throwing line | fixed | gdbmi stops after uncaught (no step through terminate); e2e `ALGOVERSE_RUN_TIMEOUT=45` |
 | `footnote.spec.ts` tree_insert | title/edge overlap | fixed | Footnotes in bottom band (`foot=28`) clear of nodes |
 | `m5.spec.ts` map | no step matching Insert/Set/Create the map | fixed | Matcher accepts Insert/Set narration |
 | `m6.spec.ts` visual | mobile screenshot mismatch | fixed | Snapshots updated for grain-control chrome only (documented) |

@@ -637,18 +637,29 @@ export function recognize(stream: IrStream): Recognition {
             const next = lineText(e.loc.f, e.loc.l + text.split("\n").length);
             const skips = /\)\s*\{?\s*continue\s*;/.test(text) || (/\)\s*\{?\s*$/.test(text) && /^\s*continue\s*;/.test(next ?? ""));
             const begin = lineFacts.length;
-            for (const part of gate.parts) {
+            // Track the deciding predicate separately from the last drawable one.
+            // A scalar guard (no visual target) must not donate its action to an earlier cell compare.
+            let decidingDrawable = false;
+            for (let pi = 0; pi < gate.parts.length; pi++) {
+              const part = gate.parts[pi];
               const fact = replayedCompare(part.text, { state, fr: e.fr, reads: [] }, derived.get(e.fr), state);
-              if (!fact) continue;
-              // Keep a reached predicate even without a visual target so continue/
-              // skip attaches to the deciding operand, not an earlier false one.
+              const isLast = pi === gate.parts.length - 1;
+              if (!fact?.targets.length) {
+                if (isLast) decidingDrawable = false;
+                continue;
+              }
               if (lineFacts.length > begin) lineFacts[lineFacts.length - 1].effect = "check next condition";
               lineFacts.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l + part.offset, ...fact, confirmed: false });
+              if (isLast) decidingDrawable = true;
             }
             if (lineFacts.length > begin && gate.outcome !== null) {
               const last = lineFacts[lineFacts.length - 1];
-              if (loop) last.effect = gate.outcome ? "enter loop" : "exit loop";
-              else if (skips) last.effect = gate.outcome ? "continue" : "skip branch";
+              if (decidingDrawable) {
+                if (loop) last.effect = gate.outcome ? "enter loop" : "exit loop";
+                else if (skips) last.effect = gate.outcome ? "continue" : "skip branch";
+              } else if (!last.effect) {
+                last.effect = "check next condition";
+              }
             }
           }
         }

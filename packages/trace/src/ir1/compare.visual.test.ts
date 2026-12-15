@@ -96,6 +96,30 @@ test("one stop expands to reached predicates with exact locations, evidence and 
   assert.deepEqual(eng.sceneAt(steps[2].i), last);
 });
 
+test("a deciding scalar guard does not attach continue to an earlier cell compare", () => {
+  // board[0][0] == 0 is false (cell holds 1); row > 0 decides continue but has no visual target.
+  let seq = 1;
+  const ref = (oid: number) => ({ t: "ref", oid });
+  const int = (v: number) => ({ t: "int", v });
+  const list = (oid: number, items: unknown[]) => ev(seq++, { k: "obj.new", oid, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: items.length, items } });
+  const source = "if (board[0][0] == 0 || row > 0) {\n continue;\n}";
+  const lines = [
+    ev(seq++, { k: "source", fid: 1, path: "scan", sha256: "0", lang: "java", text: source }),
+    list(2, [int(1), int(1)]), list(3, [int(1), int(1)]), list(1, [ref(2), ref(3)]),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "scan", fid: 1, line: 1 }, args: [{ name: "board", v: ref(1) }] }),
+    ev(seq++, { k: "var.set", fr: 1, name: "board", scope: "local", v: ref(1) }),
+    ev(seq++, { k: "var.set", fr: 1, name: "row", scope: "local", v: int(1) }),
+    ev(seq++, { k: "line", fr: 1, loc: { f: 1, l: 1 } }),
+  ];
+  const s = stream(lines);
+  const eng = new Engine(s, recognize(s));
+  const steps = eng.steps.filter((st) => st.op?.decision);
+  assert.ok(steps.length >= 1, `decisions=${steps.length}`);
+  // Deciding predicate has no target: do not attach continue to the earlier cell compare.
+  assert.equal(steps[0].op?.decision?.effect, "check next condition");
+  assert.ok(steps.every((st) => st.op?.decision?.effect !== "continue"), steps.map((st) => st.op?.decision?.effect).join(","));
+});
+
 test("nested reads keep both indexes and unknown guards never claim the right operand", () => {
   for (const lang of ["python", "cpp", "java"]) {
     const eng = grid("value = board[row][1]", [1], lang);
