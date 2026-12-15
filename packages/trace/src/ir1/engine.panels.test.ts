@@ -138,22 +138,24 @@ test("call-tree nodes carry their arguments and return values outside the circle
 });
 
 test("graph final frame keeps visited nodes and a visit order, and a path stroke only for a real path", () => {
-  const names = ["bfs-listqueue.avtrace", "bfs-grid.avtrace", "bfs-renamed.avtrace", "m5-dfs.avtrace"];
-  const hit = names.map((name) => ({ name, a: analyse(load(name)) }))
-    .find((x) => x.a.scene === "structures" && x.a.engine?.panels.some((p) => p.kind === "graph"));
-  assert.ok(hit, `no Engine graph panel in ${names}`);
-  const a = hit.a;
-  const eng = engineOf(a)!;
-  const last = eng.sceneAt(eng.steps.length - 1);
-  const roles = new Set(last.marks.map((m) => m.role).filter(Boolean));
-  assert.ok(roles.has("visited"), `${hit.name} roles=${[...roles]}`);
-  assert.ok(!roles.has("path"), `${hit.name} visit order was painted as a path: ${[...roles]}`);
-  const visited = last.marks.filter((m) => m.role === "visited");
-  assert.ok(visited.length >= 3, `${hit.name} visited=${visited.length}`);
-  const mid = eng.sceneAt(Math.max(1, Math.floor(eng.steps.length / 3)));
+  // Visit-order lists (listqueue / dfs) must not paint path; a reconstructed edge path (grid) must.
+  const visitOnly = engineOf(analyse(load("bfs-listqueue.avtrace")))!;
+  const visitLast = visitOnly.sceneAt(visitOnly.steps.length - 1);
+  const visitRoles = new Set(visitLast.marks.map((m) => m.role).filter(Boolean));
+  assert.ok(visitRoles.has("visited"), `listqueue roles=${[...visitRoles]}`);
+  assert.ok(!visitRoles.has("path"), `listqueue visit order was painted as a path: ${[...visitRoles]}`);
+  assert.ok(visitLast.marks.filter((m) => m.role === "visited").length >= 3);
+
+  const pathEng = engineOf(analyse(load("bfs-grid.avtrace")))!;
+  const pathLast = pathEng.sceneAt(pathEng.steps.length - 1);
+  assert.equal(pathLast.marks.filter((m) => m.kind === "circle").length, 24);
+  assert.equal(pathLast.marks.filter((m) => m.kind === "circle" && m.role === "path").length, 10);
+  assert.equal(pathLast.marks.filter((m) => m.kind === "edge" && m.role === "link").length, 9);
+
+  const mid = visitOnly.sceneAt(Math.max(1, Math.floor(visitOnly.steps.length / 3)));
   const live = new Set(mid.marks.map((m) => m.role).filter(Boolean));
   assert.ok(live.has("visited") || live.has("frontier") || live.has("current") || live.has("write"), `mid roles=${[...live]}`);
-  assert.ok(!live.has("path"), `${hit.name} mid visit order was painted as a path`);
+  assert.ok(!live.has("path"), `listqueue mid visit order was painted as a path`);
 });
 
 test("a written matrix cell stays marked after the write, and the write step is the active cell", () => {

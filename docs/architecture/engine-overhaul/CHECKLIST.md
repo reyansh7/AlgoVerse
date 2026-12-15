@@ -14,7 +14,7 @@ Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 | Causal source attribution | pass | unit + Java fixture; Jump for-loop window (`l`/`r`) for index-span |
 | Unfamiliar-program generalisation (150) | pass | CI ground-truth jobs |
 | Held-out corpus | pass | `benchmarks/crosslang/heldout/` twosum py/cpp/java; dump-plans PARITY OK |
-| Required CI checks green | partial | Pending full matrix on SHA after mutation + evidence-backed latency gate; prior consolidation SHA fixed Lint/Studio unused helpers |
+| Required CI checks green | partial | Hub idle flake fixed by identity check (not widened timeout); playback full-motion + dedicated reduced-motion; path-role BFS assert restored. Full matrix pending this SHA |
 | Browser proof (unfamiliar py/java/cpp) | pass | `evidence/browser-proof/` mid/seek/reverse + `map_reach-py-seek-reverse.webm`; Java RingRotate FIFO→queue (recognize front-replace key=0 + plainEnds) |
 | Packaging / clean install without Node | pass | CI wheel job (prior) |
 | Perf before/after (broader) | pass | evidence/perf-after.json + Studio captures |
@@ -40,3 +40,6 @@ Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 | mid | m6 mobile baselines refreshed for phone transport stack (≤520px), not content redraw |
 | mid | ArrayDeque / deque declared types map to queue; scan keeps latest obj.mut replace snaps for findGraph |
 | mid | C++ `unordered_map<K,vector<V>>` captured via node-base offset (Hash_node cast unreliable in DWARF) |
+| mid | Hub idle gate: measured exit ~4.27s with idle=4; CI flake was `_alive(pid)` after hub.json unlink (PID reuse). Keep 4+20; assert hub.json+cmdline identity |
+| mid | Playback `motion=full` only for intermediate-frame sampling; reduced-motion playback has its own e2e (still frames, ≤2 distinct samples, seek equality) |
+| mid | M2 e2e asserts rewritten to Engine selectors without dropping UX: 20 cells+settled; 24 circles + 10 path-role + 9 link edges; Done/Finished narration |

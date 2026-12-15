@@ -58,3 +58,6 @@ Count: 25 unique actionable items; review UI listed 28 including duplicates of t
 - Engine is the sole step producer for array/graph/generic (`semantics.ts` analyseScenes); M2 `analyseArray`/`analyseGraph` step planners removed.
 - Jump fixtures: `packages/trace/fixtures/crosslang/jump-*.avtrace` (no `/tmp` skip).
 - Java ArrayList ring rotate: queue via evidence (front-replace key=0), regression in `collections.native.test.ts`.
+- Hub idle CI flake: not a slow idle — `_alive(pid)` after `hub.json` unlink under PID reuse. Wait stays 4+20; assert hub.json + cmdline.
+- Playback `motion=full` for intermediate-frame sampling only; `playback.spec.ts` has a dedicated reduced-motion suite (still frames / seek equality).
+- M2 studio e2e: Engine selectors keep the same UX (20 settled cells; 24 nodes + 10 path + 9 link edges).

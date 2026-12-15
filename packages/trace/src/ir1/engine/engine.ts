@@ -1329,7 +1329,11 @@ export class Engine {
     }
     const touch = new Set(g.edges.flatMap(([a, b]) => [`${a}>${b}`, `${b}>${a}`]));
     const isPath = best.length > 1 && best.every((k, i) => i === 0 || touch.has(`${best[i - 1]}>${k}`));
-    if (isPath) for (let i = 1; i < best.length; i++) if (!roles.has(`e:${best[i - 1]}>${best[i]}`)) roles.set(`e:${best[i - 1]}>${best[i]}`, "link");
+    if (isPath) {
+      // Same user-visible path paint as M2: path-role nodes + link-role edges along the trail.
+      for (const k of best) roles.set(k, "path");
+      for (let i = 1; i < best.length; i++) if (!roles.has(`e:${best[i - 1]}>${best[i]}`)) roles.set(`e:${best[i - 1]}>${best[i]}`, "link");
+    }
     return { roles, order: new Map(best.map((k, i) => [k, i + 1])) };
   }
 

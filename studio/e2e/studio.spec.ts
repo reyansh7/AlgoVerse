@@ -34,7 +34,10 @@ const WORKLOADS: Workload[] = [
     } },
   { name: "bfs", script: "examples/m2/bfs_grid.py", title: /Shortest path/, done: /^(Done|Finished)/, exit: 0,
     check: async (page) => {
+      // Same UX as M2: 24 graph nodes; shortest path of 10 nodes painted path-role (Engine selectors).
       await expect(page.locator('.engine-stage [data-kind="circle"]')).toHaveCount(24);
+      await expect(page.locator('.engine-stage [data-kind="circle"][data-role="path"]')).toHaveCount(10);
+      await expect(page.locator('.engine-stage [data-kind="edge"][data-role="link"]')).toHaveCount(9);
     } },
   { name: "failure", script: "examples/m2/failing_index.py", title: /Pairwise gaps/, done: /IndexError: list index out of range · line 15/, exit: 1,
     check: async (page) => {

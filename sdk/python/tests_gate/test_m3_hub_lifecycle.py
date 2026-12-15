@@ -3,6 +3,12 @@
 Three failing scripts in a row (live Studio on, no browser) must share ONE hub,
 which exits by itself after its idle timeout. Real processes, private
 ALGOVERSE_HOME, short idle so the test is bounded.
+
+Root cause of the CI flake that tempted a wider wait: after idle exit the hub
+unlinks hub.json, then the OS can recycle that PID. Polling ``os.kill(pid, 0)``
+alone then reports a stranger process as "hub still alive". The wait budget
+stays 4 + 20 — measured exit is ~4.27s (15/15 local). Identity is hub.json for
+this home, not bare PID liveness.
 """
 
 from __future__ import annotations
@@ -49,6 +55,50 @@ def _alive(pid: int) -> bool:
         return True
 
 
+def _cmdline(pid: int) -> str:
+    if os.name == "nt":
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             f"(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine"],
+            capture_output=True, text=True)
+        return (r.stdout or "").strip()
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_text().replace("\x00", " ").strip()
+    except OSError as exc:
+        return f"<cmdline unavailable: {exc}>"
+
+
+def _same_hub_alive(pid: int, home: Path) -> bool:
+    """True only while *this* home's hub process is still the idle-timeout subject.
+
+    hub.json is unlinked on clean idle exit. A recycled PID must not count as the hub.
+    """
+    hub = home / "hub.json"
+    if not hub.exists():
+        return False
+    try:
+        if json.loads(hub.read_text()).get("pid") != pid:
+            return False
+    except (OSError, ValueError, json.JSONDecodeError):
+        return False
+    if not _alive(pid):
+        return False
+    cmd = _cmdline(pid)
+    return "algoverse.runtime.hub" in cmd
+
+
+def _diag(pid: int, home: Path) -> str:
+    bits = [f"pid={pid}", f"hub.json={'yes' if (home / 'hub.json').exists() else 'no'}"]
+    if (home / "hub.json").exists():
+        try:
+            bits.append(f"hub.json={ (home / 'hub.json').read_text().strip() }")
+        except OSError as exc:
+            bits.append(f"hub.json_read={exc}")
+    bits.append(f"alive={_alive(pid)}")
+    bits.append(f"cmdline={_cmdline(pid)}")
+    return "; ".join(bits)
+
+
 def test_failing_scripts_share_one_hub_that_idles_out(tmp_path):
     home = tmp_path / "home"
     script = tmp_path / "fails.py"
@@ -64,9 +114,9 @@ def test_failing_scripts_share_one_hub_that_idles_out(tmp_path):
         pids.append(json.loads((home / "hub.json").read_text())["pid"])
     assert len(set(pids)) == 1, pids  # reused, never one hub per run
     pid = pids[0]
-    # Idle is 4s; allow generous slack under CI load (apt/setup contention).
-    deadline = time.monotonic() + 4 + 60
-    while time.monotonic() < deadline and _alive(pid):
+    # Idle=4s + 20s slack. Measured exit ~4.27s; do not widen — fix identity checks instead.
+    deadline = time.monotonic() + 4 + 20
+    while time.monotonic() < deadline and _same_hub_alive(pid, home):
         time.sleep(0.25)
-    assert not _alive(pid), "hub did not exit after its idle timeout"
+    assert not _same_hub_alive(pid, home), "hub did not exit after its idle timeout: " + _diag(pid, home)
     assert not (home / "hub.json").exists()

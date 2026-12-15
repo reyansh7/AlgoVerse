@@ -72,7 +72,7 @@ function SvgMark({ m, marker }: { m: FrameMark; marker: string }) {
   const op = m.opacity < 1 ? m.opacity : undefined;
   if (m.kind === "edge") {
     const hl = m.role === "link" || m.role === "current" || m.role === "visit";
-    return <line className={cls} x1={m.x} y1={m.y} x2={m.x2} y2={m.y2} opacity={op} markerEnd={m.arrow ? `url(#${marker}-arrow${hl ? "-hl" : ""})` : undefined} data-id={m.id} data-panel={m.panel} data-kind={m.kind} />;
+    return <line className={cls} x1={m.x} y1={m.y} x2={m.x2} y2={m.y2} opacity={op} markerEnd={m.arrow ? `url(#${marker}-arrow${hl ? "-hl" : ""})` : undefined} data-id={m.id} data-role={m.role} data-panel={m.panel} data-kind={m.kind} />;
   }
   if (m.kind === "text") {
     return <text className={cls} x={m.x} y={m.y} dy="0.35em" textAnchor={m.anchor ?? "middle"} fontSize={m.fs} opacity={op} data-id={m.id} data-panel={m.panel} data-kind={m.kind}>{m.label}</text>;
