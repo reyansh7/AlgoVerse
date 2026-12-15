@@ -8,6 +8,7 @@
  * values. Cross-language mode aligns equivalent milestones. Mutations prefer
  * plan-level edits before fingerprint extraction.
  */
+import type { EngineStep } from "./engine/engine";
 import { Replay } from "./replay";
 import { analyse, engineOf, type Analysis, type Step } from "./semantics";
 import type { IrStream } from "./stream";
@@ -47,10 +48,10 @@ function normOperands(s: string): string {
 }
 
 /** Fingerprint ops: oid-stripped paths + numeric/decision operand values. */
-export function opFingerprint(a: Analysis): string[] {
-  const eng = engineOf(a);
-  if (eng) {
-    return eng.steps.map((st) => {
+export function opFingerprint(a: Analysis, steps?: readonly EngineStep[]): string[] {
+  const list = steps ?? engineOf(a)?.steps;
+  if (list) {
+    return list.map((st) => {
       const op = st.op;
       const kind = op?.op ?? st.primitive;
       const vals = (op?.targets ?? []).map((t) => {
@@ -91,11 +92,11 @@ export function normMarkId(id: string): string {
     .replace(/^cmp:\d+>/, "cmp:_>");
 }
 
-export function relationshipFingerprint(a: Analysis): string[] {
-  const eng = engineOf(a);
-  if (!eng) return [];
+export function relationshipFingerprint(a: Analysis, steps?: readonly EngineStep[]): string[] {
+  const list = steps ?? engineOf(a)?.steps;
+  if (!list) return [];
   const out: string[] = [];
-  for (const st of eng.steps) {
+  for (const st of list) {
     const roles = st.hl.map(([id, role]) => `${role}:${normMarkId(id)}`).sort();
     if (roles.length) out.push(roles.join("|"));
   }
@@ -435,16 +436,15 @@ function firstDiverge(a: string[], b: string[]): string {
 export type ParityDim = "ops" | "ops_value" | "causal" | "rels" | "checks";
 
 /**
- * Mutate a planned Analysis's engine steps, then re-extract fingerprints.
+ * Mutate a cloned plan step list, then re-extract fingerprints.
  * Prefer this over string-level mutateDimension so regressions exercise the
- * real extractors. Restores the engine after fingerprinting.
+ * real extractors. Does not mutate the Engine (steps is readonly).
  */
 export function mutateAnalysis(stream: IrStream, a: Analysis, dim: ParityDim): SemanticFp {
   const eng = engineOf(a);
   if (!eng) return mutateDimension(semanticFingerprint(stream), dim);
 
-  const original = eng.steps;
-  const steps = original.map((st) => ({
+  const steps: EngineStep[] = eng.steps.map((st) => ({
     ...st,
     op: st.op
       ? {
@@ -455,61 +455,57 @@ export function mutateAnalysis(stream: IrStream, a: Analysis, dim: ParityDim): S
       : undefined,
     hl: st.hl.map(([id, role]) => [id, role] as [string, typeof role]),
   }));
-  eng.steps = steps;
-  try {
-    switch (dim) {
-      case "ops_value": {
-        const st = steps.find((s) => s.op?.decision?.operands);
-        if (st?.op?.decision) st.op.decision = { ...st.op.decision, operands: "999 > 999" };
-        else {
-          const cmp = steps.find((s) => s.op?.op === "compare");
-          if (cmp?.op) {
-            cmp.op = {
-              ...cmp.op,
-              decision: { expression: "MUTATED", operands: "999 > 1", outcome: true, confirmed: true },
-            };
-          }
+
+  switch (dim) {
+    case "ops_value": {
+      const st = steps.find((s) => s.op?.decision?.operands);
+      if (st?.op?.decision) st.op.decision = { ...st.op.decision, operands: "999 > 999" };
+      else {
+        const cmp = steps.find((s) => s.op?.op === "compare");
+        if (cmp?.op) {
+          cmp.op = {
+            ...cmp.op,
+            decision: { expression: "MUTATED", operands: "999 > 1", outcome: true, confirmed: true },
+          };
         }
-        break;
       }
-      case "ops": {
-        // Prefer reordering two decision steps (order); else drop one (multiplicity).
-        const idxs = steps.map((s, i) => (s.op && DECISION_OP.has(s.op.op) ? i : -1)).filter((i) => i >= 0);
-        if (idxs.length >= 2) {
-          const i = idxs[0]!, j = idxs[1]!;
-          const tmp = steps[i]!;
-          steps[i] = steps[j]!;
-          steps[j] = tmp;
-        } else if (idxs.length === 1) {
-          steps.splice(idxs[0]!, 1);
-        } else {
-          return mutateDimension(fingerprintOf(stream, a), "ops");
-        }
-        break;
-      }
-      case "rels": {
-        const st = steps.find((s) => s.hl.length > 0);
-        if (st) st.hl = st.hl.map(([id, role], n) => (n === 0 ? (["o:999:999", role] as typeof st.hl[0]) : [id, role]));
-        else return mutateDimension(fingerprintOf(stream, a), "rels");
-        break;
-      }
-      case "causal":
-      case "checks":
-        return mutateDimension(fingerprintOf(stream, a), dim);
+      break;
     }
-    return fingerprintOf(stream, a);
-  } finally {
-    eng.steps = original;
+    case "ops": {
+      // Prefer reordering two decision steps (order); else drop one (multiplicity).
+      const idxs = steps.map((s, i) => (s.op && DECISION_OP.has(s.op.op) ? i : -1)).filter((i) => i >= 0);
+      if (idxs.length >= 2) {
+        const i = idxs[0]!, j = idxs[1]!;
+        const tmp = steps[i]!;
+        steps[i] = steps[j]!;
+        steps[j] = tmp;
+      } else if (idxs.length === 1) {
+        steps.splice(idxs[0]!, 1);
+      } else {
+        return mutateDimension(fingerprintOf(stream, a), "ops");
+      }
+      break;
+    }
+    case "rels": {
+      const st = steps.find((s) => s.hl.length > 0);
+      if (st) st.hl = st.hl.map(([id, role], n) => (n === 0 ? (["o:999:999", role] as typeof st.hl[0]) : [id, role]));
+      else return mutateDimension(fingerprintOf(stream, a), "rels");
+      break;
+    }
+    case "causal":
+    case "checks":
+      return mutateDimension(fingerprintOf(stream, a), dim);
   }
+  return fingerprintOf(stream, a, steps);
 }
 
-/** Fingerprint an already-analysed plan (mutations apply before this). */
-export function fingerprintOf(stream: IrStream, a: Analysis): SemanticFp {
+/** Fingerprint an already-analysed plan (optional mutated engine steps). */
+export function fingerprintOf(stream: IrStream, a: Analysis, steps?: readonly EngineStep[]): SemanticFp {
   return {
     scene: a.scene,
-    ops: opFingerprint(a),
+    ops: opFingerprint(a, steps),
     causal: causalFingerprint(stream, a),
-    rels: relationshipFingerprint(a),
+    rels: relationshipFingerprint(a, steps),
     checks: checkpointFingerprint(stream, a),
   };
 }
