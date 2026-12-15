@@ -16,8 +16,8 @@ async function seekSentence(page: import("@playwright/test").Page, part: string)
 }
 
 test("Java jump highlights the causing statement and explains an unchanged maximum", async ({ page }) => {
-  const source = join(root, "Main.java");
-  test.skip(!existsSync(source), "Main.java is a local program and is not in the repository");
+  const source = join(root, "studio", "fixtures", "java-jump", "Main.java");
+  test.skip(!existsSync(source), "studio/fixtures/java-jump/Main.java is missing");
   const rec = record(source, join(process.env.TEMP ?? "/tmp", "av-causal-java.avtrace"));
   const srv = await serveStudio();
   try {

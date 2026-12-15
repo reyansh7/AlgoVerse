@@ -126,25 +126,30 @@ The 2026-12-15 review (Java Jump Game II, Java minimum window, Java farmland, Py
 PowerShell. The toolchain path is this machine's; a cloud agent needs its own compilers and `ALGOVERSE_OPEN=0`.
 
 ```powershell
+$Root = "C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse"  # adjust to your checkout
+Set-Location $Root
 $env:ALGOVERSE_TOOLCHAIN_DIR = "C:/Users/reyan/Algoverse-m2-staging/toolchains"
 $env:ALGOVERSE_OPEN = "0"
-$env:PYTHONPATH = "sdk\python"
+$env:PYTHONPATH = Join-Path $Root "sdk\python"
 
 node scripts/check-no-algorithm-branching.mjs
-cd packages/trace; npm test
-cd sdk/python; python -m pytest -q
-cd studio; npm run build
+Push-Location (Join-Path $Root "packages\trace"); npm test; Pop-Location
+Push-Location (Join-Path $Root "sdk\python"); python -m pytest -q; Pop-Location
+Push-Location (Join-Path $Root "studio"); npm run build; Pop-Location
 $env:PLAYWRIGHT_BROWSERS_PATH = "$env:LOCALAPPDATA\ms-playwright"
 $env:PW_CHANNEL = "chrome"
+Push-Location (Join-Path $Root "studio")
 npx playwright test e2e/causal-line.spec.ts
-python -m algoverse run --no-open --save "$env:TEMP\trace.avtrace" path\to\program
+Pop-Location
+# Tracked fixture (also used by CI): studio/fixtures/java-jump/Main.java
+python -m algoverse run --no-open --save "$env:TEMP\trace.avtrace" (Join-Path $Root "studio\fixtures\java-jump\Main.java")
 ```
 
 `python -m pytest -q` from `sdk/python` is about 10 minutes. `python benchmarks/unseen/run.py` is the 150-program check. Studio tests that import the engine use the TypeScript source; the product the user sees is the last `npm run build`.
 
 ## Left uncommitted on purpose
 
-- `Main.java`, `test_algo.py`
+- Root `Main.java` scratch copies (the tracked fixture is `studio/fixtures/java-jump/Main.java`), `test_algo.py`
 - `sdk/python/tests_gate/test_repeated_library_call.py`
 - `PERFORMANCE_REPORT.md`
 - `benchmarks/unseen/results.json`, `benchmarks/fresh/results.json`

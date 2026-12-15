@@ -136,7 +136,8 @@ const WORKLOADS: W[] = [
   },
   {
     name: "map", script: "examples/m5/map_count.py", title: /Count/, panels: "map",
-    middle: /^(Insert a value|Set a value|Create the map)/,
+    // Narration names the key and value (`Insert a = 1`, `Set a from 1 to 2`).
+    middle: /^(Insert .+ = |Set .+ to |Create the map|Delete )/,
     record: true,
     check: async (page) => {
       await expect(page.locator('g.m-panel[data-kind="map"]')).toHaveCount(1);

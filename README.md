@@ -219,7 +219,8 @@ the benchmark programs, from [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md):
 | C++ | 4 to 5 s | about 1.5 s |
 
 C++ on Windows is slow because every executed line is a debugger stop and none are skipped. Beyond
-roughly 100 steps it takes tens of seconds. Deep recursion costs more in every language.
+roughly 100 steps the median is a few seconds; long runs and deep recursion can stretch into tens of
+seconds as a tail cost. Deep recursion costs more in every language.
 
 ## How it works
 
@@ -306,8 +307,9 @@ and capabilities only after the new implementation is verified.
   current step. Output written below the language's normal streams is not copied.
 - This is a beta. A program unlike the benchmark programs may be shown wrongly. Where AlgoVerse
   knows it could not read something, it says so and marks the recording incomplete.
-- A recording and an exported HTML file contain every value and every printed line. Do not share
-  them if the program handled secrets.
+- A recording and an exported HTML file contain observed values and captured output (each stream
+  is capped at 256 KiB; truncation is recorded as a gap). Do not share them if the program handled
+  secrets.
 - The original Next.js web app is archived in [`legacy/web-app`](legacy/web-app/README.md). It is
   unsupported and has known vulnerable dependencies; do not run it.
 
@@ -338,8 +340,9 @@ checks to run and where a change belongs. Please follow the [Code of Conduct](CO
 ## Security
 
 AlgoVerse is not a sandbox, and the beta has not had an independent security review. The local
-Studio server listens on `127.0.0.1` only and requires a per-launch token. Nothing is sent off the
-machine. See [SECURITY.md](SECURITY.md), including how to report a vulnerability privately.
+Studio server listens on `127.0.0.1` only. Each browser launch receives a one-time code that redeems
+for the hub process's API token (one token per hub, reused across programs on that hub). Nothing is
+sent off the machine. See [SECURITY.md](SECURITY.md), including how to report a vulnerability privately.
 
 ## License
 

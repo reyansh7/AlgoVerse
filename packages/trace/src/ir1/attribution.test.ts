@@ -31,6 +31,25 @@ const SRC = [
 
 const lines = (text: string) => (loc?: { f: number; l: number }) => (loc ? text.split("\n")[loc.l - 1] ?? "" : "");
 
+test("equality and comparisons are not treated as assignments", () => {
+  assert.equal(assignsName("if (x == 1) {", "x"), false);
+  assert.equal(assignsName("if (x != 1) {", "x"), false);
+  assert.equal(assignsName("while (x <= 1) {", "x"), false);
+  assert.equal(assignsName("x = 1;", "x"), true);
+  assert.equal(assignsName("x += 1;", "x"), true);
+});
+
+test("a for-loop binding does not reuse an older initializer as the cause", () => {
+  const text = "x = 0\nfor x in [1, 2]:\n  print(x)\n";
+  const events: IrEvent[] = [
+    { seq: 1, t: 1, p: "observed", k: "line", fr: 1, loc: { f: 1, l: 1 } },
+    { seq: 2, t: 2, p: "observed", k: "var.set", fr: 1, name: "x", v: { t: "int", v: 0 }, loc: { f: 1, l: 1 } },
+    { seq: 3, t: 3, p: "observed", k: "line", fr: 1, loc: { f: 1, l: 2 } },
+    { seq: 4, t: 4, p: "observed", k: "var.set", fr: 1, name: "x", v: { t: "int", v: 1 }, loc: { f: 1, l: 2 } },
+  ];
+  assert.deepEqual(causalLoc(events, events[3], lines(text)), { f: 1, l: 2 });
+});
+
 test("a store observed on the next line is attributed to the statement that writes it", () => {
   const text = SRC;
   const ev = (seq: number, k: string, extra: Record<string, unknown>) =>

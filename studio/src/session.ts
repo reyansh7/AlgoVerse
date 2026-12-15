@@ -24,6 +24,8 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
   let legacy: LegacyLoad | null = null;
   let analysedPrefix = -1;
   let grain: AnalyseOptions["grain"] = "semantic";
+  /** Grain that `analysedPrefix` was computed for (cache key with prefix). */
+  let analysedGrain: AnalyseOptions["grain"] = grain;
 
   function post(m: FromWorker) {
     emit(m);
@@ -41,6 +43,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
     current = null;
     legacy = null;
     analysedPrefix = -1;
+    analysedGrain = "semantic";
     grain = "semantic";
   }
 
@@ -81,13 +84,26 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
   }
 
   function snapshot() {
-    timer = null;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
     const n = stream.events.length;
     const live = !stream.complete;
-    if (live && n > LIVE_PREFIX && analysedPrefix === LIVE_PREFIX && current) return;
+    // Cache is keyed by both prefix and grain so a grain switch re-analyses.
+    if (
+      live &&
+      n > LIVE_PREFIX &&
+      analysedPrefix === LIVE_PREFIX &&
+      analysedGrain === grain &&
+      current
+    ) {
+      return;
+    }
     lastPost = performance.now();
     const view = live && n > LIVE_PREFIX ? (Object.create(stream, { events: { value: stream.events.slice(0, LIVE_PREFIX) } }) as typeof stream) : stream;
     analysedPrefix = view === stream ? -1 : LIVE_PREFIX;
+    analysedGrain = grain;
     let analysis: Analysis;
     try {
       analysis = analyse(view, { grain });

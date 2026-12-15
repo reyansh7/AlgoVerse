@@ -94,12 +94,13 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
   const use: "svg" | "canvas" = renderer === "auto" ? (marks > SVG_MAX_MARKS ? "canvas" : "svg") : renderer;
   useEffect(() => { if (f) onRenderer?.(use, marks); }, [use, marks, f, onRenderer]);
   if (!f) return <div className="engine-wrap" ref={wrap} data-ready="false" />;
-  const label = `${f.panels.map((p) => p.title).join(", ")}`;
+  const visible = f.panels.filter((p) => !p.hidden);
+  const label = `${visible.map((p) => p.title).join(", ")}`;
   const fit = () => { setZoom(1); setPan({ x: 0, y: 0 }); setFocus(null); };
   const surface = use === "canvas" ? <CanvasMarks frame={f} label={label} />
     : narrow ? (
       <div className="engine-stack">
-        {f.panels.map((p, i) => (
+        {visible.map((p, i) => (
           <SvgMarks key={p.id} frame={f} label={p.title} panelId={p.id} marker={`s${i}`} />
         ))}
       </div>

@@ -17,26 +17,39 @@ export function assignsName(line: string, name: string): boolean {
   const id = `(^|[^\\w.])${n}\\b`;
   if (new RegExp(`${id}\\s*(\\+\\+|--)`).test(body)) return true;
   if (new RegExp(`(^|[^\\w.])(\\+\\+|--)\\s*${n}\\b`).test(body)) return true;
-  if (new RegExp(`${id}\\s*([+\\-*/%]?=)`).test(body)) return true;
+  // `=` / `+=` / …, but not `==`, `!=`, `<=`, `>=`.
+  if (new RegExp(`${id}\\s*(?:[+\\-*/%]=|=(?!=))`).test(body)) return true;
   return false;
 }
 
 /**
  * Line to highlight for a `var.set`. The observed line wins when it assigns
- * the name. Otherwise the newest earlier stop in the same frame whose source
- * assigns it. If no stop does, and exactly one source line between the
- * previous stop and this one assigns it, that line is the cause.
+ * the name and the store is not a delayed debugger snapshot of a later write.
+ * Otherwise the newest earlier stop in the same frame whose source assigns it,
+ * limited to the current execution interval (frame enter/exit and intervening
+ * stops that bind the name). If no stop does, and exactly one source line
+ * between the previous stop and this one assigns it, that line is the cause.
  */
 export function causalLoc(
   events: IrEvent[],
   e: IrEvent,
   lineAt: (loc: { f: number; l: number } | undefined) => string,
+  atIndex?: number,
 ): { f: number; l: number } | undefined {
   if (e.k !== "var.set" || e.loc?.f === undefined || e.loc.l === undefined) return undefined;
   const observed = { f: e.loc.f, l: e.loc.l };
-  if (assignsName(lineAt(observed), e.name)) return observed;
+  const observedLine = lineAt(observed);
+  // Delayed debugger stores (JDI): the stop lands on a writing line before that
+  // line runs, so the recorded value is still the previous one. Prefer the
+  // preceding executed writer when the observed line would narrate a regression.
+  const delayed =
+    assignsName(observedLine, e.name) &&
+    e.v !== undefined &&
+    priorValueContradicts(events, e, atIndex);
+  if (assignsName(observedLine, e.name) && !delayed) return observed;
   let prevStop: { f: number; l: number } | undefined;
-  for (let i = events.length - 1; i >= 0; i--) {
+  const start = resolveEventIndex(events, e, atIndex);
+  for (let i = start - 1; i >= 0; i--) {
     const n = events[i];
     if (n.seq >= e.seq) continue;
     if (n.fr !== undefined && e.fr !== undefined && n.fr !== e.fr) continue;
@@ -45,6 +58,9 @@ export function causalLoc(
     const loc = { f: n.loc.f, l: n.loc.l };
     prevStop ??= loc;
     if (assignsName(lineAt(loc), e.name)) return loc;
+    // Nearest preceding stop that does not write this name ends the interval.
+    // Do not reuse an older assignment beyond it (e.g. `x = 0` before `for x in …`).
+    break;
   }
   if (!prevStop || prevStop.f !== observed.f || prevStop.l >= observed.l) return observed;
   const hits: { f: number; l: number }[] = [];
@@ -53,4 +69,31 @@ export function causalLoc(
     if (assignsName(lineAt(loc), e.name)) hits.push(loc);
   }
   return hits.length === 1 ? hits[0] : observed;
+}
+
+function resolveEventIndex(events: IrEvent[], e: IrEvent, atIndex?: number): number {
+  if (atIndex !== undefined && events[atIndex] === e) return atIndex;
+  if (atIndex !== undefined && events[atIndex]?.seq === e.seq) return atIndex;
+  for (let i = events.length - 1; i >= 0; i--) if (events[i] === e || events[i]?.seq === e.seq) return i;
+  return events.length;
+}
+
+/** True when an earlier store of the same name already holds `e.v` (delayed stop). */
+function priorValueContradicts(events: IrEvent[], e: IrEvent, atIndex?: number): boolean {
+  if (e.k !== "var.set" || e.v === undefined) return false;
+  const start = resolveEventIndex(events, e, atIndex);
+  const key = valueKey(e.v);
+  for (let i = start - 1; i >= 0; i--) {
+    const n = events[i];
+    if (n.fr !== undefined && e.fr !== undefined && n.fr !== e.fr) continue;
+    if (n.k === "frame.enter" || n.k === "frame.exit") break;
+    if (n.k !== "var.set" || n.name !== e.name || n.v === undefined) continue;
+    return valueKey(n.v) === key;
+  }
+  return false;
+}
+
+function valueKey(v: { t: string; v?: unknown; oid?: number }): string {
+  if (v.t === "ref") return `ref:${v.oid ?? ""}`;
+  return `${v.t}:${JSON.stringify(v.v)}`;
 }
