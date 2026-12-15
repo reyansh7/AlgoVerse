@@ -1,12 +1,12 @@
 /**
- * Semantic plan fingerprints for cross-language / mutation parity.
- * Dimensions: scene, ops (kind+operands), causal lines, relationships, checkpoints.
+ * Semantic plan fingerprints — a regression harness, not a proof of equivalence.
+ * Dimensions: scene, ops (kind+paths+operand values), causal lines, relationships, checkpoints.
  *
  * One acceptance contract (`diffSemantic`) rejects wrong operands, missing
- * required operations, wrong causal relationships, and wrong reconstructed
- * values. Cross-language mode aligns equivalent milestones (oid-stripped paths,
- * identifier-normalized causal shapes, content checkpoints). Mutation tests
- * use that same contract.
+ * required operations (ordered sequences with multiplicity), wrong relationship
+ * endpoints (oid-normalized), wrong causal shapes, and wrong reconstructed
+ * values. Cross-language mode aligns equivalent milestones. Mutations prefer
+ * plan-level edits before fingerprint extraction.
  */
 import { Replay } from "./replay";
 import { analyse, engineOf, type Analysis, type Step } from "./semantics";
@@ -41,7 +41,12 @@ export function normLine(s: string): string {
     .toLowerCase();
 }
 
-/** Fingerprint ops with oid stripped so py/cpp/java path milestones align. */
+/** Normalize decision operand text so "1 > 3" and "1>3" align across langs. */
+function normOperands(s: string): string {
+  return s.replace(/\s+/g, "");
+}
+
+/** Fingerprint ops: oid-stripped paths + numeric/decision operand values. */
 export function opFingerprint(a: Analysis): string[] {
   const eng = engineOf(a);
   if (eng) {
@@ -53,7 +58,8 @@ export function opFingerprint(a: Analysis): string[] {
         // Path only — adapter oid allocation is not a semantic difference.
         return path ? `[${path}]` : "";
       }).join(",");
-      return `${kind}:${vals}`;
+      const value = op?.decision?.operands ? `#${normOperands(op.decision.operands)}` : "";
+      return `${kind}:${vals}${value}`;
     });
   }
   return a.steps.map((st) => `${st.tone}:${(st as Step & { label?: string }).label ?? ""}`);
@@ -73,13 +79,24 @@ export function causalFingerprint(stream: IrStream, a: Analysis): string[] {
   return out;
 }
 
+/** Strip adapter oids but keep slot/path endpoints so wrong cells still diverge. */
+export function normMarkId(id: string): string {
+  return id
+    .replace(/^o:\d+(?=:)/, "o:_")
+    .replace(/^n:\d+/, "n:_")
+    .replace(/^s:\d+/, "s:_")
+    .replace(/^e:\d+>/, "e:_>")
+    .replace(/>(\d+)$/, ">_")
+    .replace(/^arc:\d+:/, "arc:_:")
+    .replace(/^cmp:\d+>/, "cmp:_>");
+}
+
 export function relationshipFingerprint(a: Analysis): string[] {
   const eng = engineOf(a);
   if (!eng) return [];
   const out: string[] = [];
   for (const st of eng.steps) {
-    // Role + mark kind only — oid suffixes differ across adapters.
-    const roles = st.hl.map(([id, role]) => `${role}:${id.replace(/:\d+/g, ":_")}`).sort();
+    const roles = st.hl.map(([id, role]) => `${role}:${normMarkId(id)}`).sort();
     if (roles.length) out.push(roles.join("|"));
   }
   return out;
@@ -171,33 +188,49 @@ function setEq(a: Set<string>, b: Set<string>): boolean {
   return true;
 }
 
-/** Decision path milestones + alien payloads (wrong operands). */
-export function opMilestones(ops: string[]): { decision: Set<string>; kinds: Set<string>; alien: Set<string> } {
-  const decision = new Set<string>();
-  const kinds = new Set<string>();
-  const alien = new Set<string>();
+/**
+ * Decision milestones as an ordered sequence (multiplicity preserved) plus
+ * alien payloads (wrong / non-structural operands). Value suffix `#…` is part
+ * of the milestone token so wrong numeric operands diverge.
+ */
+export function opMilestones(ops: string[]): { decision: string[]; kinds: string[]; alien: string[] } {
+  const decision: string[] = [];
+  const kinds: string[] = [];
+  const alien: string[] = [];
+  const kindSeen = new Set<string>();
   for (const o of ops) {
     const kind = o.split(":")[0]!;
     if (!kind || SKIP_OP.has(kind)) continue;
-    kinds.add(kind);
+    if (!kindSeen.has(kind)) {
+      kindSeen.add(kind);
+      kinds.push(kind);
+    }
     const rest = o.slice(kind.length + 1);
     const paths = [...rest.matchAll(/\[([^\]]*)\]/g)].map((m) => m[1]!);
-    // Structural payloads look like `[0]` / `[1],[2]` / empty. Anything else is alien.
-    const structural = rest === "" || /^(\[\d+(?:\.\d+)*\])(,\[\d+(?:\.\d+)*\])*$/.test(rest);
-    if (!structural) alien.add(`${kind}:${rest}`);
-    if (DECISION_OP.has(kind) && paths.length) decision.add(`${kind}:[${paths.join(",")}]`);
+    const value = (rest.match(/#(.+)$/) ?? [])[1];
+    const pathPart = paths.length ? `[${paths.join(",")}]` : "";
+    // Structural = paths and/or a value suffix. Bare MUTATED_VALUE (no paths) is alien.
+    const structural =
+      rest === "" ||
+      /^(\[\d+(?:\.\d+)*\])(,\[\d+(?:\.\d+)*\])*(#.*)?$/.test(rest) ||
+      /^#/.test(rest);
+    if (!structural) alien.push(`${kind}:${rest}`);
+    else if (value && !/^[\d.<>=!+\-*/|&]+$/.test(value) && value.includes("MUTATED")) alien.push(`${kind}:${rest}`);
+    if (DECISION_OP.has(kind) && (paths.length || value)) {
+      decision.push(`${kind}:${pathPart}${value ? `#${value}` : ""}`);
+    }
   }
   return { decision, kinds, alien };
 }
 
-/** Soft kind-bag helper kept for dump-plans / diagnostics. */
+/** Ordered decision sequences + alien payloads (dump-plans / diagnostics). */
 export function opsClose(a: string[], b: string[]): boolean {
   const A = opMilestones(a);
   const B = opMilestones(b);
-  if (!setEq(A.decision, B.decision)) return false;
-  if (!setEq(A.alien, B.alien)) return false;
+  if (!sameSeq(A.decision, B.decision)) return false;
+  if (!sameSeq(A.alien, B.alien)) return false;
   for (const k of DECISION_OP) {
-    if (A.kinds.has(k) !== B.kinds.has(k)) return false;
+    if (A.kinds.includes(k) !== B.kinds.includes(k)) return false;
   }
   return true;
 }
@@ -301,12 +334,24 @@ export function causalClose(a: string[], b: string[]): boolean {
   return setEq(A, B);
 }
 
-/** Relationship role bags — oid-normalized role types. */
+/**
+ * Relationship endpoints: role + oid-normalized mark id (slot kept).
+ * Adapter density may add extra marks on one side — allow subset. Fail when each
+ * side has unique endpoints (conflicting cells) so a wrong endpoint still rejects.
+ */
 export function relsClose(a: string[], b: string[]): boolean {
   if (!a.length && !b.length) return true;
   if (!a.length || !b.length) return a.length + b.length < 4;
-  const roles = (xs: string[]) => new Set(xs.flatMap((row) => row.split("|").map((p) => p.split(":")[0]!)));
-  return setEq(roles(a), roles(b));
+  const tokens = (xs: string[]) => {
+    const out: string[] = [];
+    for (const row of xs) for (const p of row.split("|")) out.push(p);
+    return new Set(out);
+  };
+  const A = tokens(a);
+  const B = tokens(b);
+  const onlyA = [...A].filter((x) => !B.has(x));
+  const onlyB = [...B].filter((x) => !A.has(x));
+  return onlyA.length === 0 || onlyB.length === 0;
 }
 
 export type ParityMode = "strict" | "crosslang";
@@ -319,11 +364,11 @@ export type ParityDiff = {
 /**
  * Compare two semantic fingerprints. Returns specific diffs (empty = parity OK).
  *
- * Both modes reject wrong operands, missing required ops, wrong causal shapes,
- * and wrong reconstructed checkpoint contents. `strict` additionally requires
- * exact sequence equality (same-language clones). `crosslang` aligns milestones
- * across adapter density / naming. Mutation harness uses `crosslang` — the same
- * acceptance contract as cross-language CI.
+ * Both modes reject wrong operands, missing/reordered required ops (ordered
+ * sequences with multiplicity), wrong relationship endpoints, wrong causal
+ * shapes, and wrong reconstructed checkpoint contents. `strict` additionally
+ * requires exact raw sequence equality. `crosslang` is the acceptance contract
+ * used by mutation tests — a regression harness, not a proof.
  */
 export function diffSemantic(a: SemanticFp, b: SemanticFp, mode: ParityMode = "strict"): ParityDiff[] {
   const fail: ParityDiff[] = [];
@@ -331,13 +376,18 @@ export function diffSemantic(a: SemanticFp, b: SemanticFp, mode: ParityMode = "s
 
   const A = opMilestones(a.ops);
   const B = opMilestones(b.ops);
-  if (!setEq(A.alien, B.alien)) {
-    fail.push({ dimension: "ops_value", detail: `operands ${[...A.alien].join("|") || "∅"}≠${[...B.alien].join("|") || "∅"}` });
-  } else if (!setEq(A.decision, B.decision)) {
-    fail.push({ dimension: "ops", detail: `decision ${[...A.decision].sort().join(",") || "∅"}≠${[...B.decision].sort().join(",") || "∅"}` });
+  if (!sameSeq(A.alien, B.alien)) {
+    fail.push({ dimension: "ops_value", detail: `operands ${A.alien.join("|") || "∅"}≠${B.alien.join("|") || "∅"}` });
+  } else if (!sameSeq(A.decision, B.decision)) {
+    const stripVal = (s: string) => s.replace(/#.*$/, "");
+    if (sameSeq(A.decision.map(stripVal), B.decision.map(stripVal))) {
+      fail.push({ dimension: "ops_value", detail: `values ${firstDiverge(A.decision, B.decision)}` });
+    } else {
+      fail.push({ dimension: "ops", detail: `decision ${firstDiverge(A.decision, B.decision)}` });
+    }
   } else {
     for (const k of DECISION_OP) {
-      if (A.kinds.has(k) !== B.kinds.has(k)) {
+      if (A.kinds.includes(k) !== B.kinds.includes(k)) {
         fail.push({ dimension: "ops", detail: `missing kind ${k}` });
         break;
       }
@@ -366,7 +416,7 @@ export function diffSemantic(a: SemanticFp, b: SemanticFp, mode: ParityMode = "s
         detail: `shapes ${[...causalMilestones(a.causal)].sort().join(" | ")}≠${[...causalMilestones(b.causal)].sort().join(" | ")}`,
       });
     }
-    if (!relsClose(a.rels, b.rels)) fail.push({ dimension: "rels", detail: "relationship role bags diverge" });
+    if (!relsClose(a.rels, b.rels)) fail.push({ dimension: "rels", detail: "relationship endpoints diverge" });
   }
 
   // Checkpoints always compare reconstructed contents (both modes).
@@ -382,10 +432,92 @@ function firstDiverge(a: string[], b: string[]): string {
   return "equal";
 }
 
-/** Mutate a single dimension of a fingerprint (clone). Used by mutation tests + dump-plans --broken. */
+export type ParityDim = "ops" | "ops_value" | "causal" | "rels" | "checks";
+
+/**
+ * Mutate a planned Analysis's engine steps, then re-extract fingerprints.
+ * Prefer this over string-level mutateDimension so regressions exercise the
+ * real extractors. Restores the engine after fingerprinting.
+ */
+export function mutateAnalysis(stream: IrStream, a: Analysis, dim: ParityDim): SemanticFp {
+  const eng = engineOf(a);
+  if (!eng) return mutateDimension(semanticFingerprint(stream), dim);
+
+  const original = eng.steps;
+  const steps = original.map((st) => ({
+    ...st,
+    op: st.op
+      ? {
+          ...st.op,
+          targets: st.op.targets.map((t) => ({ ...t, path: t.path ? [...t.path] : undefined })),
+          decision: st.op.decision ? { ...st.op.decision } : undefined,
+        }
+      : undefined,
+    hl: st.hl.map(([id, role]) => [id, role] as [string, typeof role]),
+  }));
+  eng.steps = steps;
+  try {
+    switch (dim) {
+      case "ops_value": {
+        const st = steps.find((s) => s.op?.decision?.operands);
+        if (st?.op?.decision) st.op.decision = { ...st.op.decision, operands: "999 > 999" };
+        else {
+          const cmp = steps.find((s) => s.op?.op === "compare");
+          if (cmp?.op) {
+            cmp.op = {
+              ...cmp.op,
+              decision: { expression: "MUTATED", operands: "999 > 1", outcome: true, confirmed: true },
+            };
+          }
+        }
+        break;
+      }
+      case "ops": {
+        // Prefer reordering two decision steps (order); else drop one (multiplicity).
+        const idxs = steps.map((s, i) => (s.op && DECISION_OP.has(s.op.op) ? i : -1)).filter((i) => i >= 0);
+        if (idxs.length >= 2) {
+          const i = idxs[0]!, j = idxs[1]!;
+          const tmp = steps[i]!;
+          steps[i] = steps[j]!;
+          steps[j] = tmp;
+        } else if (idxs.length === 1) {
+          steps.splice(idxs[0]!, 1);
+        } else {
+          return mutateDimension(fingerprintOf(stream, a), "ops");
+        }
+        break;
+      }
+      case "rels": {
+        const st = steps.find((s) => s.hl.length > 0);
+        if (st) st.hl = st.hl.map(([id, role], n) => (n === 0 ? (["o:999:999", role] as typeof st.hl[0]) : [id, role]));
+        else return mutateDimension(fingerprintOf(stream, a), "rels");
+        break;
+      }
+      case "causal":
+      case "checks":
+        return mutateDimension(fingerprintOf(stream, a), dim);
+    }
+    return fingerprintOf(stream, a);
+  } finally {
+    eng.steps = original;
+  }
+}
+
+/** Fingerprint an already-analysed plan (mutations apply before this). */
+export function fingerprintOf(stream: IrStream, a: Analysis): SemanticFp {
+  return {
+    scene: a.scene,
+    ops: opFingerprint(a),
+    causal: causalFingerprint(stream, a),
+    rels: relationshipFingerprint(a),
+    checks: checkpointFingerprint(stream, a),
+  };
+}
+
+/** Mutate a single dimension of a fingerprint (clone). dump-plans --broken + fallback. */
 export function mutateDimension(
   fp: SemanticFp,
-  dim: "ops" | "ops_value" | "causal" | "rels" | "checks",
+  dim: ParityDim,
 ): SemanticFp {
   const out: SemanticFp = {
     scene: fp.scene,
@@ -396,7 +528,7 @@ export function mutateDimension(
   };
   switch (dim) {
     case "ops": {
-      // Drop a path-bearing decision op, or inject a spurious one — must change milestones.
+      // Drop one path-bearing decision op from an ordered sequence (multiplicity).
       const i = out.ops.findIndex((o) => {
         const k = o.split(":")[0]!;
         return DECISION_OP.has(k) && /\[[^\]]+\]/.test(o);
@@ -406,24 +538,31 @@ export function mutateDimension(
       break;
     }
     case "ops_value": {
-      // Keep kind, alter operand/value payload — acceptance must reject this.
-      const i = out.ops.findIndex((o) => o.includes("["));
+      // Keep path, alter numeric operand value — acceptance must reject this.
+      const i = out.ops.findIndex((o) => /#/.test(o) || /\[[^\]]+\]/.test(o));
       if (i >= 0) {
         const kind = out.ops[i]!.split(":")[0]!;
-        out.ops[i] = `${kind}:MUTATED_VALUE`;
+        const paths = [...out.ops[i]!.matchAll(/\[([^\]]*)\]/g)].map((m) => `[${m[1]}]`).join(",");
+        out.ops[i] = paths ? `${kind}:${paths}#999>999` : `${kind}:MUTATED_VALUE`;
       } else {
         out.ops = ["swap:MUTATED_VALUE"];
       }
       break;
     }
     case "causal": {
-      // Inject a guard that cannot appear in an honest plan (same contract as crosslang).
       out.causal = ["if MUTATED_GUARD != OK", ...out.causal];
       break;
     }
     case "rels": {
-      // New role type — role-bag equality must fail under the acceptance contract.
-      out.rels = ["alien_role:MUTATED", ...out.rels];
+      // Wrong endpoint id (normalized) — endpoint bag equality must fail.
+      if (out.rels.length) {
+        const row = out.rels[0]!.split("|");
+        row[0] = row[0]!.replace(/:.*$/, ":999:999").replace(/^[^:]*/, (r) => r);
+        // Force a concrete wrong endpoint token.
+        out.rels[0] = `focus:o:999:999`;
+      } else {
+        out.rels = ["focus:o:999:999"];
+      }
       break;
     }
     case "checks": {

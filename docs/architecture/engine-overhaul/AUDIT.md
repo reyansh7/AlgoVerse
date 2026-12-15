@@ -46,14 +46,15 @@ Single numeric arrays use Engine steps + `arrayPresentationMeta` (legend only).
 Graphs use Engine + `graphPresentationMeta`. Generic uses
 `plan({ presentation: "generic" })` via thin `Engine.genericSteps` /
 `analyseGeneric` adapters (shared state reconstruction, grain, indexed
-`causalLoc` — not a second event loop).
+`causalLoc` — not a second event loop). Generic keeps narration-bearing
+compare/selection ops with marks cleared; it does not blank all recognition.
 
 ## Workstream status
 
 | Stream | Status | Notes |
 | --- | --- | --- |
-| Cross-lang parity | pass | Acceptance contract rejects wrong operands / missing decision paths / wrong causal core / wrong checkpoint contents; mutations use the same `crosslang` contract |
-| A. Unified engine | pass | Structure + generic share `Engine.plan`; M2 planners deleted |
+| Cross-lang parity | pass (harness) | Regression harness (not proof): ordered decision sequences + operand values; endpoint bags; plan-level mutations. Limits: causal shape set unordered; non-decision density; rel timeline order |
+| A. Unified engine | pass | Structure + generic share `Engine.plan`; generic keeps compare/selection narration; M2 planners deleted |
 | B. Relationships / windows | pass | slice/while/for windows; `role=range`; Jump `l`/`r`; Studio strwindow evidence |
 | C. Step planning grains | pass | Cap omitted includes current+tail (loop index); grain tests; recursive `npm test` |
 | D. Animation primitives | pass | CAP_CELLS; contentViewBox; empty map/set muted rect; browser non-blank probes |
@@ -70,6 +71,8 @@ See `CODERABBIT.md` (all 28). CR-05/27 fixed; explainLoopLine while/for-only; co
 
 ## Limitations
 
+- Semantic parity is a **regression harness**, not a proof: it catches wrong operands, reorders, missing repeated decision ops, wrong endpoints, and wrong checkpoint contents under `crosslang`, but causal milestones remain an unordered shape set, and adapters may still differ in non-decision op / mark density and relationship timeline order.
+- Generic presentation draws no structure panels/marks; it still narrates recognised compares/selections (and var.set Keep/Update). Structure-only ops (swap/visit/…) stay structure-scene.
 - Step counts still differ across languages (OK per brief); sentences differ by source text.
 - Windows/spans need more Studio coverage for string panels.
 - Animation: empty secondary panels still reserve space (intentional seek stability).

@@ -2729,11 +2729,21 @@ def trace_native(
                 # the process actually exits — one continue only reaches the next
                 # catchpoint / SIGABRT stop, and killing there forces status 1
                 # instead of abort (-6) or a custom terminate _Exit.
+                #
+                # Root cause of CI boom.cpp 120s hangs: this drain used to ignore
+                # ALGOVERSE_RUN_TIMEOUT and could burn up to 64 × run_timeout (15s)
+                # on hung continues before returning. Honour the wall-clock deadline
+                # and use a short per-continue timeout so a stuck GDB cannot
+                # monopolise the Playwright budget.
                 if uncaught:
                     finished = False
+                    drain_timeout = min(run_timeout, 3.0) if deadline is not None else min(run_timeout, 5.0)
                     for _ in range(64):
+                        if deadline is not None and time.monotonic() > deadline:
+                            timed_out = True
+                            break
                         try:
-                            current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+                            current = sess.cmd("-exec-continue", running=True, timeout=drain_timeout)
                         except Exception:  # noqa: BLE001 - debugger may already be dying
                             current = []
                         maybe = _exit_from(current)
@@ -2762,7 +2772,9 @@ def trace_native(
                             sess.cli("kill")
                         except Exception:  # noqa: BLE001
                             pass
-                        if not exit_code:
+                        if timed_out:
+                            pass  # session.end outcome set below from timed_out
+                        elif not exit_code:
                             exit_code = _fatal_status(last_signal or "SIGABRT", last_fault, 0) if last_signal else 1
                     break
             elif exception_kind == "rust":

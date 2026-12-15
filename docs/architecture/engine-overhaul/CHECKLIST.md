@@ -6,8 +6,8 @@ Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 | --- | --- | --- |
 | No algorithm-specific handlers | pass | architecture gate clean |
 | No fabricated execution evidence | pass | none locals not narrated; transfer needs read evidence |
-| Cross-language semantic parity | pass | One acceptance contract in `diffSemantic(..., "crosslang")`: oid-stripped decision path milestones, alien operand rejection, identifier-normalized causal core (loop / if-guards / `_ = _[0]` / `_ = _[_]`), role bags, content checkpoints (not panel ids/sizes). Mutations use the same contract; Jump fixtures fail loud if missing |
-| Unified planner (scene=presentation) | pass | Generic is `plan({ presentation: "generic" })` — shared state apply, push, grain, indexed `causalLoc`. `Engine.genericSteps` / `analyseGeneric` are thin adapters only. Structure scenes already used `plan()`. `arrayPresentationMeta` / `graphPresentationMeta` attach legend meta only |
+| Cross-language semantic parity | pass (harness) | Regression harness — not a proof. `diffSemantic(..., "crosslang")`: ordered decision sequences with multiplicity + operand values (`#…`), oid-normalized relationship endpoints (slot kept; density subset OK), identifier-normalized causal core, content checkpoints. Plan-level mutations (`mutateAnalysis`) before fingerprint extract. Remaining limits: causal is a shape *set* (not ordered); non-decision op density / relationship timeline order may still differ across adapters |
+| Unified planner (scene=presentation) | pass | Generic is `plan({ presentation: "generic" })` — shared state apply, push, grain, indexed `causalLoc`. Generic keeps narration-bearing compare/selection ops (marks cleared; no panels). `Engine.genericSteps` / `analyseGeneric` are thin adapters only |
 | Relationship lifetimes / string windows | pass | discoverWindows (slice/while/for); liveSpans; engine `role=range` + `data-testid=index-span`; Studio capture strwindow-py-mid.png |
 | Raw/Detailed/Semantic step honesty | pass | grain.test omitted/cap/extent; coderabbit-regressions |
 | Animation quality (no giant LIST / blank) | pass | contentViewBox structure guard; CAP_CELLS; empty map/set draw muted rect; browser probes non-blank for paths/fib/freq/bfs/alias/strwindow |
@@ -42,5 +42,8 @@ Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 | mid | C++ `unordered_map<K,vector<V>>` captured via node-base offset (Hash_node cast unreliable in DWARF) |
 | mid | Hub idle gate: measured exit ~4.27s with idle=4; CI flake was `_alive(pid)` after hub.json unlink (PID reuse). Keep 4+20; assert hub.json+cmdline (`/proc` Linux, `ps` macOS) |
 | mid | Generic presentation shares `Engine.plan` (no independent event loop); grain + indexed causalLoc; `genericSteps` is a thin mapper |
+| mid | Parity is a semantic regression harness: ordered decision milestones + values; plan mutations before extract; not a proof of cross-lang equivalence |
+| mid | Generic retains recognised compare/selection narration (empty hl); does not blank all `rec.ops` |
+| mid | C++ uncaught drain respects `ALGOVERSE_RUN_TIMEOUT` with short per-continue timeout (GDB 17 hang root cause) |
 | mid | Playback `motion=full` only for intermediate-frame sampling; reduced-motion playback has its own e2e (still frames, ≤2 distinct samples, seek equality) |
 | mid | M2 e2e asserts rewritten to Engine selectors without dropping UX: 20 cells+settled; 24 circles + 10 path-role + 9 link edges; Done/Finished narration |

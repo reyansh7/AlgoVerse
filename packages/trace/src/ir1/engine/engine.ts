@@ -232,9 +232,12 @@ export class Engine {
     const onPanel = (o: SemanticOpV1) => o.targets.some((t) => panelOids.has(t.oid) || this.rowParent(t.oid) !== undefined);
     // ops worth a step: anything on a drawn panel, every compare (they narrate decisions), visits (graph roles).
     // string panels have no object ids, so index/read/write/compare on a character still become steps.
-    // Generic presentation: no structure ops — narration is genericPresent only.
-    const ops = this.opts.presentation === "generic" ? [] : rec.ops
-      .filter((o) => (o.op === "read" ? onPanel(o) || hasString : o.op === "compare" || o.op === "visit" || onPanel(o) || (hasString && o.op === "write") || panelOids.size === 0))
+    // Generic presentation: keep narration-bearing compares/selections (no panels/marks), drop the rest.
+    const narrationOp = (o: SemanticOpV1) =>
+      o.op === "compare" || o.why.startsWith("selection kept ") || o.why.startsWith("selection updated ");
+    const ops = (this.opts.presentation === "generic"
+      ? rec.ops.filter(narrationOp)
+      : rec.ops.filter((o) => (o.op === "read" ? onPanel(o) || hasString : o.op === "compare" || o.op === "visit" || onPanel(o) || (hasString && o.op === "write") || panelOids.size === 0)))
       .sort((a, b) => Math.max(...a.evidence) - Math.max(...b.evidence) || a.seq - b.seq);
     const opAt = new Map<number, SemanticOpV1[]>();
     for (const o of ops) {
@@ -583,7 +586,9 @@ export class Engine {
           for (const [oid, ix] of byOid) if (ix.length >= 2) hl.push([`arc:${oid}:${ix[0]}>${ix[1]}`, role]);
         }
         if (SHARE_OPS.has(o.op)) lightHolders(this.panels, state, o.targets, hl, role);
-        if (push({ seq: e.seq, primitive, shift, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl, ids: out })) usedOps++;
+        // Generic has no panels — keep the sentence, drop marks that would target undrawn cells.
+        const marks = this.opts.presentation === "generic" ? [] : hl;
+        if (push({ seq: e.seq, primitive, shift, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl: marks, ids: out })) usedOps++;
       }
       // ---- run-wide facts for stable layout: heap root slot, slots, bar scale
       if (e.k === "obj.mut" || e.k === "obj.new") {

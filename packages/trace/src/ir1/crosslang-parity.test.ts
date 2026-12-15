@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { analyse } from "./semantics";
 import { IrStream } from "./stream";
 import type { AvtraceLine } from "./types";
-import { diffSemantic, mutateDimension, semanticFingerprint as fpOf } from "./semanticParity";
+import { diffSemantic, fingerprintOf, mutateAnalysis, semanticFingerprint as fpOf } from "./semanticParity";
 
 function ev(seq: number, rest: Record<string, unknown>): AvtraceLine {
   return { seq, t: seq, p: "observed", ...rest } as AvtraceLine;
@@ -186,10 +186,12 @@ test("cross-lang maxscan semantic fingerprints agree; per-dimension mutations fa
     assert.ok(fp.causal.length > 0, "expected causal lines");
     assert.ok(fp.checks.length > 0, "expected checkpoints");
   }
-  // Mutation harness: same acceptance contract as crosslang (not a weaker strict-only path).
-  const base = fps[0]!;
+  // Mutation harness: plan-level edits, same acceptance contract as crosslang.
+  const baseStream = loadNdjson(paths[0]!);
+  const baseAnalysis = analyse(baseStream);
+  const base = fingerprintOf(baseStream, baseAnalysis);
   for (const dim of ["ops", "ops_value", "causal", "rels", "checks"] as const) {
-    const mutated = mutateDimension(base, dim);
+    const mutated = mutateAnalysis(baseStream, baseAnalysis, dim);
     const diffs = diffSemantic(base, mutated, "crosslang");
     assert.ok(diffs.length > 0, `${dim}: expected rejection`);
     const expectDim = dim === "ops_value" ? "ops_value" : dim;

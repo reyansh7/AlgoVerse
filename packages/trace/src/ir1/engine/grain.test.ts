@@ -45,6 +45,31 @@ test("generic presentation respects grain via the shared plan pipeline", () => {
   assert.ok(detailed.length > semantic.length);
 });
 
+test("generic presentation still narrates a recognised max Keep (no structure panels)", () => {
+  // Selection/compare ops must not be discarded when presentation is generic.
+  const text = "far = max(i + nums[i], far)\n";
+  const stream = new IrStream();
+  stream.sources.set(1, { fid: 1, path: "t.py", text });
+  const ref = { t: "ref" as const, oid: 1 };
+  stream.events = [
+    { k: "obj.new", oid: 1, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: 5, items: [2, 3, 1, 1, 4].map(int) } },
+    { k: "frame.enter", fr: 1, lane: 0, fn: { name: "f", fid: 1, line: 1 }, args: [{ name: "nums", v: ref }] },
+    { k: "var.set", scope: "local", name: "nums", v: ref, fr: 1, loc: { f: 1, l: 1 } },
+    { k: "var.set", scope: "local", name: "i", v: int(2), fr: 1, loc: { f: 1, l: 1 } },
+    { k: "var.set", scope: "local", name: "far", v: int(4), fr: 1, loc: { f: 1, l: 1 } },
+    { k: "line", fr: 1, loc: { f: 1, l: 1 } },
+    { k: "var.set", scope: "local", name: "far", v: int(4), fr: 1, loc: { f: 1, l: 1 } },
+  ].map((e, i) => ({ seq: i + 1, t: i + 1, p: "observed", ...e })) as IrEvent[];
+  const steps = Engine.genericSteps(stream, { grain: "semantic" });
+  const keep = steps.find((s) => /stays 4|keeps 4/.test(s.sentence));
+  assert.ok(keep, steps.map((s) => `${s.label}: ${s.sentence}`).join(" | "));
+  // Adapter strips marks; the Engine step itself carries empty hl under generic.
+  const eng = new Engine(stream, recognize(stream), { presentation: "generic", grain: "semantic", done: false });
+  const keepEng = eng.steps.find((s) => /stays 4|keeps 4/.test(s.sentence));
+  assert.ok(keepEng);
+  assert.equal(keepEng!.hl.length, 0, "generic keeps narration but draws no structure marks");
+});
+
 test("a scalar assignment is recorded but not a semantic step", () => {
   const stream = trace(list,
     { k: "frame.enter", fr: 1, lane: 0, fn: { name: "f", fid: 1, line: 1 }, args: [] },
