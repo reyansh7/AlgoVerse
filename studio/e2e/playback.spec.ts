@@ -97,26 +97,25 @@ test.describe("full-motion playback", () => {
         }
 
         // 2. smoothness: sample positions/colours during one animated step
-        const target = wl.name === "bubble"
-          ? await (async () => {
-              for (let i = 1; i <= K; i++) {
-                await page.getByTestId("scrubber").fill(String(i));
-                if (/^Swap/.test((await page.getByTestId("sentence").textContent()) ?? "")) return i;
-              }
-              return 1;
-            })()
-          : (() => {
-              // the first step whose rendered scene differs from the previous one (a real node transition)
-              for (let i = 1; i <= K; i++) if (linear[i] !== linear[i - 1]) return i;
-              return 5;
-            })();
+        const target = await (async () => {
+          const want = wl.name === "bubble" ? /^Swap/ : /^(Visit|Discover|Build path)/;
+          for (let i = 1; i <= K; i++) {
+            await page.getByTestId("scrubber").fill(String(i));
+            if (want.test((await page.getByTestId("sentence").textContent()) ?? "")) return i;
+          }
+          // Fallback: first step whose rendered scene differs (a real transition).
+          for (let i = 1; i <= K; i++) if (linear[i] !== linear[i - 1]) return i;
+          return Math.min(5, K);
+        })();
         await page.getByTestId("scrubber").fill(String(target - 1));
         await settled(page, target - 1);
         const samples: string[] = await page.evaluate(async (kind) => {
           const out: string[] = [];
+          // Sample geometry that interpolates: bar/cell x for arrays; circle cx/cy for graphs
+          // (fill alone often stays put across a visit transition).
           const read = () => kind === "bubble"
             ? [...document.querySelectorAll('.engine-stage [data-kind="rect"] rect, .engine-stage [data-kind="bar"] rect, [data-bar-id] rect')].map((r) => Number(r.getAttribute("x")).toFixed(2)).join(",")
-            : [...document.querySelectorAll('.engine-stage [data-kind="circle"] circle, [data-node] circle.node')].map((c) => `${c.getAttribute("fill")}:${c.getAttribute("opacity") ?? 1}`).join(",");
+            : [...document.querySelectorAll('.engine-stage [data-kind="circle"] circle, [data-node] circle.node')].map((c) => `${c.getAttribute("cx")}:${c.getAttribute("cy")}:${c.getAttribute("fill")}:${c.getAttribute("opacity") ?? 1}`).join(",");
           window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
           const t0 = performance.now();
           await new Promise<void>((res) => {

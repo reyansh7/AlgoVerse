@@ -8,7 +8,9 @@ Root cause of the CI flake that tempted a wider wait: after idle exit the hub
 unlinks hub.json, then the OS can recycle that PID. Polling ``os.kill(pid, 0)``
 alone then reports a stranger process as "hub still alive". The wait budget
 stays 4 + 20 — measured exit is ~4.27s (15/15 local). Identity is hub.json for
-this home, not bare PID liveness.
+this home plus cmdline containing ``algoverse.runtime.hub``, not bare PID
+liveness. Cmdline uses ``/proc`` on Linux and ``ps`` elsewhere (macOS has no
+``/proc``).
 """
 
 from __future__ import annotations
@@ -56,16 +58,22 @@ def _alive(pid: int) -> bool:
 
 
 def _cmdline(pid: int) -> str:
+    """Process argv string, or empty if the process is gone / unreadable."""
     if os.name == "nt":
         r = subprocess.run(
             ["powershell", "-NoProfile", "-Command",
              f"(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine"],
             capture_output=True, text=True)
         return (r.stdout or "").strip()
-    try:
-        return Path(f"/proc/{pid}/cmdline").read_text().replace("\x00", " ").strip()
-    except OSError as exc:
-        return f"<cmdline unavailable: {exc}>"
+    # Linux: /proc. macOS/BSD: no /proc cmdline — use ps.
+    proc = Path(f"/proc/{pid}/cmdline")
+    if proc.exists():
+        try:
+            return proc.read_text().replace("\x00", " ").strip()
+        except OSError:
+            pass
+    r = subprocess.run(["ps", "-p", str(pid), "-o", "args="], capture_output=True, text=True)
+    return (r.stdout or "").strip()
 
 
 def _same_hub_alive(pid: int, home: Path) -> bool:
@@ -84,6 +92,9 @@ def _same_hub_alive(pid: int, home: Path) -> bool:
     if not _alive(pid):
         return False
     cmd = _cmdline(pid)
+    if not cmd:
+        # Process listed as alive but argv gone — treat as exited (race with reap).
+        return False
     return "algoverse.runtime.hub" in cmd
 
 
@@ -95,7 +106,7 @@ def _diag(pid: int, home: Path) -> str:
         except OSError as exc:
             bits.append(f"hub.json_read={exc}")
     bits.append(f"alive={_alive(pid)}")
-    bits.append(f"cmdline={_cmdline(pid)}")
+    bits.append(f"cmdline={_cmdline(pid)!r}")
     return "; ".join(bits)
 
 
@@ -119,4 +130,4 @@ def test_failing_scripts_share_one_hub_that_idles_out(tmp_path):
     while time.monotonic() < deadline and _same_hub_alive(pid, home):
         time.sleep(0.25)
     assert not _same_hub_alive(pid, home), "hub did not exit after its idle timeout: " + _diag(pid, home)
-    assert not (home / "hub.json").exists()
+    assert not (home / "hub.json").exists(), "hub.json left behind after idle exit: " + _diag(pid, home)

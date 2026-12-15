@@ -22,6 +22,9 @@ async function stepTo(page: Page, idx: number) {
   await page.getByTestId("scrubber").fill(String(idx));
   await expect(page.getByTestId("stage")).toHaveAttribute("data-step", String(idx));
   await expect(page.getByTestId("stage")).toHaveAttribute("data-p", String(idx));
+  // Engine scenes fetch async; comparing stage HTML before data-ready races an empty wrap.
+  const wrap = page.locator(".engine-wrap");
+  if (await wrap.count()) await expect(wrap).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
 }
 
 interface Workload { name: string; script: string; title: RegExp; done: RegExp; exit: number; check: (page: Page) => Promise<void> }
