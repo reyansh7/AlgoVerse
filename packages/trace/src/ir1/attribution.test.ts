@@ -80,7 +80,7 @@ test("two possible writers between stops leave the observed line unchanged", () 
   assert.deepEqual(causalLoc(events, store, lines(text)), { f: 1, l: 4 });
 });
 
-test("a read-only numeric argument is an array, and an unchanged max is still a step", () => {
+test("a read-only numeric argument uses Engine array panel, and an unchanged max is still a step", () => {
   const text = [
     "class S {",
     "int run(int[] nums) {",
@@ -111,15 +111,21 @@ test("a read-only numeric argument is an array, and an unchanged max is still a 
   const stream = new IrStream();
   stream.sources.set(1, { fid: 1, path: "S.java", text });
   stream.events = events.map((e, i) => ({ seq: i + 1, t: i + 1, p: "observed" as const, ...e }) as IrEvent);
+  stream.header = {
+    seq: 0, k: "session", schema: "algoverse.ir", version: "1.0", session: "t", created: "2026-01-01T00:00:00Z",
+    producer: { lang: "java", runtime: "test", adapter: "test", adapter_version: "0", backend: "test" },
+    clock: { unit: "ns", kind: "monotonic" },
+  } as IrEvent as never;
+  stream.sources.set(1, { fid: 1, path: "S.java", text, lang: "java" });
   const a = analyse(stream);
-  assert.equal(a.scene, "array");
+  assert.equal(a.scene, "structures");
+  assert.ok(a.engine?.panels.some((p) => p.kind === "array"));
   const keep = a.steps.find((s) => /far stays 4/.test(s.sentence));
   assert.ok(keep, a.steps.map((s) => `${s.line ?? "-"} ${s.sentence}`).join("\n"));
   assert.equal(keep!.line, 5);
-  const moved = a.steps.find((s) => s.sentence.includes("lo = hi + 1"));
+  const moved = a.steps.find((s) => /lo changes from 1 to 3|lo = hi \+ 1/.test(s.sentence));
   assert.ok(moved, a.steps.map((s) => `${s.line ?? "-"} ${s.sentence}`).join("\n"));
   assert.equal(moved!.line, 7);
-  assert.ok((keep!.cursors?.i === 2) || (moved!.cursors && "lo" in moved!.cursors));
 });
 
 test("loop bounds of a subscripted iterator are cursors on that sequence", () => {

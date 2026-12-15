@@ -52,3 +52,9 @@ Count: 25 unique actionable items; review UI listed 28 including duplicates of t
 | `explainLoopLine` | if/elif narrated as loops | fixed | `recognize.ts` requires `while`/`for`; regression in `explain-loop.test.ts` |
 | coverage `obj.free` | counted as reconstruction | fixed | lifecycle metadata in `coverage.ts`; regression in `coverage.test.ts` |
 | C++ run parity | exit 1 vs abort −6 / terminate `_Exit(7)` | fixed | gdbmi continues until process exit after uncaught |
+
+## Post-consolidation notes
+
+- Engine is the sole step producer for array/graph/generic (`semantics.ts` analyseScenes); M2 `analyseArray`/`analyseGraph` step planners removed.
+- Jump fixtures: `packages/trace/fixtures/crosslang/jump-*.avtrace` (no `/tmp` skip).
+- Java ArrayList ring rotate: queue via evidence (front-replace key=0), regression in `collections.native.test.ts`.

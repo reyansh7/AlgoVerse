@@ -559,9 +559,18 @@ export function recognize(stream: IrStream): Recognition {
         if (!cur) cur = { seq: e.seq, fr: e.fr, fid: e.loc?.f, line, muts: [] };
         const o = state.objects.get(e.oid);
         let k0 = e.path?.[0];
+        // Whole-list replace that is really an append (JDI / some adapters).
         if (e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" &&
             e.snap.items?.length === o.items.length + 1 && o.items.every((v, i) => valueKey(v) === valueKey(e.snap?.items?.[i]))) {
           k0 = o.items.length;
+        }
+        // Whole-list replace that is really a front removal (Java ArrayList.remove(0)
+        // often arrives as replace(snap=old[1:])). Without key=0 the FIFO role is lost
+        // and a short rotate can look like a heap via the invariant heuristic.
+        if (k0 === undefined && e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" &&
+            e.snap.items?.length === o.items.length - 1 &&
+            o.items.slice(1).every((v, i) => valueKey(v) === valueKey(e.snap?.items?.[i]))) {
+          k0 = 0;
         }
         let existed = false;
         if (o && (o.kind === "dict" || o.kind === "object") && k0 !== undefined) {
@@ -635,7 +644,15 @@ export function recognize(stream: IrStream): Recognition {
           }
           // C, C++, and Java stop on the line and do not emit a branch event.
           // A single comparison is reconstructed from values already stored on the frame.
-          if (gate && e.fr !== undefined) {
+          // Python (and siblings) emit real branch events — inventing a compare from the
+          // if-line alone fabricates a decision that was never observed.
+          const src = stream.sources.get(e.loc.f);
+          const rawLang = (src?.lang ?? stream.header?.producer?.lang ?? "").toLowerCase();
+          const srcLang = rawLang
+            || (/\.py$/.test(src?.path ?? "") ? "python"
+              : /\.(js|mjs|cjs|ts|tsx)$/.test(src?.path ?? "") ? "javascript" : "");
+          const emitsBranch = /^(python|py|javascript|js|typescript|ts|ruby)$/.test(srcLang);
+          if (gate && e.fr !== undefined && !emitsBranch) {
             const loop = /^\s*while\b/.test(text);
             const next = lineText(e.loc.f, e.loc.l + text.split("\n").length);
             const skips = /\)\s*\{?\s*continue\s*;/.test(text) || (/\)\s*\{?\s*$/.test(text) && /^\s*continue\s*;/.test(next ?? ""));
@@ -1374,10 +1391,19 @@ function classify(
       .reduce((best, f) => (share(f) > share(best) ? f : best));
     const invAlways = hc.length >= 2 && share(orient) >= 0.9;
     const unsortedHeap = hc.some((h) => h.len >= 3 && !h.sorted && orient(h));
-    const plainEnds = adds.every((m) => m.op === "append" || m.key === m.lenBefore) && (rems.every((m) => m.key === m.lenBefore - 1) || rems.every((m) => m.key === 0)) && !ms.some((m) => m.op === "set" || m.op === "replace");
+    // A replace that carries an inferred end/front key is still a plain end op.
+    // Unkeyed replace/set mid-list writes are not.
+    const plainEnds = adds.every((m) => m.op === "append" || m.key === m.lenBefore) &&
+      (rems.every((m) => m.key === m.lenBefore - 1) || rems.every((m) => m.key === 0)) &&
+      !ms.some((m) => m.op === "set" || (m.op === "replace" && m.key === undefined));
     const pcOk = pc >= 2 && chain >= 2 && pc / Math.max(1, far.length) >= 0.5 && (hc.length ? unsortedHeap : pc >= 3);
+    // Heap needs parent/child swaps (pcOk) or a sift-like invariant that is NOT
+    // explainable as plain end traffic. FIFO rotate via front-replace+append must
+    // not become a heap just because the values happen to stay heap-ordered.
     if (pcOk || (adds.length >= 1 && rems.length >= 1 && invAlways && unsortedHeap && !plainEnds)) { role.set(oid, "heap"); continue; }
-    if (adds.length < 1 || rems.length < 2) continue;
+    // One decisive front/back removal is enough when paired with opposite-end adds
+    // (a short ring rotate may only show two FIFO cycles).
+    if (adds.length < 1 || rems.length < 1) continue;
     const atEndAdd = adds.every((m) => m.op === "append" || m.key === m.lenBefore);
     const atEndRem = rems.every((m) => m.key === m.lenBefore - 1);
     const atFrontRem = rems.every((m) => m.key === 0);

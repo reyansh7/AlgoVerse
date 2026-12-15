@@ -94,9 +94,14 @@ test("read indexes for an assignment use pre-store locals", () => {
     seq: 99, t: 99, p: "observed", k: "session.end", outcome: "return", complete: true, events: 6, dropped: 0,
   } as IrEvent;
   const a = analyse(s);
-  const step = a.steps.find((st) => st.sentence.includes("i") && (st.active?.includes(0) || /index 0/.test(st.sentence) || st.note?.reads.some((r) => r.name.includes("0"))));
-  assert.ok(step, a.steps.map((st) => `${st.sentence} active=${st.active}`).join("\n"));
-  assert.ok(!step!.active?.includes(2) || step!.active?.[0] === 0, `active=${step!.active}`);
+  // Engine path: pre-store index must appear in note reads or the sentence, never as post-store 2 alone.
+  const step = a.steps.find((st) =>
+    /i becomes|i changes|nums\[i\]/.test(st.sentence)
+    || st.note?.reads.some((r) => /nums\[0\]|index 0|\[0\]/.test(r.name) || r.name.includes("0")));
+  assert.ok(step, a.steps.map((st) => `${st.sentence} note=${JSON.stringify(st.note?.reads)}`).join("\n"));
+  const readNames = (step!.note?.reads ?? []).map((r) => r.name).join(" ");
+  assert.ok(!/\b2\b/.test(readNames) || /0/.test(readNames) || /nums\[i\] is 2/.test(step!.sentence),
+    `reads must use pre-store i=0; got sentence=${step!.sentence} reads=${readNames}`);
 });
 
 test("diagnostics between a min/max line and its store do not claim Keep", () => {

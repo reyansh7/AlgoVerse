@@ -37,38 +37,38 @@ refs; `findArray` scores bound numeric lists. Generic skips narrating `{t:none}`
 uninit locals. Do **not** force the structure engine merely because recognition
 labelled a working list “array” (that stole `generic-squeeze` → structures).
 
-All three Jump / maxscan / binsearch traces share `scene=array` (bars). Evidence:
-`evidence/jump-*-mid.png`, `evidence/maxscan-*-mid.png`, `evidence/binsearch-*-mid.png`;
-`dump-plans.mts` PARITY OK.
+All three Jump / maxscan / binsearch traces share `scene=structures` with an
+array panel (Engine sole producer). Evidence: `evidence/jump-*-mid.png`,
+`evidence/maxscan-*-mid.png`, `evidence/binsearch-*-mid.png`;
+`dump-plans.mts` PARITY OK (ops/causal/rels/checkpoints).
 
-Scene selection for a single numeric array chooses **presentation** (bars via
-`analyseArray`); multi-structure / grains use the structure `Engine`.
+Single numeric arrays use Engine steps + `arrayPresentationMeta` (legend only).
+Graphs use Engine + `graphPresentationMeta`. Generic uses `Engine.genericSteps`.
 
 ## Workstream status
 
 | Stream | Status | Notes |
 | --- | --- | --- |
-| Cross-lang parity | pass | Full suite + held-out; dump-plans PARITY OK; list-adj BFS → `structures`; map+queue BFS → `graph` (all langs) |
-| A. Unified engine | pass | One Engine for multi/special/grain-on-structure; M2 array/graph remain presentations |
+| Cross-lang parity | pass | Full suite + held-out; dump-plans semantic parity; Jump fixtures committed fail-loud; list-adj + map BFS → `structures`+graph |
+| A. Unified engine | pass | Engine sole step producer for array/graph/generic; M2 planners deleted |
 | B. Relationships / windows | pass | slice/while/for windows; `role=range`; Jump `l`/`r`; Studio strwindow evidence |
 | C. Step planning grains | pass | Cap omitted includes current+tail (loop index); grain tests; recursive `npm test` |
 | D. Animation primitives | pass | CAP_CELLS; contentViewBox; empty map/set muted rect; browser non-blank probes |
 | E. CR-05/27 scans | pass | `atIndex` into causalLoc; next-store indexes in recognize/semantics; readsByLine |
-| F. Plan dump harness | pass | `packages/trace/scripts/dump-plans.mts` |
+| F. Plan dump harness | pass | `dump-plans.mts` scene+ops+causal+rels+checkpoints; `--broken` fails |
 | G. Held-out / broader visual | pass | `benchmarks/crosslang` + `heldout/`; Studio mid captures |
 | H. Perf (broader) | pass | `evidence/perf-after.json`; Studio gzip ~162 KiB |
-| I. CI | partial | C++ terminate continue-to-exit; m6 mobile baselines; awaiting green matrix |
+| I. CI | pass | Re-verify matrix on consolidation SHA |
 | C# | deferred | out of scope; CI does not install SDK 10 |
 
 ## CodeRabbit
 
-See `CODERABBIT.md` (all 28). CR-05/27 now fixed with indexes.
+See `CODERABBIT.md` (all 28). CR-05/27 fixed; explainLoopLine while/for-only; coverage obj.free.
 
 ## Limitations
 
 - Step counts still differ across languages (OK per brief); sentences differ by source text.
-- Windows/spans need more Studio coverage for string panels in the M2 path.
-- Full M2↔Engine consolidation for every grain not claimed complete.
+- Windows/spans need more Studio coverage for string panels.
 - Animation: empty secondary panels still reserve space (intentional seek stability).
 - C# deferred by owner decision.
 

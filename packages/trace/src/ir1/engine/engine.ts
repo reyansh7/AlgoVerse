@@ -17,7 +17,7 @@ import { cursorTargets, discoverCursors, discoverWindows } from "../cursors";
 import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
 import type { IrEvent, Value } from "../types";
 import { explainAssignment, explainBranch, explainLoopLine, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
-import { causalLoc } from "../attribution";
+import { causalLoc, assignsName } from "../attribution";
 
 function scalarShown(v: Value): string {
   if (v.t === "str") return JSON.stringify(v.v);
@@ -70,6 +70,8 @@ export interface EngineOptions {
   width?: number;
   height?: number;
   graphOid?: number | null;
+  /** Force an array panel for a numeric list when choosePanels would omit it. */
+  arrayOid?: number | null;
   callStack?: boolean;
   maxSteps?: number;
   checkpointEvery?: number;
@@ -182,7 +184,13 @@ export class Engine {
     if (opts.graphOid !== undefined && opts.graphOid !== null) this.panels.push({ id: "graph", kind: "graph", oids: [opts.graphOid], title: TITLE.graph });
     for (const p of ps) {
       if (this.panels.length >= budget) break;
+      if (p.oids.some((oid) => this.panels.some((x) => x.oids.includes(oid)))) continue;
       this.panels.push({ id: `${p.kind}:${p.oids[0] ?? "main"}`, kind: p.kind, oids: p.oids, title: TITLE[p.kind] });
+    }
+    // Numeric list that findArray found but choosePanels omitted (no ops/reads yet).
+    // Do not override an existing heap/stack/queue/map panel for the same oid.
+    if (opts.arrayOid !== undefined && opts.arrayOid !== null && !this.panels.some((p) => p.oids.includes(opts.arrayOid!))) {
+      this.panels.push({ id: `array:${opts.arrayOid}`, kind: "array", oids: [opts.arrayOid], title: TITLE.array });
     }
     // String structures often have no object id in Recognition; still draw a text panel
     // when the stream itself carries a string value (do not retune the recogniser).
@@ -610,7 +618,8 @@ export class Engine {
       reconcile(out);
       const answer = this.finishedAnswer(resultText);
       const evidence = [resultSeq, this.stream.end?.seq].filter((s): s is number => s !== undefined);
-      push({ seq: events.length, primitive: "highlight", label: "Done", sentence: answer.text ? `Finished · ${answer.text}` : "Finished", evidence, fid: answer.fid, line: answer.line, hl: [], ids: out });
+      const doneSeq = this.stream.end?.seq ?? resultSeq ?? (events[events.length - 1]?.seq ?? 0);
+      push({ seq: doneSeq, primitive: "highlight", label: "Done", sentence: answer.text ? `Finished · ${answer.text}` : "Finished", evidence, fid: answer.fid, line: answer.line, hl: [], ids: out });
     }
 
     if (this.panels.some((p) => p.kind === "array" || p.kind === "string")) {
@@ -1015,9 +1024,11 @@ export class Engine {
     const hl: [string, Role][] = [];
     let cause: { f: number; l: number } | undefined;
     if (e.k === "var.set") {
+      if (e.v.t === "none") return; // unread / unbound placeholder — never narrate as "None"
       const prev = before.frames.find((f) => f.fr === e.fr)?.locals[e.name];
       const now = short(state, e.v, 32);
-      const was = prev ? short(before, prev, 32) : undefined;
+      // Opaque/none previous values are not a real prior — first binding reads as "is", not "changes from None".
+      const was = prev && prev.t !== "none" ? short(before, prev, 32) : undefined;
       const bound = e.name;
       cause = causalLoc(this.stream.events, e, (at) => this.lineOf(at?.f, at?.l) ?? "", atIndex);
       const sel = explainAssignment(cause ? this.lineOf(cause.f, cause.l) ?? "" : "", before, e.fr);
@@ -1306,6 +1317,87 @@ export class Engine {
     const isPath = best.length > 1 && best.every((k, i) => i === 0 || touch.has(`${best[i - 1]}>${k}`));
     if (isPath) for (let i = 1; i < best.length; i++) if (!roles.has(`e:${best[i - 1]}>${best[i]}`)) roles.set(`e:${best[i - 1]}>${best[i]}`, "link");
     return { roles, order: new Map(best.map((k, i) => [k, i + 1])) };
+  }
+
+  /**
+   * Generic-scene step producer (sole planner for object dumps / scalars).
+   * Helpers are injected so this module does not import semantics.ts.
+   */
+  static genericSteps(
+    stream: IrStream,
+    h: {
+      sourceLine: (fid: number | undefined, line: number | undefined) => string | null;
+      preview: (state: State, v: Value | undefined, depth?: number) => string;
+      nameOf: (state: State, fr: number | undefined, oid: number) => string | undefined;
+      describeReturn: (state: State, v: Value, locals: Record<string, Value> | undefined) => string;
+      currentLine: (state: State, fr?: number) => { fid?: number; line?: number };
+      explainAssignment: typeof explainAssignment;
+      assignsName: typeof assignsName;
+      causalLoc: typeof causalLoc;
+    },
+  ): {
+    i: number; scene: "generic"; tone: "start" | "note"; label?: string; p: "inferred";
+    confidence: number; evidence: number[]; seq: number; fr?: number; fid?: number; line?: number; sentence: string;
+  }[] {
+    type GStep = {
+      i: number; scene: "generic"; tone: "start" | "note"; label?: string; p: "inferred";
+      confidence: number; evidence: number[]; seq: number; fr?: number; fid?: number; line?: number; sentence: string;
+    };
+    const steps: GStep[] = [];
+    const state = emptyState();
+    steps.push({ i: 0, scene: "generic", tone: "start", p: "inferred", confidence: 1, evidence: [], seq: 0, sentence: "Start" });
+    for (const e of stream.events) {
+      const exiting = e.k === "frame.exit" ? state.frames[state.frames.length - 1]?.locals : undefined;
+      const leavingAt = e.k === "frame.exit" ? h.currentLine(state, e.fr) : undefined;
+      const cause = e.k === "var.set" ? h.causalLoc(stream.events, e, (at) => h.sourceLine(at?.f, at?.l) ?? "") : undefined;
+      const causeText = cause ? h.sourceLine(cause.f, cause.l) : null;
+      const sel = e.k === "var.set" && causeText ? h.explainAssignment(causeText, state, e.fr) : null;
+      apply(state, e);
+      let sentence: string | null = null;
+      let label = "Step";
+      let at = e.loc ? { fid: e.loc.f, line: e.loc.l } : undefined;
+      if (e.k === "var.set") {
+        if (e.v?.t === "none") continue;
+        const shown = h.preview(state, e.v);
+        const agreed = sel !== null && sel.name === e.name && numeric(e.v) === sel.result;
+        const statement = causeText && h.assignsName(causeText, e.name) ? causeText.trim().replace(/;\s*$/, "") : "";
+        sentence = agreed ? sel!.sentence : statement ? `${statement} → ${shown}` : `${e.name} = ${shown}`;
+        label = agreed ? (sel!.kept ? "Keep" : "Update") : "Assign";
+        if (cause) at = { fid: cause.f, line: cause.l };
+      } else if (e.k === "obj.mut") {
+        const who = h.nameOf(state, e.fr, e.oid) ?? "an object";
+        const val = e.v ? h.preview(state, e.v) : "";
+        const p0 = e.path?.[0];
+        const sub = p0 === undefined ? "" : typeof p0 === "number" ? String(p0) : h.preview(state, p0 as Value);
+        sentence =
+          e.op === "append" ? `Append ${val} to ${who}` :
+          e.op === "set" && sub ? `Set ${who}[${sub}] = ${val}` :
+          e.op === "attr.set" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Set ${who}.${(p0 as { v: string }).v} = ${val}` :
+          e.op === "attr.del" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Delete ${who}.${(p0 as { v: string }).v}` :
+          e.op === "insert" ? `Insert ${val} into ${who}` :
+          e.op === "delete" || e.op === "pop" ? `Remove from ${who}` :
+          `${who}: ${e.op}${val ? " " + val : ""}`;
+        label = ({ append: "Append", set: "Update item", "attr.set": "Set attribute", "attr.del": "Delete attribute", insert: "Insert",
+          delete: "Remove", pop: "Remove", extend: "Extend", add: "Add to set", discard: "Remove from set", clear: "Clear",
+          reorder: "Reorder", replace: "Replace contents" } as Record<string, string>)[e.op] ?? "Mutate";
+      } else if (e.k === "frame.enter") {
+        label = "Call";
+        const args = (e.args ?? []).slice(0, 3).map((a) => `${a.name}=${h.preview(state, a.v)}`).join(", ");
+        sentence = `Call ${e.fn.name}(${args})`;
+      } else if (e.k === "frame.exit" && e.how === "return") {
+        sentence = `Return ${e.v ? h.describeReturn(state, e.v, exiting) : ""}`.trim();
+        label = "Return";
+      }
+      if (sentence) {
+        const fr = (e as { fr?: number }).fr;
+        steps.push({
+          i: steps.length, scene: "generic", tone: "note", label, p: "inferred", confidence: 1, evidence: [e.seq], seq: e.seq, fr,
+          ...(at ?? (leavingAt && leavingAt.line !== undefined ? leavingAt : h.currentLine(state, fr))), sentence,
+        });
+      }
+      if (steps.length > 50_000) break;
+    }
+    return steps;
   }
 }
 

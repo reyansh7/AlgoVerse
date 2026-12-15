@@ -477,514 +477,10 @@ function argText(state: State, v: Value): string {
   return scalarText(v) ?? display(v);
 }
 
-// ------------------------------------------------------------------ array scene
-const MAX_ARRAY_STEPS = 20000;
-function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArrayStep[]; meta: ArrayMeta } {
-  const events = stream.events;
-  const state = emptyState();
-  const steps: ArrayStep[] = [];
-  const init = sc.objects.get(oid)!;
-  const initial = init.snapItems.map((v) => numeric(v) ?? 0);
-  const labels = init.snapItems.map((v) => display(v));
-  let arr = initial.slice();
-  let structural = false;
-  let orderMut = false; // in-place set/swap/delete, not appends of a result list
-  const touched: number[][] = [];
-  const lastLineSeq = new Map<number, number>();
-
-  const cursorNames = discoverCursors(events, stream.sources.values(), initial.length);
-  const targets = cursorTargets(stream.sources.values());
-  const cursorOnly = new Set(cursorNames);
-  // Index motion on a list that is also being rewritten already shows up on the
-  // write. A list that is only read needs those assignments as their own steps.
-  const readsOnly = !events.some((ev) => ev.k === "obj.mut" && ev.oid === oid);
-  const entered = new Map<number, number>();
-  // CR-05: next store of each fr:name after index k, before the next line/branch/exit.
-  const nextStoreName = buildNextStoreNameIndex(events);
-  const stackNow = () => state.frames.filter((f) => isUserFn(f.name, f.implicit)).map((f) => ({ fr: f.fr, name: f.name, line: f.line, at: entered.get(f.fr) ?? 0 }));
-  const push = (s: Omit<ArrayStep, "i" | "scene" | "p">) => {
-    // a cursor that indexes some other sequence (left[i]) is not drawn on this one
-    let names = cursorNames;
-    if (names.length) {
-      const bound = new Set<string>();
-      for (const f of state.frames) for (const [n, v] of Object.entries(f.locals)) if (v.t === "ref" && v.oid === oid) bound.add(n);
-      if (bound.size) names = names.filter((n) => { const t = targets.get(n); return !t || [...bound].some((b) => t.has(b)); });
-    }
-    const cursors = names.length ? cursorsAt(state.frames as never, names, arr.length) : undefined;
-    const frames = stackNow();
-    steps.push({ ...s, ...(cursors && Object.keys(cursors).length ? { cursors } : {}), ...(frames.length ? { frames } : {}), i: steps.length, scene: "array", p: "inferred" as StepProvenance });
-  };
-  push({ tone: "start", confidence: 1, evidence: [], seq: 0, sentence: `Start · ${initial.length} values`, active: [] });
-  touched.push([]);
-
-  for (let k = 0; k < events.length; k++) {
-    const e = events[k];
-    if (steps.length >= MAX_ARRAY_STEPS) {
-      // same contract as the engine's step cap: say so, keep the events and inspector complete
-      push({ tone: "gap", confidence: 1, evidence: [], seq: e.seq, sentence: `${events.length - k} further events are not drawn (step cap of ${MAX_ARRAY_STEPS}); the inspector still has them`, active: [] });
-      break;
-    }
-    // capture pre-state info for compares (state before this event)
-    if (e.k === "line") lastLineSeq.set(e.fr, e.seq);
-    if (e.k === "branch") {
-      const f = state.frames.find((x) => x.fr === e.fr);
-      const ji = (e.x as { py?: { jump_if?: boolean } } | undefined)?.py?.jump_if;
-      const text = sourceLine(stream, e.loc.f, e.loc.l);
-      if (f && text && typeof ji === "boolean" && (e.dir === "taken" || e.dir === "not_taken")) {
-        const names = new Set(Object.entries(f.locals).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n));
-        const c = names.size ? inferCompare(text, names, arr, f.locals) : null;
-        if (c) {
-          const truth = e.dir === "taken" ? ji : !ji;
-          if (cmp(c.op, c.l.value, c.r.value) === truth) {
-            const idx = [c.l.index, c.r.index].filter((x): x is number => x !== undefined);
-            const lv = c.l.index !== undefined ? labels[c.l.index] ?? String(c.l.value) : String(c.l.value);
-            const rv = c.r.index !== undefined ? labels[c.r.index] ?? String(c.r.value) : String(c.r.value);
-            push({
-              tone: "compare", confidence: 0.9, evidence: [lastLineSeq.get(e.fr) ?? e.seq, e.seq].filter((x, i, a) => a.indexOf(x) === i),
-              seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l,
-              sentence: `Compare ${lv} ${c.op} ${rv} · ${truth ? "true" : "false"}`, active: idx, result: truth,
-            });
-            touched.push([]);
-          }
-        } else if (/^(if|elif|while)\b/.test(text.trim())) {
-          const truth = e.dir === "taken" ? ji : !ji;
-          const shown = text.trim().replace(/:\s*$/, "");
-          push({
-            tone: "compare", confidence: 0.7, evidence: [lastLineSeq.get(e.fr) ?? e.seq, e.seq].filter((x, i, a) => a.indexOf(x) === i),
-            seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l,
-            sentence: `${shown} · ${truth ? "true" : "false"}`, active: readSlots(text, names, f.locals, arr.length), result: truth,
-          });
-          touched.push([]);
-        }
-      }
-    }
-    if (e.k === "line" && e.loc) {
-      const text = sourceLine(stream, e.loc.f, e.loc.l) ?? "";
-      const sel = explainAssignment(text, state, e.fr);
-      const last = steps[steps.length - 1];
-      // A nearby store of the same name owns the step, after the value is visible.
-      // Match a store to this statement execution (same frame/name, at or after
-      // this line, before the next line/branch in the frame), not a seq window.
-      const stored = !!sel && e.fr !== undefined && nextStoreName[k]?.has(`${e.fr}:${sel.name}`);
-      if (sel && !stored && last?.sentence !== sel.sentence) {
-        const f = state.frames.find((x) => x.fr === e.fr);
-        const names = new Set(Object.entries(f?.locals ?? {}).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n));
-        push({
-          tone: "look", confidence: 0.85, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l,
-          label: sel.kept ? "Keep" : "Update", sentence: sel.sentence, active: f ? readSlots(text, names, f.locals, arr.length) : [],
-        });
-        touched.push([]);
-      }
-    }
-    if (e.k === "obj.mut" && e.oid === oid) {
-      // group consecutive mutations of this list from the same line execution
-      const group: Extract<IrEvent, { k: "obj.mut" }>[] = [e];
-      while (k + 1 < events.length) {
-        const n = events[k + 1];
-        if (n.k === "obj.mut" && n.oid === oid && n.fr === e.fr && n.loc?.l === e.loc?.l) {
-          group.push(n);
-          k++;
-        } else break;
-      }
-      for (const g of group) apply(state, g);
-      const fr = e.fr;
-      const base = { fr, fid: e.loc?.f, line: e.loc?.l, evidence: group.map((g) => g.seq), seq: group[group.length - 1].seq };
-      if (group.length === 1 && group[0].op === "swap") {
-        const g = group[0];
-        const i = g.path![0] as number;
-        const j = g.path![1] as number;
-        const li = labels[i];
-        const lj = labels[j];
-        [arr[i], arr[j]] = [arr[j], arr[i]];
-        [labels[i], labels[j]] = [labels[j], labels[i]];
-        orderMut = true;
-        push({ ...base, tone: "swap", confidence: 0.95, sentence: `Swap ${li} and ${lj}`, delta: { type: "swap", i, j }, active: [i, j], arc: [i, j] });
-        touched.push([i, j]);
-        continue;
-      }
-      const sets = group.filter((g) => g.op === "set");
-      if (sets.length === 2 && group.length === 2) {
-        const [a, b] = sets;
-        const i = a.path![0] as number;
-        const j = b.path![0] as number;
-        if (valueKey(a.v) === valueKey(b.old) && valueKey(b.v) === valueKey(a.old) && i !== j) {
-          const li = labels[i];
-          const lj = labels[j];
-          [arr[i], arr[j]] = [arr[j], arr[i]];
-          [labels[i], labels[j]] = [labels[j], labels[i]];
-          orderMut = true;
-          push({ ...base, tone: "swap", confidence: 0.95, sentence: `Swap ${li} and ${lj}`, delta: { type: "swap", i, j }, active: [i, j], arc: [i, j] });
-          touched.push([i, j]);
-          continue;
-        }
-      }
-      // Structure-detail traces have no `line` events, so one group can hold thousands of mutations from
-      // the same loop line: each exchange is still its own step.
-      for (let q = 0; q < group.length; q++) {
-        const g = group[q];
-        const gb = { ...base, evidence: [g.seq], seq: g.seq };
-        const idx = typeof g.path?.[0] === "number" ? (g.path[0] as number) : -1;
-        const swapAt = (i: number, j: number, ev: number[]) => {
-          const li = labels[i], lj = labels[j];
-          [arr[i], arr[j]] = [arr[j], arr[i]];
-          [labels[i], labels[j]] = [labels[j], labels[i]];
-          orderMut = true;
-          push({ ...gb, evidence: ev, seq: ev[ev.length - 1], tone: "swap", confidence: 0.95, sentence: `Swap ${li} and ${lj}`, delta: { type: "swap", i, j }, active: [i, j], arc: [i, j] });
-          touched.push([i, j]);
-        };
-        if (g.op === "swap" && typeof g.path?.[0] === "number" && typeof g.path?.[1] === "number") {
-          swapAt(g.path[0] as number, g.path[1] as number, [g.seq]);
-          continue;
-        }
-        const nx = group[q + 1];
-        if (g.op === "set" && nx && nx.op === "set" && idx >= 0 && typeof nx.path?.[0] === "number" && nx.path[0] !== idx
-            && valueKey(g.v) === valueKey(nx.old) && valueKey(nx.v) === valueKey(g.old)) {
-          swapAt(idx, nx.path[0] as number, [g.seq, nx.seq]);
-          q++;
-          continue;
-        }
-        if (g.op === "set" && idx >= 0) {
-          const val = numeric(g.v) ?? 0;
-          const was = labels[idx];
-          arr[idx] = val;
-          labels[idx] = display(g.v);
-          push({ ...gb, tone: "write", confidence: 0.95, sentence: `Write ${labels[idx]} at index ${idx} (was ${was})`, delta: { type: "set", index: idx, value: val, label: labels[idx] }, active: [idx] });
-          touched.push([idx]);
-        } else if (g.op === "reorder" && g.perm) {
-          const perm = g.perm;
-          const oldArr = arr.slice();
-          const oldLab = labels.slice();
-          arr = perm.map((p) => oldArr[p]);
-          for (let q = 0; q < perm.length; q++) labels[q] = oldLab[perm[q]];
-          const moved = perm.map((p, q) => (p !== q ? q : -1)).filter((q) => q >= 0);
-          const reversed = perm.every((p, q) => p === perm.length - 1 - q);
-          push({ ...gb, tone: "structure", confidence: 0.9, sentence: reversed ? `Reverse the list in place` : `Reorder ${moved.length} elements in place`, delta: { type: "perm", perm }, active: moved });
-          touched.push(moved);
-        } else if ((g.op === "insert" || g.op === "append") && idx >= 0) {
-          const val = numeric(g.v) ?? 0;
-          arr.splice(idx, 0, val);
-          labels.splice(idx, 0, display(g.v));
-          structural = true;
-          push({ ...gb, tone: "structure", confidence: 0.95, sentence: g.op === "append" ? `Append ${display(g.v)}` : `Insert ${display(g.v)} at index ${idx}`, delta: { type: "insert", index: idx, value: val, label: display(g.v) }, active: [idx] });
-          touched.push([]);
-        } else if ((g.op === "delete" || g.op === "pop") && idx >= 0) {
-          const lab = labels[idx];
-          arr.splice(idx, 1);
-          labels.splice(idx, 1);
-          structural = true;
-          push({ ...gb, tone: "structure", confidence: 0.95, sentence: `Remove ${lab} from index ${idx}`, delta: { type: "remove", index: idx }, active: [] });
-          touched.push([]);
-        } else if (g.op === "replace" && g.snap) {
-          arr = (g.snap.items ?? []).map((v) => numeric(v) ?? 0);
-          labels.splice(0, labels.length, ...(g.snap.items ?? []).map((v) => display(v)));
-          structural = true;
-          push({ ...gb, tone: "structure", confidence: 0.8, sentence: `Replace contents (${arr.length} values)`, delta: { type: "replace", values: arr.slice(), labels: labels.slice() }, active: [] });
-          touched.push([]);
-        }
-      }
-      continue;
-    }
-    const exitLoc = e.k === "frame.exit" ? currentLine(state, e.fr) : null;
-    const leaving = e.k === "frame.exit" ? state.frames.find((f) => f.fr === e.fr) : undefined;
-    if (e.k === "frame.enter" && isUserFn(e.fn.name, e.fn.implicit)) {
-      apply(state, e);
-      entered.set(e.fr, steps.length);
-      const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 4).map((a) => `${a.name}=${argText(state, a.v)}`).join(", ");
-      push({
-        tone: "structure", confidence: 0.95, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: e.fn.fid, line: e.fn.line,
-        sentence: args ? `Call ${e.fn.name}(${args})` : `Call ${e.fn.name}()`, active: [],
-      });
-      touched.push([]);
-      continue;
-    }
-    if (e.k === "var.set" && e.v && isUserFn(state.frames.find((f) => f.fr === e.fr)?.name, state.frames.find((f) => f.fr === e.fr)?.implicit)) {
-      const bound = e.name;
-      const skipCursor = !readsOnly && cursorOnly.has(bound);
-      const next = scalarText(e.v);
-      if (!skipCursor && next !== null) {
-        const fr = state.frames.find((f) => f.fr === e.fr)!;
-        const prev = scalarText(fr.locals[e.name]);
-        const cause = causalLoc(events, e, (at) => sourceLine(stream, at?.f, at?.l) ?? "") ?? (e.loc?.f !== undefined && e.loc.l !== undefined ? { f: e.loc.f, l: e.loc.l } : undefined);
-        const line = sourceLine(stream, cause?.f, cause?.l) ?? "";
-        const sel = explainAssignment(line, state, e.fr);
-        const agreed = sel !== null && sel.name === e.name && numeric(e.v) === sel.result;
-        // Read indexes from pre-store locals; apply afterwards for the new binding.
-        const names = new Set(Object.entries(fr.locals).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n));
-        const active = readSlots(line, names, fr.locals, arr.length);
-        apply(state, e);
-        if (next !== prev) {
-          const change = { name: e.name, prev: prev ?? "—", next };
-          const said = agreed ? sel.sentence : active.length ? `${e.name} = ${next} · read index ${active.join(", ")}` : assignsName(line, e.name) ? `${line.trim().replace(/;\s*$/, "")} → ${next}` : `${e.name} = ${next}`;
-          const last = steps[steps.length - 1];
-          const repeated = last?.note?.changes.some((c) => c.name === e.name) ?? false;
-          const sameLine = !repeated && last && last.tone === "look" && last.fr === e.fr && last.line === cause?.l && e.seq - last.seq <= 6;
-          if (sameLine && !agreed) {
-            last.seq = e.seq;
-            last.evidence = [...last.evidence, e.seq];
-            last.sentence = `${last.sentence}, ${e.name} = ${next}`.slice(0, 220);
-            last.active = [...new Set([...last.active, ...active])];
-            const cursors = cursorNames.length ? cursorsAt(state.frames as never, cursorNames, arr.length) : undefined;
-            if (cursors && Object.keys(cursors).length) last.cursors = cursors;
-            last.frames = stackNow();
-            const note = last.note ?? { changes: [], reads: [], fn: fr.name, expr: line.trim().slice(0, 160) || undefined };
-            note.changes = [...note.changes, change].slice(-6);
-            last.note = note;
-          } else if (last?.sentence !== said) {
-            const reads = active.map((ix) => ({ name: `index ${ix}`, value: labels[ix] ?? String(arr[ix]) }));
-            const headline = agreed ? (sel!.kept ? "Keep" : "Update") : active.length ? "Read" : "Assign";
-            push({
-              tone: "look", confidence: agreed ? 0.9 : 0.85, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: cause?.f, line: cause?.l,
-              label: headline, sentence: said,
-              active,
-              note: { changes: [change], reads, fn: fr.name, expr: line.trim().slice(0, 160) || undefined },
-            });
-          }
-          touched.push(active);
-        }
-        continue;
-      }
-    }
-    apply(state, e);
-    if (e.k === "frame.exit" && e.how !== "yield" && e.fr !== sc.entryFr && leaving && isUserFn(leaving.name, leaving.implicit)) {
-      const ret = e.v && e.v.t !== "none" ? display(e.v) : "";
-      push({
-        tone: "structure", confidence: 0.95, evidence: [e.seq], seq: e.seq, fr: e.fr,
-        ...(exitLoc ?? {}),
-        sentence: ret ? `${leaving.name} returns ${ret}` : `${leaving.name} returns`,
-        active: [],
-        note: ret ? { changes: [], reads: [], fn: leaving.name, result: ret } : undefined,
-      });
-      touched.push([]);
-    }
-    if (e.k === "frame.exit" && e.fr === sc.entryFr && e.how !== "yield") {
-      const sorted = arr.every((v, q) => q === 0 || arr[q - 1] <= v);
-      const returnsList = e.v?.t === "ref" && e.v.oid === oid;
-      const seenOrder = orderMut || steps.some((st) => st.tone === "swap" || st.tone === "write" || (st.delta && (st.delta as {type?:string}).type === "swap"));
-      const claimSorted = sorted && seenOrder;
-      const ret = e.v && e.v.t !== "none" && e.v.t !== "ref" ? display(e.v) : "";
-      const done = e.how === "unwind" ? "Exception left the function" : claimSorted && returnsList ? "Done · list is sorted" : claimSorted ? "Done · list is sorted in place" : ret ? `Done · returns ${ret}` : "Done";
-      push({
-        tone: "done", confidence: 0.9, evidence: [e.seq], seq: e.seq, fr: e.fr,
-        ...(exitLoc ?? {}),
-        sentence: done,
-        active: [],
-        note: ret ? { changes: [], reads: [], result: ret, fn: leaving?.name } : undefined,
-      });
-      touched.push([]);
-    }
-  }
-  const sortedAtEnd = arr.every((v, q) => q === 0 || arr[q - 1] <= v);
-  let settledFrom: number[] | null = null;
-  if (stream.complete && sortedAtEnd && !structural) {
-    settledFrom = new Array(arr.length).fill(0);
-    touched.forEach((t, si) => t.forEach((q) => (settledFrom![q] = si)));
-  }
-  return { steps, meta: { oid, initial, labels: init.snapItems.map((v) => display(v)), settledFrom, sortedAtEnd } };
-}
-
-// ------------------------------------------------------------------ graph scene
-function analyseGraph(stream: IrStream, sc: Scan, gid: number): { steps: GraphStep[]; meta: GraphMeta } {
-  const events = stream.events;
-  const g = sc.objects.get(gid)!;
-  const nodes = g.snapEntries.map(([k]) => ({ key: valueKey(k), label: display(k) }));
-  const nodeSet = new Set(nodes.map((n) => n.key));
-  const labelOf = new Map(nodes.map((n) => [n.key, n.label]));
-  const adj = new Map<string, string[]>();
-  const children = new Set<number>();
-  const edgeSet = new Set<string>();
-  const edges: [string, string][] = [];
-  let directed = false;
-  for (const [k, v] of g.snapEntries) {
-    const child = sc.objects.get((v as { oid: number }).oid)!;
-    children.add((v as { oid: number }).oid);
-    const a = valueKey(k);
-    const list = child.snapItems.map((x) => valueKey(x));
-    adj.set(a, list);
-  }
-  for (const [a, list] of adj) {
-    for (const b of list) {
-      const back = adj.get(b)?.includes(a);
-      if (!back) directed = true;
-      const id = a < b ? `${a}|${b}` : `${b}|${a}`;
-      if (!edgeSet.has(id)) {
-        edgeSet.add(id);
-        edges.push([a, b]);
-      }
-    }
-  }
-  // choose frontier (list/deque with removals of node keys) and visited (set/dict with node-key inserts)
-  let frontierOid: number | undefined;
-  let visitedOid: number | undefined;
-  let bestF = 0;
-  let bestV = 0;
-  for (const [oid, m] of sc.muts) {
-    if (oid === gid || children.has(oid)) continue;
-    const o = sc.objects.get(oid);
-    if (!o) continue;
-    const adds = m.addKeys.filter((v) => nodeSet.has(valueKey(v))).length;
-    const rems = m.removeKeys.filter((v) => nodeSet.has(valueKey(v))).length;
-    if (o.kind === "list" && rems > 0 && adds + rems > bestF) {
-      bestF = adds + rems;
-      frontierOid = oid;
-    }
-    if ((o.kind === "set" || o.kind === "dict") && adds > bestV) {
-      bestV = adds;
-      visitedOid = oid;
-    }
-  }
-  const state = emptyState();
-  const steps: GraphStep[] = [];
-  let current: string | null = null;
-  const tree: [string, string][] = [];
-  const treeSeen = new Set<string>();
-  let trail: string[] = [];
-  let trailOid: number | undefined;
-
-  const keysOf = (oid: number | undefined): string[] => {
-    if (oid === undefined) return [];
-    const o = state.objects.get(oid);
-    if (!o) return [];
-    const raw = o.kind === "dict" ? o.entries.map((e) => e[0]) : o.items;
-    return raw.map((v) => valueKey(v)).filter((k) => nodeSet.has(k));
-  };
-  const entered = new Map<number, number>();
-  const stackNow = () => state.frames.filter((f) => isUserFn(f.name, f.implicit)).map((f) => ({ fr: f.fr, name: f.name, line: f.line, at: entered.get(f.fr) ?? 0 }));
-  const push = (s: Pick<GraphStep, "tone" | "confidence" | "evidence" | "seq" | "sentence"> & Partial<GraphStep>) => {
-    const loc = s.line ? { fid: s.fid, line: s.line } : currentLine(state, s.fr);
-    const frames = stackNow();
-    steps.push({
-      i: steps.length, scene: "graph", p: "inferred" as StepProvenance, fr: s.fr, fid: loc.fid, line: loc.line,
-      frontier: keysOf(frontierOid), visited: keysOf(visitedOid), current, tree: tree.slice(), trail: trail.slice(),
-      ...(frames.length ? { frames } : {}),
-      ...s,
-    } as GraphStep);
-  };
-  push({ tone: "start", confidence: 1, evidence: [], seq: 0, sentence: `Graph · ${nodes.length} nodes, ${edges.length} edges` });
-
-  const addTree = (a: string, b: string) => {
-    const id = `${a}>${b}`;
-    if (treeSeen.has(id) || !nodeSet.has(a) || !nodeSet.has(b)) return;
-    treeSeen.add(id);
-    tree.push([a, b]);
-  };
-  let pendingDiscover: { key: string; seq: number; fr?: number; line?: number; fid?: number } | null = null;
-  const flushDiscover = () => {
-    if (!pendingDiscover) return;
-    const d = pendingDiscover;
-    pendingDiscover = null;
-    push({ tone: "discover", confidence: 0.8, evidence: [d.seq], seq: d.seq, fr: d.fr, fid: d.fid, line: d.line,
-      sentence: `Mark ${labelOf.get(d.key)} as discovered`, focus: d.key });
-  };
-
-  for (const e of events) {
-    const before = e.k === "obj.mut" ? state.objects.get(e.oid) : undefined;
-    const exitLoc = e.k === "frame.exit" ? currentLine(state, e.fr) : null;
-    const leaving = e.k === "frame.exit" ? state.frames.find((f) => f.fr === e.fr) : undefined;
-    const prevFrontier = e.k === "obj.mut" && e.oid === frontierOid ? keysOf(frontierOid) : null;
-    apply(state, e);
-    if (e.k === "frame.enter" && isUserFn(e.fn.name, e.fn.implicit)) entered.set(e.fr, steps.length);
-    if (e.k === "obj.mut") {
-      const loc = { fr: e.fr, fid: e.loc?.f, line: e.loc?.l };
-      if (e.oid === visitedOid) {
-        const key = e.op === "set" ? valueKey(e.path?.[0] as Value) : e.op === "insert" ? valueKey(e.v) : null;
-        if (key && nodeSet.has(key)) {
-          flushDiscover();
-          if (e.op === "set" && e.v && nodeSet.has(valueKey(e.v))) addTree(valueKey(e.v), key);
-          else if (current && current !== key) addTree(current, key);
-          pendingDiscover = { key, seq: e.seq, ...loc };
-          continue;
-        }
-      }
-      if (e.oid === frontierOid && prevFrontier) {
-        if ((e.op === "append" || e.op === "insert") && e.v && nodeSet.has(valueKey(e.v))) {
-          const key = valueKey(e.v);
-          if (pendingDiscover && pendingDiscover.key === key) {
-            const d = pendingDiscover;
-            pendingDiscover = null;
-            const from = tree.find((t) => t[1] === key)?.[0];
-            push({ tone: "discover", confidence: 0.85, evidence: [d.seq, e.seq], seq: e.seq, ...loc, focus: key,
-              focusEdge: from ? [from, key] : undefined,
-              sentence: from ? `Discover ${labelOf.get(key)} from ${labelOf.get(from)} · enqueue` : `Enqueue ${labelOf.get(key)}` });
-          } else {
-            flushDiscover();
-            push({ tone: "discover", confidence: 0.85, evidence: [e.seq], seq: e.seq, ...loc, focus: key, sentence: `Add ${labelOf.get(key)} to the frontier` });
-          }
-          continue;
-        }
-        if ((e.op === "delete" || e.op === "pop") && e.old && nodeSet.has(valueKey(e.old))) {
-          flushDiscover();
-          const key = valueKey(e.old);
-          const idx = typeof e.path?.[0] === "number" ? (e.path[0] as number) : -1;
-          const front = idx === 0;
-          current = key;
-          push({ tone: "visit", confidence: 0.85, evidence: [e.seq], seq: e.seq, ...loc, focus: key,
-            sentence: front ? `Dequeue ${labelOf.get(key)} and visit it` : `Pop ${labelOf.get(key)} and visit it` });
-          continue;
-        }
-      }
-      // trail: other lists that collect node keys (e.g. a path being built)
-      if (before && before.kind === "list" && e.oid !== frontierOid && !children.has(e.oid) && e.oid !== gid) {
-        if ((e.op === "append" || e.op === "insert") && e.v && nodeSet.has(valueKey(e.v))) {
-          if (trailOid === undefined || trailOid === e.oid) {
-            flushDiscover();
-            trailOid = e.oid;
-            trail = keysOf(e.oid);
-            const nm = nameOf(state, e.fr, e.oid);
-            push({ tone: "path", confidence: 0.75, evidence: [e.seq], seq: e.seq, ...loc, focus: valueKey(e.v),
-              sentence: `Add ${display(e.v)} to ${nm ?? "the result"}` });
-          }
-          continue;
-        }
-        if (e.op === "reorder" && e.oid === trailOid) {
-          flushDiscover();
-          trail = keysOf(e.oid);
-          const nm = nameOf(state, e.fr, e.oid);
-          const perm = e.perm ?? [];
-          const rev = perm.length > 1 && perm.every((p, q) => p === perm.length - 1 - q);
-          push({ tone: "path", confidence: 0.75, evidence: [e.seq], seq: e.seq, ...loc,
-            sentence: rev ? `Reverse ${nm ?? "the result"} · ${trail.map((k) => labelOf.get(k)).join(" → ")}` : `Reorder ${nm ?? "the result"} (${trail.length} nodes)` });
-          continue;
-        }
-      }
-    } else if (e.k === "var.set" && current && e.v && nodeSet.has(valueKey(e.v)) && e.fr !== undefined) {
-      const key = valueKey(e.v);
-      const text = sourceLine(stream, e.loc?.f, e.loc?.l)?.trim() ?? "";
-      // only a loop variable stepping through the current node's adjacency (source shape, not names)
-      if (key !== current && text.startsWith("for ") && (adj.get(current) ?? []).includes(key)) {
-        flushDiscover();
-        const known = keysOf(visitedOid).includes(key) || keysOf(frontierOid).includes(key);
-        push({ tone: "look", confidence: 0.7, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, focus: key,
-          focusEdge: [current, key], sentence: `Look at neighbour ${labelOf.get(key)} of ${labelOf.get(current)}${known ? " · already discovered" : ""}` });
-      }
-    } else if (e.k === "frame.enter" && isUserFn(e.fn.name, e.fn.implicit)) {
-      const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 4).map((a) => `${a.name}=${argText(state, a.v)}`).join(", ");
-      push({ tone: "structure", confidence: 0.95, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: e.fn.fid, line: e.fn.line,
-        sentence: args ? `Call ${e.fn.name}(${args})` : `Call ${e.fn.name}()` });
-    } else if (e.k === "frame.exit" && e.fr !== sc.entryFr && leaving && isUserFn(leaving.name, leaving.implicit) && e.how !== "yield") {
-      const ret = e.v && e.v.t !== "none" ? display(e.v) : "";
-      push({ tone: "structure", confidence: 0.95, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: exitLoc?.fid, line: exitLoc?.line,
-        sentence: ret ? `${leaving.name} returns ${ret}` : `${leaving.name} returns` });
-    } else if (e.k === "frame.exit" && e.fr === sc.entryFr && e.how !== "yield") {
-      flushDiscover();
-      let sentence = e.how === "unwind" ? "Exception left the function" : "Done";
-      if (e.v?.t === "ref") {
-        const o = state.objects.get(e.v.oid);
-        const ks = o && o.kind === "list" ? o.items.map((v) => valueKey(v)) : [];
-        if (ks.length && ks.every((k) => nodeSet.has(k))) {
-          trail = ks;
-          const isPath = ks.every((k, q) => q === 0 || (adj.get(ks[q - 1]) ?? []).includes(k) || (adj.get(k) ?? []).includes(ks[q - 1]));
-          sentence = isPath
-            ? `Done · path ${labelOf.get(ks[0])} → ${labelOf.get(ks[ks.length - 1])} (${ks.length} nodes)`
-            : `Done · returned ${ks.length} nodes`;
-        }
-      }
-      current = null;
-      push({ tone: "done", confidence: 0.9, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: exitLoc?.fid, line: exitLoc?.line, sentence });
-    }
-  }
-  flushDiscover();
-  return { steps, meta: { oid: gid, nodes, edges, directed, frontierOid, visitedOid } };
-}
+// ------------------------------------------------------------------ array / graph (presentation only)
+// Step lists for array and graph come exclusively from Engine via analyseScenes.
+// analyseArray / analyseGraph previously produced parallel planners; they are gone.
+// arrayPresentationMeta / graphPresentationMeta below attach legend/meta only.
 
 // ------------------------------------------------------------------ generic scene
 /** Short, display-only preview of a value using the reconstructed object state. */
@@ -1034,64 +530,73 @@ function describeReturn(state: State, v: Value, locals: Record<string, Value> | 
 }
 
 /** The generic (fallback) narration, available for any trace. */
+/** Presentation adapter: generic steps are produced by Engine (sole planner). */
 export function analyseGeneric(stream: IrStream): GenericStep[] {
-  const steps: GenericStep[] = [];
-  const state = emptyState();
-  steps.push({ i: 0, scene: "generic", tone: "start", p: "inferred" as StepProvenance, confidence: 1, evidence: [], seq: 0, sentence: "Start" });
-  for (const e of stream.events) {
-    const exiting = e.k === "frame.exit" ? state.frames[state.frames.length - 1]?.locals : undefined;
-    // A return happens on the line the frame was on. Once the frame is popped there is none to read.
-    const leavingAt = e.k === "frame.exit" ? currentLine(state, e.fr) : undefined;
-    const cause = e.k === "var.set" ? causalLoc(stream.events, e, (at) => sourceLine(stream, at?.f, at?.l) ?? "") : undefined;
-    const causeText = cause ? sourceLine(stream, cause.f, cause.l) : null;
-    const sel = e.k === "var.set" && causeText ? explainAssignment(causeText, state, e.fr) : null;
-    apply(state, e);
-    let sentence: string | null = null;
-    let label = "Step";
-    let at = e.loc ? { fid: e.loc.f, line: e.loc.l } : undefined;
-    if (e.k === "var.set") {
-      // Unread/uninit locals are recorded as none so adapters never invent a value.
-      // They are not algorithm state — do not narrate "x = None" as an Assign step.
-      if (e.v?.t === "none") continue;
-      const shown = preview(state, e.v);
-      const agreed = sel !== null && sel.name === e.name && numeric(e.v) === sel.result;
-      const statement = causeText && assignsName(causeText, e.name) ? causeText.trim().replace(/;\s*$/, "") : "";
-      sentence = agreed ? sel.sentence : statement ? `${statement} → ${shown}` : `${e.name} = ${shown}`;
-      label = agreed ? (sel.kept ? "Keep" : "Update") : "Assign";
-      if (cause) at = { fid: cause.f, line: cause.l };
-    }
-    else if (e.k === "obj.mut") {
-      const who = nameOf(state, e.fr, e.oid) ?? "an object";
-      const val = e.v ? preview(state, e.v) : "";
-      const p0 = e.path?.[0];
-      const sub = p0 === undefined ? "" : typeof p0 === "number" ? String(p0) : preview(state, p0 as Value);
-      sentence =
-        e.op === "append" ? `Append ${val} to ${who}` :
-        e.op === "set" && sub ? `Set ${who}[${sub}] = ${val}` :
-        e.op === "attr.set" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Set ${who}.${(p0 as { v: string }).v} = ${val}` :
-        e.op === "attr.del" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Delete ${who}.${(p0 as { v: string }).v}` :
-        e.op === "insert" ? `Insert ${val} into ${who}` :
-        e.op === "delete" || e.op === "pop" ? `Remove from ${who}` :
-        `${who}: ${e.op}${val ? " " + val : ""}`;
-      label = ({ append: "Append", set: "Update item", "attr.set": "Set attribute", "attr.del": "Delete attribute", insert: "Insert",
-        delete: "Remove", pop: "Remove", extend: "Extend", add: "Add to set", discard: "Remove from set", clear: "Clear",
-        reorder: "Reorder", replace: "Replace contents" } as Record<string, string>)[e.op] ?? "Mutate";
-    } else if (e.k === "frame.enter") {
-      label = "Call";
-      const args = (e.args ?? []).slice(0, 3).map((a) => `${a.name}=${preview(state, a.v)}`).join(", ");
-      sentence = `Call ${e.fn.name}(${args})`;
-    } else if (e.k === "frame.exit" && e.how === "return") {
-      sentence = `Return ${e.v ? describeReturn(state, e.v, exiting) : ""}`.trim();
-      label = "Return";
-    }
-    if (sentence) {
-      const fr = (e as { fr?: number }).fr;
-      steps.push({ i: steps.length, scene: "generic", tone: "note", label, p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, fr,
-        ...(at ?? (leavingAt && leavingAt.line !== undefined ? leavingAt : currentLine(state, fr))), sentence });
-    }
-    if (steps.length > 50_000) break;
+  return Engine.genericSteps(stream, {
+    sourceLine: (fid, line) => sourceLine(stream, fid, line),
+    preview,
+    nameOf,
+    describeReturn,
+    currentLine,
+    explainAssignment,
+    assignsName,
+    causalLoc,
+  });
+}
+
+/** Array legend meta only — no step list. Settled slots approximate last touch when sorted. */
+function arrayPresentationMeta(stream: IrStream, sc: Scan, oid: number): ArrayMeta {
+  const init = sc.objects.get(oid)!;
+  const initial = init.snapItems.map((v) => numeric(v) ?? 0);
+  const labels = init.snapItems.map((v) => display(v));
+  const end = new Replay(stream.events).seek(stream.events[stream.events.length - 1]?.seq ?? 0);
+  const items = end.objects.get(oid)?.items ?? [];
+  const arr = items.map((v) => numeric(v) ?? 0);
+  const sortedAtEnd = arr.length > 0 && arr.every((v, q) => q === 0 || arr[q - 1]! <= v);
+  let settledFrom: number[] | null = null;
+  if (stream.end?.complete === true && sortedAtEnd) {
+    // Presentation only: mark every slot settled by the final step index.
+    settledFrom = arr.map(() => Math.max(0, stream.events.length - 1));
   }
-  return steps;
+  return { oid, initial, labels, settledFrom, sortedAtEnd };
+}
+
+/** Graph node/edge meta only — no step list. Dict adjacency or list-of-lists. */
+function graphPresentationMeta(_stream: IrStream, sc: Scan, gid: number): GraphMeta {
+  const g = sc.objects.get(gid)!;
+  const adj = new Map<string, string[]>();
+  const nodes: { key: string; label: string }[] = [];
+  if (g.kind === "dict" && g.snapEntries.length) {
+    for (const [k, v] of g.snapEntries) {
+      nodes.push({ key: valueKey(k), label: display(k) });
+      if (v.t !== "ref") continue;
+      const child = sc.objects.get(v.oid);
+      if (child) adj.set(valueKey(k), child.snapItems.map((x) => valueKey(x)));
+    }
+  } else if (g.kind === "list") {
+    for (let i = 0; i < g.snapItems.length; i++) {
+      const key = `i:${i}`;
+      nodes.push({ key, label: String(i) });
+      const v = g.snapItems[i];
+      if (v?.t !== "ref") continue;
+      const child = sc.objects.get(v.oid);
+      if (child) adj.set(key, child.snapItems.map((x) => valueKey(x)));
+    }
+  }
+  const edgeSet = new Set<string>();
+  const edges: [string, string][] = [];
+  let directed = false;
+  for (const [a, list] of adj) {
+    for (const b of list) {
+      if (!adj.get(b)?.includes(a)) directed = true;
+      const id = a < b ? `${a}|${b}` : `${b}|${a}`;
+      if (!edgeSet.has(id)) {
+        edgeSet.add(id);
+        edges.push([a, b]);
+      }
+    }
+  }
+  return { oid: gid, directed, nodes, edges };
 }
 
 /**
@@ -1132,13 +637,11 @@ function terminalSteps(stream: IrStream, steps: Step[]): void {
       steps[existing] = { ...cur, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [...new Set([...cur.evidence, e.seq])], sentence };
       continue;
     }
-    if (!partial) {
-      steps.push({ ...carry(), i: steps.length, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, sentence });
-      continue;
-    }
+    // Always insert by seq so a synthetic Done (session.end) cannot precede a
+    // stop-gap that was recorded earlier in the stream.
     const at = steps.findIndex((s) => s.seq > e.seq);
     const pos = at < 0 ? steps.length : at;
-    const prev = steps[Math.max(0, pos - 1)];
+    const prev = steps[Math.max(0, pos - 1)] ?? last;
     const c = { ...prev } as Step & { delta?: unknown; arc?: unknown; focusEdge?: unknown; result?: unknown };
     delete c.delta; delete c.arc; delete c.focusEdge; delete c.result;
     if (c.scene === "array") (c as ArrayStep).active = [];
@@ -1287,30 +790,24 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
   const indexedCompare = !!rec?.ops.some((o) => o.op === "compare" && o.targets.some((t) => typeof t.path?.[0] === "number"));
   const callTree = !!rec?.structures.some((s) => s.kind === "call_tree");
   const wantsStruct = !!(rec && wantsStructureScene(rec));
-  // Recognised adjacency (dict or list-backed) uses the Engine planner — same
-  // step list as every other structure scene. Scene stays "structures"; the
-  // graph panel is presentation, not a second planner. Without this, numeric
-  // neighbour rows can steal the M2 array scene via findArray.
+  // Recognised adjacency uses the Engine planner. Scene stays "structures";
+  // the graph panel is presentation, not a second planner.
   const graphNeedsEngine = withFrontier !== undefined;
+  // Single numeric array also uses Engine (same step producer as multi/string).
+  // ArrayMeta below is presentation only — settled/sorted for the legend.
+  const arrayNeedsEngine = aid !== null;
 
-  // One Engine planner for multi-structure, graph+frontier, string+array,
-  // specialised structures, indexed compares (when no array scene), recursion,
-  // and detailed/raw grains on programs that already have a structure scene.
-  // Grain only changes stop density — it must not pull a generic object dump
-  // onto the structure stage (e.g. non-numeric working lists).
+  // One Engine planner for array, graph, multi-structure, specialised
+  // structures, indexed compares, recursion, and detailed/raw grains.
+  // Grain only changes stop density. Queue/stack/map alone must not bypass
+  // wantsStructureScene — object dumps such as LRU keep the generic scene.
   if (rec) {
-    // A recognised matrix must not fall through to findArray just because
-    // coverage < 50% (C++ DP tables were losing to bars). Tree/list/heap
-    // only need that bypass when a numeric array would otherwise steal the
-    // scene. Queue/stack/map alone must not bypass wantsStructureScene —
-    // object dumps such as LRU keep the generic scene when coverage is low.
     const specialPanel = panels.some((p) => p.kind === "matrix")
       || (aid !== null && panels.some((p) =>
         p.kind === "tree" || p.kind === "linked_list" || p.kind === "heap"));
     const useMulti = wantsStruct || specialPanel || (aid !== null && (multi || hasString));
-    // Indexed compares divert to Engine only when there is no numeric array to host them.
     const useCompare = indexedCompare && aid === null;
-    const wantEngine = graphNeedsEngine || useMulti || useCompare || callTree;
+    const wantEngine = graphNeedsEngine || arrayNeedsEngine || useMulti || useCompare || callTree;
     const grainOnStructure = grainEngine && (wantEngine || aid !== null || !!withFrontier);
     if (grainOnStructure || wantEngine) {
       const built = engineScene(stream, rec, {
@@ -1318,29 +815,26 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
         callStack: grainEngine || callTree,
         graphOid: withFrontier !== undefined && (graphNeedsEngine || grainEngine || (useMulti && !!withFrontier))
           ? withFrontier : undefined,
+        arrayOid: aid !== null ? aid : undefined,
       });
-      if (built) return { ...base, ...built };
+      if (built) {
+        // Presentation adapters: attach array/graph meta without a second step list.
+        const array = aid !== null ? arrayPresentationMeta(stream, sc, aid) : undefined;
+        const graph = withFrontier !== undefined ? graphPresentationMeta(stream, sc, withFrontier) : undefined;
+        return { ...base, ...built, ...(array ? { array } : {}), ...(graph ? { graph } : {}) };
+      }
     }
   }
 
-  // Single numeric array, semantic grain: M2 bars presentation (thin adapter —
-  // Engine already covers multi/string/grain cases above).
-  if (aid !== null) {
-    const { steps, meta } = analyseArray(stream, sc, aid);
-    return { ...base, scene: "array", steps, array: meta };
-  }
-
-  // Remaining dict-adjacency with no Engine panels: M2 graph presentation only.
-  if (gid !== null) {
-    const { steps, meta } = analyseGraph(stream, sc, gid);
-    return { ...base, scene: "graph", steps, graph: meta };
-  }
-
-  // Do not force the structure engine merely because recognition labelled a
-  // list "array". findArray already covers late-bound numeric inputs via
-  // argOids; a non-numeric working list (runs of tuples, etc.) must stay
-  // generic so every object mutation remains on stage.
-  return { ...base, scene: "generic", steps: analyseGeneric(stream), series: numericSeries(stream.events) };
+  // Engine is the sole step producer for array, graph, and generic. When the
+  // structure gate returns null (no drawable panels / too few steps), fall
+  // through to the generic Engine path — never revive the deleted M2 planners.
+  return {
+    ...base,
+    scene: "generic",
+    steps: analyseGeneric(stream),
+    series: numericSeries(stream.events),
+  };
 }
 
 const ENGINES = new WeakMap<object, Engine>();
@@ -1355,8 +849,9 @@ const PRIM_TONE: Record<string, Tone> = {
   highlight: "done", pointer: "look", "frame-enter": "structure", "frame-exit": "structure", expand: "structure", collapse: "structure",
 };
 
-function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; callStack?: boolean; grain?: AnalyseOptions["grain"] }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted"> | null {
-  const done = stream.complete && stream.end?.outcome === "return";
+function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; arrayOid?: number; callStack?: boolean; grain?: AnalyseOptions["grain"] }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted"> | null {
+  // end.complete is the honesty flag; stream.complete only means session.end arrived.
+  const done = stream.end?.complete === true && stream.end?.outcome === "return";
   const engine = new Engine(stream, rec, { ...opts, done });
   if (engine.steps.length < 2 || !engine.panels.length) return null;
   const steps: StructureStep[] = engine.steps.map((e: EngineStep) => ({

@@ -1,6 +1,6 @@
 {
   "defects": [
-    "Java RingRotate second call: ArrayList FIFO misclassified as heap in dump-plans (Extract/Insert heap narration) \u2014 recognition role bug for short ArrayList rotate patterns; py/cpp correctly use queue.",
+    "FIXED: Java RingRotate ArrayList FIFO was misclassified as heap \u2014 recognize now keys front-replace (old[1:]) as key=0 and treats keyed end/front replace as plainEnds so FIFO beats the heap invariant heuristic (collections.native.test.ts).",
     "C++ ring_rotate seek landed on 'Create the queue' for the second call (expected mid-rotate); seek/reverse still advanced the stage and source highlight.",
     "map_reach py/cpp/java: Engine structures + graph/queue panels; narration/source highlight agreed at sampled positions; no blank stages under reduced motion."
   ],
