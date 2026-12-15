@@ -350,11 +350,13 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   }
   const per = Math.min(Math.max(best.length, 1), 9);
   const rowsN = Math.ceil(best.length / per) || 1;
-  const w = Math.min(64, (box.w - 40) / per - 26), h = Math.min(46, box.h / rowsN - 26);
+  const foot = 16;
+  const usable = Math.max(40, box.h - foot);
+  const w = Math.min(64, (box.w - 40) / per - 26), h = Math.min(46, usable / rowsN - 26);
   const sx = per > 1 ? (box.w - w - 40) / (per - 1) : 0;
   const at = (q: number) => {
     const row = Math.floor(q / per), col = row % 2 === 0 ? q % per : per - 1 - (q % per); // wrap like a snake: arrows stay short
-    return { x: box.x + 20 + col * sx + (per === 1 ? (box.w - w) / 2 - 20 : 0), y: box.y + (box.h / (rowsN + 1)) * (row + 1) - h / 2 };
+    return { x: box.x + 20 + col * sx + (per === 1 ? (box.w - w) / 2 - 20 : 0), y: box.y + (usable / (rowsN + 1)) * (row + 1) - h / 2 };
   };
   best.forEach((id, q) => {
     const p = at(q);
@@ -371,7 +373,8 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   }
   if (best.length) out.push({ id: `head:${ctx.panel}`, kind: "text", panel: ctx.panel, x: at(0).x + w / 2, y: at(0).y - 10, w: 0, h: 0, label: "start", role: "muted", fs: 11, anchor: "middle" });
   const hidden = nodes.size - best.length;
-  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 4, y: box.y + 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
+  // Bottom-right inside the card (baseline needs ~12px clearance).
+  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
 }
 
@@ -408,7 +411,12 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   const maxX = Math.max(0, ...[...pos.values()].map((p) => p.x));
   const maxY = Math.max(0, ...[...pos.values()].map((p) => p.y));
   const r = Math.max(12, Math.min(25, box.w / ((maxX + 1) * 2.5), box.h / ((maxY + 1) * 2.6)));
-  const xy = (p: { x: number; y: number }) => ({ x: box.x + ((p.x + 0.5) / (maxX + 1)) * box.w, y: box.y + r + 4 + (maxY ? (p.y / maxY) * (box.h - 2 * r - 10) : 0) });
+  // Reserve a bottom band for the detached-node footnote (text baseline + ascent).
+  const foot = 28;
+  const xy = (p: { x: number; y: number }) => ({
+    x: box.x + ((p.x + 0.5) / (maxX + 1)) * box.w,
+    y: box.y + r + 4 + (maxY ? (p.y / maxY) * Math.max(0, box.h - 2 * r - 10 - foot) : 0),
+  });
   for (const [a, b, slot] of edges) {
     const p = xy(pos.get(a)!), q = xy(pos.get(b)!);
     const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
@@ -420,7 +428,7 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     out.push({ id: `n:${id}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: nodeLabel(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(10, Math.min(17, r * 0.72)) });
   }
   const hidden = nodes.size - pos.size;
-  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 4, y: box.y + 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
+  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
 }
 
