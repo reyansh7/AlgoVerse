@@ -1,37 +1,59 @@
 # AlgoVerse roadmap
 
-## Product lock (Teaching Platform 10/10)
+Status of AlgoVerse as of the published beta, **`0.2.0b1`** (on [PyPI](https://pypi.org/project/algoverse/)).
+Four labels are used:
 
-- Languages: **Python, C++, Java** only (no JavaScript/TypeScript tracers).
-- Trace IR is the single source of truth for visualization.
-- Player / renderers / orchestrator are algorithm-agnostic.
+- **Released**: in `0.2.0b1`. "Beta" means it works for the benchmark programs and has had less use
+  than a stable release.
+- **Experimental**: shipped in `0.2.0b1`, but may be wrong or incomplete.
+- **In development**: being built on a development branch. **Not in any release.**
+- **Planned**: wanted, not started. No date, and no promise.
 
-See [`docs/TRACE_IR.md`](./TRACE_IR.md) and the authoritative contracts under
-[`docs/contracts/`](./contracts/) ([MASTER_SPEC](./MASTER_SPEC.md)).
+## Released (beta)
 
-## v0.1 — shipped
+| Capability | Notes |
+|---|---|
+| Distribution on PyPI | `pip install algoverse`; no runtime dependencies |
+| Python, Java and C++ tracing | Python 3.11 or newer; Java with a JDK; C++ with `g++` and `gdb` on Windows and Linux, with [named gaps](../LANGUAGE_SUPPORT.md) |
+| Execution IR v1 recordings (`.avtrace`) | [Specification](architecture/ir-v1/README.md) |
+| Studio viewer | Bundled in the wheel; recognises arrays, trees, graphs, linked lists, stacks, heaps and tables from recorded data |
+| Output tab | stdout and stderr of the whole run, up to 256 KiB per stream |
+| Offline HTML export | One self-contained file |
+| Honest gaps | A value that could not be read is a `gap`, and the recording is marked incomplete |
 
-- `@algoverse/trace` schema + reduce + player (array)
-- Python SDK + examples
-- CLI `algoverse run`
-- Web Trace Player (`/trace`) + StructureStage / ArrayRenderer
-- Sprint 2–3: `@visualize`, InstrumentationSession, TraceArray
+## Experimental
 
-## v0.2 — Trace IR multi-structure (current)
+JavaScript, TypeScript, C, Rust, Go and C# tracers. They are tested but have no ground-truth
+benchmark programs; see [LANGUAGE_SUPPORT.md](../LANGUAGE_SUPPORT.md).
 
-- Trace IR v0.2: multi-structure bootstrap + `node` / `edge` / `link` / `focus` / `struct`
-- v0.1 array documents remain loadable
-- Orchestrator multi-phase plans
-- Renderer primitives + full structure coverage
-- Python structure plugins beyond TraceArray
-- C++ / Java educational emitters → same Trace
-- Unified playback, camera, pedagogy
+## In development (unreleased)
 
-## Deferred
+| Capability | Status |
+|---|---|
+| More precise semantic engine (what each step means) | On a development branch; not verified |
+| Detailed step planning | On a development branch; not verified |
+| Universal pointer and range animations | On a development branch; not verified |
 
-- GIF / MP4 export
-- VSCode extension
-- Additional languages (only after Py/C++/Java are solid)
-- Universal arbitrary-code visualization (out of scope)
+Nothing here should be assumed to work in `0.2.0b1`. New screenshots and demonstration recordings
+will be added to the README only after this work is independently verified.
 
-Do not add JavaScript tracing. Do not hardcode algorithms into the Trace Player.
+## Planned
+
+- Production support for more languages
+- Cross-language differential debugging
+- Automatic failure localization
+- Empirical complexity analysis
+- IDE extensions
+- GIF or video export
+
+## Not planned
+
+- Visualizing arbitrary code with no recording behind it. Every picture comes from an observed
+  execution.
+- Branching on algorithm names in the engine. Structures are recognised from the shape of the data.
+
+## Older planning documents
+
+The earlier design documents under `docs/` (`MASTER_SPEC.md`, `MIGRATION.md`, `SPRINT2.md`,
+`SPRINT3.md`) describe the pre-0.2 Trace v0.x design and are kept for history. The current
+architecture is in [ARCHITECTURE.md](ARCHITECTURE.md) and [architecture/](architecture/README.md).
