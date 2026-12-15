@@ -14,12 +14,16 @@ async function seekSentence(page: import("@playwright/test").Page, part: string)
     const step = await stage.getAttribute("data-step");
     await page.getByTestId("next").click();
     if (step !== null) {
-      await expect(stage).not.toHaveAttribute("data-step", step, { timeout: 4_000 });
+      try {
+        await expect(stage).not.toHaveAttribute("data-step", step, { timeout: 4_000 });
+      } catch {
+        throw new Error(`seekSentence: no further steps while looking for ${JSON.stringify(part)}; last=${JSON.stringify(text)}`);
+      }
     } else {
       await expect(sentence).not.toHaveText(text, { timeout: 4_000 });
     }
   }
-  return sentence.innerText();
+  throw new Error(`seekSentence: not found ${JSON.stringify(part)}`);
 }
 
 test("Java jump highlights the causing statement and explains an unchanged maximum", async ({ page }) => {
@@ -44,8 +48,9 @@ test("Java jump highlights the causing statement and explains an unchanged maxim
     await expect(page.getByTestId("index-span").first()).toBeVisible();
     await expect(page.getByTestId("index-span")).toHaveCount(2);
     await page.screenshot({ path: join(here, "..", "test-results", "java-jump-keep.png") });
-    const moved = await seekSentence(page, "l = r + 1");
-    expect(moved).toContain("→ 3");
+    // Structured plan narrates the store as a value change; the code line is the cause.
+    const moved = await seekSentence(page, "l changes from 1 to 3");
+    expect(moved).toContain("l changes from 1 to 3");
     await expect(page.locator(".code-line.on")).toContainText("l = r + 1");
     await expect(page.locator(".code-line.on")).not.toContainText("r = farthest");
   } finally {
