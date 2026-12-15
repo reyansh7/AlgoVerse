@@ -917,12 +917,65 @@ function storeAgrees(events: IrEvent[], here: number, fr: number | undefined, na
   }
   return previous !== null && previous === result;
 }
+/** A min/max assignment reconstructed from values already on the frame. */
+export function explainAssignment(text: string, state: State, fr?: number): { name: string; result: number; sentence: string; kept: boolean } | null {
+  const s = selectionOf(text, { state, fr, reads: [] });
+  if (!s) return null;
+  const kept = s.previous !== null && s.previous === s.result;
+  const sentence = kept
+    ? `${s.name} stays ${s.result}. ${s.detail}; ${s.fn} keeps ${s.result}.`
+    : `${s.name} becomes ${s.result}${s.previous === null ? "" : ` (was ${s.previous})`}. ${s.detail}.`;
+  return { name: s.name, result: s.result, sentence, kept };
+}
 function selectionNarration(s: { name: string; fn: "max" | "min"; previous: number | null; result: number; detail: string }): string {
   const kept = s.previous !== null && s.previous === s.result;
   const sentence = kept
     ? `${s.name} stays ${s.result}. ${s.detail}; ${s.fn} keeps ${s.result}.`
     : `${s.name} becomes ${s.result}${s.previous === null ? "" : ` (was ${s.previous})`}. ${s.detail}.`;
   return `selection ${kept ? "kept" : "updated"} ${sentence}`;
+}
+/** The middle clause of `for (init; condition; step)`, when the parentheses match. */
+function cForCondition(text: string): string | null {
+  if (!/^\s*for\s*\(/.test(text)) return null;
+  const open = text.indexOf("(");
+  let depth = 0, q = "";
+  for (let i = open; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === q && text[i - 1] !== "\\") q = ""; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (c === "(") depth++;
+    else if (c === ")") {
+      depth--;
+      if (depth === 0) {
+        const parts: string[] = [];
+        let start = open + 1, d = 0, qq = "";
+        const inside = text.slice(open + 1, i);
+        for (let j = 0; j < inside.length; j++) {
+          const ch = inside[j];
+          if (qq) { if (ch === qq && inside[j - 1] !== "\\") qq = ""; continue; }
+          if (ch === "'" || ch === '"') { qq = ch; continue; }
+          if ("([{".includes(ch)) d++;
+          else if (")]}".includes(ch)) d--;
+          else if (ch === ";" && d === 0) { parts.push(inside.slice(start, j)); start = j + 1; }
+        }
+        parts.push(inside.slice(start));
+        return parts.length === 3 ? parts[1].trim() : null;
+      }
+    }
+  }
+  return null;
+}
+/**
+ * A loop line with no branch event (Java and C++ stop on the line). The sentence is
+ * included only when the condition can be evaluated from values already stored.
+ */
+export function explainLoopLine(text: string, state: State, fr?: number): string | null {
+  const cond = conditionOf(text) ?? cForCondition(text);
+  if (!cond) return null;
+  const held = evalCond(cond, { state, fr, reads: [] });
+  if (held === null) return null;
+  const flow = held ? "the loop continues" : "the loop ends";
+  return `${cond.trim()} is ${held ? "true" : "false"}, so ${flow}`;
 }
 /**
  * What a recorded branch did. `held` is the condition's result after Python's

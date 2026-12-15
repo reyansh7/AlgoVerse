@@ -36,6 +36,8 @@ export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSourc
   for (const src of srcs) {
     if (!src.text) continue;
     for (const m of src.text.matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of ids(m[1])) subscripted.add(id[0]);
+    for (const m of src.text.matchAll(/\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of ids(m[1])) subscripted.add(id[0]);
+    for (const [bound, iter] of loopBounds(src.text)) if (subscripted.has(iter)) subscripted.add(bound);
   }
   // One-hop derivation: `mid = (lo + hi) // 2` makes lo and hi indices when mid indexes (two hops).
   const assigns: [string, string[]][] = [];
@@ -85,8 +87,27 @@ export function cursorTargets(sources: Iterable<CursorSource>): Map<string, Set<
     for (const m of src.text.matchAll(/([A-Za-z_]\w*)((?:[ \t]*\[[^\[\]\n]+\])+)/g)) {
       for (const sub of m[2].matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of ids(sub[1])) add(id, m[1]);
     }
+    for (const m of src.text.matchAll(/([A-Za-z_]\w*)\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of ids(m[2])) add(id, m[1]);
+    for (const [bound, iter] of loopBounds(src.text)) { const t = out.get(iter); if (t) for (const b of t) add(bound, b); }
     for (const m of src.text.matchAll(/^[ \t]*([A-Za-z_]\w*)[ \t]*(?:[-+*\/%]|\/\/)?=(?!=)[ \t]*([^\n#]+)/gm)) assigns.push([m[1], ids(m[2])]);
   }
   for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) { const t = out.get(lhs); if (t) for (const r of rhs) for (const b of t) add(r, b); }
+  return out;
+}
+
+/**
+ * Bounds of a loop whose variable is later used as an index.
+ * `for i in range(lo, hi)` and `for (i = lo; i <= hi; i++)`.
+ * The names are whatever the source writes, not a fixed vocabulary.
+ */
+function loopBounds(text: string): [string, string][] {
+  const out: [string, string][] = [];
+  const ids = (s: string) => [...s.replace(/[A-Za-z_]\w*\s*\(/g, " ").matchAll(/[A-Za-z_]\w*/g)].map((m) => m[0]);
+  for (const m of text.matchAll(/for\s+([A-Za-z_]\w*)\s+in\s+range\s*\(([^)]*)\)/g)) {
+    for (const id of ids(m[2])) if (id !== m[1]) out.push([id, m[1]]);
+  }
+  for (const m of text.matchAll(/for\s*\([^;]*?([A-Za-z_]\w*)\s*=\s*([^;]+);\s*\1\s*(?:<=|<|>=|>)\s*([^;]+);/g)) {
+    for (const id of [...ids(m[2]), ...ids(m[3])]) if (id !== m[1]) out.push([id, m[1]]);
+  }
   return out;
 }

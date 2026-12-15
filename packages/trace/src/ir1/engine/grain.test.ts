@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Recognition } from "../recognize";
+import { recognize, type Recognition } from "../recognize";
 import { IrStream } from "../stream";
 import type { IrEvent } from "../types";
 import { account } from "./coverage";
@@ -76,6 +76,72 @@ test("a loop condition uses the recorded jump polarity", () => {
   assert.match(branches[1], /false/);
   assert.match(branches[1], /ends/);
   for (const s of branches) assert.doesNotMatch(s, /error/i);
+});
+
+test("semantic mode keeps bounds, the returned count, a rejected candidate and the loop exit", () => {
+  const text = [
+    "while right < len(nums) - 1:",
+    "    farthest = max(i + nums[i], farthest)",
+    "    left = right + 1",
+    "    right = farthest",
+    "    jumps += 1",
+    "return jumps",
+    "",
+  ].join("\n");
+  const intv = (v: number) => ({ t: "int" as const, v });
+  const stream = new IrStream();
+  stream.sources.set(1, { fid: 1, path: "t.py", text });
+  const ev: Record<string, unknown>[] = [
+    { k: "obj.new", oid: 1, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: 5, items: [intv(2), intv(3), intv(1), intv(1), intv(4)] } },
+    { k: "frame.enter", fr: 1, lane: 0, fn: { name: "jump", fid: 1, line: 1 }, args: [{ name: "nums", v: { t: "ref", oid: 1 } }] },
+    { k: "var.set", scope: "local", name: "jumps", v: intv(0), fr: 1, loc: { f: 1, l: 6 } },
+    { k: "var.set", scope: "local", name: "left", v: intv(0), fr: 1, loc: { f: 1, l: 3 } },
+    { k: "var.set", scope: "local", name: "right", v: intv(0), fr: 1, loc: { f: 1, l: 1 } },
+    { k: "var.set", scope: "local", name: "farthest", v: intv(4), fr: 1, loc: { f: 1, l: 2 } },
+    { k: "var.set", scope: "local", name: "i", v: intv(2), fr: 1, loc: { f: 1, l: 1 } },
+    { k: "line", fr: 1, loc: { f: 1, l: 1 } },
+    { k: "branch", fr: 1, loc: { f: 1, l: 1 }, dir: "not_taken", x: { py: { jump_if: false } } },
+    { k: "line", fr: 1, loc: { f: 1, l: 2 } },
+    { k: "line", fr: 1, loc: { f: 1, l: 3 } },
+    { k: "var.set", scope: "local", name: "left", v: intv(1), fr: 1, loc: { f: 1, l: 3 } },
+    { k: "line", fr: 1, loc: { f: 1, l: 4 } },
+    { k: "var.set", scope: "local", name: "right", v: intv(4), fr: 1, loc: { f: 1, l: 4 } },
+    { k: "line", fr: 1, loc: { f: 1, l: 5 } },
+    { k: "var.set", scope: "local", name: "jumps", v: intv(1), fr: 1, loc: { f: 1, l: 5 } },
+    { k: "line", fr: 1, loc: { f: 1, l: 1 } },
+    { k: "branch", fr: 1, loc: { f: 1, l: 1 }, dir: "taken", x: { py: { jump_if: false } } },
+    { k: "line", fr: 1, loc: { f: 1, l: 6 } },
+    { k: "frame.exit", fr: 1, how: "return", v: intv(1), loc: { f: 1, l: 6 } },
+  ];
+  stream.events = ev.map((e, i) => ({ seq: i + 1, t: i + 1, p: "observed", ...e })) as IrEvent[];
+  const semantic = new Engine(stream, recognize(stream), { grain: "semantic", done: true });
+  const sentences = semantic.steps.map((s) => s.sentence);
+  const joined = sentences.join("\n");
+  assert.match(joined, /farthest stays 4/);
+  assert.match(joined, /left changes from 0 to 1/);
+  assert.match(joined, /right changes from 0 to 4/);
+  assert.match(joined, /jumps changes from 0 to 1/);
+  assert.match(joined, /the loop ends/);
+  assert.ok(semantic.steps.length > 5, sentences.join(" | "));
+  const covered = account(stream.events, semantic.steps);
+  assert.equal(covered.dropped, 0);
+});
+
+test("a Java while with no branch event still says when the loop ends", () => {
+  const stream = new IrStream();
+  stream.sources.set(1, { fid: 1, path: "Main.java", text: "while (r < n - 1) {\n" });
+  stream.events = [
+    { k: "frame.enter", fr: 1, lane: 0, fn: { name: "jump", fid: 1, line: 1 }, args: [] },
+    { k: "var.set", scope: "local", name: "r", v: int(4), fr: 1 },
+    { k: "var.set", scope: "local", name: "n", v: int(5), fr: 1 },
+    { k: "line", fr: 1, loc: { f: 1, l: 1 } },
+  ].map((e, i) => ({ seq: i + 1, t: i + 1, p: "observed", ...e })) as IrEvent[];
+  const semantic = new Engine(stream, recognize(stream), { grain: "semantic" });
+  const step = semantic.steps.find((s) => s.label === "Branch");
+  assert.ok(step, semantic.steps.map((s) => s.sentence).join(" | "));
+  assert.match(step!.sentence, /r < n - 1 is false/);
+  assert.match(step!.sentence, /the loop ends/);
+  assert.doesNotMatch(step!.sentence, /error/i);
 });
 
 test("a false comparison is a branch outcome, not an error", () => {

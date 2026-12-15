@@ -61,16 +61,29 @@ const TONE_LABEL: Record<Step["tone"], string> = {
   compare: "Compare",
   swap: "Swap elements",
   write: "Write",
-  structure: "Restructure",
-  visit: "Visit node",
-  discover: "Discover node",
-  look: "Inspect edge",
-  path: "Build path",
+  structure: "Call",
+  visit: "Visit",
+  discover: "Discover",
+  look: "Read",
+  path: "Follow",
   done: "Finished",
   note: "Step",
   error: "Exception",
   gap: "Recording gap",
 };
+/** Graph steps earned these names from a recognised graph. Nothing else may use them. */
+const GRAPH_LABEL: Partial<Record<Step["tone"], string>> = {
+  look: "Inspect edge",
+  visit: "Visit node",
+  discover: "Discover node",
+  path: "Build path",
+  structure: "Restructure",
+};
+
+function operationTitle(step: Step): string {
+  if (step.scene === "graph") return GRAPH_LABEL[step.tone] ?? TONE_LABEL[step.tone];
+  return step.label || TONE_LABEL[step.tone];
+}
 
 export function App() {
   const workerRef = useRef<{ postMessage(m: ToWorker): void; terminate(): void } | null>(null);
@@ -298,8 +311,6 @@ export function App() {
 
   const frame = useMemo(() => (timeline && n ? frameAt(timeline, pb.p) : null), [timeline, n, pb.p]);
   const lo = timeline && n ? frameAt(timeline, Math.floor(pb.p)) : null;
-  const hi = timeline && n ? frameAt(timeline, Math.min(n - 1, Math.ceil(pb.p))) : null;
-  const fade = pb.p - Math.floor(pb.p);
 
   const maxAbs = useMemo(() => {
     const a = snap?.analysis.array;
@@ -350,7 +361,10 @@ export function App() {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" && (e.target as HTMLInputElement).type !== "range") return;
+      if (tag === "INPUT") {
+        const type = (e.target as HTMLInputElement).type;
+        if (type !== "range" && type !== "file") return;
+      }
       if (tag === "SELECT" || tag === "TEXTAREA") return;
       if ((e.target as HTMLElement | null)?.isContentEditable) return;
       if (help && e.key !== "Escape" && e.key !== "?") return;
@@ -542,7 +556,7 @@ export function App() {
             <Code text={src?.text} entryLine={a.entry?.line} line={shownLine} fileFid={src?.fid} error={step?.tone === "error"} bps={bps} onToggle={(l) => setBps((s) => toggleBreak(s, l))} />
             <div className="op-box" data-testid="operation">
               <span className="op-label">Current operation{shownLine ? ` · line ${shownLine}` : ""}</span>
-              <span className={`op-value tone-${step?.tone}`}>{step ? (((step.scene === "generic" || step.scene === "structures") && step.label) || TONE_LABEL[step.tone]) : ""}</span>
+              <span className={`op-value tone-${step?.tone}`}>{step ? operationTitle(step) : ""}</span>
             </div>
           </section>
           <div
@@ -592,11 +606,8 @@ export function App() {
                 <GenericStage view={stateView && stateView.seq === step?.seq ? stateView : null} cursors={snap?.analysis.cursors} series={snap?.analysis.series} />
               ) : a.scene === "structures" && frame?.kind === "structures" ? (
                 <EngineStage frame={frame as StructureFrame} ver={snap!.ver} fetch={fetchScenes} pinKey={pinned.join("\n")} reduced={reduced} renderer={renderer} onRenderer={onRenderer} />
-              ) : reduced && lo && hi ? (
-                <div className="xfade">
-                  <Stage f={lo} a={a} maxAbs={maxAbs} opacity={1 - fade} />
-                  {fade > 0 && <Stage f={hi} a={a} maxAbs={maxAbs} opacity={fade} />}
-                </div>
+              ) : reduced && lo ? (
+                <Stage f={lo} a={a} maxAbs={maxAbs} />
               ) : (
                 frame && <Stage f={frame} a={a} maxAbs={maxAbs} />
               )}

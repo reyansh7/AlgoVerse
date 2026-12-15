@@ -25,7 +25,8 @@ import { apply, display, emptyState, numeric, valueKey, type State } from "./rep
 import type { IrEvent, Value } from "./types";
 import { findFault, type Fault } from "./fault";
 import { Replay } from "./replay";
-import { recognize, type Recognition } from "./recognize";
+import { explainAssignment, recognize, type Recognition } from "./recognize";
+import { assignsName, causalLoc } from "./attribution";
 import { opRef, streamHasString, wantsStructureScene, choosePanels, type OpRef } from "./structures";
 import { Engine, type EngineStep } from "./engine/engine";
 import type { StepNote } from "./engine/note";
@@ -47,6 +48,8 @@ export interface StepBase {
   fid?: number;
   line?: number;
   sentence: string;
+  /** Headline for the operation. Absent on a graph step, which uses its scene's own labels. */
+  label?: string;
   /** User frames live at this step. `at` is the step where that invocation was entered. */
   frames?: { fr: number; name: string; line?: number; at: number }[];
   /** error steps only: the failing access, re-evaluated (always inferred) */
@@ -199,6 +202,8 @@ interface Scan {
   muts: Map<number, { set: number; reorder: number; add: number; remove: number; other: number; addKeys: Value[]; removeKeys: Value[]; nonNum: boolean }>;
   entryFr?: number;
   entryArgs: Value[];
+  /** Object ids passed into any frame, not only the first one entered. */
+  argOids: Set<number>;
   entryName?: string;
   entryFid?: number;
   entryLine?: number;
@@ -206,7 +211,7 @@ interface Scan {
 }
 
 function scan(events: IrEvent[]): Scan {
-  const s: Scan = { objects: new Map(), muts: new Map(), entryArgs: [] };
+  const s: Scan = { objects: new Map(), muts: new Map(), entryArgs: [], argOids: new Set() };
   for (const e of events) {
     if (e.k === "obj.new") {
       s.objects.set(e.oid, { kind: e.snap.kind, typeName: e.type.name, snapItems: e.snap.items ?? [], snapEntries: e.snap.entries ?? [], trunc: e.snap.trunc });
@@ -226,7 +231,9 @@ function scan(events: IrEvent[]): Scan {
         m.remove++;
         if (e.old) m.removeKeys.push(e.old);
       } else m.other++;
-    } else if (e.k === "frame.enter" && s.entryFr === undefined) {
+    } else if (e.k === "frame.enter") {
+      for (const a of e.args ?? []) if (a.v?.t === "ref") s.argOids.add(a.v.oid);
+      if (s.entryFr !== undefined) continue;
       s.entryFr = e.fr;
       s.entryArgs = (e.args ?? []).map((a) => a.v);
       s.entryName = e.fn.name;
@@ -269,7 +276,7 @@ function findGraph(sc: Scan): number | null {
 }
 
 function findArray(sc: Scan): number | null {
-  const argRefs = sc.entryArgs.filter((v) => v.t === "ref").map((v) => (v as { oid: number }).oid);
+  const argRefs = sc.argOids;
   let best: number | null = null;
   let bestScore = -1;
   for (const [oid, o] of sc.objects) {
@@ -278,7 +285,7 @@ function findArray(sc: Scan): number | null {
     const m = sc.muts.get(oid);
     if (m?.nonNum) continue; // bars need numbers: a list that receives non-numbers is not an array scene
     const count = m ? m.set + m.reorder + m.add + m.remove + m.other : 0;
-    const isArg = argRefs.includes(oid);
+    const isArg = argRefs.has(oid);
     if (!count && !(isArg && o.snapItems.length > 0)) continue;
     const score = count * 2 + (isArg ? 1 : 0);
     if (score > bestScore) {
@@ -508,6 +515,22 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
         }
       }
     }
+    if (e.k === "line" && e.loc) {
+      const text = sourceLine(stream, e.loc.f, e.loc.l) ?? "";
+      const sel = explainAssignment(text, state, e.fr);
+      const last = steps[steps.length - 1];
+      // A nearby store of the same name owns the step, after the value is visible.
+      const stored = !!sel && events.some((n) => n.k === "var.set" && n.fr === e.fr && n.name === sel.name && Math.abs(n.seq - e.seq) <= 2);
+      if (sel && !stored && last?.sentence !== sel.sentence) {
+        const f = state.frames.find((x) => x.fr === e.fr);
+        const names = new Set(Object.entries(f?.locals ?? {}).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n));
+        push({
+          tone: "look", confidence: 0.85, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l,
+          label: sel.kept ? "Keep" : "Update", sentence: sel.sentence, active: f ? readSlots(text, names, f.locals, arr.length) : [],
+        });
+        touched.push([]);
+      }
+    }
     if (e.k === "obj.mut" && e.oid === oid) {
       // group consecutive mutations of this list from the same line execution
       const group: Extract<IrEvent, { k: "obj.mut" }>[] = [e];
@@ -636,15 +659,20 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
       if (!skipCursor && next !== null) {
         const fr = state.frames.find((f) => f.fr === e.fr)!;
         const prev = scalarText(fr.locals[e.name]);
+        const cause = causalLoc(events, e, (at) => sourceLine(stream, at?.f, at?.l) ?? "") ?? (e.loc?.f !== undefined && e.loc.l !== undefined ? { f: e.loc.f, l: e.loc.l } : undefined);
+        const line = sourceLine(stream, cause?.f, cause?.l) ?? "";
+        const sel = explainAssignment(line, state, e.fr);
+        const agreed = sel !== null && sel.name === e.name && numeric(e.v) === sel.result;
         apply(state, e);
         if (next !== prev) {
-          const line = sourceLine(stream, e.loc?.f, e.loc?.l) ?? "";
           const names = new Set(Object.entries(fr.locals).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n));
           const active = readSlots(line, names, fr.locals, arr.length);
           const change = { name: e.name, prev: prev ?? "—", next };
+          const said = agreed ? sel.sentence : active.length ? `${e.name} = ${next} · read index ${active.join(", ")}` : assignsName(line, e.name) ? `${line.trim().replace(/;\s*$/, "")} → ${next}` : `${e.name} = ${next}`;
           const last = steps[steps.length - 1];
-          const sameLine = last && last.tone === "look" && last.fr === e.fr && last.line === e.loc?.l && e.seq - last.seq <= 6;
-          if (sameLine) {
+          const repeated = last?.note?.changes.some((c) => c.name === e.name) ?? false;
+          const sameLine = !repeated && last && last.tone === "look" && last.fr === e.fr && last.line === cause?.l && e.seq - last.seq <= 6;
+          if (sameLine && !agreed) {
             last.seq = e.seq;
             last.evidence = [...last.evidence, e.seq];
             last.sentence = `${last.sentence}, ${e.name} = ${next}`.slice(0, 220);
@@ -655,11 +683,12 @@ function analyseArray(stream: IrStream, sc: Scan, oid: number): { steps: ArraySt
             const note = last.note ?? { changes: [], reads: [], fn: fr.name, expr: line.trim().slice(0, 160) || undefined };
             note.changes = [...note.changes, change].slice(-6);
             last.note = note;
-          } else {
+          } else if (last?.sentence !== said) {
             const reads = active.map((ix) => ({ name: `index ${ix}`, value: labels[ix] ?? String(arr[ix]) }));
+            const headline = agreed ? (sel!.kept ? "Keep" : "Update") : active.length ? "Read" : "Assign";
             push({
-              tone: "look", confidence: 0.85, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l,
-              sentence: active.length ? `${e.name} = ${next} · read index ${active.join(", ")}` : `${e.name} = ${next}`,
+              tone: "look", confidence: agreed ? 0.9 : 0.85, evidence: [e.seq], seq: e.seq, fr: e.fr, fid: cause?.f, line: cause?.l,
+              label: headline, sentence: said,
               active,
               note: { changes: [change], reads, fn: fr.name, expr: line.trim().slice(0, 160) || undefined },
             });
@@ -967,10 +996,21 @@ export function analyseGeneric(stream: IrStream): GenericStep[] {
     const exiting = e.k === "frame.exit" ? state.frames[state.frames.length - 1]?.locals : undefined;
     // A return happens on the line the frame was on. Once the frame is popped there is none to read.
     const leavingAt = e.k === "frame.exit" ? currentLine(state, e.fr) : undefined;
+    const cause = e.k === "var.set" ? causalLoc(stream.events, e, (at) => sourceLine(stream, at?.f, at?.l) ?? "") : undefined;
+    const causeText = cause ? sourceLine(stream, cause.f, cause.l) : null;
+    const sel = e.k === "var.set" && causeText ? explainAssignment(causeText, state, e.fr) : null;
     apply(state, e);
     let sentence: string | null = null;
     let label = "Step";
-    if (e.k === "var.set") { sentence = `${e.name} = ${preview(state, e.v)}`; label = "Assign variable"; }
+    let at = e.loc ? { fid: e.loc.f, line: e.loc.l } : undefined;
+    if (e.k === "var.set") {
+      const shown = preview(state, e.v);
+      const agreed = sel !== null && sel.name === e.name && numeric(e.v) === sel.result;
+      const statement = causeText && assignsName(causeText, e.name) ? causeText.trim().replace(/;\s*$/, "") : "";
+      sentence = agreed ? sel.sentence : statement ? `${statement} → ${shown}` : `${e.name} = ${shown}`;
+      label = agreed ? (sel.kept ? "Keep" : "Update") : "Assign";
+      if (cause) at = { fid: cause.f, line: cause.l };
+    }
     else if (e.k === "obj.mut") {
       const who = nameOf(state, e.fr, e.oid) ?? "an object";
       const val = e.v ? preview(state, e.v) : "";
@@ -998,7 +1038,7 @@ export function analyseGeneric(stream: IrStream): GenericStep[] {
     if (sentence) {
       const fr = (e as { fr?: number }).fr;
       steps.push({ i: steps.length, scene: "generic", tone: "note", label, p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, fr,
-        ...(e.loc ? { fid: e.loc.f, line: e.loc.l } : leavingAt && leavingAt.line !== undefined ? leavingAt : currentLine(state, fr)), sentence });
+        ...(at ?? (leavingAt && leavingAt.line !== undefined ? leavingAt : currentLine(state, fr))), sentence });
     }
     if (steps.length > 50_000) break;
   }

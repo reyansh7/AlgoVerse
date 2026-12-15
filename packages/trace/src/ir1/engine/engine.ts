@@ -16,7 +16,16 @@ import type { IrStream } from "../stream";
 import { cursorTargets, discoverCursors } from "../cursors";
 import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
 import type { IrEvent, Value } from "../types";
-import { explainBranch, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
+import { explainAssignment, explainBranch, explainLoopLine, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
+import { causalLoc } from "../attribution";
+
+function scalarShown(v: Value): string {
+  if (v.t === "str") return JSON.stringify(v.v);
+  if (v.t === "bool") return String(v.v);
+  if ((v.t === "int" || v.t === "float") && "v" in v) return String(v.v);
+  if (v.t === "int" || v.t === "float") return v.s;
+  return "";
+}
 import { choosePanels, describe, streamHasString } from "../structures";
 import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
 import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote } from "./note";
@@ -26,6 +35,11 @@ import {
 } from "./layout";
 
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number }
+
+const NOT_PROGRESS = new Set(["and", "or", "not", "in", "is", "if", "elif", "else", "while", "for", "len", "range", "True", "False", "None", "return", "max", "min", "Math", "std"]);
+function progressIdents(text: string): string[] {
+  return [...text.matchAll(/\b[A-Za-z_]\w*\b/g)].map((m) => m[0]).filter((n) => !NOT_PROGRESS.has(n));
+}
 
 type IdOp =
   | { oid: number; k: "swap"; i: number; j: number }
@@ -247,6 +261,8 @@ export class Engine {
 
     const grain = this.opts.grain ?? "semantic";
     const cursors = new Set(discoverCursors(events, this.stream.sources.values()));
+    const progress = this.progressNames(events, cursors);
+    const loopSeen = new Map<string, string>();
     const anchored = new Set<number>();
     const push = (s: Omit<EngineStep, "i">) => {
       if (this.steps.length >= maxSteps) return false;
@@ -538,7 +554,10 @@ export class Engine {
           if (s.length >= (slotSeen.get(spec.id)?.length ?? 0)) slotSeen.set(spec.id, s);
         }
       }
-      if (grain !== "semantic" && !anchored.has(e.seq)) this.extraStep(e, before, state, loc, cursors, grain, push);
+      if (!anchored.has(e.seq)) {
+        if (grain !== "semantic") this.extraStep(e, before, state, loc, cursors, grain, push);
+        else this.promoteSemantic(e, before, state, loc, cursors, progress, loopSeen, events, opAt, push);
+      }
       // Early-exit: once the step cap is reached, do not apply the rest of a huge write-heavy stream.
       if (this.steps.length >= maxSteps) {
         omitted += Math.max(0, ops.length - usedOps);
@@ -749,6 +768,130 @@ export class Engine {
   }
 
   /**
+   * Names whose assignments are the algorithm's progression: indexes, loop bounds,
+   * values copied from those, and the scalar that was returned. Built from executed
+   * lines and recorded values, not from what the names happen to be.
+   */
+  private progressNames(events: IrEvent[], cursors: Set<string>): Set<string> {
+    const seeds = new Set<string>(cursors);
+    const last = new Map<number, Map<string, string>>();
+    const assign: [string, string[]][] = [];
+    for (const e of events) {
+      if ((e.k === "line" || e.k === "branch") && e.loc) {
+        const text = (this.lineOf(e.loc.f, e.loc.l) ?? "").trim();
+        if (/^\s*(while|for)\b/.test(text)) for (const n of progressIdents(text)) seeds.add(n);
+        const m = /^([A-Za-z_]\w*)\s*(?:\+=|-=|\*=|\/\/=|=)(?!=)\s*([^\n#]+)/.exec(text);
+        if (m) assign.push([m[1], progressIdents(m[2])]);
+      }
+      if (e.k === "var.set" && e.fr !== undefined && (e.v.t === "int" || e.v.t === "str" || e.v.t === "bool")) {
+        const frame = last.get(e.fr) ?? new Map<string, string>();
+        last.set(e.fr, frame);
+        frame.set(e.name, scalarShown(e.v));
+      }
+      if (e.k === "frame.exit" && e.how === "return" && e.v && (e.v.t === "int" || e.v.t === "str" || e.v.t === "bool")) {
+        const want = scalarShown(e.v);
+        const frame = last.get(e.fr);
+        if (frame) for (const [name, v] of frame) if (v === want) seeds.add(name);
+      }
+    }
+    const out = new Set(seeds);
+    for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assign) {
+      if (out.has(lhs)) for (const r of rhs) out.add(r);
+      if (rhs.some((r) => out.has(r))) out.add(lhs);
+    }
+    for (const n of NOT_PROGRESS) out.delete(n);
+    return out;
+  }
+
+  /** Python records a branch for this line, so the line itself is not a second loop step. */
+  private lineBranched(events: IrEvent[], e: IrEvent): boolean {
+    if (e.k !== "line" || e.loc === undefined) return false;
+    return events.some((n) => n.k === "branch" && n.fr === e.fr && n.loc?.f === e.loc?.f && n.loc?.l === e.loc?.l);
+  }
+
+  /** A later structure operation on this statement already explains the store. */
+  private sameStatementOp(events: IrEvent[], e: IrEvent, opAt: Map<number, SemanticOpV1[]>): boolean {
+    if (e.k !== "var.set" || e.loc === undefined) return false;
+    let seen = false;
+    for (const n of events) {
+      if (!seen) { if (n.seq === e.seq) seen = true; continue; }
+      if (n.k === "line" && n.fr === e.fr) return false;
+      if (n.k === "frame.exit" && n.fr === e.fr) return false;
+      if (opAt.has(n.seq)) return true;
+    }
+    return false;
+  }
+
+  private progressSig(state: State, fr: number | undefined, progress: Set<string>): string {
+    const frame = state.frames.find((f) => f.fr === fr);
+    if (!frame) return "";
+    const parts: string[] = [];
+    for (const name of [...progress].sort()) {
+      const v = frame.locals[name];
+      if (!v) continue;
+      if (v.t === "int" || v.t === "bool" || v.t === "str") parts.push(`${name}=${scalarShown(v)}`);
+    }
+    return parts.join(",");
+  }
+
+  /**
+   * Semantic mode keeps one step for each change of an index, bound, or returned
+   * scalar, and for a loop check that starts the loop, follows such a change, or
+   * ends it. A step the recogniser already narrated (the same name and value) is
+   * not repeated.
+   */
+  private promoteSemantic(
+    e: IrEvent,
+    before: State,
+    state: State,
+    loc: { f: number; l: number } | undefined,
+    cursors: Set<string>,
+    progress: Set<string>,
+    loopSeen: Map<string, string>,
+    events: IrEvent[],
+    opAt: Map<number, SemanticOpV1[]>,
+    push: (s: Omit<EngineStep, "i">) => boolean,
+  ): void {
+    if (e.k === "line" && !this.lineBranched(events, e)) {
+      const text = (this.lineOf(e.loc?.f, e.loc?.l) ?? "").trim();
+      const said = explainLoopLine(text, state, e.fr);
+      if (!said) return;
+      const key = `${e.fr ?? 0}:${e.loc?.f ?? 0}:${e.loc?.l ?? 0}`;
+      const now = this.progressSig(state, e.fr, progress);
+      const prev = loopSeen.get(key);
+      if (!said.includes("the loop ends") && prev !== undefined && prev === now) return;
+      loopSeen.set(key, now);
+      push({ seq: e.seq, primitive: "compare", label: "Branch", sentence: said, evidence: [e.seq], fid: e.loc?.f ?? loc?.f, line: e.loc?.l ?? loc?.l, hl: [], ids: [] });
+      return;
+    }
+    if (e.k === "branch") {
+      const text = (this.lineOf(e.loc?.f, e.loc?.l) ?? "").trim();
+      if (!/^\s*(while|for)\b/.test(text)) return;
+      const jumpIf = (e as { x?: { py?: { jump_if?: boolean } } }).x?.py?.jump_if;
+      const jumped = e.dir === "taken" || e.dir === "left";
+      const held = typeof jumpIf === "boolean" ? (jumped ? jumpIf : !jumpIf) : jumped;
+      const said = explainBranch(text, held, state, e.fr) ?? "";
+      const key = `${e.fr ?? 0}:${e.loc?.f ?? 0}:${e.loc?.l ?? 0}`;
+      const now = this.progressSig(state, e.fr, progress);
+      const prev = loopSeen.get(key);
+      const exit = said.includes("the loop ends");
+      if (!exit && prev !== undefined && prev === now) return;
+      loopSeen.set(key, now);
+      this.extraStep(e, before, state, loc, cursors, "detailed", push);
+      return;
+    }
+    if (e.k !== "var.set" || this.sameStatementOp(events, e, opAt)) return;
+    const bound = e.name;
+    if (!progress.has(bound)) return;
+    if (e.v.t !== "int" && e.v.t !== "str" && e.v.t !== "bool") return;
+    const shown = e.v.t === "str" ? e.v.v : scalarShown(e.v);
+    const prevStep = this.steps.at(-1);
+    const name = bound.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (prevStep && new RegExp(`\\b${name}\\b`).test(prevStep.sentence) && prevStep.sentence.includes(shown)) return;
+    this.extraStep(e, before, state, loc, cursors, "detailed", push);
+  }
+
+  /**
    * A stop the semantic plan did not already make.
    * Detailed mode keeps source-level operations. Raw mode keeps every event.
    * Neither one invents an event: the sentence is the recorded kind and values.
@@ -766,13 +909,18 @@ export class Engine {
     let label: string = e.k;
     let primitive: Primitive = "none";
     const hl: [string, Role][] = [];
+    let cause: { f: number; l: number } | undefined;
     if (e.k === "var.set") {
       const prev = before.frames.find((f) => f.fr === e.fr)?.locals[e.name];
       const now = short(state, e.v, 32);
       const was = prev ? short(before, prev, 32) : undefined;
       const bound = e.name;
-      sentence = was && was !== now ? `${bound} changes from ${was} to ${now}` : `${bound} is ${now}`;
-      label = "Assign";
+      cause = causalLoc(this.stream.events, e, (at) => this.lineOf(at?.f, at?.l) ?? "");
+      const sel = explainAssignment(cause ? this.lineOf(cause.f, cause.l) ?? "" : "", before, e.fr);
+      const agreed = sel !== null && sel.name === bound && e.v.t === "int" && "v" in e.v && e.v.v === sel.result;
+      sentence = agreed ? sel.sentence : was && was !== now ? `${bound} changes from ${was} to ${now}` : `${bound} is ${now}`;
+      label = agreed ? (sel.kept ? "Keep" : "Update") : "Assign";
+      if (cause) { loc = { f: cause.f, l: cause.l }; }
       primitive = e.v.t === "int" && cursors.has(bound) ? "pointer" : "write";
       if (primitive === "pointer" && e.v.t === "int" && "v" in e.v && Number.isInteger(e.v.v) && e.v.v >= 0) {
         if (this.panels.some((p) => p.kind === "string")) hl.push([`s:${e.v.v}`, "current"]);
@@ -830,9 +978,10 @@ export class Engine {
     } else {
       return;
     }
+    const here = cause ?? e.loc ?? loc;
     push({
       seq: e.seq, primitive, label, sentence, evidence: [e.seq],
-      fid: e.loc?.f ?? loc?.f, line: e.loc?.l ?? loc?.l, hl, ids: [],
+      fid: here?.f, line: here?.l, hl, ids: [],
     });
   }
 

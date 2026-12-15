@@ -3,8 +3,10 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, extname } from "node:path";
 import { gzipSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
 
-const dist = new URL("../dist/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+// pathname leaves spaces as %20 and keeps a leading slash on Windows.
+const dist = fileURLToPath(new URL("../dist/", import.meta.url));
 const TEXT = new Set([".html", ".js", ".css", ".svg", ".json", ".map"]);
 // Typical mojibake sequences: Ã + latin-1, Â + nbsp/punct, â€ (from ’ “ ” – —), ðŸ (emoji), ï»¿ (BOM as text)
 const MOJIBAKE = /Ã[\u0080-\u00BF]|Â[\u00A0-\u00BF]|â€[\u0090-\u00BF\u2018-\u203A]|â€[™œ“”¦]|ðŸ|ï»¿|\uFFFD/;

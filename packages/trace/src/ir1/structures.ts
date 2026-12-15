@@ -319,10 +319,16 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
     }
     case "write": case "relax": {
       if (o.why === "the list is arranged into a min-heap") return { label: "Build heap", sentence: "Arrange the list into a min-heap" };
-      if (o.why === "the dict contents are replaced" && t0) {
-        const delta = oneEntryChange(before.objects.get(t0.oid)?.entries, s.objects.get(t0.oid)?.entries);
+      if (t0 && (o.why === "the dict contents are replaced" || o.why === "an existing key is overwritten" || o.why === "a new key is added")) {
+        const prevEntries = before.objects.get(t0.oid)?.entries;
+        const nextEntries = s.objects.get(t0.oid)?.entries;
+        const delta = oneEntryChange(prevEntries, nextEntries);
         if (delta?.kind === "add" && delta.val) return { label: "Insert", sentence: `Insert ${short(s, delta.key)} = ${short(s, delta.val)}` };
-        if (delta?.kind === "set" && delta.val) return { label: "Set", sentence: `Set ${short(s, delta.key)} to ${short(s, delta.val)}` };
+        if (delta?.kind === "set" && delta.val) {
+          const old = prevEntries?.find((en) => vkey(en[0]) === vkey(delta.key))?.[1];
+          const from = old ? ` from ${short(before, old)}` : "";
+          return { label: "Set", sentence: `Set ${short(s, delta.key)}${from} to ${short(s, delta.val)}` };
+        }
         if (delta?.kind === "del") return { label: "Delete", sentence: `Delete ${short(before, delta.key)}` };
       }
       const v = idx !== undefined ? at(s, t0!.oid, idx) : undefined;
