@@ -145,7 +145,8 @@ export function record(file: string, out: string, extra: string[] = []): string 
       ALGOVERSE_RUN_TIMEOUT: process.env.ALGOVERSE_RUN_TIMEOUT ?? "45",
     },
     input: "",
-    timeout: 300_000,
+    // Keep this near ALGOVERSE_RUN_TIMEOUT so a stuck gdb cannot eat the whole Playwright test budget.
+    timeout: 60_000,
   });
   if (!existsSync(out)) throw new Error(`no recording for ${file}: ${String(r.stderr)}`);
   return out;

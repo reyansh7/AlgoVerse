@@ -105,8 +105,14 @@ for (const [name, t] of Object.entries(THROWERS)) {
     try {
       await page.goto(`${srv.url}/?autoplay=0&motion=reduce`, { waitUntil: "domcontentloaded" });
       await page.getByTestId("file").setInputFiles(rec);
-      await expect(page.getByTestId("stage")).toBeVisible({ timeout: 20_000 });
-      await page.keyboard.press("End");
+      const stage = page.getByTestId("stage");
+      await expect(stage).toBeVisible({ timeout: 20_000 });
+      // Wait until the plan includes the terminal error step (file open is async).
+      await expect(stage).toHaveAttribute("data-tone", /.+/);
+      await stage.click();
+      // Prefer the control over End: a focused <select> swallows keyboard End.
+      await page.getByRole("button", { name: "Last step" }).click();
+      await expect(stage).toHaveAttribute("data-tone", "error", { timeout: 20_000 });
       await expect(page.locator(".code-line.on.err")).toHaveAttribute("data-line", String(t.line), { timeout: 20_000 });
     } finally {
       await srv.close();
