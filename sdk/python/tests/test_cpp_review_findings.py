@@ -314,3 +314,26 @@ def test_a_vector_of_std_arrays_is_recorded_row_by_row(tmp_path, monkeypatch):
     named = [e["v"]["oid"] for e in events if e["k"] == "var.set" and e["name"] == "e"]
     assert set(named) == set(rows)
     assert events[-1]["complete"] is True
+
+
+DEQUE_ENDS = """#include <deque>
+int main() {
+    std::deque<int> dq;
+    dq.push_back(1);
+    dq.push_back(2);
+    dq.push_back(3);
+    dq.pop_back();
+    dq.pop_front();
+    while (!dq.empty()) dq.pop_back();
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_deque_removal_is_recorded_at_the_line_and_end_it_happened(tmp_path, monkeypatch):
+    events = _trace_here(tmp_path, DEQUE_ENDS, monkeypatch)
+    removals = [(e["loc"]["l"], [item["v"] for item in e["snap"]["items"]])
+                for e in events if e["k"] == "obj.mut" and len(e.get("snap", {}).get("items", [0, 0, 0])) < 3]
+    # What is left says which end went; the line says it when nothing is left.
+    assert removals[-3:] == [(7, [1, 2]), (8, [2]), (9, [])]
