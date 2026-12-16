@@ -220,7 +220,8 @@ class SettraceBackend(MonitoringBackend):
 
     def stop(self, attach_frame=None) -> None:
         was_active = self.active
-        if attach_frame is not None and self._installed and not self.failed:
+        # A timeout detaches from another thread, which cannot uninstall: after any limit the frame has not returned.
+        if attach_frame is not None and self._installed and not self.failed and not self.stopped_for_limit:
             st = self.frames.pop(id(attach_frame), None)
             if st is not None:
                 try:
