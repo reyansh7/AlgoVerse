@@ -181,6 +181,14 @@ class Places:
                 return f"{owner}[{index}]" if isinstance(owner, str) else (*owner, index)
         return None
 
+    def forget_range(self, low: int, high: int) -> set:
+        """Forget what lived in ``[low, high)``, and say which keys those were."""
+        gone = {key for (address, _), key in self._at.items() if low <= address < high}
+        gone |= {key for key, held in self._rows.items() if low <= held[0] < high}
+        self._at = {place: key for place, key in self._at.items() if not low <= place[0] < high}
+        self._rows = {key: held for key, held in self._rows.items() if not low <= held[0] < high}
+        return gone
+
     def forget(self, gone: Callable[[Any], bool]) -> None:
         self._at = {place: key for place, key in self._at.items() if not gone(key)}
         self._rows = {key: rows for key, rows in self._rows.items() if not gone(key)}
@@ -199,11 +207,14 @@ class ObjectGraph:
         string_of: Callable[[str], str | None],
         located: Callable[[Any, str], None],
         alias: Callable[..., "dict[str, Any] | None"],
+        forget_places: Callable[[int], None],
+        forget_range: Callable[[int, int], None],
     ) -> None:
         self._log, self._evaluate, self._describe = log, evaluate, describe
         self._container, self._encode, self._new_oid = container, encode, new_oid
         self._book, self._string_of = book, string_of
         self._located, self._alias = located, alias
+        self._forget_places, self._forget_range = forget_places, forget_range
         # Objects a frame holds by value: (type, address) -> size. They end with it.
         self._held: dict[int, dict[tuple[str, int], int]] = {}
         self._members: dict[str, list[tuple[str, str, int, bool]] | None] = {}
@@ -261,7 +272,18 @@ class ObjectGraph:
         return f"struct {type_name}" if type_name in self._tags else type_name
 
     def release(self, address: int) -> None:
+        """The program is about to free the block at ``address``, and all inside it."""
         self._freed.add(address)
+        end = address + 1
+        for type_name, at in list(self._objects):
+            if at == address:
+                size = self._evaluate(f"sizeof({self._spelled(type_name)})")
+                if size and size.isdigit():
+                    end = max(end, address + int(size))
+        for key in [k for k in self._objects if address <= k[1] < end]:
+            self._freed.add(key[1])
+            self._forget_places(self._objects[key][0])
+        self._forget_range(address, end)
 
     def allocating(self) -> None:
         """A new allocation may reuse any released address, for a different object."""
@@ -561,8 +583,14 @@ class ObjectGraph:
         for key in [k for k in self._bound if k[0] == fr]:
             del self._bound[key]
 
+    def retire_range(self, low: int, high: int) -> None:
+        """A frame's stack is gone: so is every object in it, however it was reached."""
+        for key in [k for k in self._objects if low <= k[1] < high]:
+            self._drop(key)
+
     def _drop(self, key: tuple[str, int]) -> None:
         oid, _ = self._objects.pop(key)
+        self._forget_places(oid)
         for held in [k for k in self._containers if k[:2] == ("obj", oid)]:
             del self._containers[held]
         for unread in [k for k in self._unread if k[0] == oid]:

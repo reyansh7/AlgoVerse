@@ -114,3 +114,72 @@ def test_rows_are_forgotten_when_their_buffer_is_emptied_or_taken_over():
     places.rows("1:h", 1000, 24, 1, "row")  # two live buffers cannot overlap
     assert places.find(1000, "row") == "1:h[0]"
     assert places.find(1024, "row") is None
+
+
+FREED_HEAP = """#include <iostream>
+#include <vector>
+using namespace std;
+struct S { vector<int> v; };
+void use(vector<int>& r) {
+    r.push_back(1);
+}
+int main() {
+    S* a = new S;
+    a->v.push_back(7);
+    use(a->v);
+    delete a;
+    S* b = new S;
+    b->v.push_back(8);
+    use(b->v);
+    cout << b->v.size() << endl;
+    delete b;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_reused_heap_block_holds_one_new_vector(tmp_path):
+    events, result = _record(tmp_path, "main.cpp", FREED_HEAP)
+    assert result.split() == [b"2"]
+    (main,) = _entered(events, "main")
+    first, second = _entered(events, "use")
+    (b,) = _bound(events, main, "b")
+    held = {v["oid"] for v in _attribute(events, b, "v")}
+    assert _bound(events, second, "r") == held
+    assert not _bound(events, first, "r") & held
+
+
+SIBLINGS = """#include <iostream>
+#include <vector>
+using namespace std;
+struct S {
+    vector<int> v;
+    void add(int n) {
+        v.push_back(n);
+    }
+};
+void use(vector<int>& r) {
+    r.push_back(0);
+}
+void c(int n) { S s; s.add(n); use(s.v); }
+int main() {
+    c(7);
+    c(8);
+    cout << "ok" << endl;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_sibling_calls_do_not_share_what_only_their_callees_saw(tmp_path):
+    events, result = _record(tmp_path, "main.cpp", SIBLINGS)
+    assert result.split() == [b"ok"]
+    adds, uses = _entered(events, "add"), _entered(events, "use")
+    first, second = (_bound(events, fr, "this") for fr in adds)
+    assert first and second and not first & second
+    for this, fr in zip((first, second), uses):
+        (oid,) = this
+        # The parameter names the member itself: one live vector, one id.
+        assert _bound(events, fr, "r") == {v["oid"] for v in _attribute(events, oid, "v")}

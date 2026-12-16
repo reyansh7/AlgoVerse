@@ -1764,6 +1764,7 @@ def trace_native(
         addressed: dict[Any, str] = {}  # key -> its type, once its address is known
         aliases_of: dict[str, str] = {}
         bound_aliases: dict[tuple[int, str], int] = {}
+        stack_top: dict[int, int] = {}  # fr -> its stack pointer while it runs
         pending_return: dict[str, Any] = {}
         return_candidate: tuple[str, Any] | None = None
         raised = False
@@ -2497,6 +2498,16 @@ def trace_native(
                 register_place(place, lvalue)
             return {"t": "ref", "oid": objects[place]["oid"]}
 
+        def forget_places(oid: int) -> None:
+            """The containers that were members of a dead object are gone with it."""
+            places.forget(lambda k: isinstance(k, tuple) and k[:2] == ("obj", oid))
+            for key in [k for k in addressed if isinstance(k, tuple) and k[:2] == ("obj", oid)]:
+                del addressed[key]
+
+        def forget_range(low: int, high: int) -> None:
+            for key in places.forget_range(low, high):
+                addressed.pop(key, None)
+
         def variables_at(level: Any) -> list[dict[str, Any]]:
             command = f"-stack-list-variables --thread 1 --frame {int(level or 0)} --simple-values"
             asked[command] = command  # so the next step in this function brings it along
@@ -2594,10 +2605,16 @@ def trace_native(
                 common += 1
             # pop exited
             exiting = list(reversed(prev_root[common:]))
-            for name in exiting:
+            for depth, name in zip(reversed(range(len(prev_root))), exiting):
                 fr_id = frames_open.pop(name, None)
                 if fr_id is None:
                     continue
+                # The stack below the caller was this frame's: nothing in it outlives it.
+                low = stack_top.pop(fr_id, None)
+                high = stack_top.get(frames_open.get(prev_root[depth - 1], -1)) if depth else None
+                if low and high and low < high:
+                    graph.retire_range(low, high)
+                    forget_range(low, high)
                 graph.retire(fr_id)
                 alive = graph.live_keys()
                 gone = [k for k in addressed if (k.startswith(f"{fr_id}:") if isinstance(k, str) else k not in alive)]
@@ -2621,6 +2638,11 @@ def trace_native(
                     if caller_id is not None:
                         refresh_caller(users[1], caller_id, frame_stem(fr))
                 frames_open[name] = fr_id
+                if lang == "cpp" and len(entering) == 1:
+                    # Read at this stop, so the frame is the one just entered.
+                    found = _ptr_int(evaluate("$sp"))
+                    if found:
+                        stack_top[fr_id] = found
                 args = []
                 aliases: list[tuple[str, int]] = []
                 raw_args = fr.get("args") if isinstance(fr, dict) else None
@@ -2670,7 +2692,7 @@ def trace_native(
 
         book = TypeBook(members_text)
         graph = ObjectGraph(log, evaluate, members_text, field_items, enc_value, new_object_id, book, string_text,
-                            register_place, shared_container)
+                            register_place, shared_container, forget_places, forget_range)
         # C/C++: every local that should be in the recording, by (frame, name).
         # Whatever is still unbound at the end is reported as missing.
         locals_seen: dict[tuple[int, str], str] = {}
