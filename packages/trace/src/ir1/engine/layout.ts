@@ -348,6 +348,31 @@ function roots(state: State, nodes: Set<number>, slots: string[]): number[] {
   return (live.length ? live : rs).sort((a, b) => a - b);
 }
 
+/**
+ * Without the nodes a list has let go of: nothing outside the list leads to
+ * them, and their stale pointers still lead into it. A separate list, or a
+ * state where nothing holds any node, is kept whole.
+ */
+export function liveNodes(state: State, nodes: Set<number>): Set<number> {
+  const slots = nodeSlots(state, nodes);
+  const reach = new Set<number>();
+  const hold = (v: Value) => { const r = refOid(v); if (r !== undefined && nodes.has(r)) reach.add(r); };
+  for (const f of state.frames) for (const v of Object.values(f.locals)) hold(v);
+  for (const [oid, o] of state.objects) if (!nodes.has(oid)) { o.items.forEach(hold); o.entries.forEach(([, v]) => hold(v)); }
+  // a set iterates what is added while it is walked
+  for (const n of reach) for (const c of childList(state, n, slots, nodes)) if (c !== null) reach.add(c);
+  if (!reach.size) return nodes;
+  const gone = new Set<number>();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const n of nodes) {
+      if (reach.has(n) || gone.has(n) || !childList(state, n, slots, nodes).some((c) => c !== null && (reach.has(c) || gone.has(c)))) continue;
+      gone.add(n); grew = true;
+    }
+  }
+  return new Set([...nodes].filter((n) => !gone.has(n)));
+}
+
 const nodeRole = (ctx: Ctx, oid: number): Role => {
   for (const [k, r] of ctx.hl) if (k === `n:${oid}` || k.startsWith(`o:${oid}:`)) return r;
   return "idle";
@@ -355,7 +380,7 @@ const nodeRole = (ctx: Ctx, oid: number): Role => {
 
 export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string[]): Mark[] {
   const state = ctx.state;
-  const nodes = new Set(oids.filter((x) => state.objects.has(x)));
+  const nodes = liveNodes(state, new Set(oids.filter((x) => state.objects.has(x))));
   const out: Mark[] = [];
   if (!nodes.size) return out;
   const slots = slotsHint.length ? slotsHint : nodeSlots(state, nodes);

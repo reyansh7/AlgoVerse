@@ -167,3 +167,18 @@ test("a graph's own neighbour rows are not drawn a second time as lists", () => 
   const panels = (engine as unknown as { panels: { kind: string }[] }).panels;
   assert.deepEqual(panels.map((p) => p.kind), ["graph"]);
 });
+
+test("a doubly linked list stays a list after evicted nodes keep stale pointers", () => {
+  const engine = engineOf(analysed("lru-evictions"))!;
+  const kinds = (engine as unknown as { panels: { kind: string }[] }).panels.map((p) => p.kind);
+  assert.ok(kinds.includes("linked_list") && !kinds.includes("tree"), kinds.join());
+});
+
+test("a doubly linked list is drawn forward, without the nodes the program dropped", () => {
+  const engine = engineOf(analysed("lru-evictions"))!;
+  const marks = engine.sceneAt(engine.steps.length - 1).marks;
+  const boxes = marks.filter((m) => m.id.startsWith("n:")).sort((a, b) => a.y - b.y || a.x - b.x);
+  assert.deepEqual(boxes.map((m) => m.label), ["0", "4", "3", "0"]);
+  const edges = marks.filter((m) => m.id.startsWith("ne:")).map((m) => m.id.slice(3).split(">").map((oid) => `n:${oid}`));
+  assert.deepEqual(edges, boxes.slice(0, -1).map((m, i) => [m.id, boxes[i + 1].id]));
+});

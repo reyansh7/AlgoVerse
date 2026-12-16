@@ -32,7 +32,7 @@ import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
 import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote, type StepRead } from "./note";
 import {
   adjacency, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
-  layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
+  layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number }
@@ -296,6 +296,7 @@ export class Engine {
     const fresh = (oid: number) => `${oid}:${mint++}`;
     const heapVotes = new Map<number, [number, number]>();
     const slotSeen = new Map<string, string[]>();
+    const forwardVotes = new Map<string, Map<string, number>>();
     const created = new Set<number>();
     let sawLine = false;
     const linked = new Set<number>(); // nodes that have been part of the structure (a pointer in or out)
@@ -670,7 +671,12 @@ export class Engine {
         }
         if (spec && (spec.kind === "linked_list" || spec.kind === "tree")) {
           const nodes = new Set(spec.oids.filter((x) => state.objects.has(x)));
-          const s = nodeSlots(state, nodes);
+          const s = nodeSlots(state, spec.kind === "linked_list" ? liveNodes(state, nodes) : nodes);
+          if (spec.kind === "linked_list" && s.length === 1) {
+            // Settled states agree on the forward field; a half-rewired one offers both.
+            const votes = forwardVotes.get(spec.id) ?? forwardVotes.set(spec.id, new Map()).get(spec.id)!;
+            votes.set(s[0], (votes.get(s[0]) ?? 0) + 1);
+          }
           if (s.length >= (slotSeen.get(spec.id)?.length ?? 0)) slotSeen.set(spec.id, s);
         }
       }
@@ -729,6 +735,8 @@ export class Engine {
       if (p.kind === "heap") { const [b0, b1] = heapVotes.get(p.oids[0]) ?? [0, 0]; p.base = b1 > b0 ? 1 : 0; }
       if (p.kind === "array") p.bars = (maxLen.get(p.oids[0]) ?? 0) > 24 && (this.maxAbs.get(p.oids[0]) ?? 0) > 0;
       if (p.kind === "linked_list" || p.kind === "tree") p.slots = slotSeen.get(p.id) ?? [];
+      const forward = [...(forwardVotes.get(p.id) ?? [])].sort((a, b) => b[1] - a[1])[0];
+      if (forward) p.slots = [forward[0]];
       p.caption = this.captionFor(p);
     }
     if (graphPanel) {

@@ -1240,13 +1240,26 @@ function classify(
     if (insts.length < 2) continue;
     const ns = [...names];
     if (ns.length === 1) { nodeType.set(tk, "linked_list"); continue; }
-    // two fields that are mutual inverses (a.f = b  <=>  b.g = a) form a doubly linked list
-    const ptr = (o: ObjState, n: string) => { const en = o.entries.find((e) => e[0].t === "str" && e[0].v === n); return isRef(en?.[1]) ? en![1].oid : null; };
+    // two fields that are mutual inverses (a.f = b  <=>  b.g = a) form a doubly linked list.
+    // Read over the whole run: a node that was unlinked keeps its old pointers, so the
+    // final state alone turns a busy list into a tree. A two-field tree never pairs up.
     let inversePair = false;
     if (ns.length === 2) {
-      let ok = 0, tot = 0;
-      for (const o of insts) { const b = ptr(o, ns[0]); if (b === null) continue; tot++; const back = objs.get(b); if (back && ptr(back, ns[1]) === o.oid) ok++; }
-      inversePair = tot > 0 && ok / tot >= 0.8;
+      const held = new Map<string, number>(); // "oid.field" -> target
+      const linked = new Set<number>(), paired = new Set<number>();
+      const set = (oid: number, field: unknown, v: Value | undefined) => {
+        const n = ns.indexOf(field as string);
+        if (n < 0) return;
+        if (!isRef(v)) { held.delete(`${oid}.${n}`); return; }
+        held.set(`${oid}.${n}`, v.oid);
+        linked.add(oid);
+        if (held.get(`${v.oid}.${1 - n}`) === oid) paired.add(oid).add(v.oid);
+      };
+      const name = (k: unknown) => (typeof k === "object" && k !== null ? (k as { v?: unknown }).v : k);
+      const writes = insts.flatMap((o) => (mutsBy.get(o.oid) ?? []).filter((m) => m.op === "attr.set")).sort((a, b) => a.seq - b.seq);
+      for (const m of writes) set(m.oid, name(m.key), m.v);
+      for (const o of insts) for (const [k, v] of o.entries) set(o.oid, name(k), v);
+      inversePair = linked.size > 0 && [...linked].filter((oid) => paired.has(oid)).length / linked.size >= 0.8;
     }
     nodeType.set(tk, inversePair ? "linked_list" : "tree");
   }
