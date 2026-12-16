@@ -2714,7 +2714,8 @@ def trace_native(
                 loop_stops.update((number, line) for number in numbers)
             if not read:
                 log.add("gap", "observed", {
-                    "lane": 0, "reason": "unsupported", "scope": "events",
+                    # Not unsupported/events: that pair is C's note and leaves a trace complete.
+                    "lane": 0, "reason": "unsupported", "scope": "values",
                     "detail": "the turns of loops written on one line could not be followed",
                 })
 
