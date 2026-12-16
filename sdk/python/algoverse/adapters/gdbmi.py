@@ -990,6 +990,7 @@ class GdbSession:
     launched: bool = field(default=False, init=False)  # the program has been started
     banner: str = field(default="", init=False, repr=False)  # what came before the first prompt
     load_error: str = field(default="", init=False, repr=False)  # why the program was not loaded
+    load_said: str = field(default="", init=False, repr=False)  # the whole reply to loading it
     _startup_err: bytes = field(default=b"", init=False, repr=False)  # the debugger's own messages
     ready: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)  # see prefetch
 
@@ -1020,6 +1021,9 @@ class GdbSession:
         loaded = self.cmd(f"-file-exec-and-symbols {_mi_quote(Path(self.binary).as_posix())}", timeout=60.0,
                           encoding=FILE_NAME_ENCODING)
         self.load_error = last_error(loaded) or ""
+        said = "".join(str(r.get("text") or "") for r in loaded if r.get("kind") in {"~", "&"})
+        done = any(r.get("kind") == "^" for r in loaded)
+        self.load_said = f"{'answered' if done else 'no answer'}: {said or 'nothing printed'}"[:400]
 
     def startup_complaints(self) -> str:
         """What GDB reported while starting: why it could not load the program, for one."""
@@ -1716,7 +1720,7 @@ def trace_native(
                 entry_points.add(fn_name)
                 mark_entry(inserted)
         recs = answered[-1]
-        entry_said = [_breakpoint_answer(recs), *([sess.load_error] if sess.load_error else [])]
+        entry_said = [_breakpoint_answer(recs), *([f"load {sess.load_said}", f"debugger said: {sess.startup_complaints()[-300:] or 'nothing'}"] if last_error(recs) else [])]
         if last_error(recs):
             # Fall back to an unquoted insert or the C ABI main.
             recs = sess.cmd(f"-break-insert {entry}")
