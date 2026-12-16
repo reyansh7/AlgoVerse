@@ -153,7 +153,19 @@ class Places:
         self._at.setdefault((address, type_name), key)
 
     def rows(self, key: Any, start: int, stride: int, count: int, type_name: str) -> None:
-        """The buffer of a container of containers: its rows are reached by address."""
+        """The buffer of a container of containers: its rows are reached by address.
+
+        Said again every time the container is read, so that rows it no longer
+        has are forgotten, and live buffers cannot overlap.
+        """
+        self._rows.pop(key, None)
+        if not (start and stride and count):
+            return
+        end = start + stride * count
+        self._rows = {
+            other: held for other, held in self._rows.items()
+            if held[0] >= end or held[0] + held[1] * held[2] <= start
+        }
         self._rows[key] = (start, stride, count, type_name)
 
     def find(self, address: int, type_name: str) -> Any:
@@ -522,7 +534,9 @@ class ObjectGraph:
         if got is None:
             return {"t": "ref", "oid": known[0]}
         where = {"lane": 0, "fr": fr, "loc": loc}
-        return self._materialize(key, self._nest(self._container_value(*got)), where)
+        value = self._materialize(key, self._nest(self._container_value(*got)), where)
+        self._located(key, lvalue)
+        return value
 
     def _nest(self, value: dict[str, Any]) -> dict[str, Any]:
         """Rows that ``encode`` returned as lists become snapshots of their own."""

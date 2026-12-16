@@ -69,3 +69,48 @@ def test_loops_that_cannot_be_followed_make_the_trace_incomplete(tmp_path, monke
     events = _trace_here(tmp_path, TWO_TURNS, monkeypatch)
     assert any(e["k"] == "gap" and "one line" in e.get("detail", "") for e in events)
     assert events[-1]["complete"] is False
+
+
+DEAD_ROWS = """#include <iostream>
+#include <vector>
+using namespace std;
+void g(vector<int>& r) {
+    r.push_back(9);
+}
+int main() {
+    vector<vector<int>> grid(2, vector<int>(3, 1));
+    g(grid[0]);
+    vector<vector<int>> h;
+    h.swap(grid);  // the buffer, rows and all, is h's now; grid holds nothing
+    g(h[0]);
+    cout << h[0].size() << grid.size() << endl;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_buffer_is_not_the_rows_of_the_container_that_lost_it(tmp_path):
+    events, result = _record(tmp_path, "main.cpp", DEAD_ROWS)
+    assert result.split() == [b"50"]
+    (main,) = _entered(events, "main")
+    first, second = _entered(events, "g")
+    assert _bound(events, first, "r") and _bound(events, second, "r")
+    assert not _bound(events, first, "r") & _bound(events, second, "r")
+    (h,) = _bound(events, main, "h")
+    # h was made empty; its latest rows are the ones it took over.
+    rows = [e["snap"]["items"] for e in events if e.get("oid") == h and e.get("snap", {}).get("items")][-1]
+    assert _bound(events, second, "r") == {rows[0]["oid"]}
+
+
+def test_rows_are_forgotten_when_their_buffer_is_emptied_or_taken_over():
+    from algoverse.adapters.cxx_objects import Places
+
+    places = Places()
+    places.rows("1:grid", 1000, 24, 2, "row")
+    places.rows("1:grid", 0, 24, 0, "row")
+    assert places.find(1000, "row") is None
+    places.rows("1:grid", 1000, 24, 2, "row")
+    places.rows("1:h", 1000, 24, 1, "row")  # two live buffers cannot overlap
+    assert places.find(1000, "row") == "1:h[0]"
+    assert places.find(1024, "row") is None

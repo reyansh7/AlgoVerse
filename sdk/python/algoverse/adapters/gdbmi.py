@@ -2458,11 +2458,10 @@ def trace_native(
             head, args = template_parts(addressed[key])
             if head == "vector" and args and args[0].startswith("std::"):
                 start = f"({expr})._M_impl._M_start"
-                first = _ptr_int(evaluate(start))
-                stride = _eval_int(evaluate, f"sizeof(*{start})")
                 count = _eval_int(evaluate, f"({expr})._M_impl._M_finish-{start}")
-                if first and stride and count:
-                    places.rows(key, first, stride, count, canonical(args[0]))
+                stride = _eval_int(evaluate, f"sizeof(*{start})") if count else None
+                first = _ptr_int(evaluate(start)) if count else None
+                places.rows(key, first or 0, stride or 0, count or 0, canonical(args[0]))
 
         def register_owner(key: str, name: str) -> None:
             if lang == "cpp" and key in objects:
@@ -2495,6 +2494,7 @@ def trace_native(
                     held = storage if storage != "adapter" else next(
                         (k for k in ("priority_queue", "stack", "deque", "queue") if f"std::{k}<" in type_text), "vector")
                     publish(fr, loc, place, items, held)
+                register_place(place, lvalue)
             return {"t": "ref", "oid": objects[place]["oid"]}
 
         def variables_at(level: Any) -> list[dict[str, Any]]:
