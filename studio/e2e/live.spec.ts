@@ -9,6 +9,8 @@ test("live: steps appear while the program is still running", async ({ page }) =
     const run = await openRun(page, join(here, "live_bubble.py"));
     try {
       // Following a live run is something the reader asks for; the Studio opens paused.
+      // Copy the address only once the one-time code has been redeemed and removed.
+      await expect(page).not.toHaveURL(/code=/);
       const url = new URL(page.url());
       url.searchParams.set("autoplay", "1");
       await page.goto(url.toString(), { waitUntil: "domcontentloaded" });

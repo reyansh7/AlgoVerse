@@ -63,18 +63,12 @@ test.describe("full-motion playback", () => {
     test(`${wl.name}: smooth, exact, reversible playback with synced source`, async ({ page }) => {
       const run = await openRun(page, join(root, wl.script));
       try {
-        // Wait for the one-time launch code to redeem into sessionStorage before
-        // reloading; a spent code on a cold reload leaves status "Not authorised".
-        await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
+        // Copy the address only once the one-time code has been redeemed and removed.
+        await expect(page).not.toHaveURL(/code=/);
         expect(await run.exited).toBe(0);
         // Re-open with motion=full so EngineStage interpolates (not still()).
         const u = new URL(page.url());
         u.searchParams.set("motion", "full");
-        // Drop any leftover launch code — redeem is one-shot; the token lives in sessionStorage.
-        const hash = new URLSearchParams(u.hash.replace(/^#/, ""));
-        hash.delete("code");
-        hash.delete("token");
-        u.hash = hash.toString();
         await page.goto(u.toString(), { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
         await page.getByTestId("speed").selectOption("4");
@@ -179,14 +173,11 @@ test.describe("reduced-motion playback", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     const run = await openRun(page, join(root, "examples/m2/bubble_sort.py"));
     try {
-      await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
+      // Copy the address only once the one-time code has been redeemed and removed.
+      await expect(page).not.toHaveURL(/code=/);
       expect(await run.exited).toBe(0);
       const u = new URL(page.url());
       u.searchParams.set("motion", "reduce");
-      const hash = new URLSearchParams(u.hash.replace(/^#/, ""));
-      hash.delete("code");
-      hash.delete("token");
-      u.hash = hash.toString();
       await page.goto(u.toString(), { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
       await expect(page.locator(".app")).toHaveClass(/reduced/);
