@@ -215,3 +215,14 @@ def test_loops_are_not_followed_once_main_has_returned(tmp_path, ending):
     events, result = _record(tmp_path, "main.cpp", AFTER_MAIN % ending)
     assert result.split() == [b"1"]
     assert [e["fn"]["name"] for e in events if e["k"] == "frame.enter"] == ["main"]
+
+
+@needs_cxx
+def test_the_turn_cap_says_it_counts_every_run_of_the_loop(tmp_path, monkeypatch):
+    import algoverse.adapters.gdbmi as gdbmi
+
+    monkeypatch.setattr(gdbmi, "MAX_LOOP_TURNS", 3)
+    events = _trace_here(tmp_path, TWO_TURNS.replace("i < 2", "i < 9"), monkeypatch)
+    (detail,) = [e["detail"] for e in events if e["k"] == "gap" and "line 5" in e.get("detail", "")]
+    assert "all its runs" in detail
+    assert events[-1]["complete"] is False

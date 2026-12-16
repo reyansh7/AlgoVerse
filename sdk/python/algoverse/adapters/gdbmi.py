@@ -3280,7 +3280,7 @@ def trace_native(
                     log.add("gap", "observed", {
                         "lane": 0, "reason": "max_events", "scope": "events",
                         "detail": f"only the first {MAX_LOOP_TURNS} turns of the loop written on one line "
-                                  f"(line {turned}) are recorded",
+                                  f"(line {turned}), counted over all its runs, are recorded",
                     })
 
             # Decide the next debugger command
