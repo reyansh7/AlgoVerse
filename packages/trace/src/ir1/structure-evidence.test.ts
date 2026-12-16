@@ -141,3 +141,29 @@ test("a program that exits is not told as one that threw", () => {
   assert.equal(said.filter((t) => /exception|unwind|raised/i.test(t)).length, 0, said.join(" | "));
   assert.ok(said.some((t) => /exited with status 3/.test(t)), said.join(" | "));
 });
+
+test("an input record of node ids is not numbered as a visit order", () => {
+  const engine = engineOf(analysed("weighted-sink"))!;
+  for (let i = 0; i < engine.steps.length; i++) {
+    const numbered = engine.sceneAt(i).marks.filter((m) => m.id.startsWith("go:"));
+    assert.equal(numbered.length, 0, `step ${i}: ${numbered.map((m) => m.id + "=" + m.label).join(" ")}`);
+  }
+});
+
+test("tree nodes that hold no value are not all labelled with their type", () => {
+  const engine = engineOf(analysed("trie-dict-children"))!;
+  const marks = engine.sceneAt(engine.steps.length - 1).marks;
+  assert.deepEqual([...new Set(marks.filter((m) => m.kind === "circle").map((m) => m.label))], [""]);
+});
+
+test("a list of numbers that are not flags does not mark graph nodes visited", () => {
+  const engine = engineOf(analysed("edge-list-directed"))!;
+  const marks = engine.sceneAt(engine.steps.length - 1).marks;
+  assert.deepEqual(marks.filter((m) => m.id.startsWith("g:") && m.role === "visited").map((m) => m.label), []);
+});
+
+test("a graph's own neighbour rows are not drawn a second time as lists", () => {
+  const engine = engineOf(analysed("graph-returned"))!;
+  const panels = (engine as unknown as { panels: { kind: string }[] }).panels;
+  assert.deepEqual(panels.map((p) => p.kind), ["graph"]);
+});

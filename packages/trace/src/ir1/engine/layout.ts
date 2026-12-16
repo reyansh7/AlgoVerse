@@ -489,11 +489,16 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     const p = xy(pos.get(a)!), q = xy(pos.get(b)!);
     const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     out.push({ id: `ne:${a}>${b}`, kind: "edge", panel: ctx.panel, x: p.x + ((q.x - p.x) / d) * r, y: p.y + ((q.y - p.y) / d) * r, x2: q.x - ((q.x - p.x) / d) * r, y2: q.y - ((q.y - p.y) / d) * r, w: 0, h: 0, role: roleOf(ctx, `e:${a}>${b}`, "muted") });
-    if (slot) out.push({ id: `nl:${a}>${b}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 6, w: 0, h: 0, label: slot, role: "muted", fs: 11, anchor: "middle" });
+    // Beside a near-vertical link, not on top of it.
+    if (slot) out.push({ id: `nl:${a}>${b}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 + (Math.abs(q.x - p.x) < 4 ? 10 : 0), y: (p.y + q.y) / 2 - (Math.abs(q.x - p.x) < 4 ? -4 : 6), w: 0, h: 0, label: slot, role: "muted", fs: 11, anchor: "middle" });
   }
+  // Nodes with no value of their own would all read the same type name; the
+  // names on the links tell them apart, so the circles stay empty.
+  const labelled = [...pos.keys()].map((id) => [id, nodeLabel(state, state.objects.get(id)!)] as const);
+  const names = new Map(labelled.every(([id, l]) => l === state.objects.get(id)!.type.name) ? labelled.map(([id]) => [id, ""] as const) : labelled);
   for (const [id, p] of pos) {
     const c = xy(p);
-    out.push({ id: `n:${id}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: nodeLabel(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(10, Math.min(17, r * 0.72)) });
+    out.push({ id: `n:${id}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: names.get(id), role: nodeRole(ctx, id), fs: Math.max(10, Math.min(17, r * 0.72)) });
     // Flags that are set on this node (end of a word, visited) are named under it.
     const on = (state.objects.get(id)?.entries ?? []).flatMap(([k, v]) => (k.t === "str" && v.t === "bool" && v.v ? [k.v] : []));
     if (on.length) out.push({ id: `nf:${id}`, kind: "text", panel: ctx.panel, x: c.x, y: c.y + r + 11, w: 0, h: 0, label: on.join(" "), role: "muted", fs: 10, anchor: "middle" });

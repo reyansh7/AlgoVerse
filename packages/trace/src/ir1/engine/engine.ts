@@ -204,6 +204,13 @@ export class Engine {
     this.addCallTree();
   }
 
+  /** A neighbour row is already drawn, as the edges of its graph. */
+  private graphRow(graph: number | undefined | null, list: number): boolean {
+    if (graph === undefined || graph === null) return false;
+    const o = this.replay.seek(this.stream.events.at(-1)?.seq ?? 0).objects.get(graph);
+    return [...(o?.items ?? []), ...(o?.entries.map(([, v]) => v) ?? [])].some((v) => refOid(v) === list);
+  }
+
   // ---------------------------------------------------------------- panels
   private choose(opts: EngineOptions) {
     // Generic presentation shares plan() but draws no structure panels.
@@ -224,7 +231,7 @@ export class Engine {
     }
     // Numeric list that findArray found but choosePanels omitted (no ops/reads yet).
     // Do not override an existing heap/stack/queue/map panel for the same oid.
-    if (opts.arrayOid !== undefined && opts.arrayOid !== null && !this.panels.some((p) => p.oids.includes(opts.arrayOid!))) {
+    if (opts.arrayOid !== undefined && opts.arrayOid !== null && !this.panels.some((p) => p.oids.includes(opts.arrayOid!)) && !this.graphRow(opts.graphOid, opts.arrayOid)) {
       this.panels.push({ id: `array:${opts.arrayOid}`, kind: "array", oids: [opts.arrayOid], title: TITLE.array });
     }
     // String structures often have no object id in Recognition; still draw a text panel
@@ -1580,13 +1587,22 @@ export class Engine {
     }
   }
 
+  /** lists the program added to while it ran */
+  private get grown(): Set<number> {
+    return this.grownLists ??= new Set(this.stream.events.flatMap((e) => (e.k === "obj.mut" && (e.op === "append" || e.op === "insert" || e.op === "replace" || e.op === "set") ? [e.oid] : [])));
+  }
+  private grownLists?: Set<number>;
+
   private graphRoles(state: State, step: EngineStep, g: GraphLayout & { oid: number }) {
     const roles = new Map<string, Role>();
     const keys = new Set(g.keys);
+    // A list or map says which nodes were visited only when it holds flags: a
+    // parent or order array also has non-zero entries, and means something else.
+    const flag = (v: Value) => v.t === "bool" || (v.t === "int" && "v" in v && (v.v === 0 || v.v === 1));
     const markVisited = (o: { kind: string; items: Value[]; entries: [Value, Value][] }) => {
       if (o.kind === "set" || o.kind === "frozenset") for (const v of o.items) { const k = valueKey(v); if (keys.has(k)) roles.set(k, "visited"); }
       if (o.kind === "dict") for (const [k, v] of o.entries) if (keys.has(valueKey(k)) && truthy(v)) roles.set(valueKey(k), "visited");
-      if (o.kind === "list") o.items.forEach((v, q) => { const k = valueKey({ t: "int", v: q } as Value); if (keys.has(k) && truthy(v)) roles.set(k, "visited"); });
+      if (o.kind === "list" && o.items.every(flag)) o.items.forEach((v, q) => { const k = valueKey({ t: "int", v: q } as Value); if (keys.has(k) && truthy(v)) roles.set(k, "visited"); });
     };
     // visit-op targets, plus any live set/dict that currently holds graph node keys
     // (a seen-set's adds may be recognised as insert, not visit)
@@ -1605,9 +1621,11 @@ export class Engine {
     const frontierOids = new Set(this.panels.filter((p) => p.kind === "stack" || p.kind === "queue" || p.kind === "heap").map((p) => p.oids[0]));
     let best: string[] = [];
     for (const [oid, o] of state.objects) {
-      if (o.kind !== "list" || oid === g.oid || adjacencyRows.has(oid) || frontierOids.has(oid)) continue;
+      // Only a list the program built up is a result: an input record that happens
+      // to hold node ids is not an order of anything.
+      if (o.kind !== "list" || oid === g.oid || adjacencyRows.has(oid) || frontierOids.has(oid) || !this.grown.has(oid)) continue;
       const seq = o.items.map((v) => this.graphKey(state, v)).filter((k): k is string => !!k && keys.has(k));
-      if (seq.length >= 2 && seq.length === o.items.length && seq.length > best.length) best = seq;
+      if (seq.length >= 2 && seq.length === o.items.length && new Set(seq).size === seq.length && seq.length > best.length) best = seq;
     }
     const touch = new Set(g.edges.flatMap(([a, b]) => [`${a}>${b}`, `${b}>${a}`]));
     const isPath = best.length > 1 && best.every((k, i) => i === 0 || touch.has(`${best[i - 1]}>${k}`));
