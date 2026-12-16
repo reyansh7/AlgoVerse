@@ -2,9 +2,9 @@
   {
     "id": "map_reach-py",
     "shots": [
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/map_reach-py-mid.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/map_reach-py-seek.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/map_reach-py-reverse.png"
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\map_reach-py-mid.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\map_reach-py-seek.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\map_reach-py-reverse.png"
     ],
     "errors": [],
     "step": "24",
@@ -17,39 +17,39 @@
   {
     "id": "map_reach-cpp",
     "shots": [
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/map_reach-cpp-mid.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/map_reach-cpp-seek.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/map_reach-cpp-reverse.png"
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\map_reach-cpp-mid.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\map_reach-cpp-seek.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\map_reach-cpp-reverse.png"
     ],
     "errors": [],
-    "step": "9",
-    "line": "14",
-    "sentence": "Dequeue 2 from the front",
-    "sourceOn": "14        if (u == goal) return true;",
+    "step": "15",
+    "line": "18",
+    "sentence": "Enqueue 3 at the back",
+    "sourceOn": "18            if (seen.insert(v).second) q.push(v);",
     "drawn": 1,
     "blank": false
   },
   {
     "id": "mapreach-java",
     "shots": [
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/mapreach-java-mid.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/mapreach-java-seek.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/mapreach-java-reverse.png"
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\mapreach-java-mid.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\mapreach-java-seek.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\mapreach-java-reverse.png"
     ],
     "errors": [],
     "step": "24",
-    "line": "11",
+    "line": "10",
     "sentence": "Dequeue 2 from the front",
-    "sourceOn": "11            if (u == goal) return true;",
+    "sourceOn": "10            int u = q.removeFirst();",
     "drawn": 1,
     "blank": false
   },
   {
     "id": "ring_rotate-py",
     "shots": [
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/ring_rotate-py-mid.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/ring_rotate-py-seek.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/ring_rotate-py-reverse.png"
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\ring_rotate-py-mid.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\ring_rotate-py-seek.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\ring_rotate-py-reverse.png"
     ],
     "errors": [],
     "step": "23",
@@ -62,29 +62,29 @@
   {
     "id": "ring_rotate-cpp",
     "shots": [
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/ring_rotate-cpp-mid.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/ring_rotate-cpp-seek.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/ring_rotate-cpp-reverse.png"
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\ring_rotate-cpp-mid.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\ring_rotate-cpp-seek.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\ring_rotate-cpp-reverse.png"
     ],
     "errors": [],
     "step": "15",
-    "line": "4",
+    "line": "5",
     "sentence": "Create the queue",
-    "sourceOn": "4int rotate(std::deque<int> ring, int target) {",
+    "sourceOn": "5    int steps = 0;",
     "drawn": 1,
     "blank": false
   },
   {
     "id": "ringrotate-java",
     "shots": [
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/ringrotate-java-mid.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/ringrotate-java-seek.png",
-      "/workspace/docs/architecture/engine-overhaul/evidence/browser-proof/ringrotate-java-reverse.png"
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\ringrotate-java-mid.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\ringrotate-java-seek.png",
+      "C:\\Users\\reyan\\OneDrive\\Desktop\\Projects\\AlgoVerse-engine\\docs\\architecture\\engine-overhaul\\evidence\\browser-proof\\ringrotate-java-reverse.png"
     ],
     "errors": [],
-    "step": "17",
+    "step": "15",
     "line": "5",
-    "sentence": "target is 1",
+    "sentence": "Create the queue",
     "sourceOn": "5        int steps = 0;",
     "drawn": 1,
     "blank": false
