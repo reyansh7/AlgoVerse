@@ -169,6 +169,8 @@ export class Engine {
   private inclusive = new Set<string>();
   private accumulated = new Set<string>();
   private totals = new Map<string, string>();
+  /** Standard output, shown on the last step: its order against the code is not recorded for every language. */
+  private printed: string | null = null;
   /** observed calls (implicit scopes such as <genexpr> / <module> are folded away) */
   private calls = new Map<number, CallNode>();
   private callVis = new Map<number, number | undefined>();
@@ -956,6 +958,11 @@ export class Engine {
   private standing(state: State, running: Iteration[], done: boolean): StepRead[] {
     const frame = state.frames.at(-1);
     const out: StepRead[] = [];
+    if (done && this.printed === null) {
+      const text = this.stream.events.map((ev) => (ev.k === "x-io" && ev.stream === "stdout" ? String(ev.text ?? "") : "")).join("").trimEnd();
+      this.printed = text.length > 60 ? `${text.slice(0, 59)}…` : text;
+    }
+    if (done && this.printed) out.push({ name: "printed", value: this.printed.replace(/\n/g, " ⏎ ") });
     for (const name of this.accumulated) {
       // Only what this frame holds now; a name declared but not yet given a value shows nothing.
       const v = frame?.locals[name];

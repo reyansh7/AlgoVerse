@@ -65,6 +65,7 @@ for (const [file, declared, incremented] of [["score-py.avtrace", 4, 8], ["score
       if (inLoop && s.label !== "Done") assert.equal(value(s, "a[k - 1]"), String(THRESHOLD), `"${s.sentence}" does not show the threshold`);
     }
     assert.equal(value(steps.at(-1)!, "count"), "6");
+    assert.equal(value(steps.at(-1)!, "printed"), "6", "the last step ties the count to the output");
   });
 
   test(`${file}: nothing is drawn or titled before it exists`, () => {
