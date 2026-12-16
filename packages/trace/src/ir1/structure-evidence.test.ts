@@ -69,3 +69,9 @@ test("a deque that only ever changes at one end is a stack, with that end on top
   const said = sentences("front-stack");
   assert.equal(said.filter((t) => /queue/i.test(t)).length, 0, said.join(" | "));
 });
+
+test("Java values are not narrated in Python spellings", () => {
+  const said = sentences("java-returns").join(" | ");
+  assert.doesNotMatch(said, /\b(None|True|False)\b/);
+  assert.match(said, /even returned true/);
+});

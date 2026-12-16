@@ -24,6 +24,9 @@ export const CAP_CELLS = 64, CAP_BARS = 2000, CAP_GRID = 24, CAP_NODES = 64, CAP
 export const refOid = (v: Value | undefined): number | undefined => (v && v.t === "ref" ? v.oid : undefined);
 export function short(state: State, v: Value | undefined, max = 10, seen?: Set<number>): string {
   if (!v) return "?";
+  // Only Python spells these this way.
+  if (!state.wraps && v.t === "bool") return v.v ? "true" : "false";
+  if (!state.wraps && v.t === "none") return "null";
   if (v.t === "ref") {
     const o = state.objects.get(v.oid);
     if (!o) return "…";
@@ -809,7 +812,7 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
     // A text mark is not clipped to the node, so the arguments stay readable on a small circle.
     out.push({ id: `ctl:${n.fr}`, kind: "text", panel: ctx.panel, x: nx + nodeW + 6, y: p.y + nodeH / 2, w: 0, h: 0, label: n.label, role: n.fr === top ? "current" : "muted", fs: 12, anchor: "start" });
     if (done && n.ret !== undefined) {
-      out.push({ id: `ctr:${n.fr}`, kind: "text", panel: ctx.panel, x: nx + nodeW + 6, y: p.y + nodeH / 2 + 14, w: 0, h: 0, label: n.unwound ? "raised" : `→ ${n.ret}`, role: "muted", fs: 11, anchor: "start" });
+      out.push({ id: `ctr:${n.fr}`, kind: "text", panel: ctx.panel, x: nx + nodeW + 6, y: p.y + nodeH / 2 + 14, w: 0, h: 0, label: n.unwound ? "raised" : n.ret ? `→ ${n.ret}` : "done", role: "muted", fs: 11, anchor: "start" });
     }
   }
   return out;

@@ -509,13 +509,13 @@ export class Engine {
         } else if (e.how !== "yield") {
           const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "frame";
           const expand = depth === CAP_FRAMES;
-          const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns ${e.v ? short(state, e.v, 12) : "None"}`;
+          const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns${e.v ? ` ${short(state, e.v, 12)}` : ""}`;
           push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
             evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
         }
       } else if (e.k === "frame.exit" && e.seq > firstSeq && e.how !== "yield" && (nodePanelOids.size > 0 || returnedIndex(e.v).length > 0 || holdsText(e.fr))) {
         const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "The function";
-        const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns ${e.v ? short(state, e.v, 16) : "None"}`;
+        const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns${e.v ? ` ${short(state, e.v, 16)}` : ""}`;
         push({ seq: e.seq, primitive: "frame-exit", label: "Return", sentence: out, evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
       }
       // ---- semantic ops landing on this event
@@ -744,7 +744,7 @@ export class Engine {
       this.calls.set(e.fr, { fr: e.fr, parent: vp, label: `${e.fn.name}(${args})`, enter: e.seq, col: 0, depth: 0 });
     } else if (e.k === "frame.exit" && e.how !== "yield") {
       const c = this.calls.get(e.fr);
-      if (c) { c.exit = e.seq; c.unwound = e.how === "unwind"; c.ret = e.v ? short(state, e.v, 8) : "None"; }
+      if (c) { c.exit = e.seq; c.unwound = e.how === "unwind"; c.ret = e.v ? short(state, e.v, 8) : ""; }
     }
   }
 

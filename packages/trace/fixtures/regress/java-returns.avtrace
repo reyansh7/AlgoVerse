@@ -1,0 +1,37 @@
+{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"79bedbf4-a167-496c-a55a-d665c620d1df","created":"2026-12-16T18:24:54+05:30","producer":{"lang":"java","runtime":"Java 26.0.2","adapter":"algoverse-java","adapter_version":"0.2.0b1","backend":"jdi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions","loc:statement"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"Main.java"}
+{"seq":1,"k":"source","t":65648900,"p":"observed","fid":1,"path":"/workspace/owner/Main.java","sha256":"e00ae14d7564a6446495e80094b3ae41a0fef5e47a908a8814d3fec99e45bc5b","lang":"java","text":"public class Main {\n  static boolean even(int x) {\n    return x % 2 == 0;\n  }\n  static void bump(int[] a, int i) {\n    a[i] += 1;\n  }\n  public static void main(String[] args) {\n    int[] a = {1, 2};\n    for (int i = 0; i < a.length; i++) {\n      if (even(a[i])) bump(a, i);\n    }\n  }\n}\n"}
+{"seq":2,"k":"checkpoint","t":65791000,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":3,"k":"lane.start","t":65839000,"p":"observed","lane":0,"kind":"main","name":"main"}
+{"seq":4,"k":"obj.new","t":230866700,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":9},"oid":1,"gen":1,"type":{"name":"java.lang.String[]","kind":"list"},"snap":{"kind":"list","items":[],"len":0},"x":{"attribution":{"observedAt":{"f":1,"l":9},"status":"unknown","evidence":[]}}}
+{"seq":5,"k":"frame.enter","t":231674500,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":9},"args":[{"name":"args","v":{"t":"ref","oid":1}}],"loc":{"f":1,"l":9}}
+{"seq":6,"k":"var.set","t":242030100,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9},"scope":"local","name":"args","v":{"t":"ref","oid":1}}
+{"seq":7,"k":"line","t":242159500,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9}}
+{"seq":8,"k":"obj.new","t":244779700,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":9},"oid":2,"gen":1,"type":{"name":"int[]","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":1},{"t":"int","v":2}],"len":2},"x":{"attribution":{"observedAt":{"f":1,"l":10},"status":"unknown","evidence":[]}}}
+{"seq":9,"k":"var.set","t":244913100,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9},"scope":"local","name":"a","v":{"t":"ref","oid":2}}
+{"seq":10,"k":"line","t":244955000,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":10}}
+{"seq":11,"k":"var.set","t":248196400,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":10},"scope":"local","name":"i","v":{"t":"int","v":0}}
+{"seq":12,"k":"line","t":248292300,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":11}}
+{"seq":13,"k":"frame.enter","t":250406700,"p":"observed","lane":0,"fr":2,"fn":{"name":"even","qualname":"even","fid":1,"line":3},"args":[{"name":"x","v":{"t":"int","v":1}}],"loc":{"f":1,"l":3}}
+{"seq":14,"k":"var.set","t":250681400,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3},"scope":"local","name":"x","v":{"t":"int","v":1}}
+{"seq":15,"k":"line","t":250709900,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3}}
+{"seq":16,"k":"frame.exit","t":252309800,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"bool","v":false}}
+{"seq":17,"k":"line","t":255575200,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":10}}
+{"seq":18,"k":"var.set","t":257305200,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":10},"scope":"local","name":"i","v":{"t":"int","v":1}}
+{"seq":19,"k":"line","t":257338400,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":11}}
+{"seq":20,"k":"frame.enter","t":259495500,"p":"observed","lane":0,"fr":3,"fn":{"name":"even","qualname":"even","fid":1,"line":3},"args":[{"name":"x","v":{"t":"int","v":2}}],"loc":{"f":1,"l":3}}
+{"seq":21,"k":"var.set","t":259778800,"p":"observed","lane":0,"fr":3,"loc":{"f":1,"l":3},"scope":"local","name":"x","v":{"t":"int","v":2}}
+{"seq":22,"k":"line","t":259806500,"p":"observed","lane":0,"fr":3,"loc":{"f":1,"l":3}}
+{"seq":23,"k":"frame.exit","t":260831900,"p":"observed","lane":0,"fr":3,"how":"return","v":{"t":"bool","v":true}}
+{"seq":24,"k":"frame.enter","t":264285900,"p":"observed","lane":0,"fr":4,"fn":{"name":"bump","qualname":"bump","fid":1,"line":6},"args":[{"name":"a","v":{"t":"ref","oid":2}},{"name":"i","v":{"t":"int","v":1}}],"loc":{"f":1,"l":6}}
+{"seq":25,"k":"var.set","t":264794400,"p":"observed","lane":0,"fr":4,"loc":{"f":1,"l":6},"scope":"local","name":"a","v":{"t":"ref","oid":2}}
+{"seq":26,"k":"var.set","t":264816300,"p":"observed","lane":0,"fr":4,"loc":{"f":1,"l":6},"scope":"local","name":"i","v":{"t":"int","v":1}}
+{"seq":27,"k":"line","t":264830300,"p":"observed","lane":0,"fr":4,"loc":{"f":1,"l":6}}
+{"seq":28,"k":"obj.mut","t":266318900,"p":"reconstructed","lane":0,"fr":4,"loc":{"f":1,"l":6},"oid":2,"op":"set","path":[1],"v":{"t":"int","v":3},"old":{"t":"int","v":2},"x":{"attribution":{"observedAt":{"f":1,"l":7},"status":"interval","evidence":[8],"from":{"fr":4,"loc":{"f":1,"l":6}}}}}
+{"seq":29,"k":"line","t":266476300,"p":"observed","lane":0,"fr":4,"loc":{"f":1,"l":7}}
+{"seq":30,"k":"frame.exit","t":267579600,"p":"observed","lane":0,"fr":4,"how":"return"}
+{"seq":31,"k":"line","t":269043300,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":10}}
+{"seq":32,"k":"var.del","t":270262400,"p":"observed","lane":0,"fr":1,"scope":"local","name":"i","loc":{"f":1,"l":10}}
+{"seq":33,"k":"line","t":270478200,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":13}}
+{"seq":34,"k":"frame.exit","t":271644000,"p":"observed","lane":0,"fr":1,"how":"return"}
+{"seq":35,"k":"lane.end","t":272695100,"p":"observed","lane":0}
+{"seq":36,"k":"session.end","t":681258600,"p":"observed","outcome":"return","complete":true,"events":37,"dropped":0,"exit_code":0}
