@@ -89,6 +89,46 @@ _WRITTEN = re.compile(
 
 
 _ALLOCATES = re.compile(r"\bnew\b|\b(?:m|c|re)alloc\s*\(")
+# ``p = new T``, ``p = new T[n]``, ``p = (T*)malloc(size)``: where the block's
+# address lands, and what says how large it is.
+_NEW_BLOCK = re.compile(
+    r"([A-Za-z_]\w*(?:(?:->|\.)\w+|\[[^\]=]*\])*)\s*=\s*(?:\([^()=]*\*\s*\)\s*)?"
+    r"(?:new\s+(?:\(\s*std::nothrow\s*\)\s*)?((?:struct\s+)?[A-Za-z_][\w:]*(?:\s*<[^;=()]*>)?\s*\**)"
+    r"\s*(?:\[([^\]]+)\])?|(malloc|calloc|realloc)\s*\(([^;]*)\))")
+
+
+def new_blocks(line: str, evaluate) -> list[tuple[str, int]]:
+    """(expression that will hold the address, size in bytes) for each block ``line`` allocates.
+
+    Read before the line runs; a size that cannot be read is left out.
+    """
+    found: list[tuple[str, int]] = []
+    for match in _NEW_BLOCK.finditer(line):
+        target, type_name, count, call, arguments = match.groups()
+        if type_name:
+            size = _eval_int(evaluate, f"sizeof({type_name.strip()})")
+            if count and size is not None:
+                many = _eval_int(evaluate, count)
+                size = None if many is None else size * many
+        else:
+            depth, parts = 0, [""]
+            for char in arguments:
+                depth += (char == "(") - (char == ")")
+                if depth < 0:
+                    break
+                if char == "," and not depth:
+                    parts.append("")
+                else:
+                    parts[-1] += char
+            values = [_eval_int(evaluate, part) for part in (parts[1:] if call == "realloc" else parts)]
+            size = None
+            if values and None not in values:
+                size = values[0] * values[1] if call == "calloc" and len(values) == 2 else values[0]
+        if size and size > 0:
+            found.append((target, size))
+    return found
+
+
 _RELEASES = re.compile(
     r"\bfree\s*\(\s*([A-Za-z_][\w.\->\[\]]*)\s*\)|\bdelete(?:\s*\[\s*\])?\s+([A-Za-z_][\w.\->\[\]]*)")
 
@@ -1767,6 +1807,7 @@ def trace_native(
         addressed: dict[Any, str] = {}  # key -> its type, once its address is known
         aliases_of: dict[str, str] = {}
         bound_aliases: dict[tuple[int, str], int] = {}
+        untracked_array = [False]
         stack_top: dict[int, int] = {}  # fr -> its stack pointer while it runs
         pending_return: dict[str, Any] = {}
         return_candidate: tuple[str, Any] | None = None
@@ -2533,6 +2574,16 @@ def trace_native(
             for key in [k for k in addressed if isinstance(k, tuple) and k[:2] == ("obj", oid)]:
                 del addressed[key]
 
+        blocks_due: list[tuple[int, int, str, int]] = []  # (fr, line, expression, size)
+
+        def note_blocks(fr: int, line: int) -> None:
+            """Blocks allocated by statements this frame has now run."""
+            for entry in [e for e in blocks_due if e[0] == fr and e[1] != line]:
+                blocks_due.remove(entry)
+                address = _ptr_int(evaluate(entry[2]))
+                if address:
+                    graph.block(address, entry[3])
+
         def forget_range(low: int, high: int) -> None:
             for key in places.forget_range(low, high):
                 addressed.pop(key, None)
@@ -3124,6 +3175,7 @@ def trace_native(
                 fr_id = frames_open.get(stack_keys(users)[0], 0)
                 loc = loc_of(top_user)
                 line_no = loc.get("l")
+                note_blocks(fr_id, int(line_no or 0))
                 executed = ""
                 reread: set[str] = set()
                 # GDB shows a store only at a later stop, so it belongs to the
@@ -3351,6 +3403,10 @@ def trace_native(
                 if lang in {"c", "cpp"}:
                     if _ALLOCATES.search(text):
                         graph.allocating()
+                        here = int(loc_of(top_user).get("l") or 0)
+                        fr_here = frames_open.get(last_user_stack[0], 0) if last_user_stack else 0
+                        blocks_due.extend((fr_here, here, target, size)
+                                          for target, size in new_blocks(text, evaluate))
                     released = released_by(text, evaluate)
                     if released is None and not untracked_release[0]:
                         untracked_release[0] = True
@@ -3361,8 +3417,14 @@ def trace_native(
                         })
                     for expression in released or []:
                         address = _ptr_int(evaluate(expression))
-                        if address:
-                            graph.release(address)
+                        if address and not graph.release(address) and re.search(r"\bdelete\s*\[", text):
+                            if not untracked_array[0] and graph.holds_objects():
+                                untracked_array[0] = True
+                                log.add("gap", "observed", {
+                                    "lane": 0, "reason": "unsupported", "scope": "objects",
+                                    "detail": "an array was released whose length was not seen; which "
+                                              "objects died with it is not known",
+                                })
                 previous_line[0] = text
                 # The statement must be the only way the line leaves the function:
                 # ``return x;``, alone or behind one condition.

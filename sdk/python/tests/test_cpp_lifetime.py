@@ -86,3 +86,73 @@ def test_a_row_that_was_removed_does_not_lend_its_id_to_the_next(tmp_path, monke
         assert _named(events, gone) and _named(events, new)
         # Only the first: what a dangling reference names later is whatever is there.
         assert _named(events, gone)[0] != _named(events, new)[0]
+
+
+DELETED_ARRAY = """struct P { int v; };
+int main() {
+    P* a = new P[3];
+    a[1].v = 1;
+    P* h = &a[1];
+    delete[] a;
+    P* b = new P[3];
+    b[1].v = 2;
+    P* k = &b[1];
+    delete[] b;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_an_element_of_a_deleted_array_keeps_its_id_to_itself(tmp_path, monkeypatch):
+    events = _trace_here(tmp_path, DELETED_ARRAY, monkeypatch)
+    assert _named(events, "h") and _named(events, "k")
+    # Only the first: what a dangling pointer names later is whatever is there.
+    assert _named(events, "k")[0] not in _named(events, "h")[:1]
+
+
+REUSED_BUFFER = """#include <vector>
+using namespace std;
+struct N { int v; };
+int main() {
+    vector<N> v;
+    v.reserve(2);
+    v.push_back({1});
+    v.push_back({2});
+    N* p = &v[1];
+    v.push_back({3});
+    N* q = new N[2];
+    N* r = &q[1];
+    r->v = 8;
+    delete[] q;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_new_block_replaces_what_was_seen_inside_it(tmp_path, monkeypatch):
+    events = _trace_here(tmp_path, REUSED_BUFFER, monkeypatch)
+    assert _named(events, "p") and _named(events, "r")
+    # Only the first: what a dangling pointer names later is whatever is there.
+    assert _named(events, "r")[0] not in _named(events, "p")[:1]
+
+
+UNSEEN_LENGTH = """struct P { int v; };
+P* make() {
+    return new P[3];
+}
+int main() {
+    P* a = make();
+    P* h = &a[1];
+    delete[] a;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_an_array_released_without_a_known_length_is_said(tmp_path, monkeypatch):
+    events = _trace_here(tmp_path, UNSEEN_LENGTH, monkeypatch)
+    assert [d for d in _gaps(events) if "length was not seen" in d]
+    assert events[-1]["complete"] is False

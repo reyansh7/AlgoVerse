@@ -227,6 +227,7 @@ class ObjectGraph:
         self.handles_skipped = False
         self._tags: set[str] = set()  # C structs without a typedef: ``struct X``
         self._freed: set[int] = set()  # released addresses: their memory is no longer the object
+        self._blocks: dict[int, int] = {}  # allocated address -> size, where the program said
         self._queue: list[tuple[str, int]] = []  # objects to expand at this stop
         self._seen: set[tuple[str, int]] = set()
         self._containers: dict[tuple, tuple[int, dict[str, Any]]] = {}
@@ -271,10 +272,28 @@ class ObjectGraph:
     def _spelled(self, type_name: str) -> str:
         return f"struct {type_name}" if type_name in self._tags else type_name
 
-    def release(self, address: int) -> None:
-        """The program is about to free the block at ``address``, and all inside it."""
+    def block(self, address: int, size: int) -> None:
+        """A block was allocated here: what was seen inside it before is gone."""
+        end = address + size
+        for start in [s for s, n in self._blocks.items() if s < end and s + n > address]:
+            del self._blocks[start]
+        self._blocks[address] = size
+        for key in [k for k in self._objects if address <= k[1] < end]:
+            self._drop(key)
+        self._forget_range(address, end)
+        self._freed = {a for a in self._freed if not address <= a < end}
+
+    def holds_objects(self) -> bool:
+        return bool(self._objects)
+
+    def release(self, address: int) -> bool:
+        """The program is about to free the block at ``address``, and all inside it.
+
+        Says whether it is known how far the block reaches.
+        """
         self._freed.add(address)
-        end = address + 1
+        size_seen = self._blocks.pop(address, 0)
+        end = address + max(size_seen, 1)
         for type_name, at in list(self._objects):
             if at == address:
                 size = self._evaluate(f"sizeof({self._spelled(type_name)})")
@@ -284,6 +303,7 @@ class ObjectGraph:
             self._freed.add(key[1])
             self._forget_places(self._objects[key][0])
         self._forget_range(address, end)
+        return bool(size_seen)
 
     def allocating(self) -> None:
         """A new allocation may reuse any released address, for a different object."""
