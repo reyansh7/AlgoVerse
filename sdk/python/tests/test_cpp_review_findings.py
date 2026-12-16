@@ -285,3 +285,32 @@ def test_one_name_declared_twice_is_read_by_the_type_in_scope(tmp_path, monkeypa
     made = [e["oid"] for e in events if e["k"] == "obj.new" and e["snap"]["kind"] == "set"]
     assert len(made) == 2
     assert {e["v"]["oid"] for e in events if e["k"] == "var.set" and e["name"] == "e"} >= set(made)
+
+
+ARRAY_ROWS = """#include <array>
+#include <iostream>
+#include <vector>
+using namespace std;
+int main() {
+    vector<array<int, 3>> ar{{1, 2, 3}, {4, 5, 6}};
+    for (auto& e : ar) {
+        e[0]++;
+    }
+    cout << ar[0][0] << endl;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_vector_of_std_arrays_is_recorded_row_by_row(tmp_path, monkeypatch):
+    events = _trace_here(tmp_path, ARRAY_ROWS, monkeypatch)
+    assert not [e["detail"] for e in events if e["k"] == "gap"]
+    ar = _bound(events, 6, "ar") or {e["v"]["oid"] for e in events if e["k"] == "var.set" and e["name"] == "ar"}
+    (outer,) = ar
+    made = next(e for e in events if e["k"] == "obj.new" and e["oid"] == outer)
+    rows = [item["oid"] for item in made["snap"]["items"]]
+    # The reference names a row of the vector, not a second copy of it.
+    named = [e["v"]["oid"] for e in events if e["k"] == "var.set" and e["name"] == "e"]
+    assert set(named) == set(rows)
+    assert events[-1]["complete"] is True

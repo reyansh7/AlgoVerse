@@ -3796,6 +3796,10 @@ def _cxx_cell(item: Any) -> Any:
     """A std::pair as its two observed fields, a plain struct as its fields' text.
     Anything else is left as printed."""
     if isinstance(item, dict):
+        # A std::array of numbers prints as the struct holding its C array.
+        held = item.get("_M_elems") if set(item) == {"_M_elems"} else None
+        if isinstance(held, list) and all(isinstance(v, (int, float)) for v in held):
+            return held
         # A pair prints its empty base class as a "<...>" entry beside its fields.
         if {k for k in item if not str(k).startswith("<")} == {"first", "second"}:
             return (_cxx_cell(item["first"]), _cxx_cell(item["second"]))
