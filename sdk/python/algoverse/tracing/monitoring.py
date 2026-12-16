@@ -819,7 +819,7 @@ class MonitoringBackend:
     TOOL_NAME = "algoverse"
     LIMIT_STRIDE = 512
     BACKEND_NAME = "sys.monitoring"
-    capabilities = ["frames", "lines", "branches", "var.set", "obj.mut:reconstructed", "exceptions"]
+    capabilities = ["frames", "lines", "branches", "var.set", "obj.mut:reconstructed", "exceptions", "loc:statement"]
 
     def __init__(self, log, *, detail: str = "lines", max_depth: int = 3, max_items: int = 1000,
                  str_len: int = 200, max_events: int = 2_000_000, checkpoint_every: int = 4096,

@@ -18,6 +18,7 @@
  * op is ever stamped "observed".
  */
 import type { IrStream } from "./stream";
+import { loopHeader } from "./engine/loops";
 import { apply, emptyState, numeric, valueKey, type ObjState, type State } from "./replay";
 import type { IrEvent, SemanticOp, SemanticOpKind, SemanticStructureKind, Value } from "./types";
 
@@ -542,6 +543,8 @@ export function recognize(stream: IrStream): Recognition {
           const f = state.frames.find((x) => x.fr === e.fr);
           const bv = base && f ? f.locals[base] : undefined;
           if (bv && bv.t === "str" && (bv.len ?? bv.v.length) >= 2) strIter.push({ seq: e.seq });
+        } else if (loopHeader(text)?.item === e.name) {
+          isDerived = true; // `for (T x : xs)` hands out elements, as `for x in xs` does
         } else {
           const eq = text.search(/[^=!<>]=[^=]/);
           const rhs = eq >= 0 ? text.slice(eq + 2) : "";
@@ -679,7 +682,9 @@ export function recognize(stream: IrStream): Recognition {
               const part = gate.parts[pi];
               const fact = replayedCompare(part.text, { state, fr: e.fr, reads: [] }, derived.get(e.fr), state);
               const isLast = pi === gate.parts.length - 1;
-              if (!fact?.targets.length) {
+              // A scalar predicate of an `if` is a decision too, as it is where the runtime
+              // reports jumps. A scalar loop test is told by the loop narration instead.
+              if (!fact || (!fact.targets.length && (loop || !fact.values))) {
                 if (isLast) decidingDrawable = false;
                 continue;
               }

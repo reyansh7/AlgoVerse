@@ -163,3 +163,16 @@ test("repeated updates of one variable stay separate steps", () => {
   assert.ok(counts.every((s) => !s.sentence.includes("count = 1, count")));
   assert.ok(a.steps.every((s) => !/edge/i.test(s.sentence) && s.label !== "Inspect edge"));
 });
+
+test("a producer that locates stores on the statement that ran is not second-guessed", () => {
+  const set = (seq: number, v: number, l: number) =>
+    ({ seq, k: "var.set", t: 0, p: "observed", fr: 1, name: "t", v: { t: "int", v }, loc: { f: 1, l } }) as IrEvent;
+  const line = (seq: number, l: number) => ({ seq, k: "line", t: 0, p: "observed", fr: 1, loc: { f: 1, l } }) as IrEvent;
+  const source = ["", "t = 1", "while c:", "    t = 0"];
+  const lineAt = (loc: { l: number } | undefined) => source[loc?.l ?? 0] ?? "";
+  // A block's local re-declared with the value it had last time round.
+  const again = set(3, 0, 3);
+  const events = [set(1, 0, 3), line(2, 1), again];
+  assert.equal(causalLoc(events, again, lineAt, 2)?.l, 1, "an unmarked recording still gets the delayed-stop repair");
+  assert.equal(causalLoc(events, again, lineAt, 2, true)?.l, 3);
+});

@@ -62,29 +62,41 @@ export class LoopTracker {
   private counts = new Map<string, number>();
   private active = new Map<number, Iteration[]>();
 
+  private headers = new Map<string, { header: LoopHeader; end: number } | null>();
+
   constructor(private line: (fid: number, l: number) => string | undefined, private lines: (fid: number) => string[]) {}
+
+  /** A source line is parsed once, however often it runs. */
+  private loopAt(fid: number, l: number): { header: LoopHeader; end: number } | null {
+    const key = `${fid}:${l}`;
+    let hit = this.headers.get(key);
+    if (hit === undefined) {
+      const header = loopHeader(this.line(fid, l) ?? "");
+      this.headers.set(key, hit = header ? { header, end: bodyEnd(this.lines(fid), l) } : null);
+    }
+    return hit;
+  }
 
   /** Feed one executed line. Returns the iteration that starts here, if any. */
   step(fr: number, fid: number, l: number, state: State): Iteration | null {
     const prev = this.last.get(fr);
     this.last.set(fr, l);
-    const running = (this.active.get(fr) ?? []).filter((it) => l >= it.head && l <= it.end);
-    this.active.set(fr, running);
-    const here = loopHeader(this.line(fid, l) ?? "");
+    let running = this.active.get(fr);
+    if (running?.some((it) => l < it.head || l > it.end)) this.active.set(fr, running = running.filter((it) => l >= it.head && l <= it.end));
+    const here = this.loopAt(fid, l);
     // Reaching a header from above enters the loop afresh; from its body it goes round.
     if (here && (prev === undefined || prev < l)) this.counts.delete(`${fr}:${l}`);
     if (prev === undefined || prev === l) return null;
-    const header = loopHeader(this.line(fid, prev) ?? "");
-    if (!header) return null;
-    const end = bodyEnd(this.lines(fid), prev);
-    if (l <= prev || l > end) return null;
+    const outer = this.loopAt(fid, prev);
+    if (!outer || l <= prev || l > outer.end) return null;
+    const { header, end } = outer;
     const key = `${fr}:${prev}`;
     const k = this.counts.get(key) ?? 0;
     this.counts.set(key, k + 1);
     const found = this.resolve(fr, header, k, state);
     if (!found) return null;
     const it: Iteration = { fr, head: prev, end, item: header.item, source: header.source, k, ...found };
-    this.active.set(fr, [...running.filter((x) => x.head !== prev), it]);
+    this.active.set(fr, [...(running ?? []).filter((x) => x.head !== prev), it]);
     return it;
   }
 

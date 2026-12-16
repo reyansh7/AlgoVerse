@@ -1,18 +1,18 @@
-{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"446c55fd-b214-4378-9179-4233975d764b","created":"2026-12-15T15:41:24Z","producer":{"lang":"java","runtime":"Java 21.0.13.0.3","adapter":"algoverse-java","adapter_version":"0.2.0b1","backend":"jdi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"/workspace/benchmarks/crosslang/NegativeScalar.java"}
-{"seq":1,"k":"source","t":35200637,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/NegativeScalar.java","sha256":"5ce0ee97a011a6f124d97f26dbb6371a5414800ea621fa1b83f3d62e67127dc7","lang":"java","text":"public class NegativeScalar {\n  static int f(int x) { int y = x + 1; int z = y * 2; return z; }\n  public static void main(String[] args) { System.out.println(f(3)); }\n}\n"}
-{"seq":2,"k":"checkpoint","t":35304855,"p":"reconstructed","objects":[],"lanes":[]}
-{"seq":3,"k":"lane.start","t":35333146,"p":"observed","lane":0,"kind":"main","name":"main"}
-{"seq":4,"k":"obj.new","t":145796318,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":3},"oid":1,"gen":1,"type":{"name":"java.lang.String[]","kind":"list"},"snap":{"kind":"list","items":[],"len":0},"x":{"attribution":{"observedAt":{"f":1,"l":3},"status":"unknown","evidence":[]}}}
-{"seq":5,"k":"frame.enter","t":146145678,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":3},"args":[{"name":"args","v":{"t":"ref","oid":1}}],"loc":{"f":1,"l":3}}
-{"seq":6,"k":"var.set","t":163075452,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":3},"scope":"local","name":"args","v":{"t":"ref","oid":1}}
-{"seq":7,"k":"line","t":163137971,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":3}}
-{"seq":8,"k":"frame.enter","t":164810044,"p":"observed","lane":0,"fr":2,"fn":{"name":"f","qualname":"f","fid":1,"line":2},"args":[{"name":"x","v":{"t":"int","v":3}}],"loc":{"f":1,"l":2}}
-{"seq":9,"k":"var.set","t":165185575,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2},"scope":"local","name":"x","v":{"t":"int","v":3}}
-{"seq":10,"k":"line","t":165225910,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2}}
-{"seq":11,"k":"var.set","t":166867787,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2},"scope":"local","name":"y","v":{"t":"int","v":4}}
-{"seq":12,"k":"var.set","t":166929763,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2},"scope":"local","name":"z","v":{"t":"int","v":8}}
-{"seq":13,"k":"frame.exit","t":167170484,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":8}}
-{"seq":14,"k":"frame.exit","t":170558028,"p":"observed","lane":0,"fr":1,"how":"return"}
-{"seq":15,"k":"lane.end","t":171573719,"p":"observed","lane":0}
-{"seq":16,"k":"x-io","t":183822402,"p":"observed","stream":"stdout","text":"8\n","bytes":2}
-{"seq":17,"k":"session.end","t":183822402,"p":"observed","outcome":"return","complete":true,"events":18,"dropped":0,"exit_code":0}
+{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"93cc46ba-788f-47c7-9fff-34f0d4a7c10f","created":"2026-12-16T15:22:17+05:30","producer":{"lang":"java","runtime":"Java 26.0.2","adapter":"algoverse-java","adapter_version":"0.2.0b1","backend":"jdi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions","loc:statement"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"/workspace/benchmarks/crosslang/NegativeScalar.java"}
+{"seq":1,"k":"source","t":86981800,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/NegativeScalar.java","sha256":"fe1dd0a5e5ae20738f3d87e0dba8954a866ce4611018bd1e1f40716adbce8b30","lang":"java","text":"public class NegativeScalar {\r\n  static int f(int x) { int y = x + 1; int z = y * 2; return z; }\r\n  public static void main(String[] args) { System.out.println(f(3)); }\r\n}\r\n"}
+{"seq":2,"k":"checkpoint","t":87103000,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":3,"k":"lane.start","t":87152800,"p":"observed","lane":0,"kind":"main","name":"main"}
+{"seq":4,"k":"obj.new","t":299637600,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":3},"oid":1,"gen":1,"type":{"name":"java.lang.String[]","kind":"list"},"snap":{"kind":"list","items":[],"len":0},"x":{"attribution":{"observedAt":{"f":1,"l":3},"status":"unknown","evidence":[]}}}
+{"seq":5,"k":"frame.enter","t":301263300,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":3},"args":[{"name":"args","v":{"t":"ref","oid":1}}],"loc":{"f":1,"l":3}}
+{"seq":6,"k":"var.set","t":316369500,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":3},"scope":"local","name":"args","v":{"t":"ref","oid":1}}
+{"seq":7,"k":"line","t":316581100,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":3}}
+{"seq":8,"k":"frame.enter","t":319364800,"p":"observed","lane":0,"fr":2,"fn":{"name":"f","qualname":"f","fid":1,"line":2},"args":[{"name":"x","v":{"t":"int","v":3}}],"loc":{"f":1,"l":2}}
+{"seq":9,"k":"var.set","t":320920700,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2},"scope":"local","name":"x","v":{"t":"int","v":3}}
+{"seq":10,"k":"line","t":320987600,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2}}
+{"seq":11,"k":"var.set","t":324122700,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2},"scope":"local","name":"y","v":{"t":"int","v":4}}
+{"seq":12,"k":"var.set","t":324230200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":2},"scope":"local","name":"z","v":{"t":"int","v":8}}
+{"seq":13,"k":"frame.exit","t":324484400,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":8}}
+{"seq":14,"k":"frame.exit","t":329536800,"p":"observed","lane":0,"fr":1,"how":"return"}
+{"seq":15,"k":"lane.end","t":330972900,"p":"observed","lane":0}
+{"seq":16,"k":"x-io","t":539567000,"p":"observed","stream":"stdout","text":"8\r\n","bytes":3}
+{"seq":17,"k":"session.end","t":539567000,"p":"observed","outcome":"return","complete":true,"events":18,"dropped":0,"exit_code":0}

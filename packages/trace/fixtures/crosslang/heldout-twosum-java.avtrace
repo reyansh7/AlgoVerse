@@ -1,22 +1,22 @@
-{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"c06cd800-fade-4c20-aff4-737b3519354c","created":"2026-12-15T15:41:25Z","producer":{"lang":"java","runtime":"Java 21.0.13.0.3","adapter":"algoverse-java","adapter_version":"0.2.0b1","backend":"jdi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"/workspace/benchmarks/crosslang/heldout/TwoSum.java"}
-{"seq":1,"k":"source","t":35177159,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/heldout/TwoSum.java","sha256":"d829c67ea3e3e344036a4275b42d80d3c09579a0fa7d8050e93e46f6149c4607","lang":"java","text":"public class TwoSum {\n  static int twoSum(int[] a, int t) {\n    for (int i = 0; i < a.length; i++)\n      for (int j = i + 1; j < a.length; j++)\n        if (a[i] + a[j] == t) return i + j;\n    return -1;\n  }\n  public static void main(String[] args) { System.out.println(twoSum(new int[]{2, 7, 11, 15}, 9)); }\n}\n"}
-{"seq":2,"k":"checkpoint","t":35292161,"p":"reconstructed","objects":[],"lanes":[]}
-{"seq":3,"k":"lane.start","t":35319574,"p":"observed","lane":0,"kind":"main","name":"main"}
-{"seq":4,"k":"obj.new","t":144741551,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":8},"oid":1,"gen":1,"type":{"name":"java.lang.String[]","kind":"list"},"snap":{"kind":"list","items":[],"len":0},"x":{"attribution":{"observedAt":{"f":1,"l":8},"status":"unknown","evidence":[]}}}
-{"seq":5,"k":"frame.enter","t":145090297,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":8},"args":[{"name":"args","v":{"t":"ref","oid":1}}],"loc":{"f":1,"l":8}}
-{"seq":6,"k":"var.set","t":156791376,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8},"scope":"local","name":"args","v":{"t":"ref","oid":1}}
-{"seq":7,"k":"line","t":156864162,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8}}
-{"seq":8,"k":"obj.new","t":159026998,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":3},"oid":2,"gen":1,"type":{"name":"int[]","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":2},{"t":"int","v":7},{"t":"int","v":11},{"t":"int","v":15}],"len":4},"x":{"attribution":{"observedAt":{"f":1,"l":3},"status":"unknown","evidence":[]}}}
-{"seq":9,"k":"frame.enter","t":159193887,"p":"observed","lane":0,"fr":2,"fn":{"name":"twoSum","qualname":"twoSum","fid":1,"line":3},"args":[{"name":"a","v":{"t":"ref","oid":2}},{"name":"t","v":{"t":"int","v":9}}],"loc":{"f":1,"l":3}}
-{"seq":10,"k":"var.set","t":159663128,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3},"scope":"local","name":"a","v":{"t":"ref","oid":2}}
-{"seq":11,"k":"var.set","t":159877208,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3},"scope":"local","name":"t","v":{"t":"int","v":9}}
-{"seq":12,"k":"line","t":159928253,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3}}
-{"seq":13,"k":"var.set","t":161975679,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"scope":"local","name":"i","v":{"t":"int","v":0}}
-{"seq":14,"k":"line","t":162036365,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4}}
-{"seq":15,"k":"var.set","t":164462209,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5},"scope":"local","name":"j","v":{"t":"int","v":1}}
-{"seq":16,"k":"line","t":164580691,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5}}
-{"seq":17,"k":"frame.exit","t":166482959,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":1}}
-{"seq":18,"k":"frame.exit","t":169758303,"p":"observed","lane":0,"fr":1,"how":"return"}
-{"seq":19,"k":"lane.end","t":170497326,"p":"observed","lane":0}
-{"seq":20,"k":"x-io","t":182732006,"p":"observed","stream":"stdout","text":"1\n","bytes":2}
-{"seq":21,"k":"session.end","t":182732006,"p":"observed","outcome":"return","complete":true,"events":22,"dropped":0,"exit_code":0}
+{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"2a29f12d-649f-4f65-a53e-b6d1d9c728ae","created":"2026-12-16T15:22:03+05:30","producer":{"lang":"java","runtime":"Java 26.0.2","adapter":"algoverse-java","adapter_version":"0.2.0b1","backend":"jdi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions","loc:statement"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"/workspace/benchmarks/crosslang/heldout/TwoSum.java"}
+{"seq":1,"k":"source","t":84474700,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/heldout/TwoSum.java","sha256":"666f26b6302e04a449567c3ce57334692256c915a7d0fb782b735d2478ab57ed","lang":"java","text":"public class TwoSum {\r\n  static int twoSum(int[] a, int t) {\r\n    for (int i = 0; i < a.length; i++)\r\n      for (int j = i + 1; j < a.length; j++)\r\n        if (a[i] + a[j] == t) return i + j;\r\n    return -1;\r\n  }\r\n  public static void main(String[] args) { System.out.println(twoSum(new int[]{2, 7, 11, 15}, 9)); }\r\n}\r\n"}
+{"seq":2,"k":"checkpoint","t":84685500,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":3,"k":"lane.start","t":84748900,"p":"observed","lane":0,"kind":"main","name":"main"}
+{"seq":4,"k":"obj.new","t":305236300,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":8},"oid":1,"gen":1,"type":{"name":"java.lang.String[]","kind":"list"},"snap":{"kind":"list","items":[],"len":0},"x":{"attribution":{"observedAt":{"f":1,"l":8},"status":"unknown","evidence":[]}}}
+{"seq":5,"k":"frame.enter","t":306471600,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":8},"args":[{"name":"args","v":{"t":"ref","oid":1}}],"loc":{"f":1,"l":8}}
+{"seq":6,"k":"var.set","t":321530800,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8},"scope":"local","name":"args","v":{"t":"ref","oid":1}}
+{"seq":7,"k":"line","t":321650800,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8}}
+{"seq":8,"k":"obj.new","t":326140700,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":3},"oid":2,"gen":1,"type":{"name":"int[]","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":2},{"t":"int","v":7},{"t":"int","v":11},{"t":"int","v":15}],"len":4},"x":{"attribution":{"observedAt":{"f":1,"l":3},"status":"unknown","evidence":[]}}}
+{"seq":9,"k":"frame.enter","t":326335700,"p":"observed","lane":0,"fr":2,"fn":{"name":"twoSum","qualname":"twoSum","fid":1,"line":3},"args":[{"name":"a","v":{"t":"ref","oid":2}},{"name":"t","v":{"t":"int","v":9}}],"loc":{"f":1,"l":3}}
+{"seq":10,"k":"var.set","t":327325400,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3},"scope":"local","name":"a","v":{"t":"ref","oid":2}}
+{"seq":11,"k":"var.set","t":328525800,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3},"scope":"local","name":"t","v":{"t":"int","v":9}}
+{"seq":12,"k":"line","t":328628600,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3}}
+{"seq":13,"k":"var.set","t":332450100,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3},"scope":"local","name":"i","v":{"t":"int","v":0}}
+{"seq":14,"k":"line","t":332530100,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4}}
+{"seq":15,"k":"var.set","t":335130200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"scope":"local","name":"j","v":{"t":"int","v":1}}
+{"seq":16,"k":"line","t":335365200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5}}
+{"seq":17,"k":"frame.exit","t":338187100,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":1}}
+{"seq":18,"k":"frame.exit","t":343372200,"p":"observed","lane":0,"fr":1,"how":"return"}
+{"seq":19,"k":"lane.end","t":344706500,"p":"observed","lane":0}
+{"seq":20,"k":"x-io","t":553217600,"p":"observed","stream":"stdout","text":"1\r\n","bytes":3}
+{"seq":21,"k":"session.end","t":553217600,"p":"observed","outcome":"return","complete":true,"events":22,"dropped":0,"exit_code":0}

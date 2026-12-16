@@ -112,3 +112,25 @@ int main() {
                       ("mid", 4, 6), ("hi", 3, 9), ("mid", 3, 6)]
     built = [e for e in events if e["k"] == "obj.new" and e.get("snap", {}).get("len") == 6]
     assert [e["loc"]["l"] for e in built] == [14]
+
+
+def test_cpp_range_for_variable_is_recorded_for_each_item(tmp_path):
+    src = tmp_path / "main.cpp"
+    src.write_text("""#include <iostream>
+#include <vector>
+int main() {
+    std::vector<int> items = {4, 9, 9, 2};
+    int total = 0;
+    for (int item : items) {
+        total += item;
+    }
+    std::cout << total << std::endl;
+}
+""", encoding="utf-8")
+    rec = tmp_path / "program.avtrace"
+    proc = _run(src, "--save", str(rec))
+    assert proc.returncode == 0, proc.stderr
+    events = [json.loads(line) for line in rec.read_text(encoding="utf-8").splitlines()]
+    bound = [e["v"]["v"] for e in events
+             if e["k"] == "var.set" and e["name"] == "item" and e["v"]["t"] == "int"]
+    assert bound == [4, 9, 2]  # an unchanged value is not a second store

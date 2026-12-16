@@ -24,55 +24,50 @@ const sentences = (a: Analysis): string[] => a.steps.map((s) => (s as { sentence
 const SCORES = [10, 9, 8, 7, 7, 7, 5, 5];
 const THRESHOLD = 7;
 
-test("every evaluated predicate of an `and` chain is its own step, and short-circuit skips the rest", () => {
-  const said = sentences(plan("score-py.avtrace").analysis);
-  const got = said
-    .map((s) => /Compare (score >= a\[k - 1\]|score > 0) · (.+) — (true|false)/.exec(s))
-    .filter((m): m is RegExpExecArray => !!m)
-    .map((m) => `${m[2]} ${m[3]}`);
-  const want: string[] = [];
-  for (const score of SCORES) {
-    want.push(`${score} >= ${THRESHOLD} ${score >= THRESHOLD}`);
-    if (score >= THRESHOLD) want.push(`${score} > 0 true`);
-  }
-  assert.deepEqual(got, want);
-});
+// The same program recorded in each release language: (declare count, increment) lines.
+for (const [file, declared, incremented] of [["score-py.avtrace", 4, 8], ["score-java.avtrace", 5, 8], ["score-cpp.avtrace", 6, 9]] as const) {
+  test(`${file}: every evaluated predicate is its own step, and short-circuit skips the rest`, () => {
+    const got = sentences(plan(file).analysis)
+      .map((s) => /(score >= a\[k - 1\]|score > 0) · (.+?) — (true|false)/.exec(s))
+      .filter((m): m is RegExpExecArray => !!m)
+      .map((m) => `${m[2]} ${m[3]}`);
+    const want: string[] = [];
+    for (const score of SCORES) {
+      want.push(`${score} >= ${THRESHOLD} ${score >= THRESHOLD}`);
+      if (score >= THRESHOLD) want.push(`${score} > 0 true`);
+    }
+    assert.deepEqual(got, want);
+  });
 
-test("each counter increment is its own step, located on the statement that did it", () => {
-  const { analysis } = plan("score-py.avtrace");
-  const steps = analysis.steps.filter((s) => /^count (changes|is)/.test((s as { sentence: string }).sentence));
-  assert.deepEqual(
-    steps.map((s) => [(s as { sentence: string }).sentence, s.line]),
-    [
-      ["count is 0", 4],
-      ["count changes from 0 to 1", 8], ["count changes from 1 to 2", 8], ["count changes from 2 to 3", 8],
-      ["count changes from 3 to 4", 8], ["count changes from 4 to 5", 8], ["count changes from 5 to 6", 8],
-    ],
-  );
-});
+  test(`${file}: each counter increment is its own step, on the statement that did it`, () => {
+    const steps = plan(file).analysis.steps.filter((s) => /^count (changes|is)/.test((s as { sentence: string }).sentence));
+    assert.deepEqual(
+      steps.map((s) => [(s as { sentence: string }).sentence, s.line]),
+      [["count is 0", declared], ...[0, 1, 2, 3, 4, 5].map((n) => [`count changes from ${n} to ${n + 1}`, incremented])],
+    );
+  });
 
-test("each loop item is a step that names its position, even when values repeat", () => {
-  const { analysis } = plan("score-py.avtrace");
-  const got = sentences(analysis).filter((s) => / · item \d+ of /.test(s));
-  assert.deepEqual(got, SCORES.map((v, i) => `score = ${v} · item ${i + 1} of 8 in a`));
-});
+  test(`${file}: each loop item is a step that names its position, even when values repeat`, () => {
+    const got = sentences(plan(file).analysis).filter((s) => / · item \d+ of /.test(s));
+    assert.deepEqual(got, SCORES.map((v, i) => `score = ${v} · item ${i + 1} of 8 in a`));
+  });
 
-test("the active element stays marked through its whole iteration", () => {
-  const { analysis } = plan("score-py.avtrace");
-  const engine = engineOf(analysis)!;
-  let position = -1;
-  for (const step of engine.steps) {
-    const m = / · item (\d+) of /.exec(step.sentence);
-    if (m) position = Number(m[1]) - 1;
-    if (position < 0 || step.label === "Done") continue;
-    const scene = engine.sceneAt(step.i);
-    const tag = scene.marks.filter((k) => k.id === "iter:score");
-    assert.equal(tag.length, 1, `step ${step.i + 1} "${step.sentence}" lost the iterator`);
-    const cell = scene.marks.filter((k) => k.kind === "rect" && k.id.startsWith("1:")).sort((a, b) => a.x - b.x)[position];
-    const at = tag[0] as unknown as { x: number };
-    assert.ok(cell && at.x >= cell.x && at.x <= cell.x + cell.w, `step ${step.i + 1} marks the wrong slot`);
-  }
-});
+  test(`${file}: the active element stays marked through its whole iteration`, () => {
+    const engine = engineOf(plan(file).analysis)!;
+    let position = -1;
+    for (const step of engine.steps) {
+      const m = / · item (\d+) of /.exec(step.sentence);
+      if (m) position = Number(m[1]) - 1;
+      if (position < 0 || step.label === "Done") continue;
+      const scene = engine.sceneAt(step.i);
+      const tag = scene.marks.filter((k) => k.id === "iter:score");
+      assert.equal(tag.length, 1, `step ${step.i + 1} "${step.sentence}" lost the iterator`);
+      const cell = scene.marks.filter((k) => k.kind === "rect" && /^\d+:\d+$/.test(k.id)).sort((a, b) => a.x - b.x)[position];
+      assert.ok(cell && tag[0].x >= cell.x && tag[0].x <= cell.x + cell.w, `step ${step.i + 1} marks the wrong slot`);
+    }
+    assert.equal(position, SCORES.length - 1);
+  });
+}
 
 // Binary search for 7 in [1,3,5,7,9,11]: (lo, hi, mid) per round, from the algorithm itself.
 const ROUNDS = [[0, 5, 2], [3, 5, 4], [3, 3, 3]] as const;

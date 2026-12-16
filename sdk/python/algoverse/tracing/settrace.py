@@ -74,7 +74,7 @@ _RESUME = dis.opmap.get("RESUME")
 
 
 class SettraceBackend(MonitoringBackend):
-    capabilities = ["frames", "lines", "branches", "var.set", "obj.mut:reconstructed", "exceptions",
+    capabilities = ["frames", "lines", "branches", "var.set", "obj.mut:reconstructed", "exceptions", "loc:statement",
                     "exc.reraise:reconstructed"]
     BACKEND_NAME = "settrace"
 

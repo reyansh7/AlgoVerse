@@ -1,22 +1,22 @@
-{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"602e8f67-a085-4dbb-9ec4-0ab31e7a10a8","created":"2026-12-15T15:41:24+00:00","producer":{"lang":"cpp","runtime":"g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0; GNU gdb (Ubuntu 15.1-1ubuntu1~24.04.1) 15.1","adapter":"algoverse-cpp","adapter_version":"0.2.0b1","backend":"gdb-mi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions"],"std":"c++20"},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"/workspace/benchmarks/crosslang/heldout/twosum.cpp"}
-{"seq":1,"k":"source","t":122793,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/heldout/twosum.cpp","sha256":"f460374ee47f0e8f9cbafcb4c4b06062ccd9193830bd5b4fc78f5b2b1e1a1a8e","lang":"cpp","text":"#include <iostream>\n#include <vector>\nint two_sum(std::vector<int> a, int t) {\n  for (int i = 0; i < (int)a.size(); ++i)\n    for (int j = i + 1; j < (int)a.size(); ++j)\n      if (a[i] + a[j] == t) return i + j;\n  return -1;\n}\nint main() { std::cout << two_sum(std::vector<int>{2, 7, 11, 15}, 9) << \"\\n\"; return 0; }\n"}
-{"seq":2,"k":"checkpoint","t":126893,"p":"reconstructed","objects":[],"lanes":[]}
-{"seq":3,"k":"lane.start","t":129513,"p":"observed","lane":0,"kind":"main","name":"main"}
-{"seq":4,"k":"frame.enter","t":94709272,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":9},"args":[],"loc":{"f":1,"l":9}}
-{"seq":5,"k":"line","t":98354732,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9}}
-{"seq":6,"k":"frame.enter","t":101351994,"p":"observed","lane":0,"fr":2,"fn":{"name":"two_sum","qualname":"two_sum","fid":1,"line":4},"args":[{"name":"a","v":{"t":"opaque","type":"std::vector<int, std::allocator<int> >"}},{"name":"t","v":{"t":"int","v":9}}],"loc":{"f":1,"l":4}}
-{"seq":7,"k":"obj.new","t":103004714,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":4},"oid":1,"gen":1,"type":{"name":"vector","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":2},{"t":"int","v":7},{"t":"int","v":11},{"t":"int","v":15}],"len":4}}
-{"seq":8,"k":"var.set","t":103007794,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"scope":"local","name":"a","v":{"t":"ref","oid":1}}
-{"seq":9,"k":"var.set","t":103453353,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"scope":"local","name":"i","v":{"t":"none"}}
-{"seq":10,"k":"line","t":105548689,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4}}
-{"seq":11,"k":"var.set","t":108310707,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5},"scope":"local","name":"j","v":{"t":"none"}}
-{"seq":12,"k":"var.set","t":108330858,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5},"scope":"local","name":"i","v":{"t":"int","v":0}}
-{"seq":13,"k":"line","t":108389756,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5}}
-{"seq":14,"k":"var.set","t":110580510,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":6},"scope":"local","name":"j","v":{"t":"int","v":1}}
-{"seq":15,"k":"line","t":110645427,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":6}}
-{"seq":16,"k":"line","t":113084337,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":8}}
-{"seq":17,"k":"frame.exit","t":114421332,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":1}}
-{"seq":18,"k":"frame.exit","t":124626374,"p":"observed","lane":0,"fr":1,"how":"return"}
-{"seq":19,"k":"lane.end","t":124630393,"p":"observed","lane":0}
-{"seq":20,"k":"x-io","t":124649127,"p":"observed","stream":"stdout","text":"1\n","bytes":2}
-{"seq":21,"k":"session.end","t":124661842,"p":"observed","outcome":"return","complete":true,"events":22,"dropped":0,"exit_code":0}
+{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"92152b02-3f40-421a-98d5-04731c51c207","created":"2026-12-16T15:22:01+05:30","producer":{"lang":"cpp","runtime":"g++.exe (GCC) 16.2.0; GNU gdb (GDB) 18.1","adapter":"algoverse-cpp","adapter_version":"0.2.0b1","backend":"gdb-mi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions","loc:statement"],"std":"c++20"},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"/workspace/benchmarks/crosslang/heldout/twosum.cpp"}
+{"seq":1,"k":"source","t":868600,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/heldout/twosum.cpp","sha256":"f460374ee47f0e8f9cbafcb4c4b06062ccd9193830bd5b4fc78f5b2b1e1a1a8e","lang":"cpp","text":"#include <iostream>\n#include <vector>\nint two_sum(std::vector<int> a, int t) {\n  for (int i = 0; i < (int)a.size(); ++i)\n    for (int j = i + 1; j < (int)a.size(); ++j)\n      if (a[i] + a[j] == t) return i + j;\n  return -1;\n}\nint main() { std::cout << two_sum(std::vector<int>{2, 7, 11, 15}, 9) << \"\\n\"; return 0; }\n"}
+{"seq":2,"k":"checkpoint","t":875400,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":3,"k":"lane.start","t":879000,"p":"observed","lane":0,"kind":"main","name":"main"}
+{"seq":4,"k":"frame.enter","t":547695100,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":9},"args":[],"loc":{"f":1,"l":9}}
+{"seq":5,"k":"line","t":637009300,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9}}
+{"seq":6,"k":"frame.enter","t":686063000,"p":"observed","lane":0,"fr":2,"fn":{"name":"two_sum","qualname":"two_sum","fid":1,"line":4},"args":[{"name":"a","v":{"t":"opaque","type":"std::vector<int, std::allocator<int> >"}},{"name":"t","v":{"t":"int","v":9}}],"loc":{"f":1,"l":4}}
+{"seq":7,"k":"obj.new","t":763315800,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":4},"oid":1,"gen":1,"type":{"name":"vector","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":2},{"t":"int","v":7},{"t":"int","v":11},{"t":"int","v":15}],"len":4}}
+{"seq":8,"k":"var.set","t":763321200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"scope":"local","name":"a","v":{"t":"ref","oid":1}}
+{"seq":9,"k":"var.set","t":779469500,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"scope":"local","name":"i","v":{"t":"none"}}
+{"seq":10,"k":"line","t":796821900,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4}}
+{"seq":11,"k":"var.set","t":826186200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"scope":"local","name":"j","v":{"t":"none"}}
+{"seq":12,"k":"var.set","t":826213100,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"scope":"local","name":"i","v":{"t":"int","v":0}}
+{"seq":13,"k":"line","t":826340100,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5}}
+{"seq":14,"k":"var.set","t":847727400,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5},"scope":"local","name":"j","v":{"t":"int","v":1}}
+{"seq":15,"k":"line","t":847893200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":6}}
+{"seq":16,"k":"line","t":881302700,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":8}}
+{"seq":17,"k":"frame.exit","t":917333400,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":1}}
+{"seq":18,"k":"frame.exit","t":959320300,"p":"observed","lane":0,"fr":1,"how":"return"}
+{"seq":19,"k":"lane.end","t":959325100,"p":"observed","lane":0}
+{"seq":20,"k":"x-io","t":959348900,"p":"observed","stream":"stdout","text":"1\r\n","bytes":3}
+{"seq":21,"k":"session.end","t":959362900,"p":"observed","outcome":"return","complete":true,"events":22,"dropped":0,"exit_code":0}

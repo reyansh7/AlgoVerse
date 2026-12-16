@@ -1,22 +1,22 @@
-{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"ad8ba314-4d58-4be2-a6f4-c09a7d2a5893","created":"2026-12-15T15:41:20Z","producer":{"lang":"java","runtime":"Java 21.0.13.0.3","adapter":"algoverse-java","adapter_version":"0.2.0b1","backend":"jdi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"/workspace/benchmarks/crosslang/Freq.java"}
-{"seq":1,"k":"source","t":37990397,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/Freq.java","sha256":"6517a552903e189f6945ac370cd80a6638a92b6b24084542eb506da6865f11f7","lang":"java","text":"import java.util.HashMap;\nimport java.util.Map;\npublic class Freq {\n  static int freq(int[] xs) {\n    Map<Integer, Integer> counts = new HashMap<>();\n    for (int x : xs) counts.put(x, counts.getOrDefault(x, 0) + 1);\n    return counts.getOrDefault(2, 0);\n  }\n  public static void main(String[] args) { System.out.println(freq(new int[]{1, 2, 2, 3, 2, 4})); }\n}\n"}
-{"seq":2,"k":"checkpoint","t":38119603,"p":"reconstructed","objects":[],"lanes":[]}
-{"seq":3,"k":"lane.start","t":38145613,"p":"observed","lane":0,"kind":"main","name":"main"}
-{"seq":4,"k":"obj.new","t":161559228,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":9},"oid":1,"gen":1,"type":{"name":"java.lang.String[]","kind":"list"},"snap":{"kind":"list","items":[],"len":0},"x":{"attribution":{"observedAt":{"f":1,"l":9},"status":"unknown","evidence":[]}}}
-{"seq":5,"k":"frame.enter","t":161877011,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":9},"args":[{"name":"args","v":{"t":"ref","oid":1}}],"loc":{"f":1,"l":9}}
-{"seq":6,"k":"var.set","t":174343177,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9},"scope":"local","name":"args","v":{"t":"ref","oid":1}}
-{"seq":7,"k":"line","t":174407606,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9}}
-{"seq":8,"k":"obj.new","t":176560864,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":5},"oid":2,"gen":1,"type":{"name":"int[]","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":1},{"t":"int","v":2},{"t":"int","v":2},{"t":"int","v":3},{"t":"int","v":2},{"t":"int","v":4}],"len":6},"x":{"attribution":{"observedAt":{"f":1,"l":5},"status":"unknown","evidence":[]}}}
-{"seq":9,"k":"frame.enter","t":176695541,"p":"observed","lane":0,"fr":2,"fn":{"name":"freq","qualname":"freq","fid":1,"line":5},"args":[{"name":"xs","v":{"t":"ref","oid":2}}],"loc":{"f":1,"l":5}}
-{"seq":10,"k":"var.set","t":177013642,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5},"scope":"local","name":"xs","v":{"t":"ref","oid":2}}
-{"seq":11,"k":"line","t":177054614,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5}}
-{"seq":12,"k":"obj.new","t":182353594,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":6},"oid":3,"gen":1,"type":{"name":"java.util.HashMap","kind":"dict"},"snap":{"kind":"dict","entries":[],"len":0},"x":{"attribution":{"observedAt":{"f":1,"l":6},"status":"unknown","evidence":[]}}}
-{"seq":13,"k":"var.set","t":182444455,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":6},"scope":"local","name":"counts","v":{"t":"ref","oid":3}}
-{"seq":14,"k":"line","t":182487890,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":6}}
-{"seq":15,"k":"obj.mut","t":192376905,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":7},"oid":3,"op":"replace","snap":{"kind":"dict","entries":[[{"t":"int","v":1},{"t":"int","v":1}],[{"t":"int","v":2},{"t":"int","v":3}],[{"t":"int","v":3},{"t":"int","v":1}],[{"t":"int","v":4},{"t":"int","v":1}]],"len":4},"x":{"attribution":{"observedAt":{"f":1,"l":7},"status":"interval","evidence":[12,14],"from":{"fr":2,"loc":{"f":1,"l":6},"seq":14}}}}
-{"seq":16,"k":"line","t":192626267,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":7}}
-{"seq":17,"k":"frame.exit","t":198322862,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":3}}
-{"seq":18,"k":"frame.exit","t":201587115,"p":"observed","lane":0,"fr":1,"how":"return"}
-{"seq":19,"k":"lane.end","t":202385505,"p":"observed","lane":0}
-{"seq":20,"k":"x-io","t":214881403,"p":"observed","stream":"stdout","text":"3\n","bytes":2}
-{"seq":21,"k":"session.end","t":214881403,"p":"observed","outcome":"return","complete":true,"events":22,"dropped":0,"exit_code":0}
+{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"e7555d43-7d29-4301-b7f6-7e2a398ef1c7","created":"2026-12-16T15:21:57+05:30","producer":{"lang":"java","runtime":"Java 26.0.2","adapter":"algoverse-java","adapter_version":"0.2.0b1","backend":"jdi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions","loc:statement"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"/workspace/benchmarks/crosslang/Freq.java"}
+{"seq":1,"k":"source","t":92966000,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/Freq.java","sha256":"faa5bf9526aa7ca87a15f14ad3b8b8b3b6d06b835494537b8062675fbac0fb99","lang":"java","text":"import java.util.HashMap;\r\nimport java.util.Map;\r\npublic class Freq {\r\n  static int freq(int[] xs) {\r\n    Map<Integer, Integer> counts = new HashMap<>();\r\n    for (int x : xs) counts.put(x, counts.getOrDefault(x, 0) + 1);\r\n    return counts.getOrDefault(2, 0);\r\n  }\r\n  public static void main(String[] args) { System.out.println(freq(new int[]{1, 2, 2, 3, 2, 4})); }\r\n}\r\n"}
+{"seq":2,"k":"checkpoint","t":93168400,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":3,"k":"lane.start","t":93221000,"p":"observed","lane":0,"kind":"main","name":"main"}
+{"seq":4,"k":"obj.new","t":304930400,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":9},"oid":1,"gen":1,"type":{"name":"java.lang.String[]","kind":"list"},"snap":{"kind":"list","items":[],"len":0},"x":{"attribution":{"observedAt":{"f":1,"l":9},"status":"unknown","evidence":[]}}}
+{"seq":5,"k":"frame.enter","t":305915900,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":9},"args":[{"name":"args","v":{"t":"ref","oid":1}}],"loc":{"f":1,"l":9}}
+{"seq":6,"k":"var.set","t":322243100,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9},"scope":"local","name":"args","v":{"t":"ref","oid":1}}
+{"seq":7,"k":"line","t":322401400,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9}}
+{"seq":8,"k":"obj.new","t":326533000,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":5},"oid":2,"gen":1,"type":{"name":"int[]","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":1},{"t":"int","v":2},{"t":"int","v":2},{"t":"int","v":3},{"t":"int","v":2},{"t":"int","v":4}],"len":6},"x":{"attribution":{"observedAt":{"f":1,"l":5},"status":"unknown","evidence":[]}}}
+{"seq":9,"k":"frame.enter","t":326736300,"p":"observed","lane":0,"fr":2,"fn":{"name":"freq","qualname":"freq","fid":1,"line":5},"args":[{"name":"xs","v":{"t":"ref","oid":2}}],"loc":{"f":1,"l":5}}
+{"seq":10,"k":"var.set","t":327532700,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5},"scope":"local","name":"xs","v":{"t":"ref","oid":2}}
+{"seq":11,"k":"line","t":327675200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5}}
+{"seq":12,"k":"obj.new","t":338726900,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":5},"oid":3,"gen":1,"type":{"name":"java.util.HashMap","kind":"dict"},"snap":{"kind":"dict","entries":[],"len":0},"x":{"attribution":{"observedAt":{"f":1,"l":6},"status":"unknown","evidence":[]}}}
+{"seq":13,"k":"var.set","t":338841200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5},"scope":"local","name":"counts","v":{"t":"ref","oid":3}}
+{"seq":14,"k":"line","t":338896700,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":6}}
+{"seq":15,"k":"obj.mut","t":365534400,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":6},"oid":3,"op":"replace","snap":{"kind":"dict","entries":[[{"t":"int","v":1},{"t":"int","v":1}],[{"t":"int","v":2},{"t":"int","v":3}],[{"t":"int","v":3},{"t":"int","v":1}],[{"t":"int","v":4},{"t":"int","v":1}]],"len":4},"x":{"attribution":{"observedAt":{"f":1,"l":7},"status":"interval","evidence":[12,14],"from":{"fr":2,"loc":{"f":1,"l":6},"seq":14}}}}
+{"seq":16,"k":"line","t":365918400,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":7}}
+{"seq":17,"k":"frame.exit","t":375077500,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":3}}
+{"seq":18,"k":"frame.exit","t":379541700,"p":"observed","lane":0,"fr":1,"how":"return"}
+{"seq":19,"k":"lane.end","t":381754800,"p":"observed","lane":0}
+{"seq":20,"k":"x-io","t":789834500,"p":"observed","stream":"stdout","text":"3\r\n","bytes":3}
+{"seq":21,"k":"session.end","t":789834500,"p":"observed","outcome":"return","complete":true,"events":22,"dropped":0,"exit_code":0}

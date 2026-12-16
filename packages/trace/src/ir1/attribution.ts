@@ -35,9 +35,12 @@ export function causalLoc(
   e: IrEvent,
   lineAt: (loc: { f: number; l: number } | undefined) => string,
   atIndex?: number,
+  /** The producer declares `loc:statement`: the location is the statement that ran. */
+  exact = false,
 ): { f: number; l: number } | undefined {
   if (e.k !== "var.set" || e.loc?.f === undefined || e.loc.l === undefined) return undefined;
   const observed = { f: e.loc.f, l: e.loc.l };
+  if (exact) return observed;
   const observedLine = lineAt(observed);
   // Delayed debugger stores (JDI): the stop lands on a writing line before that
   // line runs, so the recorded value is still the previous one. Prefer the

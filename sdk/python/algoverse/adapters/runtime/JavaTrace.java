@@ -1322,7 +1322,7 @@ public class JavaTrace {
         producer.put("adapter", "algoverse-java");
         producer.put("adapter_version", "0.2.0b1");
         producer.put("backend", "jdi");
-        producer.put("capabilities", List.of("frames", "lines", "var.set", "obj.mut:reconstructed", "exceptions"));
+        producer.put("capabilities", List.of("frames", "lines", "var.set", "obj.mut:reconstructed", "exceptions", "loc:statement"));
         Map<String, Object> sess = new LinkedHashMap<>();
         sess.put("schema", "algoverse.ir");
         sess.put("version", "1.0");

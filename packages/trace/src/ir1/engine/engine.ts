@@ -38,14 +38,12 @@ import {
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number }
 
 const NOT_PROGRESS = new Set(["and", "or", "not", "in", "is", "if", "elif", "else", "while", "for", "len", "range", "True", "False", "None", "return", "max", "min", "Math", "std"]);
-/** `n += 1`, `n++`, `n = n + x`. `name` is an identifier the recording reported. */
-function updatesItself(line: string, name: string): boolean {
-  if (!/^[A-Za-z_]\w*$/.test(name)) return false;
-  const body = line.replace(/\/\/.*$/, "").replace(/#.*$/, "");
+const code = (line: string) => line.replace(/\/\/.*$/, "").replace(/#.*$/, "");
+/** Matches `n += 1`, `n++`, `n = n + x` for a name the recording reported. */
+function selfUpdate(name: string): RegExp | null {
+  if (!/^[A-Za-z_]\w*$/.test(name)) return null;
   const id = `(?<![\\w.])${name}(?![\\w])`;
-  return new RegExp(`${id}\\s*(?:\\+\\+|--|[-+*/%&|^]=|//=|\\*\\*=|<<=|>>=)`).test(body)
-    || new RegExp(`(?:\\+\\+|--)\\s*${id}`).test(body)
-    || new RegExp(`${id}\\s*=(?!=)[^;]*${id}`).test(body);
+  return new RegExp(`${id}\\s*(?:\\+\\+|--|[-+*/%&|^]=|//=|\\*\\*=|<<=|>>=)|(?:\\+\\+|--)\\s*${id}|${id}\\s*=(?!=)[^;]*${id}`);
 }
 function progressIdents(text: string): string[] {
   return [...text.matchAll(/\b[A-Za-z_]\w*\b/g)].map((m) => m[0]).filter((n) => !NOT_PROGRESS.has(n));
@@ -939,7 +937,9 @@ export class Engine {
     // A name an executed statement updates from its own value holds a running
     // result: every change to it is a step, whether or not it indexes anything.
     const accumulated = new Set<string>();
-    for (const e of events) {
+    const patterns = new Map<string, RegExp | null>();
+    for (let at = 0; at < events.length; at++) {
+      const e = events[at];
       if ((e.k === "line" || e.k === "branch") && e.loc) {
         const text = (this.lineOf(e.loc.f, e.loc.l) ?? "").trim();
         if (/^\s*(while|for)\b/.test(text)) for (const n of progressIdents(text)) seeds.add(n);
@@ -947,8 +947,10 @@ export class Engine {
         if (m) assign.push([m[1], progressIdents(m[2])]);
       }
       if (e.k === "var.set" && e.loc) {
-        const at = causalLoc(events, e, (l) => this.lineOf(l?.f, l?.l) ?? "") ?? e.loc;
-        if (updatesItself((this.lineOf(at.f, at.l) ?? "").trim(), e.name)) accumulated.add(e.name);
+        const loc = causalLoc(events, e, (l) => this.lineOf(l?.f, l?.l) ?? "", at, this.exactLocs) ?? e.loc;
+        let own = patterns.get(e.name);
+        if (own === undefined) patterns.set(e.name, own = selfUpdate(e.name));
+        if (own?.test(code(this.lineOf(loc.f, loc.l) ?? ""))) accumulated.add(e.name);
       }
       if (e.k === "var.set" && e.fr !== undefined && (e.v.t === "int" || e.v.t === "str" || e.v.t === "bool")) {
         const frame = last.get(e.fr) ?? new Map<string, string>();
@@ -1119,7 +1121,7 @@ export class Engine {
     let primitive: Primitive = "none";
     if (e.k === "var.set") {
       if (e.v?.t === "none") return;
-      const cause = causalLoc(this.stream.events, e, (here) => this.lineOf(here?.f, here?.l) ?? "", atIndex);
+      const cause = causalLoc(this.stream.events, e, (here) => this.lineOf(here?.f, here?.l) ?? "", atIndex, this.exactLocs);
       const causeText = cause ? this.lineOf(cause.f, cause.l) : undefined;
       const sel = causeText ? explainAssignment(causeText, before, e.fr) : null;
       const shown = short(state, e.v, 48);
@@ -1235,7 +1237,7 @@ export class Engine {
       // Opaque/none previous values are not a real prior — first binding reads as "is", not "changes from None".
       const was = prev && prev.t !== "none" ? short(before, prev, 32) : undefined;
       const bound = e.name;
-      cause = causalLoc(this.stream.events, e, (at) => this.lineOf(at?.f, at?.l) ?? "", atIndex);
+      cause = causalLoc(this.stream.events, e, (at) => this.lineOf(at?.f, at?.l) ?? "", atIndex, this.exactLocs);
       const sel = explainAssignment(cause ? this.lineOf(cause.f, cause.l) ?? "" : "", before, e.fr);
       const agreed = sel !== null && sel.name === bound && e.v.t === "int" && "v" in e.v && e.v.v === sel.result;
       sentence = agreed ? sel.sentence : was && was !== now ? `${bound} changes from ${was} to ${now}` : `${bound} is ${now}`;
@@ -1303,6 +1305,10 @@ export class Engine {
       seq: e.seq, primitive, label, sentence, evidence: [e.seq],
       fid: here?.f, line: here?.l, hl, ids: [],
     });
+  }
+
+  private get exactLocs(): boolean {
+    return !!this.stream.header?.producer.capabilities?.includes("loc:statement");
   }
 
   private lineOf(fid: number | undefined, line: number | undefined): string | undefined {

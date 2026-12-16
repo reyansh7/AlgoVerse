@@ -118,7 +118,8 @@ def released_by(line: str, evaluate) -> list[str] | None:
 def names_written(line: str) -> set[str]:
     """Names a C/C++ line assigns. Used so an unread local is not shown as a value."""
     code = line.split("//", 1)[0]
-    found: set[str] = set()
+    # ``for (int x : xs)`` binds x with no assignment operator in sight.
+    found: set[str] = set(_RANGE_FOR.findall(code))
     for groups in _WRITTEN.findall(code):
         name = next((g for g in groups if g), "")
         if name and name not in {"if", "while", "for", "return", "switch"}:
@@ -129,6 +130,7 @@ def names_written(line: str) -> set[str]:
 _TYPED_NAME = (r"(?:(?:const|unsigned|signed|long|short|struct)\s+)*"
                r"[A-Za-z_][\w:]*(?:\s*<[^;()]*>)?(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)\s*")
 _FOR_DECLARES = re.compile(r"\bfor\s*\(\s*" + _TYPED_NAME + r"[=:{]")
+_RANGE_FOR = re.compile(r"\bfor\s*\(\s*" + _TYPED_NAME + r":(?!:)")
 _LINE_DECLARES = re.compile(
     r"^\s*(?!(?:return|delete|else|case|goto|throw|static)\b)" + _TYPED_NAME + r"(?:;|=(?!=)|,|\{|\()")
 
@@ -1491,6 +1493,8 @@ def trace_native(
         exception_kind = "cpp"
     if catch_exceptions or exception_kind:
         caps.append("exceptions")
+    if lang in {"c", "cpp"}:
+        caps.append("loc:statement")  # stores carry the line that ran, not the next stop
     log.add("session", "observed", {
         "schema": "algoverse.ir",
         "version": "1.0",
