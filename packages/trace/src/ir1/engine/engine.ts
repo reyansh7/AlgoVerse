@@ -731,6 +731,14 @@ export class Engine {
       else if (p.kind === "array") p.extent = Math.max(1, Math.min(CAP_CELLS, maxLen.get(p.oids[0]) ?? (p.oids.length || 1)));
       else p.extent = Math.max(1, maxLen.get(p.oids[0]) ?? (p.oids.length || 1));
     }
+    if (omitted && this.steps.length) {
+      // The plan stops here; what the program ended with does not. The summary
+      // takes the last slot of the budget and shows the last recorded state.
+      const cut = this.steps.length >= maxSteps ? this.steps.pop()! : this.steps.at(-1)!;
+      if (this.steps.at(-1) !== cut) omitted += 1;
+      this.steps.push({ ...cut, i: this.steps.length, seq: events.at(-1)?.seq ?? cut.seq, primitive: "none", label: "More", evidence: [], hl: [], ids: [], op: undefined, note: undefined,
+        sentence: `${omitted} further steps are not drawn (step cap). This is the last recorded state; the events and inspector have the rest` });
+    }
     return omitted;
   }
 
@@ -1638,11 +1646,6 @@ export class Engine {
         sentence: s.sentence,
       };
     });
-    const last = drawn.at(-1);
-    if (eng.omitted && last) {
-      drawn.push({ ...last, i: drawn.length, label: "More", evidence: [],
-        sentence: `${eng.omitted} further steps are not drawn (step cap); the events and inspector still have them` });
-    }
     return drawn;
   }
 }

@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { IrStream } from "./stream";
 import { analyse, engineOf } from "./semantics";
+import { Engine } from "./engine/engine";
+import { recognize } from "./recognize";
 
 function analysed(name: string) {
   const stream = new IrStream();
@@ -74,4 +76,14 @@ test("Java values are not narrated in Python spellings", () => {
   const said = sentences("java-returns").join(" | ");
   assert.doesNotMatch(said, /\b(None|True|False)\b/);
   assert.match(said, /even returned true/);
+});
+
+test("a plan cut at the step cap ends on the last recorded state, and says what it skipped", () => {
+  const stream = new IrStream();
+  stream.pushText(readFileSync(new URL("../../fixtures/regress/edge-list-directed.avtrace", import.meta.url), "utf8"));
+  const engine = new Engine(stream, recognize(stream), { done: false, maxSteps: 6 });
+  const last = engine.steps[engine.steps.length - 1];
+  assert.match(last.sentence, /steps are not drawn/);
+  const cells = engine.sceneAt(engine.steps.length - 1).marks.filter((m) => m.kind === "rect" && m.panel.startsWith("array")).map((m) => m.label);
+  assert.deepEqual(cells, ["0", "4", "1", "2", "3", "1"]);
 });

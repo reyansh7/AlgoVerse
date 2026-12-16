@@ -645,11 +645,7 @@ function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: numb
     i: e.i, scene: "structures", es: e.i, primitive: e.primitive, tone: PRIM_TONE[e.primitive] ?? "structure", p: "inferred", confidence: e.op?.confidence ?? 1,
     evidence: e.evidence.slice(), seq: e.seq, fr: e.op?.fr, fid: e.fid, line: e.line, sentence: e.sentence, label: e.label, note: e.note, ops: e.op ? [opRef(e.op)] : undefined,
   }));
-  if (engine.omitted) {
-    const last = steps[steps.length - 1];
-    steps.push({ ...last, i: steps.length, tone: "gap", ops: undefined, label: "More", evidence: [], primitive: "none",
-      sentence: `${engine.omitted} further steps are not drawn (step cap); the events and inspector still have them` });
-  }
+  if (engine.omitted) steps[steps.length - 1].tone = "gap";
   ENGINES.set(steps, engine);
   return { scene: "structures", steps, omitted: engine.omitted || undefined,
     engine: { panels: engine.panels.map((p) => ({ id: p.id, kind: p.kind, title: p.title, caption: p.caption })), width: engine.width, height: engine.height, steps: engine.steps.length } };
