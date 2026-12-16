@@ -591,7 +591,7 @@ export function recognize(stream: IrStream): Recognition {
           k0 = 0;
         }
         const end = o?.kind === "list" && !o.trunc
-          ? changedEnd(o.items, e.snap?.kind === "list" ? e.snap.items : undefined, e.op, k0, lineText(e.loc?.f, line))
+          ? changedEnd(o.items, e.snap?.kind === "list" ? e.snap.items : undefined, e.op, k0, lineText(e.loc?.f, line) ?? undefined)
           : undefined;
         let existed = false;
         if (o && (o.kind === "dict" || o.kind === "object") && k0 !== undefined) {
