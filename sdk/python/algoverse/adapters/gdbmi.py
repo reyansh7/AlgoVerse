@@ -1014,9 +1014,12 @@ class GdbSession:
             # Python would load the libstdc++ pretty printers and change the form
             # of every value read, and it would run scripts found beside the binary.
             self.cmd("-gdb-set auto-load off")
-            loaded = self.cmd(f"-file-exec-and-symbols {_mi_quote(Path(self.binary).as_posix())}", timeout=60.0,
-                              encoding=FILE_NAME_ENCODING)
-            self.load_error = last_error(loaded) or ""
+            self.load_program()
+
+    def load_program(self) -> None:
+        loaded = self.cmd(f"-file-exec-and-symbols {_mi_quote(Path(self.binary).as_posix())}", timeout=60.0,
+                          encoding=FILE_NAME_ENCODING)
+        self.load_error = last_error(loaded) or ""
 
     def startup_complaints(self) -> str:
         """What GDB reported while starting: why it could not load the program, for one."""
@@ -1668,6 +1671,7 @@ def trace_native(
             ):
                 sess.cli(cli)
         entry_breakpoints: set[str] = set()
+        entry_said, first_stop = ["not set"], "not run"  # for a recording without one line
 
         def mark_entry(records: list[dict[str, Any]]) -> None:
             for rec in records:
@@ -1683,6 +1687,12 @@ def trace_native(
         inserts += [f"-break-insert --source {_mi_quote(source.name)} --function {fn}" for fn in entry_fns]
         inserts.append(f"-break-insert {_mi_quote(entry)}")
         answered = sess.cmd_many(inserts)
+        if "No symbol table" in (last_error(answered[-1]) or ""):
+            # The freshly compiled file could not be read at first (a virus
+            # scanner can hold it): load it again.
+            time.sleep(1.0)
+            sess.load_program()
+            answered = sess.cmd_many(inserts)
         for body, records in zip(callable_bodies, answered):
             mark_entry(records)
             if not body.is_lambda:
@@ -1706,7 +1716,7 @@ def trace_native(
                 entry_points.add(fn_name)
                 mark_entry(inserted)
         recs = answered[-1]
-        entry_said = [_breakpoint_answer(recs)]
+        entry_said = [_breakpoint_answer(recs), *([sess.load_error] if sess.load_error else [])]
         if last_error(recs):
             # Fall back to an unquoted insert or the C ABI main.
             recs = sess.cmd(f"-break-insert {entry}")
@@ -2803,6 +2813,7 @@ def trace_native(
         loop_stops: dict[str, tuple[int, int]] = {}  # breakpoint number -> (the loop's line, jump target)
         loop_turns: dict[int, int] = {}
         loop_queries: dict[int, int] = {}  # line -> debugger queries spent at its turns
+        loop_exits: dict[int, int] = {}  # line -> the instruction after its last backward jump
         queries = [0]  # asked of the debugger about values, so far
 
         def watch_one_line_loops() -> None:
@@ -2827,6 +2838,9 @@ def trace_native(
                 read = read and found is not None
                 code.setdefault(line, []).extend((int(i["address"], 16), str(i["inst"])) for i in found or [])
             jumps = [(line, at, to) for line, held in code.items() for at, to in backward_jumps(held, ranges[line])]
+            for line, at, _ in sorted(jumps, key=lambda jump: jump[1]):
+                after = [address for address, _ in code[line] if address > at]
+                loop_exits[line] = min(after) if after else next(end for start, end in ranges[line] if start <= at < end)
             inserted = sess.cmd_many([f"-break-insert *{at:#x}" for _, at, _ in jumps])
             for (line, _, target), records in zip(jumps, inserted):
                 numbers = [str(b["number"]) for r in records
@@ -3417,11 +3431,13 @@ def trace_native(
                     pending_line[0] = None
 
             turned = loop_stops.get(number, (None, 0))[0]
+            leave_loop = None  # where to run to once a loop's turns are no longer recorded
             if turned:
                 loop_turns[turned] = loop_turns.get(turned, 0) + 1
                 loop_queries[turned] = loop_queries.get(turned, 0) + queries[0] - queries_before
                 if loop_queries[turned] >= MAX_LOOP_QUERIES:
                     unwatch_loops(turned)
+                    leave_loop = loop_exits.get(turned)
                     log.add("gap", "observed", {
                         "lane": 0, "reason": "max_events", "scope": "events",
                         "detail": f"the loop written on one line (line {turned}) is not recorded turn by turn "
@@ -3429,6 +3445,7 @@ def trace_native(
                     })
                 elif loop_turns[turned] == MAX_LOOP_TURNS:
                     unwatch_loops(turned)
+                    leave_loop = loop_exits.get(turned)
                     log.add("gap", "observed", {
                         "lane": 0, "reason": "max_events", "scope": "events",
                         "detail": f"only the first {MAX_LOOP_TURNS} turns of the loop written on one line "
@@ -3528,7 +3545,11 @@ def trace_native(
                 if cxx_destructors:
                     is_return = False
                 user_finish[0] = is_return and len(users) > 1
-                if is_return and len(users) <= 1:
+                if leave_loop is not None:
+                    # A line step would walk every remaining turn, instruction by
+                    # instruction. This also stops if the function returns first.
+                    current = sess.cmd(f"-exec-until *{leave_loop:#x}", running=True, timeout=run_timeout)
+                elif is_return and len(users) <= 1:
                     current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
                 elif is_return:
                     current = go("-exec-finish")
