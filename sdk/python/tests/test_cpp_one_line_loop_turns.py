@@ -94,6 +94,27 @@ def test_a_long_one_line_loop_stops_stepping_and_says_so(tmp_path):
     assert events[-1]["complete"] is False
 
 
+BROKEN_OUT = """#include <iostream>
+int main() {
+    long long total = 0;
+    for (int i = 0; i < 3000; i++) { if (i == 2000) break; total += 1; }
+    int after = 7;
+    after += 1;
+    std::cout << total << std::endl;
+    return 3;
+}
+"""
+
+
+@needs_cxx
+def test_leaving_a_capped_loop_by_break_keeps_the_lines_after_it(tmp_path):
+    events, result = _record(tmp_path, "main.cpp", BROKEN_OUT)
+    assert result.split() == [b"2000"]
+    assert {e["loc"]["l"] for e in events if e["k"] == "line"} >= {5, 6, 7, 8}
+    assert any(e["k"] == "var.set" and e["name"] == "after" and e["v"].get("v") == 8 for e in events)
+    assert events[-1]["complete"] is False
+
+
 FILLED = """#include <iostream>
 int main() {
     int a[6];

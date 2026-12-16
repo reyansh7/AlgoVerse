@@ -2804,7 +2804,8 @@ def trace_native(
         loop_stops: dict[str, tuple[int, int]] = {}  # breakpoint number -> (the loop's line, jump target)
         loop_turns: dict[int, int] = {}
         loop_queries: dict[int, int] = {}  # line -> debugger queries spent at its turns
-        loop_exits: dict[int, int] = {}  # line -> the instruction after its last backward jump
+        loop_exits: dict[int, int] = {}  # line -> where its code ends
+        capped: set[int] = set()  # lines whose turns are no longer recorded
         queries = [0]  # asked of the debugger about values, so far
 
         def watch_one_line_loops() -> None:
@@ -2830,8 +2831,9 @@ def trace_native(
                 code.setdefault(line, []).extend((int(i["address"], 16), str(i["inst"])) for i in found or [])
             jumps = [(line, at, to) for line, held in code.items() for at, to in backward_jumps(held, ranges[line])]
             for line, at, _ in sorted(jumps, key=lambda jump: jump[1]):
-                after = [address for address, _ in code[line] if address > at]
-                loop_exits[line] = min(after) if after else next(end for start, end in ranges[line] if start <= at < end)
+                # The end of the line's code, not the instruction after the jump:
+                # ``break`` lands beyond that one.
+                loop_exits[line] = next(end for start, end in ranges[line] if start <= at < end)
             inserted = sess.cmd_many([f"-break-insert *{at:#x}" for _, at, _ in jumps])
             for (line, _, target), records in zip(jumps, inserted):
                 numbers = [str(b["number"]) for r in records
@@ -3422,13 +3424,12 @@ def trace_native(
                     pending_line[0] = None
 
             turned = loop_stops.get(number, (None, 0))[0]
-            leave_loop = None  # where to run to once a loop's turns are no longer recorded
             if turned:
                 loop_turns[turned] = loop_turns.get(turned, 0) + 1
                 loop_queries[turned] = loop_queries.get(turned, 0) + queries[0] - queries_before
                 if loop_queries[turned] >= MAX_LOOP_QUERIES:
                     unwatch_loops(turned)
-                    leave_loop = loop_exits.get(turned)
+                    capped.add(turned)
                     log.add("gap", "observed", {
                         "lane": 0, "reason": "max_events", "scope": "events",
                         "detail": f"the loop written on one line (line {turned}) is not recorded turn by turn "
@@ -3436,7 +3437,7 @@ def trace_native(
                     })
                 elif loop_turns[turned] == MAX_LOOP_TURNS:
                     unwatch_loops(turned)
-                    leave_loop = loop_exits.get(turned)
+                    capped.add(turned)
                     log.add("gap", "observed", {
                         "lane": 0, "reason": "max_events", "scope": "events",
                         "detail": f"only the first {MAX_LOOP_TURNS} turns of the loop written on one line "
@@ -3536,6 +3537,8 @@ def trace_native(
                 if cxx_destructors:
                     is_return = False
                 user_finish[0] = is_return and len(users) > 1
+                here_line = int(loc_of(top_user).get("l") or 0)
+                leave_loop = loop_exits.get(here_line) if here_line in capped else None
                 if leave_loop is not None:
                     # A line step would walk every remaining turn, instruction by
                     # instruction. This also stops if the function returns first.
