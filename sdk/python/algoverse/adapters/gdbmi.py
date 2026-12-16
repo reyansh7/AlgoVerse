@@ -2430,7 +2430,9 @@ def trace_native(
                     if _norm_path(path) not in user_files:
                         continue
                     for symbol in unit.get("symbols") or []:
-                        name = str(symbol.get("name") or "")
+                        # GDB tags some libstdc++ symbols ``adj[abi:cxx11]``; left in,
+                        # the tag parses as a subscript and reads ``adj[0]`` as ``adj``.
+                        name = re.sub(r"\[abi:\w+\]", "", str(symbol.get("name") or ""))
                         if not name or name.startswith("__"):
                             continue
                         expr = name if "::" in name else f"'{Path(path).name}'::{name}"
