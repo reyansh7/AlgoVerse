@@ -996,21 +996,22 @@ function selectionOf(text: string, ctx: Ctx): { name: string; fn: "max" | "min";
   return { name, fn, previous: previous !== null && Number.isSafeInteger(previous) ? previous : null, result, detail };
 }
 /** Index: for each event i, the first store of each `fr:name` when scanning forward from i. */
-function buildNextStoreIndex(events: IrEvent[]): Array<Map<string, number>> {
-  const out: Array<Map<string, number>> = new Array(events.length);
-  const frontier = new Map<string, number>();
-  const clearFr = (fr: number | undefined) => {
-    if (fr === undefined) return;
-    const prefix = `${fr}:`;
-    for (const key of frontier.keys()) if (key.startsWith(prefix)) frontier.delete(key);
-  };
+function buildNextStoreIndex(events: IrEvent[]): Array<Map<string, number> | undefined> {
+  const out: Array<Map<string, number> | undefined> = new Array(events.length);
+  const frontier = new Map<number, Map<string, number>>();
   for (let i = events.length - 1; i >= 0; i--) {
-    out[i] = new Map(frontier);
     const e = events[i];
-    if (e.k === "line" || e.k === "frame.exit") clearFr(e.fr);
-    else if (e.k === "var.set" && e.fr !== undefined) {
+    if (e.k === "line" || e.k === "frame.exit") {
+      if (e.fr === undefined) continue;
+      // Only line stops are queried. The map is handed over, never mutated again.
+      if (e.k === "line") out[i] = frontier.get(e.fr);
+      frontier.delete(e.fr);
+    } else if (e.k === "var.set" && e.fr !== undefined) {
       const n = num(e.v);
-      if (n !== null) frontier.set(`${e.fr}:${e.name}`, n);
+      if (n === null) continue;
+      let names = frontier.get(e.fr);
+      if (!names) frontier.set(e.fr, (names = new Map()));
+      names.set(e.name, n);
     }
   }
   return out;
@@ -1034,7 +1035,7 @@ function completedLines(events: IrEvent[]): Set<number> {
  * No store means the tracer omitted a write of the value already held, which only a
  * statement that finished can show. */
 function storeAgrees(
-  nextStoreAfter: Array<Map<string, number>>,
+  nextStoreAfter: Array<Map<string, number> | undefined>,
   ran: Set<number>,
   here: number,
   fr: number | undefined,
@@ -1043,7 +1044,7 @@ function storeAgrees(
   previous: number | null,
 ): boolean {
   if (fr === undefined) return previous !== null && previous === result;
-  const hit = nextStoreAfter[here]?.get(`${fr}:${name}`);
+  const hit = nextStoreAfter[here]?.get(name);
   if (hit !== undefined) return hit === result;
   return ran.has(here) && previous !== null && previous === result;
 }

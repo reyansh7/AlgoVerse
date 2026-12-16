@@ -96,3 +96,23 @@ test("a tree whose children sit in a dict is drawn, edge by edge", () => {
   assert.equal(marks.filter((m) => m.kind === "circle").length, 7);
   assert.equal(marks.filter((m) => m.kind === "edge").length, 6);
 });
+
+test("recognising many calls that bind arguments before their first line stays linear", () => {
+  // Java records arguments between frame.enter and the first line.
+  const rows: Record<string, unknown>[] = [];
+  const add = (e: Record<string, unknown>) => rows.push({ seq: rows.length + 1, t: rows.length, p: "observed", lane: 0, ...e });
+  for (let fr = 1; fr <= 4000; fr++) {
+    add({ k: "frame.enter", fr, fn: { name: "f", fid: 1, line: 1 }, args: [] });
+    add({ k: "var.set", fr, scope: "local", name: "x", v: { t: "int", v: fr } });
+    add({ k: "line", fr, loc: { f: 1, l: 2 } });
+    add({ k: "frame.exit", fr, how: "return" });
+  }
+  const stream = new IrStream();
+  const head = readFileSync(new URL("../../fixtures/regress/trie-dict-children.avtrace", import.meta.url), "utf8").split("\n")[0];
+  stream.pushText([head, ...rows.map((r) => JSON.stringify(r))].join("\n") + "\n");
+  assert.equal(stream.events.length, rows.length);
+  const t0 = performance.now();
+  recognize(stream);
+  const ms = performance.now() - t0;
+  assert.ok(ms < 1500, `recognize took ${ms.toFixed(0)} ms`);
+});
