@@ -92,3 +92,28 @@ def test_the_step_cap_leaves_the_open_frames_open(tmp_path, monkeypatch):
     assert any(e["k"] == "gap" and e["reason"] == "max_events" for e in events)
     assert not _exits(events)
     assert events[-1]["complete"] is False
+
+
+@needs_cxx
+def test_a_tracer_failure_leaves_the_open_frames_open(tmp_path, monkeypatch):
+    import json
+
+    import algoverse.adapters.gdbmi as gdbmi
+    from algoverse.adapters.cpp import run_cpp
+
+    def broken(line):
+        raise ValueError("stand-in for a tracer bug")
+
+    monkeypatch.setattr(gdbmi, "through_loop", broken)
+    monkeypatch.setenv("ALGOVERSE_OPEN", "0")
+    source = tmp_path / "main.cpp"
+    source.write_text(
+        "int spin(int n) {\n    for (int i = 0; i < 3; i++) n += i;\n    return n;\n}\n"
+        "int main() {\n    return spin(1) - 4;\n}\n", encoding="utf-8")
+    out = tmp_path / "t.avtrace"
+    run_cpp(source, [], save=str(out), open_browser=False)
+    events = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert any(e["k"] == "frame.enter" for e in events)
+    assert any(e["k"] == "gap" and e["reason"] == "tracer_error" for e in events)
+    assert not _exits(events)
+    assert events[-1]["complete"] is False
