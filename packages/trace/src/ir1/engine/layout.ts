@@ -348,8 +348,34 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
       if (chain.length > best.length) best = chain;
     }
   }
-  const per = Math.min(Math.max(best.length, 1), 9);
-  const rowsN = Math.ceil(best.length / per) || 1;
+  // Everything the longest chain misses is still on the heap: other lists, and
+  // nodes being rewired. Follow their links and pack them below it.
+  const placed = new Set(best);
+  const rest: number[][] = [];
+  const left = () => [...nodes].filter((n) => !placed.has(n)).sort((a, b) => a - b);
+  for (let open = left(); open.length && placed.size < CAP_NODES; open = left()) {
+    const linked = new Set(open.flatMap((n) => childList(state, n, slots, nodes)));
+    let cur: number | null = open.find((n) => !linked.has(n)) ?? open[0];
+    const chain: number[] = [];
+    while (cur !== null && !placed.has(cur) && placed.size < CAP_NODES) {
+      chain.push(cur); placed.add(cur);
+      cur = childList(state, cur, slots, nodes).find((c) => c !== null && !placed.has(c)) ?? null;
+    }
+    rest.push(chain);
+  }
+  const per = Math.min(Math.max(best.length, ...rest.map((c) => c.length), 1), 9);
+  const mainRows = Math.ceil(best.length / per) || 1;
+  const cells = new Map<number, [row: number, col: number]>();
+  let row = mainRows, col = 0;
+  for (const chain of rest) {
+    if (col > 0 && col + chain.length > per) { row++; col = 0; }
+    for (const id of chain) {
+      if (col >= per) { row++; col = 0; }
+      cells.set(id, [row, col++]);
+    }
+    col++; // a gap, so two chains do not read as one
+  }
+  const rowsN = rest.length ? row + 1 : mainRows;
   const foot = 16;
   const usable = Math.max(40, box.h - foot);
   const w = Math.min(64, (box.w - 40) / per - 26), h = Math.min(46, usable / rowsN - 26);
@@ -358,6 +384,17 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     const row = Math.floor(q / per), col = row % 2 === 0 ? q % per : per - 1 - (q % per); // wrap like a snake: arrows stay short
     return { x: box.x + 20 + col * sx + (per === 1 ? (box.w - w) / 2 - 20 : 0), y: box.y + (usable / (rowsN + 1)) * (row + 1) - h / 2 };
   };
+  const cellAt = ([r, c]: [number, number]) => ({ x: box.x + 20 + c * sx, y: box.y + (usable / (rowsN + 1)) * (r + 1) - h / 2 });
+  for (const chain of rest) {
+    chain.forEach((id, q) => {
+      const p = cellAt(cells.get(id)!);
+      out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeLabel(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
+      const next = chain[q + 1];
+      if (next === undefined || cells.get(next)![0] !== cells.get(id)![0]) return;
+      const b = cellAt(cells.get(next)!);
+      out.push({ id: `ne:${id}>${next}`, kind: "edge", panel: ctx.panel, x: p.x + w, y: p.y + h / 2, x2: b.x - 4, y2: b.y + h / 2, w: 0, h: 0, role: roleOf(ctx, `e:${id}>${next}`, "muted"), arrow: true });
+    });
+  }
   best.forEach((id, q) => {
     const p = at(q);
     out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeLabel(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
@@ -372,9 +409,9 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     out.push(e);
   }
   if (best.length) out.push({ id: `head:${ctx.panel}`, kind: "text", panel: ctx.panel, x: at(0).x + w / 2, y: at(0).y - 10, w: 0, h: 0, label: "start", role: "muted", fs: 11, anchor: "middle" });
-  const hidden = nodes.size - best.length;
+  const hidden = nodes.size - placed.size;
   // Bottom-right inside the card (baseline needs ~12px clearance).
-  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
+  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - 14, w: 0, h: 0, label: `${hidden} more node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
 }
 

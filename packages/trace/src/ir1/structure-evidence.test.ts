@@ -40,3 +40,12 @@ test("an edge list draws its own edges and no other node, with no direction clai
 test("an adjacency matrix draws an edge per non-zero cell, not the cell values as nodes", () => {
   assert.deepEqual(graph("adj-matrix"), { nodes: ["0", "1", "2"], edges: ["0-1", "1-2"] });
 });
+
+test("nodes outside the longest chain are drawn, not counted in a footnote", () => {
+  const engine = engineOf(analysed("two-rings"))!;
+  const marks = engine.sceneAt(engine.steps.length - 1).marks;
+  assert.equal(marks.filter((m) => m.id.startsWith("more:")).length, 0);
+  const labels = marks.filter((m) => m.kind === "rect" && m.id.startsWith("n:")).map((m) => m.label);
+  // Entry 2 sits alone on the second ring; 3 stays on the first.
+  assert.ok(labels.includes("2") && labels.includes("3"), labels.join(","));
+});
