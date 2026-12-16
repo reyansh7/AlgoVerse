@@ -55,16 +55,23 @@ Re-assessed 2026-12-16 against the code, not against earlier reports.
 
 ## Findings from the independent QA run on `9b23414`
 
-Reproduced with small programs of our own before changing anything.
+Each was re-created with a small program of our own. The QA run's own programs and
+traces are not on this machine, so none of these rows claims its files were replayed.
 
 | Finding | Status on this branch |
 |---|---|
-| Edge list drawn with invented nodes and edges | fixed; adjacency matrices had the same fault (`structure-evidence.test.ts`) |
-| Removal from the back of a deque narrated as the front | fixed for Python, Java, C++. Grouping of several mutations into one step: not examined |
-| Stale C++ list contents | not reproduced as described. Found and fixed: a global array of `std::list` read as one list (`test_cpp_abi_tagged_globals.py`) |
-| Undirected edge list drawn with arrows | fixed for edge lists. Adjacency rows with both directions already draw no arrow |
+| Edge list drawn with invented nodes and edges | fixed; adjacency matrices had the same fault |
+| Edge-list direction | fixed: arrows run first field to second, as recorded |
+| Input pair list drawn instead of the adjacency built from it | fixed |
+| Weighted entry re-targeted when a weight equals a node id | fixed: one endpoint position per graph |
+| Removal from the back of a deque narrated as the front | fixed for Python, Java, C++. Grouping of several mutations into one step: in progress |
+| Deque used as a stack drawn as a queue | fixed |
+| Stale C++ list contents | in progress: a class member published as a global. A related fault is fixed (global array of `std::list`) |
 | Missing detached objects | linked lists: fixed. Trees: still counted in a footnote |
-| Trie nodes missing | **open**: a tree whose children sit in a dict is not recognised as a tree at all |
-| Internal object ids in narration | not reproduced |
-| 20,000-step cap before the solved board | **open**: declared by a gap, not raised |
-| Overlapping segment-tree nodes, clipped infinity | **open**: not yet examined |
+| Trie nodes missing | fixed: children in a dict or list are drawn and named by key |
+| Java returns narrated in Python spellings; void returns "None" | fixed in the structure scene |
+| 20,000-step cap hides the final state | the capped plan now ends on the last recorded state; raising or lazy planning is open |
+| Internal object ids in narration | not reproduced with our programs; still open |
+| Java truncation emits returns that were never observed | in progress |
+| Java analysis out of memory, C++ large-input timeouts | open |
+| Overlapping segment-tree nodes, clipped infinity, panel explosion | open: not yet examined |
