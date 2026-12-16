@@ -204,3 +204,26 @@ test("graph metadata names the nodes and edges that are drawn", () => {
     assert.deepEqual(a.graph!.edges.map(([x, y]) => [x, y].sort().join("~")).sort(), drawn("ge:").map((e) => e.split(/[>~]/).sort().join("~")).sort(), name);
   }
 });
+
+const run = (...events: object[]) => {
+  const stream = new IrStream();
+  const header = { seq: 0, k: "session", p: "observed", schema: "algoverse.ir", version: "1.0", session: "s", clock: { unit: "ns", kind: "monotonic" }, producer: { lang: "python", runtime: "x", adapter: "t", adapter_version: "0", backend: "x", capabilities: [] }, requires: [], options: {}, limits: {}, entry: "m.py" };
+  stream.pushText([header, ...events].map((e, i) => JSON.stringify({ p: "observed", t: i, lane: 0, ...e, seq: i })).join("\n") + "\n");
+  return stream;
+};
+const int = (v: number) => ({ t: "int", v });
+const to = (oid: number) => ({ t: "ref", oid });
+const listNew = (oid: number, items: object[]) => ({ k: "obj.new", oid, type: { name: "list", kind: "list" }, snap: { kind: "list", len: items.length, items } });
+
+test("only a flag the program raised marks a graph node visited", () => {
+  // graph {0:[1], 1:[0]}; an input pair [0, 1], a distance list [1, 0], a flag list the run raises at 1
+  const dict = { k: "obj.new", oid: 1, type: { name: "dict", kind: "dict" }, snap: { kind: "dict", len: 2, entries: [[int(0), to(2)], [int(1), to(3)]] } };
+  const stream = run(listNew(2, [int(1)]), listNew(3, [int(0)]), dict, listNew(4, [int(0), int(1)]), listNew(5, [int(7), int(0)]), listNew(6, [int(0), int(0)]),
+    { k: "obj.mut", oid: 6, op: "set", path: [1], v: int(1), old: int(0) });
+  assert.deepEqual([stream.problems, stream.events.length], [[], 7]);
+  const state = new Replay(stream.events).seek(stream.events.length);
+  const engine = new Engine(stream, recognize(stream), { done: true, graphOid: 1 });
+  const { roles } = (engine as unknown as { graphRoles(s: unknown, step: unknown, g: unknown): { roles: Map<string, string> } })
+    .graphRoles(state, { hl: [] }, { oid: 1, keys: ["i:0", "i:1"], edges: [] });
+  assert.deepEqual([...roles], [["i:1", "visited"]]);
+});

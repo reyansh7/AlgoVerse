@@ -1610,6 +1610,31 @@ export class Engine {
     }
   }
 
+  /** Each container as it was first seen, which ever held something other than
+   *  a flag, which had a key written twice, and which sit inside another. */
+  private get containerHistory() {
+    if (this.history) return this.history;
+    const first = new Map<number, { items: Value[]; entries: [Value, Value][] }>();
+    const other = new Set<number>(), nested = new Set<number>(), rewritten = new Set<number>();
+    const flag = (v: Value) => v.t === "bool" || (v.t === "int" && "v" in v && (v.v === 0 || v.v === 1));
+    for (const e of this.stream.events) {
+      if (e.k === "obj.new") {
+        const items = e.snap.items ?? [], entries = e.snap.entries ?? [];
+        first.set(e.oid, { items, entries });
+        if (!items.every(flag) || !entries.every(([, v]) => flag(v))) other.add(e.oid);
+        if (e.snap.kind === "list" || e.snap.kind === "tuple") for (const v of items) { const r = refOid(v); if (r !== undefined) nested.add(r); }
+      } else if (e.k === "obj.mut") {
+        if (e.op === "set" && e.old) rewritten.add(e.oid);
+        if (e.v && !flag(e.v)) other.add(e.oid);
+        if (e.snap && (!(e.snap.items ?? []).every(flag) || !(e.snap.entries ?? []).every(([, v]) => flag(v)))) other.add(e.oid);
+        const r = e.v ? refOid(e.v) : undefined;
+        if (r !== undefined) nested.add(r);
+      }
+    }
+    return this.history = { first, other, nested, rewritten };
+  }
+  private history?: { first: Map<number, { items: Value[]; entries: [Value, Value][] }>; other: Set<number>; nested: Set<number>; rewritten: Set<number> };
+
   /** lists the program added to while it ran */
   private get grown(): Set<number> {
     return this.grownLists ??= new Set(this.stream.events.flatMap((e) => (e.k === "obj.mut" && (e.op === "append" || e.op === "insert" || e.op === "replace" || e.op === "set") ? [e.oid] : [])));
@@ -1619,19 +1644,38 @@ export class Engine {
   private graphRoles(state: State, step: EngineStep, g: GraphLayout & { oid: number }) {
     const roles = new Map<string, Role>();
     const keys = new Set(g.keys);
-    // A list or map says which nodes were visited only when it holds flags: a
-    // parent or order array also has non-zero entries, and means something else.
-    const flag = (v: Value) => v.t === "bool" || (v.t === "int" && "v" in v && (v.v === 0 || v.v === 1));
-    const markVisited = (o: { kind: string; items: Value[]; entries: [Value, Value][] }) => {
-      if (o.kind === "set" || o.kind === "frozenset") for (const v of o.items) { const k = valueKey(v); if (keys.has(k)) roles.set(k, "visited"); }
-      if (o.kind === "dict") for (const [k, v] of o.entries) if (keys.has(valueKey(k)) && truthy(v)) roles.set(valueKey(k), "visited");
-      if (o.kind === "list" && o.items.every(flag)) o.items.forEach((v, q) => { const k = valueKey({ t: "int", v: q } as Value); if (keys.has(k) && truthy(v)) roles.set(k, "visited"); });
+    // A node is visited when the program itself marked it while running: it grew
+    // a set, raised a flag, or entered the key in a map it writes once per key
+    // (parents, final distances). What an input already held says nothing.
+    const facts = this.containerHistory;
+    const unreached = (v: Value) => v.t === "ref" || v.t === "none" || (v.t === "bool" && !v.v) || ((v.t === "int" || v.t === "float") && !(Number(numeric(v)) >= 0 && Number.isFinite(Number(numeric(v)))));
+    const markVisited = (oid: number, o: { kind: string; items: Value[]; entries: [Value, Value][] }) => {
+      const first = facts.first.get(oid);
+      if (!first) return;
+      const flags = !facts.other.has(oid);
+      if (o.kind === "set" || o.kind === "frozenset") {
+        const had = new Set(first.items.map(valueKey));
+        if (o.items.every((v) => had.has(valueKey(v)))) return;
+        for (const v of o.items) if (keys.has(valueKey(v))) roles.set(valueKey(v), "visited");
+      } else if (o.kind === "dict") {
+        const was = new Map(first.entries.map(([k, v]) => [valueKey(k), v]));
+        for (const [k, v] of o.entries) {
+          const key = valueKey(k), before = was.get(key);
+          if (!keys.has(key)) continue;
+          if (flags ? truthy(v) && !(before && truthy(before)) : !before && !facts.rewritten.has(oid) && !unreached(v)) roles.set(key, "visited");
+        }
+      } else if (o.kind === "list" && flags && !facts.nested.has(oid)) {
+        o.items.forEach((v, q) => {
+          const k = valueKey({ t: "int", v: q } as Value);
+          if (keys.has(k) && q < first.items.length && truthy(v) && !truthy(first.items[q])) roles.set(k, "visited");
+        });
+      }
     };
     // visit-op targets, plus any live set/dict that currently holds graph node keys
     // (a seen-set's adds may be recognised as insert, not visit)
     const container = state.objects.get(g.oid);
     const adjacencyRows = new Set([...(container?.items ?? []), ...(container?.entries.map(([, v]) => v) ?? [])].map(refOid));
-    for (const [oid, o] of state.objects) if (oid !== g.oid && !adjacencyRows.has(oid)) markVisited(o);
+    for (const [oid, o] of state.objects) if (oid !== g.oid && !adjacencyRows.has(oid)) markVisited(oid, o);
     for (const p of this.panels) if (p.kind === "stack" || p.kind === "queue" || p.kind === "heap") {
       for (const v of state.objects.get(p.oids[0])?.items ?? []) { const k = this.graphKey(state, v); if (k && keys.has(k) && !roles.has(k)) roles.set(k, "frontier"); }
     }
