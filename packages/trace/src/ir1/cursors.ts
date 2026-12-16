@@ -158,7 +158,19 @@ export function inclusiveWindows(sources: Iterable<CursorSource>): Set<string> {
  * bounds name: `a[mid]` with `mid` worked out from `lo` or `hi`. An offset
  * (`a[mid - 1]`) means the bounds count differently from the slots.
  */
+const indexed = new Map<string, boolean>();
+/** The answer depends on the text alone, and every frame of a scrub asks again. */
 export function boundsIndex(text: string, array: string, lo: string, hi: string): boolean {
+  const key = `${array}\0${lo}\0${hi}\0${text}`;
+  let hit = indexed.get(key);
+  if (hit === undefined) {
+    if (indexed.size >= 256) indexed.clear();
+    indexed.set(key, hit = comparesAtBounds(text, array, lo, hi));
+  }
+  return hit;
+}
+
+function comparesAtBounds(text: string, array: string, lo: string, hi: string): boolean {
   if (![array, lo, hi].every((n) => /^[A-Za-z_]\w*$/.test(n))) return false;
   const near = new Set([lo, hi]);
   for (const m of text.matchAll(new RegExp(`\\b([A-Za-z_]\\w*)\\s*=(?!=)[^;\\n]*\\b(?:${lo}|${hi})\\b`, "g"))) near.add(m[1]);

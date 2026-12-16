@@ -22,6 +22,22 @@ export function assignsName(line: string, name: string): boolean {
   return false;
 }
 
+/** The first line of the statement `loc` continues, when the text shows it continues one. */
+function statementStart(loc: { f: number; l: number }, lineAt: (at: { f: number; l: number }) => string): number {
+  const code = (l: number) => lineAt({ f: loc.f, l }).replace(/\/\*.*?\*\/|\/\/.*$|(^|\s)#.*$/g, "$1").trim();
+  let l = loc.l;
+  while (l > 1) {
+    const above = code(l - 1);
+    // A finished statement or an opened block is never continued.
+    if (!above || /[;{}]$/.test(above)) break;
+    // The line opens with a spaced operator (`*p = 5` does not), or the one above cannot end a statement.
+    const opens = /^(?:&&|\|\||\)|\.\w|[-+*/%&|^?:,]\s)/.test(code(l));
+    if (!opens && !/(?:[=*/%&|^?(,.]|(?<!\+)\+|(?<!-)-)$/.test(above)) break;
+    l--;
+  }
+  return l;
+}
+
 /**
  * Line to highlight for a `var.set`. The observed line wins when it assigns
  * the name and the store is not a delayed debugger snapshot of a later write.
@@ -40,7 +56,8 @@ export function causalLoc(
 ): { f: number; l: number } | undefined {
   if (e.k !== "var.set" || e.loc?.f === undefined || e.loc.l === undefined) return undefined;
   const observed = { f: e.loc.f, l: e.loc.l };
-  if (exact) return observed;
+  // A debugger stops on whichever line of a split statement its last instruction is on.
+  if (exact) return { f: observed.f, l: statementStart(observed, lineAt) };
   const observedLine = lineAt(observed);
   // Delayed debugger stores (JDI): the stop lands on a writing line before that
   // line runs, so the recorded value is still the previous one. Prefer the

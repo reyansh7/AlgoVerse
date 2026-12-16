@@ -165,6 +165,18 @@ test("repeated updates of one variable stay separate steps", () => {
   assert.ok(a.steps.every((s) => !/edge/i.test(s.sentence) && s.label !== "Inspect edge"));
 });
 
+test("a store on a continuation line belongs to the statement's first line", () => {
+  const source = ["", "if (ready)", "  total = f(1)", "      + g(4);", "count = 1;"];
+  const lineAt = (loc: { l: number } | undefined) => source[loc?.l ?? 0] ?? "";
+  const store = (l: number) => ({ seq: 1, k: "var.set", t: 0, p: "observed", fr: 1, name: "total", v: { t: "int", v: 5 }, loc: { f: 1, l } }) as IrEvent;
+  assert.equal(causalLoc([store(3)], store(3), lineAt, 0, true)?.l, 2, "the sum starts on its own line, not on the if");
+  assert.equal(causalLoc([store(4)], store(4), lineAt, 0, true)?.l, 4);
+  for (const [above, line] of [["use(p);", "*p = 5;"], ["y = 1  # sum (", "x = 2"], ["a = 1; /* note */", "b = 2;"]]) {
+    const two = ["", above, line];
+    assert.equal(causalLoc([store(2)], store(2), (l) => two[l?.l ?? 0] ?? "", 0, true)?.l, 2, line);
+  }
+});
+
 test("a producer that locates stores on the statement that ran is not second-guessed", () => {
   const set = (seq: number, v: number, l: number) =>
     ({ seq, k: "var.set", t: 0, p: "observed", fr: 1, name: "t", v: { t: "int", v }, loc: { f: 1, l } }) as IrEvent;

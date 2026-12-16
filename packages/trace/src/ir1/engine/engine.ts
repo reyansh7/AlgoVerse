@@ -968,8 +968,6 @@ export class Engine {
       for (let l = it.head + 1; frame && l <= it.end; l++) {
         for (const [expr, index] of code(this.lineOf(frame.fid, l) ?? "").matchAll(/\b[A-Za-z_]\w*\[([^[\]]+)\]/g)) {
           if (new RegExp(`(?<![\\w.])${it.item}(?!\\w)`).test(index) || out.some((r) => r.name === expr)) continue;
-          // `a[-1]` is the last element in Python and no element anywhere else.
-          if (this.stream.header?.producer.lang !== "python" && evaluateIn(index, state, frame.fr)?.startsWith("-")) continue;
           const value = evaluateIn(expr, state, frame.fr);
           if (value !== null) out.push({ name: expr, value });
         }

@@ -36,6 +36,8 @@ export interface State {
   objects: Map<number, ObjState>;
   frames: FrameState[];
   done: boolean;
+  /** A negative index counts from the end: true of Python, of no other release language. */
+  wraps?: boolean;
 }
 
 export function emptyState(): State {
@@ -50,6 +52,7 @@ export function cloneState(s: State): State {
     objects,
     frames: s.frames.map((f) => ({ ...f, locals: Object.assign(newLocals(), f.locals) })),
     done: s.done,
+    wraps: s.wraps,
   };
 }
 
@@ -134,6 +137,7 @@ function objFromSnap(oid: number, type: TypeRef, snap: Snapshot): ObjState {
 
 /** Apply one event in place. Unknown kinds are ignored (spec section 11). */
 export function apply(s: State, e: IrEvent): void {
+  if (e.k === "source" && e.lang === "python") s.wraps = true;
   s.seq = e.seq;
   switch (e.k) {
     case "obj.new":

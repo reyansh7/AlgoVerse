@@ -276,7 +276,7 @@ function subscript(ctx: Ctx, a: EV | null, k: EV | null): EV | null {
     return toEV(en[1]);
   }
   if ((o.kind === "list" || o.kind === "tuple") && k.kind === "num" && Number.isInteger(k.v)) {
-    const i = k.v < 0 ? o.items.length + k.v : k.v;
+    const i = k.v < 0 && ctx.state.wraps ? o.items.length + k.v : k.v;
     if (i < 0 || i >= o.items.length) return null;
     ctx.reads.push({ oid: o.oid, path: [i] });
     return toEV(o.items[i]);

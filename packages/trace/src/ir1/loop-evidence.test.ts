@@ -55,3 +55,16 @@ test("only the array the bounds search is dimmed", () => {
 test("a running total never carries over from an earlier call", () => {
   for (const s of load("st").steps) if (/^k is 0$/.test(s.sentence)) assert.notEqual(reads(s, "total"), "110");
 });
+
+for (const name of ["early-py", "early-java"]) {
+  test(`${name}: equal items before a break still have positions`, () => {
+    assert.deepEqual(positions(load(name).steps), ["1/3", "2/3", "3/3"]);
+  });
+}
+
+test("a line that throws on a negative index does not narrate an element that was never read", () => {
+  for (const s of load("neg").steps) {
+    assert.doesNotMatch(s.sentence, /slot 3|a\[k - 1\] · 4/i, s.sentence);
+    assert.notEqual(reads(s, "a[k - 1]"), "4", s.sentence);
+  }
+});
