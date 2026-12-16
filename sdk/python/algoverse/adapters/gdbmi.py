@@ -2340,36 +2340,6 @@ def trace_native(
                 publish(key, items, storage, name)
             for name, _items, _storage in arrays:
                 register_owner(f"{fr_id}:{name}", name)
-            # Globals are not in -stack-list-variables. A name on this line that is
-            # not a local is read only when it is actually a container.
-            if lang == "cpp" and focus_line[0]:
-                seen = {str(v.get("name") or "") for v in variables}
-                skip = {"if", "for", "while", "return", "int", "auto", "const", "void", "struct", "class",
-                        "using", "else", "switch", "case", "new", "this", "long", "short", "bool", "char",
-                        "true", "false", "std", "unsigned", "signed"}
-                tried = 0
-                for ident in re.findall(r"\b[A-Za-z_]\w*\b", focus_line[0].split("//", 1)[0]):
-                    if ident in seen or ident in skip:
-                        continue
-                    seen.add(ident)
-                    if any(ident == g[0] for g in user_globals):
-                        continue  # read at every stop below
-                    tried += 1
-                    if tried > 6:
-                        break
-                    if not may_hold_elements(_type_text(ident)):
-                        continue
-                    got = _cxx_container(evaluate, ident, _type_text(ident))
-                    if not got:
-                        continue
-                    items, storage = typed_items(got[0], _type_text(ident), book, lambda t, v: graph.pointer(t, v, fr_id, loc)), got[1]
-                    if storage == "map":
-                        _publish_rust_map(fr_id, ident, items, loc, "map", scope="global")
-                    elif storage == "set":
-                        _publish_set(fr_id, ident, items, loc, scope="global")
-                    else:
-                        publish(f"g:{ident}", _plain_items(items), _storage_kind(ident, storage), ident)
-                    register_owner(f"g:{ident}", ident)
             if lang not in {"c", "cpp"}:
                 return
             if not globals_listed[0]:
@@ -2436,7 +2406,12 @@ def trace_native(
                         if not name or name.startswith("__"):
                             continue
                         expr = name if "::" in name else f"'{Path(path).name}'::{name}"
-                        user_globals.append((name, str(symbol.get("type") or ""), expr))
+                        type_text = str(symbol.get("type") or "")
+                        if lang == "cpp" and re.fullmatch(r"[A-Za-z_][\w:]*", type_text) and not book.kind(type_text):
+                            resolved = type_of(type_text)  # ``using Grid = std::vector<...>``
+                            if resolved.startswith("std::"):
+                                type_text = resolved
+                        user_globals.append((name, type_text, expr))
 
         def address_of(name: str) -> str | None:
             found = re.search(r"0x[0-9a-fA-F]+", evaluate(f"&{name}") or "")
