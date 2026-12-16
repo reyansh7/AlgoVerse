@@ -301,6 +301,12 @@ class ObjectGraph:
         if "entries" in snap:
             snap = {**snap, "entries": [[k, self._materialize((*key, "entry", i), v, where)] for i, (k, v) in enumerate(snap["entries"])]}
         kind = snap["kind"]
+        # Members past the new length are gone: the next one there is another.
+        count, depth = len(snap.get("items", snap.get("entries", []))), len(key)
+        for held in [k for k in self._containers if len(k) > depth and k[:depth] == key]:
+            place = held[depth + 1] if held[depth] == "entry" and len(held) > depth + 1 else held[depth]
+            if isinstance(place, int) and place >= count:
+                del self._containers[held]
         known = self._containers.get(key)
         if known is None:
             oid = self._new_oid()

@@ -58,3 +58,31 @@ def test_the_step_cap_keeps_the_exit_status(tmp_path, monkeypatch):
     events = _trace_here(tmp_path, STATUS, monkeypatch)
     assert events[-1]["exit_code"] == 2
     assert events[-1]["complete"] is False
+
+
+POPPED_ROWS = """#include <vector>
+using namespace std;
+vector<vector<int>> gg = {{1}, {2}};
+int main() {
+    vector<vector<int>> g = {{1}, {2}, {3}};
+    vector<int>& before = g[2];
+    g.pop_back();
+    g.push_back({7, 8});
+    vector<int>& after = g[2];
+    vector<int>& old = gg[1];
+    gg.clear();
+    gg.push_back({5});
+    gg.push_back({9});
+    vector<int>& fresh = gg[1];
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_row_that_was_removed_does_not_lend_its_id_to_the_next(tmp_path, monkeypatch):
+    events = _trace_here(tmp_path, POPPED_ROWS, monkeypatch)
+    for gone, new in (("before", "after"), ("old", "fresh")):
+        assert _named(events, gone) and _named(events, new)
+        # Only the first: what a dangling reference names later is whatever is there.
+        assert _named(events, gone)[0] != _named(events, new)[0]

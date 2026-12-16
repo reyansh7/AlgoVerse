@@ -2120,6 +2120,13 @@ def trace_native(
                     bound: str | None = None) -> int:
             nonlocal next_oid
             encoded: list[Any] = []
+            if key in objects:
+                base = objects[key].get("key", key)
+                for i, before in enumerate(objects[key].get("items") or []):
+                    if isinstance(before, list) and (i >= len(items) or not isinstance(items[i], list)):
+                        row = f"{base}[{i}]"
+                        for gone in [k for k in objects if k == row or k.startswith(row + "[")]:
+                            del objects[gone]
             for i, item in enumerate(items[:_clip(len(items))]):
                 if isinstance(item, list):
                     base = objects.get(key, {}).get("key", key)
