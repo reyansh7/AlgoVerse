@@ -176,7 +176,6 @@ for (const wl of WORKLOADS) {
       await expect(counter).toHaveText(/Step \d+ \/ \d+$/);
       const total = Number((await counter.textContent())!.match(/\/ (\d+)/)![1]);
       expect(total).toBeGreaterThan(3);
-      await page.getByTestId("play").click();
       await page.keyboard.press("End");
       await expect(page.getByTestId("sentence")).toHaveText(/^(Finished|Done|Return)/);
       if (wl.panels) {

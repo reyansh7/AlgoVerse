@@ -352,6 +352,11 @@ function evalFull(src: string, ctx: Ctx): EV | null {
   const v = p.expr();
   return p.done() ? v : null;
 }
+/** The value an expression has in a replayed state, when the recording supplies every operand. */
+export function evaluateIn(src: string, state: State, fr: number): string | null {
+  const v = evalFull(src, { state, fr, reads: [] });
+  return v && v.kind !== "ref" && v.kind !== "none" ? showEV(v) : null;
+}
 /** A comparison written inside an expression (`return a if x.v == y.v + z.v else b`),
  * evaluated only from values the tracer already captured. */
 function expressionCompare(text: string, ctx: Ctx): { targets: OpTarget[]; text: string; values?: string; hit?: boolean } | null {
@@ -510,6 +515,7 @@ export function recognize(stream: IrStream): Recognition {
   // Next store of each (fr, name) after index i, before the next line/exit in that frame.
   // Built once (CR-05) so selection checks do not rescan the recording per line.
   const nextStoreAfter = buildNextStoreIndex(events);
+  const ran = completedLines(events);
   for (const e of events) {
     const here = at++;
     if (e.k !== "obj.mut") flush();
@@ -640,7 +646,7 @@ export function recognize(stream: IrStream): Recognition {
           const gate = cond ? liveParts(cond, { state, fr: e.fr, reads: [] }) : undefined;
           const r = scanReads(text, { state, fr: e.fr, reads: [] }, gate?.parts.map((p) => p.text));
           const sel = e.fr !== undefined ? selectionOf(text, { state, fr: e.fr, reads: [] }) : null;
-          const narration = sel && storeAgrees(nextStoreAfter, here, e.fr, sel.name, sel.result, sel.previous) ? selectionNarration(sel) : undefined;
+          const narration = sel && storeAgrees(nextStoreAfter, ran, here, e.fr, sel.name, sel.result, sel.previous) ? selectionNarration(sel) : undefined;
           if (r.targets.length || r.strRead) reads.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: r.targets, conditional: r.conditional, narration });
           else if (narration) compares.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: [], text: text.trim(), narration, hit: sel!.previous !== sel!.result });
           if (r.strRead) strRead.push(e.seq);
@@ -673,6 +679,8 @@ export function recognize(stream: IrStream): Recognition {
           if (gate && e.fr !== undefined && !emitsBranch) {
             const loop = /^\s*while\b/.test(text);
             const next = lineText(e.loc.f, e.loc.l + text.split("\n").length);
+            // The condition is trimmed; operands on later lines count from where it starts.
+            const lead = (/^\s*(?:if|while)\s*\(\s*/.exec(text)?.[0] ?? "").split("\n").length - 1;
             const skips = /\)\s*\{?\s*continue\s*;/.test(text) || (/\)\s*\{?\s*$/.test(text) && /^\s*continue\s*;/.test(next ?? ""));
             const begin = lineFacts.length;
             // Track the deciding predicate separately from the last drawable one.
@@ -689,7 +697,7 @@ export function recognize(stream: IrStream): Recognition {
                 continue;
               }
               if (lineFacts.length > begin) lineFacts[lineFacts.length - 1].effect = "check next condition";
-              lineFacts.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l + part.offset, ...fact, confirmed: false });
+              lineFacts.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l + lead + part.offset, ...fact, confirmed: false });
               if (isLast) decidingDrawable = true;
             }
             if (lineFacts.length > begin && gate.outcome !== null) {
@@ -1003,10 +1011,26 @@ function buildNextStoreIndex(events: IrEvent[]): Array<Map<string, number>> {
   return out;
 }
 
+/** Event indexes of the line stops whose statement the recording shows finishing. */
+function completedLines(events: IrEvent[]): Set<number> {
+  const done = new Set<number>();
+  const open = new Map<number, number>();
+  events.forEach((e, i) => {
+    if (e.fr === undefined || (e.k !== "line" && e.k !== "frame.exit")) return;
+    const at = open.get(e.fr);
+    if (at !== undefined && (e.k === "line" || e.how === "return")) done.add(at);
+    if (e.k === "line") open.set(e.fr, i);
+    else open.delete(e.fr);
+  });
+  return done;
+}
+
 /** The next store of this name, before the next line, must equal the reconstructed result.
- * No store means the tracer omitted a write of the value already held. */
+ * No store means the tracer omitted a write of the value already held, which only a
+ * statement that finished can show. */
 function storeAgrees(
   nextStoreAfter: Array<Map<string, number>>,
+  ran: Set<number>,
   here: number,
   fr: number | undefined,
   name: string,
@@ -1016,7 +1040,7 @@ function storeAgrees(
   if (fr === undefined) return previous !== null && previous === result;
   const hit = nextStoreAfter[here]?.get(`${fr}:${name}`);
   if (hit !== undefined) return hit === result;
-  return previous !== null && previous === result;
+  return ran.has(here) && previous !== null && previous === result;
 }
 /** A min/max assignment reconstructed from values already on the frame. */
 export function explainAssignment(text: string, state: State, fr?: number): { name: string; result: number; sentence: string; kept: boolean } | null {

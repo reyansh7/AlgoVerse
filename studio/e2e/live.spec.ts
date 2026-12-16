@@ -8,6 +8,10 @@ test.use({ video: { mode: "on", size: { width: 1440, height: 900 } } });
 test("live: steps appear while the program is still running", async ({ page }) => {
     const run = await openRun(page, join(here, "live_bubble.py"));
     try {
+      // Following a live run is something the reader asks for; the Studio opens paused.
+      const url = new URL(page.url());
+      url.searchParams.set("autoplay", "1");
+      await page.goto(url.toString(), { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("counter")).toHaveText(/Step \d+ \/ \d+\+$/, { timeout: 15_000 });
       await expect(page.getByTestId("status")).toHaveText("Live");
       expect(run.proc.exitCode).toBeNull(); // program has not returned yet

@@ -108,7 +108,6 @@ for (const wl of WORKLOADS) {
       await expect(counter).toHaveText(/Step \d+ \/ \d+$/);
       const total = Number((await counter.textContent())!.match(/\/ (\d+)/)![1]);
       expect(total).toBeGreaterThan(4);
-      await page.getByTestId("play").click(); // pause autoplay
       await page.keyboard.press("End");
       await expect(page.getByTestId("sentence")).toHaveText(wl.done);
       await wl.check(page);
@@ -116,7 +115,7 @@ for (const wl of WORKLOADS) {
         // the program is gone; the Studio (hub) is still up: reload and inspect the whole history again
         await page.reload();
         await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
-        await page.getByTestId("play").click();
+        await expect(counter).toHaveText(new RegExp(`/ ${total}$`)); // loaded again
         await page.keyboard.press("End");
         await expect(page.getByTestId("sentence")).toHaveText(wl.done);
         await page.getByTestId("inspector-toggle").click();

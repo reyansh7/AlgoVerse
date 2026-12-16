@@ -12,7 +12,7 @@ test("breakpoints: continue and run back stop only on the marked line", async ({
   const run = await openRun(page, join(root, "examples/m2/bubble_sort.py"));
   try {
     await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
-    await page.getByTestId("play").click(); // pause autoplay
+    await expect(page.getByTestId("counter")).toHaveText(/Step 1 \/ \d{2,}$/); // loaded, and paused
     await page.keyboard.press("Home");
     // Walk to a step deep in the loops and take its line as the breakpoint.
     for (let i = 1; i <= 12; i++) {

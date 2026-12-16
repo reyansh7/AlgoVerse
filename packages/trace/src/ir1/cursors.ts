@@ -154,6 +154,29 @@ export function inclusiveWindows(sources: Iterable<CursorSource>): Set<string> {
 }
 
 /**
+ * Whether the text shows `array` being compared at exactly the positions the
+ * bounds name: `a[mid]` with `mid` worked out from `lo` or `hi`. An offset
+ * (`a[mid - 1]`) means the bounds count differently from the slots.
+ */
+export function boundsIndex(text: string, array: string, lo: string, hi: string): boolean {
+  if (![array, lo, hi].every((n) => /^[A-Za-z_]\w*$/.test(n))) return false;
+  const near = new Set([lo, hi]);
+  for (const m of text.matchAll(new RegExp(`\\b([A-Za-z_]\\w*)\\s*=(?!=)[^;\\n]*\\b(?:${lo}|${hi})\\b`, "g"))) near.add(m[1]);
+  const mentions = (s: string) => [...near].some((n) => new RegExp(`\\b${n}\\b`).test(s));
+  let direct = false;
+  for (const line of text.split("\n")) {
+    const compared = /^\s*(?:\}\s*)?(?:else\s+)?(?:if|elif|while)\b/.test(line);
+    for (const m of line.matchAll(new RegExp(`(?<![\\w.])${array}\\[([^\\[\\]]+)\\]`, "g"))) {
+      const index = m[1].trim();
+      if (!mentions(index)) continue;
+      if (!near.has(index)) return false;
+      if (compared) direct = true;
+    }
+  }
+  return direct;
+}
+
+/**
  * Bounds of a loop whose variable is later used as an index.
  * `for i in range(lo, hi)` and `for (i = lo; i <= hi; i++)`.
  * The names are whatever the source writes, not a fixed vocabulary.

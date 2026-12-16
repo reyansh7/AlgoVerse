@@ -206,7 +206,8 @@ export function App() {
     send({ type: "lines", lines });
   }, [send]);
   const [pinned, setPinned] = useState<string[]>([]);
-  const [codeW, setCodeW] = useState(360);
+  // Wide enough that ordinary source lines do not wrap on a laptop screen.
+  const [codeW, setCodeW] = useState(() => Math.min(480, Math.max(360, Math.round(window.innerWidth * 0.32))));
   const [panelQuery, setPanelQuery] = useState("");
   const fetchScenes = useCallback(async (ver: number, steps: number[]) => {
     const r = await ask<Extract<FromWorker, { type: "scenes" }>>({ type: "scenes", id: ++reqId.current, ver, steps, pinned });
@@ -267,7 +268,8 @@ export function App() {
   const timeline = useMemo(() => (snap ? new Timeline(snap.analysis) : null), [snap]);
   const n = timeline?.length ?? 0;
   const complete = !!snap?.complete;
-  const autoplay = new URLSearchParams(location.search).get("autoplay") !== "0";
+  // Paused on the first step unless the link asks for playback.
+  const autoplay = new URLSearchParams(location.search).get("autoplay") === "1";
   const pb = usePlayback(n, complete, autoplay);
   const si = timeline ? stepIndexAt(timeline, pb.p) : 0;
   const step = timeline?.steps[si];

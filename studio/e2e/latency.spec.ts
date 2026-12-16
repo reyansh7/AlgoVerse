@@ -43,7 +43,10 @@ test("latency: spawn -> first step -> first meaningful evidence-backed viz, heav
       try {
         const url = await waitFor(() => existsSync(run.urlFile) && readFileSync(run.urlFile, "utf8"), 60_000);
         const tUrl = performance.now() - t0;
-        await page.goto(url, { waitUntil: "commit" });
+        // Measured as before: time until playback reaches something drawn.
+        const following = new URL(url as string);
+        following.searchParams.set("autoplay", "1");
+        await page.goto(following.toString(), { waitUntil: "commit" });
         await expect(page.getByTestId("stage")).toHaveAttribute("data-step", /\d+/, { timeout: 60_000 });
         const tStep = performance.now() - t0;
         // Must not pass on GenericStage loading/running placeholders alone.

@@ -251,7 +251,9 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
   .app { padding: 0 12px 12px; }
   .body { grid-template-columns: 1fr; grid-template-rows: minmax(220px, 36vh) auto; overflow: auto; }
   .splitter { display: none; }
-  .stage-panel { min-height: 420px; }
+  /* The page scrolls here, so the panel takes its content's height and nothing is cut off. */
+  .stage-panel { min-height: max-content; }
+  .stage { flex: none; height: 210px; }
   .code { max-height: none; }
   .legend { display: none; }
   .status { margin-right: 0; }
@@ -452,7 +454,8 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .engine-zoom { flex: 1; min-height: 0; width: 100%; transform-origin: 50% 40%; }
 .engine-zoom > svg, .engine-wrap > canvas { width: 100%; height: 100%; display: block; }
 .engine-stack { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
-.engine-stack > svg { width: 100%; height: 280px; flex: none; }
+.engine-stack > svg { width: 100%; height: auto; min-height: 120px; max-height: 280px; flex: none; }
+.engine-empty { margin: auto; padding: 24px; text-align: center; color: var(--muted); font-size: 14px; }
 .engine-stage { --on-active: #0a0e13; }
 :root[data-theme="light"] .engine-stage { --on-active: #ffffff; }
 .engine-stage .m-card { fill: color-mix(in srgb, var(--panel-2) 78%, transparent); stroke: var(--line); stroke-width: 1; }
@@ -498,6 +501,8 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .engine-stage .m-head.hl { fill: var(--node-path); }
 .engine-stage text.m { fill: var(--text); font-family: var(--mono); font-weight: 500; }
 .engine-stage text.m.r-muted, .engine-stage text.m.r-index { fill: var(--faint); }
+/* Slots outside the range still being searched stay readable but recede. */
+.engine-stage g.m.r-muted { opacity: 0.38; }
 .engine-stage text.m.r-current { fill: var(--active); font-weight: 600; }
 .stage-tools { display: flex; align-items: center; gap: 14px; }
 .chip { font: 600 11px var(--font); letter-spacing: 0.06em; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; cursor: pointer; }

@@ -13,10 +13,10 @@
  * user code or delays it.
  */
 import type { IrStream } from "../stream";
-import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows } from "../cursors";
+import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex } from "../cursors";
 import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
 import type { IrEvent, Value } from "../types";
-import { explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
+import { evaluateIn, explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
 import { causalLoc, assignsName } from "../attribution";
 import { LoopTracker, loopHeader, type Iteration } from "./loops";
 
@@ -29,7 +29,7 @@ function scalarShown(v: Value): string {
 }
 import { choosePanels, describe, streamHasString } from "../structures";
 import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
-import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote } from "./note";
+import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote, type StepRead } from "./note";
 import {
   adjacency, CAP_CELLS, CAP_FRAMES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
   layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
@@ -151,7 +151,6 @@ export class Engine {
   readonly width: number;
   readonly height: number;
   /** Last progress var.set that earned its own semantic step (structured de-dupe). */
-  private lastProgress: { fr?: number; name: string; key: string } | null = null;
   private replay: Replay;
   private idCheckpoints: Map<number, string[]>[] = [];
   private K = 128;
@@ -168,6 +167,8 @@ export class Engine {
   private cellWritten = new Map<string, number>();
   private targets = new Map<string, Set<string>>();
   private inclusive = new Set<string>();
+  private accumulated = new Set<string>();
+  private totals = new Map<string, string>();
   /** observed calls (implicit scopes such as <genexpr> / <module> are folded away) */
   private calls = new Map<number, CallNode>();
   private callVis = new Map<number, number | undefined>();
@@ -308,8 +309,9 @@ export class Engine {
       if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
       const live = this.pickString(state);
       this.stringAt.push(live || this.stringAt[this.stringAt.length - 1] || "");
-      const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, resultText);
       const running = loops.current(state);
+      const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, resultText,
+        this.standing(state, running, s.label === "Done"));
       this.steps.push({ ...s, note, i: this.steps.length, ...(running.length ? { iters: running.slice() } : {}) });
       anchored.add(s.seq);
       for (const op of s.ids) applyId(ids, op);
@@ -339,6 +341,13 @@ export class Engine {
     };
 
     // CR-05: reads keyed by frame:line so transfer checks do not scan every op.
+    const lineStops = new Map<string, number[]>();
+    for (const ev of events) {
+      if (ev.k !== "line" || !ev.loc) continue;
+      const key = `${ev.fr}:${ev.loc.l}`;
+      const list = lineStops.get(key);
+      if (list) list.push(ev.seq); else lineStops.set(key, [ev.seq]);
+    }
     const readsByLine = new Map<string, typeof ops>();
     for (const r of ops) {
       if (r.op !== "read" || r.fr === undefined || r.line === undefined) continue;
@@ -533,8 +542,12 @@ export class Engine {
           for (const t of o.targets) {
             if (t.oid === t0.oid && typeof t.path?.[0] === "number" && t.path[0] !== k) readSlots.add(t.path[0]);
           }
-          for (const r of readsByLine.get(`${o.fr}:${o.line}`) ?? []) {
-            if (r.seq > o.seq) continue;
+          // Only this execution's reads: an earlier run of the line read for an earlier write.
+          const stops = lineStops.get(`${o.fr}:${o.line}`) ?? [];
+          const began = stops[lastAtMost(stops, o.seq, (x) => x)] ?? 0;
+          const lineReads = readsByLine.get(`${o.fr}:${o.line}`) ?? [];
+          for (let q = lastAtMost(lineReads, o.seq, (x) => x.seq); q >= 0 && lineReads[q].seq >= began; q--) {
+            const r = lineReads[q];
             for (const t of r.targets) {
               if (t.oid === t0.oid && typeof t.path?.[0] === "number" && t.path[0] !== k) readSlots.add(t.path[0]);
             }
@@ -795,7 +808,7 @@ export class Engine {
       const ia = Number((va as { v: unknown }).v), ib = Number((vb as { v: unknown }).v);
       if (!Number.isInteger(ia) || !Number.isInteger(ib) || ia < 0 || ib < 0) continue;
       const bounded = this.inclusive.has(`${wa}\0${wb}`);
-      if (bounded) this.dimOutside(state, ids, marks, ia, ib);
+      if (bounded) this.dimOutside(state, ids, marks, wa, wb, ia, ib);
       if (bounded ? ia > ib : ia === ib) continue;
       const lo = Math.min(ia, ib), hi = Math.max(ia, ib);
       const ordered = [...this.panels].sort((a, b) => Number(b.kind === "string") - Number(a.kind === "string"));
@@ -813,8 +826,8 @@ export class Engine {
         if (!aMark || !bMark) continue;
         const x1 = Math.min(aMark.x, bMark.x);
         const x2 = Math.max(aMark.x + aMark.w, bMark.x + bMark.w);
-        // Below index labels (string cells put si:k at h+14) so the span is not a cell highlight.
-        const y = Math.max(aMark.y + aMark.h, bMark.y + bMark.h) + 18;
+        // Above the cells: index and cursor labels own the space underneath.
+        const y = Math.min(aMark.y, bMark.y) - 12;
         marks.push({ id: `win:${wa}:${wb}`, kind: "rect", panel: p.id, x: x1, y, w: Math.max(4, x2 - x1), h: 6, role: "range", fs: 10 });
         break; // one span per window pair
       }
@@ -822,9 +835,14 @@ export class Engine {
   }
 
   /** The slots a `while lo <= hi` range has ruled out. */
-  private dimOutside(state: State, ids: Map<number, string[]>, marks: Mark[], lo: number, hi: number) {
+  private dimOutside(state: State, ids: Map<number, string[]>, marks: Mark[], a: string, b: string, lo: number, hi: number) {
+    const frame = state.frames.at(-1);
+    const text = frame?.fid === undefined ? "" : (this.stream.sources.get(frame.fid)?.text ?? "");
     for (const p of this.panels) {
       if (p.kind !== "array") continue;
+      const searched = Object.entries(frame?.locals ?? {}).some(([name, v]) =>
+        v.t === "ref" && v.oid === p.oids[0] && boundsIndex(text, name, a, b));
+      if (!searched) continue;
       const length = state.objects.get(p.oids[0])?.items.length ?? 0;
       itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], length).forEach((id, k) => {
         const cell = k < lo || k > hi ? marks.find((m) => m.id === id) : undefined;
@@ -930,13 +948,43 @@ export class Engine {
    * values copied from those, and the scalar that was returned. Built from executed
    * lines and recorded values, not from what the names happen to be.
    */
+  /**
+   * Values a reader needs on every step, read from the replayed frame: running
+   * totals, and elements a loop keeps testing against (`a[k - 1]`, an index the
+   * loop item does not take part in). The last step repeats the final totals.
+   */
+  private standing(state: State, running: Iteration[], done: boolean): StepRead[] {
+    const frame = state.frames.at(-1);
+    const out: StepRead[] = [];
+    for (const name of this.accumulated) {
+      // Only what this frame holds now; a name declared but not yet given a value shows nothing.
+      const v = frame?.locals[name];
+      const now = v && (v.t === "int" || v.t === "float" || v.t === "bool" || v.t === "str") ? short(state, v, 18) : undefined;
+      if (now !== undefined) this.totals.set(name, now);
+      const value = now ?? (done ? this.totals.get(name) : undefined);
+      if (value !== undefined) out.push({ name, value });
+    }
+    for (const it of done ? [] : running) {
+      for (let l = it.head + 1; frame && l <= it.end; l++) {
+        for (const [expr, index] of code(this.lineOf(frame.fid, l) ?? "").matchAll(/\b[A-Za-z_]\w*\[([^[\]]+)\]/g)) {
+          if (new RegExp(`(?<![\\w.])${it.item}(?!\\w)`).test(index) || out.some((r) => r.name === expr)) continue;
+          // `a[-1]` is the last element in Python and no element anywhere else.
+          if (this.stream.header?.producer.lang !== "python" && evaluateIn(index, state, frame.fr)?.startsWith("-")) continue;
+          const value = evaluateIn(expr, state, frame.fr);
+          if (value !== null) out.push({ name: expr, value });
+        }
+      }
+    }
+    return out.slice(0, 4);
+  }
+
   private progressNames(events: IrEvent[], cursors: Set<string>): Set<string> {
     const seeds = new Set<string>(cursors);
     const last = new Map<number, Map<string, string>>();
     const assign: [string, string[]][] = [];
     // A name an executed statement updates from its own value holds a running
     // result: every change to it is a step, whether or not it indexes anything.
-    const accumulated = new Set<string>();
+    const accumulated = this.accumulated;
     const patterns = new Map<string, RegExp | null>();
     for (let at = 0; at < events.length; at++) {
       const e = events[at];
@@ -1078,20 +1126,10 @@ export class Engine {
     if (header?.item === bound && state.frames.some((f) => f.locals[header.source]?.t === "ref")) return;
     if (!progress.has(bound)) return;
     if (e.v.t !== "int" && e.v.t !== "str" && e.v.t !== "bool") return;
-    const key = valueKey(e.v);
-    // De-dupe only when the previous progress step is the same binding/value,
-    // not when the new shown text merely appears as a substring of a sentence.
-    if (
-      this.lastProgress &&
-      this.lastProgress.fr === e.fr &&
-      this.lastProgress.name === bound &&
-      this.lastProgress.key === key
-    ) {
-      return;
-    }
-    const beforeLen = this.steps.length;
+    // A store of the value already held is not progress.
+    const held = before.frames.find((f) => f.fr === e.fr)?.locals[bound];
+    if (held && valueKey(held) === valueKey(e.v)) return;
     this.extraStep(e, before, state, loc, cursors, "detailed", push, atIndex);
-    if (this.steps.length > beforeLen) this.lastProgress = { fr: e.fr, name: bound, key };
   }
 
   /**
@@ -1403,7 +1441,8 @@ export class Engine {
     const text = this.pickString(state) || (raw ? "" : this.stringAt[k]) || "";
     const live = this.panels.filter((p) => {
       if (p.kind === "string") return !!text;
-      if (p.kind === "callstack") return state.frames.length > 0;
+      // Empty after the last return is still the call stack; only the first step precedes it.
+      if (p.kind === "callstack") return state.frames.length > 0 || k > 0;
       if (p.kind === "calltree") return this.tree?.nodes.some((n) => n.enter <= step.seq);
       return p.oids.some((id) => state.objects.has(id));
     });
@@ -1566,7 +1605,7 @@ export class Engine {
       grain: opts.grain ?? "semantic",
     });
     const bySeq = new Map(stream.events.map((ev) => [ev.seq, ev]));
-    return eng.steps.map((s) => {
+    const drawn: ReturnType<typeof Engine.genericSteps> = eng.steps.map((s) => {
       const ev = bySeq.get(s.seq);
       const fr = ev && "fr" in ev ? (ev as { fr?: number }).fr : undefined;
       return {
@@ -1584,7 +1623,23 @@ export class Engine {
         sentence: s.sentence,
       };
     });
+    const last = drawn.at(-1);
+    if (eng.omitted && last) {
+      drawn.push({ ...last, i: drawn.length, label: "More", evidence: [],
+        sentence: `${eng.omitted} further steps are not drawn (step cap); the events and inspector still have them` });
+    }
+    return drawn;
   }
+}
+
+/** Index of the last element of an ascending list whose key is at most `limit`, or -1. */
+function lastAtMost<T>(list: T[], limit: number, key: (x: T) => number): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (key(list[mid]) <= limit) lo = mid + 1; else hi = mid;
+  }
+  return lo - 1;
 }
 
 const truthy = (v: Value) => !(v.t === "none" || (v.t === "bool" && !(v as { v: boolean }).v) || ((v.t === "int" || v.t === "float") && Number((v as { v: unknown }).v) === 0));

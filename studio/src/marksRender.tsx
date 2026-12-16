@@ -10,7 +10,7 @@ import { paintFrame, type PaintPalette } from "./paintFrame";
 export const SVG_MAX_MARKS = 2000;
 
 /** Frame the drawn marks, so a short string is not a speck inside an empty card. */
-function contentViewBox(frame: Frame, panels: Frame["panels"], marks: Frame["marks"]): string {
+function contentViewBox(frame: Frame, panels: Frame["panels"], marks: Frame["marks"], tight = false): string {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const grow = (x: number, y: number, w: number, h: number) => {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
@@ -20,7 +20,7 @@ function contentViewBox(frame: Frame, panels: Frame["panels"], marks: Frame["mar
     y1 = Math.max(y1, y + Math.max(0, h));
   };
   // The whole card, so it is not cut off and its content stays centred.
-  for (const p of panels) grow(p.x, p.y - 22, p.w, p.h + 22);
+  if (!tight) for (const p of panels) grow(p.x, p.y - 22, p.w, p.h + 22);
   for (const m of marks) {
     if (m.kind === "edge") {
       const x2 = m.x2 ?? m.x, y2 = m.y2 ?? m.y;
@@ -37,24 +37,26 @@ function contentViewBox(frame: Frame, panels: Frame["panels"], marks: Frame["mar
   // Structure marks (cells, bars, nodes) must be present; title/empty text alone must not zoom.
   const hasStructure = marks.some((m) => m.kind !== "text" && m.kind !== "edge" && (m.w > 0 || m.h > 0));
   const contentW = x1 - x0, contentH = y1 - y0;
-  if (!hasStructure || contentW < frame.width * 0.45 || contentH < frame.height * 0.45) {
+  // In a narrow stack each panel is its own picture, so it is framed by what it holds.
+  if (!hasStructure || (!tight && (contentW < frame.width * 0.45 || contentH < frame.height * 0.45))) {
     return `0 0 ${frame.width} ${frame.height}`;
   }
   const pad = 16;
+  if (tight) y0 -= 22; // room for the panel's title, which sits above the content here
   return `${x0 - pad} ${y0 - pad} ${Math.max(48, x1 - x0 + pad * 2)} ${Math.max(48, y1 - y0 + pad * 2)}`;
 }
 
-export function SvgMarks({ frame, label, viewBox, panelId, marker = "m" }: { frame: Frame; label: string; viewBox?: string; panelId?: string; marker?: string }) {
+export function SvgMarks({ frame, label, viewBox, panelId, marker = "m", tight = false }: { frame: Frame; label: string; viewBox?: string; panelId?: string; marker?: string; tight?: boolean }) {
   const panels = panelId ? frame.panels.filter((p) => p.id === panelId) : frame.panels;
   const marks = panelId ? frame.marks.filter((m) => m.panel === panelId) : frame.marks;
-  const box = viewBox ?? contentViewBox(frame, panels, marks);
+  const box = viewBox ?? contentViewBox(frame, panels, marks, tight);
   return (
     <svg className="stage-svg engine-stage" viewBox={box} role="img" aria-label={label} data-renderer="svg" data-marks={marks.length} data-panel={panelId ?? ""}>
       <defs>
         <marker id={`${marker}-arrow`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 z" className="m-head" /></marker>
         <marker id={`${marker}-arrow-hl`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 z" className="m-head hl" /></marker>
       </defs>
-      {panels.map((p) => (
+      {tight ? panels.map((p) => <text key={`t:${p.id}`} x={Number(box.split(" ")[0]) + 16} y={Number(box.split(" ")[1]) + 24} className="m-title">{p.title}</text>) : panels.map((p) => (
         <g key={`t:${p.id}`} className="m-panel" data-panel={p.id} data-kind={p.kind}>
           <rect className="m-card" x={p.x} y={p.y} width={Math.max(0, p.w)} height={Math.max(0, p.h)} rx={14} />
           <text x={p.x} y={p.y - 12} className="m-title">{p.title}</text>

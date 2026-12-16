@@ -52,6 +52,27 @@ for (const [file, declared, incremented] of [["score-py.avtrace", 4, 8], ["score
     assert.deepEqual(got, SCORES.map((v, i) => `score = ${v} · item ${i + 1} of 8 in a`));
   });
 
+  test(`${file}: the running count and the threshold stay readable on every step`, () => {
+    const steps = plan(file).analysis.steps as { sentence: string; label: string; note?: { changes: { name: string; next: string }[]; reads: { name: string; value: string }[] } }[];
+    const value = (s: (typeof steps)[number], name: string) =>
+      s.note?.changes.find((c) => c.name === name)?.next ?? s.note?.reads.find((r) => r.name === name)?.value;
+    let count = "";
+    let inLoop = false;
+    for (const s of steps) {
+      count = /^count (?:is|changes from \d+ to) (\d+)/.exec(s.sentence)?.[1] ?? count;
+      if (count) assert.equal(value(s, "count"), count, `"${s.sentence}" does not show the count`);
+      if (/ · item \d+ of /.test(s.sentence)) inLoop = true;
+      if (inLoop && s.label !== "Done") assert.equal(value(s, "a[k - 1]"), String(THRESHOLD), `"${s.sentence}" does not show the threshold`);
+    }
+    assert.equal(value(steps.at(-1)!, "count"), "6");
+  });
+
+  test(`${file}: nothing is drawn or titled before it exists`, () => {
+    const scene = engineOf(plan(file).analysis)!.sceneAt(0);
+    assert.deepEqual(scene.panels.filter((p) => !p.hidden), []);
+    assert.deepEqual(scene.marks, []);
+  });
+
   test(`${file}: the active element stays marked through its whole iteration`, () => {
     const engine = engineOf(plan(file).analysis)!;
     let position = -1;

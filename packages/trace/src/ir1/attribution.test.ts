@@ -106,6 +106,7 @@ test("a read-only numeric argument uses Engine array panel, and an unchanged max
     { k: "var.set", fr: 2, scope: "local", name: "hi", v: int(2), loc: { f: 1, l: 3 } },
     { k: "var.set", fr: 2, scope: "local", name: "i", v: int(2), loc: { f: 1, l: 5 } },
     { k: "line", fr: 2, loc: { f: 1, l: 5 } },
+    { k: "line", fr: 2, loc: { f: 1, l: 7 } }, // the max statement finished
     { k: "var.set", fr: 2, scope: "local", name: "lo", v: int(3), loc: { f: 1, l: 8 } },
   ];
   const stream = new IrStream();

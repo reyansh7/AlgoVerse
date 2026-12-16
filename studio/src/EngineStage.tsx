@@ -97,16 +97,19 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
   const visible = f.panels.filter((p) => !p.hidden);
   const label = `${visible.map((p) => p.title).join(", ")}`;
   const fit = () => { setZoom(1); setPan({ x: 0, y: 0 }); setFocus(null); };
-  const surface = use === "canvas" ? <CanvasMarks frame={f} label={label} />
+  // A panel for a structure that does not exist yet has no box, so it gets no title and no chip.
+  const drawn = { ...f, panels: visible };
+  const surface = !visible.length && !f.marks.length ? <p className="engine-empty">Nothing to draw yet. Press Play, or the right arrow, to run the first statement.</p>
+    : use === "canvas" ? <CanvasMarks frame={drawn} label={label} />
     : narrow ? (
       <div className="engine-stack">
         {visible.map((p, i) => (
-          <SvgMarks key={p.id} frame={f} label={p.title} panelId={p.id} marker={`s${i}`} />
+          <SvgMarks key={p.id} frame={drawn} label={p.title} panelId={p.id} marker={`s${i}`} tight />
         ))}
       </div>
     ) : (
       <div className="engine-zoom" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
-        <SvgMarks frame={f} label={label} panelId={focus ?? undefined} />
+        <SvgMarks frame={drawn} label={label} panelId={focus ?? undefined} />
       </div>
     );
   return (
@@ -136,7 +139,7 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
         <button type="button" className="chip" onClick={() => setZoom((z) => Math.min(4, z * 1.25))} aria-label="Zoom in">+</button>
         <button type="button" className="chip" onClick={() => setZoom((z) => Math.max(0.6, z / 1.25))} aria-label="Zoom out">−</button>
         <button type="button" className="chip" onClick={fit} aria-label="Fit to view">Fit</button>
-        {f.panels.map((p) => (
+        {visible.map((p) => (
           <button type="button" key={p.id} className={`chip ${focus === p.id ? "on" : ""}`} onClick={() => { setFocus(focus === p.id ? null : p.id); setZoom(1); setPan({ x: 0, y: 0 }); }} aria-pressed={focus === p.id}>
             {p.title}
           </button>

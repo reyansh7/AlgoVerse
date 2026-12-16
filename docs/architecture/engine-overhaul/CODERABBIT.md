@@ -1,63 +1,51 @@
-# CodeRabbit disposition (PR #4 review 6351916353)
+# CodeRabbit dispositions
 
-Source: https://github.com/reyansh7/AlgoVerse/pull/4#pullrequestreview-6351916353
+The 28 findings come from the PR #4 review. Each was checked against the code on 2026-12-16 (at `76f2325`),
+not taken from earlier reports. Also found outside the 28 and fixed: the step grain did not reach generic scenes.
+Line numbers are those of the checked commit.
 
-Statuses: `pending` | `fixed` | `invalid` | `deferred` | `docs`
-Revalidated against tree at overhaul start (`02e4f80`).
+# CodeRabbit dispositions, verified against the working tree
 
-| ID | Finding | Severity | Disposition | Notes |
-| --- | --- | --- | --- | --- |
-| CR-01 | Use a tracked Java fixture for causal-line e2e | Nitpick | fixed | Will check in `studio/fixtures/java-jump/Main.java` and point the spec at it |
-| CR-02 | Provide the Java jump program for the handoff | Major | fixed | Same fixture; update ENGINE_HANDOFF paths |
-| CR-03 | Restore working directory between handoff checks | Major | fixed | Fix ENGINE_HANDOFF PowerShell with Push/Pop-Location |
-| CR-04 | Report when step cap cuts off raw events | Major | fixed | engine.ts: track unplanned events past cap |
-| CR-05 | Avoid rescanning recording per line/store | Major | fixed | next-store indexes (recognize/semantics); readsByLine; causalLoc atIndex; loop-index omitted |
-| CR-06 | Attach branch action to deciding predicate | Minor | fixed | recognize.ts `decidingDrawable`; regression in compare.visual.test.ts |
-| CR-07 | Rebuild cached live prefix when grain changes | Minor | fixed | session.ts cache key includes grain |
-| CR-08 | Exclude hidden panels from stacked stage | Minor | fixed | EngineStage.tsx filter `hidden` |
-| CR-09 | Do not reuse assignment from expired interval | Minor | fixed | attribution.ts |
-| CR-10 | Exclude equality operators from assignment detection | Minor | fixed | attribution.ts `assignsName` |
-| CR-11 | Distinguish delayed debugger stores before accepting observed writer | Minor | fixed | attribution.ts (JDI pre-state) |
-| CR-12 | Start causal search at current event, not recording end | Minor | fixed | attribution.ts + semantics nearby-store |
-| CR-13 | Resolve read indexes before applying the store | Minor | fixed | semantics.ts order |
-| CR-14 | Check recorded store before showing min/max result | Minor | fixed | semantics.ts / selection |
-| CR-15 | Keep raw gap stop in sequence order | Minor | fixed | semantics terminalSteps / engine |
-| CR-16 | Compare structured progress values before dropping a step | Minor | fixed | engine.ts substring dedup |
-| CR-17 | Require recorded/resolved source slot for a transfer | Minor | fixed | engine.ts transfer inference |
-| CR-18 | Keep isolated vertices visible before first edge | Minor | fixed | engine.ts adjacency |
-| CR-19 | Keep cited evidence in the Raw events list | Minor | fixed | App.tsx evidence window |
-| CR-20 | Render narrated step in reduced-motion mode | Minor | fixed | App.tsx floor vs narration |
-| CR-21 | Cancel scheduled snapshot before calling it directly | Minor | fixed | session.ts clearTimeout |
-| CR-22 | Specify Node 22.12 minimum | Minor | docs | CONTRIBUTING.md |
-| CR-23 | Qualify Windows timing claim | Minor | docs | README.md |
-| CR-24 | Describe token lifetime accurately | Minor | docs | README.md |
-| CR-25 | Do not promise every printed line is recorded | Minor | docs | README.md |
-| CR-26 | Report step-cap cut-off (inline duplicate of CR-04) | Major | fixed | Same as CR-04 |
-| CR-27 | Rescan performance (inline duplicate of CR-05) | Major | fixed | Same as CR-05 |
-| CR-28 | Grain cache (inline duplicate of CR-07) | Minor | fixed | Same as CR-07 |
+Source: PR #4 review 6351916353 (PR #5 has 0 review comments). Tree: HEAD 76f2325 plus uncommitted edits by someone else (engine.ts, recognize.ts and others changed while this ran; line numbers may drift).
+Paths: `ir1/` = packages/trace/src/ir1/. "X" ids are findings missing from the numbered table in CODERABBIT.md.
 
-Count: 25 unique actionable items; review UI listed 28 including duplicates of the six inline comments. All rows tracked above.
+The 28 = 4 major inline + 2 minor inline + 1 nitpick + 1 outside-diff + 20 "additional". CODERABBIT.md's "CR-26..28 are duplicates, 25 unique" is wrong: CR-01..25 plus X1, X2, X3 make 28 distinct.
 
-## Playwright CI failures (related, not numbered CR)
+| ID | Claim | Verdict | Evidence | Smallest fix (still valid only) |
+|---|---|---|---|---|
+| CR-01 | Java e2e needs a tracked fixture | fixed | studio/fixtures/java-jump/Main.java (tracked); studio/e2e/causal-line.spec.ts:37 | |
+| CR-02 | Handoff lacks the Java jump program | fixed (stale prose) | ENGINE_HANDOFF.md:144-145; lines 45 and 57 still describe a root Main.java | |
+| CR-03 | Handoff commands do not restore cwd | fixed | ENGINE_HANDOFF.md:133-143 | |
+| CR-04 (=CR-26) | Step cap cuts raw events without saying so | fixed (was still valid) | `packages/trace/src/ir1/review-findings.test.ts` | |
+| CR-05 (=CR-27) | Rescans per line and store (visits must not quadruple when the loop doubles) | fixed (was still valid) | `packages/trace/src/ir1/review-findings.test.ts` | |
+| CR-06 | Branch action attached to the wrong predicate | fixed | ir1/recognize.ts:685-710; compare.visual.test.ts:99 | |
+| CR-07 (=CR-28) | Cached live prefix ignores grain | fixed (see note 2) | studio/src/session.ts snapshot(): cache guard compares analysedGrain | |
+| CR-08 | Hidden panels take stacked slots | fixed | studio/src/EngineStage.tsx:97-115 | |
+| CR-09 | Assignment reused from an expired interval | fixed | ir1/attribution.ts:64-66 | |
+| CR-10 | `==` detected as assignment | fixed | ir1/attribution.ts:21 | |
+| CR-11 | Delayed debugger store takes the wrong writer | fixed for current Python/Java/C/C++ producers (static check) | attribution.ts:43; JavaTrace.java beginSample sets the store location to the frame\'s last line (commit e3f21c9, with test_adapter_java.py changes); gdbmi.py:2913-2914 does the same for C/C++. Recordings without `loc:statement` still say `x = 2` for a first store (probed). Native tests not run |
+| CR-12 | Causal search starts at recording end | fixed | attribution.ts:54, 87; callers pass the index | |
+| CR-13 | Read indexes resolved after the store | fixed | recognize.ts:646. Probe of the finding\'s case (`nums=[2,9,8]`, `i = max(nums[i], i)`): store step says "nums[i] is 2, i is 0", no read of index 2 or value 8; cursor shows the new index |
+| CR-14 | Min/max result shown without a confirming store or completion | fixed (was still valid) | `packages/trace/src/ir1/review-findings.test.ts` | |
+| CR-15 | Gap stop appended out of order | fixed | ir1/semantics.ts:419-433 | |
+| CR-16 | Progress de-dup drops real changes | fixed (was still valid) | `packages/trace/src/ir1/review-findings.test.ts` | |
+| CR-17 | Transfer inferred without a source read | fixed (was still valid) | `packages/trace/src/ir1/review-findings.test.ts` | |
+| CR-18 | Isolated vertices vanish before first edge | fixed | ir1/engine/layout.ts:481-483 | |
+| CR-19 | Cited evidence missing from Raw events | fixed | studio/src/App.tsx:473-477 | |
+| CR-20 | Reduced motion renders the wrong step | fixed | App.tsx:316-319, 618; EngineStage `still(sb)` with to = si | |
+| CR-21 | Pending snapshot timer not cancelled | fixed | studio/src/session.ts, start of snapshot() | |
+| CR-22 | Node 22.12 minimum | fixed | CONTRIBUTING.md:18 | |
+| CR-23 | Windows timing claim | fixed | README.md:221-223 | |
+| CR-24 | Token lifetime | fixed | README.md:343-344 | |
+| CR-25 | "Every printed line" promise | fixed | README.md:310-312 | |
+| X1 | explainLoopLine narrates `if` as a loop | fixed | recognize.ts:1081 | |
+| X2 | Ignored obj.free counted as reconstruction | fixed (counted as metadata, not "unsupported" as suggested) | ir1/engine/coverage.ts:22-23 | |
+| X3 | Multi-line `if (` comparisons recorded one line early | fixed (was still valid) | `packages/trace/src/ir1/review-findings.test.ts` | |
 
-| Spec | Symptom | Disposition | Notes |
-| --- | --- | --- | --- |
-| `debugger.spec.ts` boom.cpp | 2m timeout on throwing line | fixed | gdbmi stops after uncaught (no step through terminate); e2e `ALGOVERSE_RUN_TIMEOUT=45` |
-| `footnote.spec.ts` tree_insert | title/edge overlap | fixed | Footnotes in bottom band (`foot=28`) clear of nodes |
-| `m5.spec.ts` map | no step matching Insert/Set/Create the map | fixed | Matcher accepts Insert/Set narration |
-| `m6.spec.ts` visual | mobile screenshot mismatch | fixed | Snapshots updated for grain-control chrome, then again for phone transport stack (≤520px) — controls band only |
-| `m6.spec.ts` phone controls | `.ctl-mid` past panel edge | fixed | Stack controls at ≤520px; shrink transport buttons |
-| `causal-line.spec.ts` | missing `index-span` on Java Jump | fixed | discoverWindows includes for-loop `l`/`r` bounds |
-| `latency.spec.ts` | first marks never appear / placeholder counted as meaningful | fixed | gate waits for evidence-backed viz (`data-meaningful=1`, marks≥2, or real bars); GenericStage placeholder is honest (`data-placeholder`, `data-meaningful=0`) and does not satisfy the gate |
-| `explainLoopLine` | if/elif narrated as loops | fixed | `recognize.ts` requires `while`/`for`; regression in `explain-loop.test.ts` |
-| coverage `obj.free` | counted as reconstruction | fixed | lifecycle metadata in `coverage.ts`; regression in `coverage.test.ts` |
-| C++ run parity | exit 1 vs abort −6 / terminate `_Exit(7)` | fixed | gdbmi continues until process exit after uncaught |
+Counts (28): 22 found fixed, 6 found still valid and fixed with regression tests, 0 rejected.
 
-## Post-consolidation notes
+Notes (not counted):
+1. Outside the 28: semantics.ts:622 calls `analyseGeneric(stream)` without `opts.grain`, so Detailed/Raw does nothing on generic scenes.
+2. PR 5 head equals local HEAD (76f2325). The uncommitted diffs in engine.ts, recognize.ts, App.tsx and EngineStage.tsx do not contain the cited fix code, so the "fixed" rows are in the PR. Probes ran on the working tree.
 
-- Engine is the sole step producer for array/graph/generic (`semantics.ts` analyseScenes); M2 `analyseArray`/`analyseGraph` step planners removed.
-- Jump fixtures: `packages/trace/fixtures/crosslang/jump-*.avtrace` (no `/tmp` skip).
-- Java ArrayList ring rotate: queue via evidence (front-replace key=0), regression in `collections.native.test.ts`.
-- Hub idle CI flake: not a slow idle — `_alive(pid)` after `hub.json` unlink under PID reuse. Wait stays 4+20; assert hub.json + cmdline.
-- Playback `motion=full` for intermediate-frame sampling only; `playback.spec.ts` has a dedicated reduced-motion suite (still frames / seek equality).
-- M2 studio e2e: Engine selectors keep the same UX (20 settled cells; 24 nodes + 10 path + 9 link edges).
+Checks run: `npm test` in packages/trace, 424 pass, 0 fail (working tree). Probes: scratchpad probe.mts, probe2.mts, probe3.mts. Not run: Python, native adapters, Playwright.

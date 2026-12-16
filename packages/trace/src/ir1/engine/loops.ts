@@ -3,8 +3,10 @@
  *
  * An iteration is counted when a frame moves from a loop header into its body,
  * so two equal items stay two iterations even though the variable's value does
- * not change. The position is only reported while the recorded sequence holds,
- * at that position, the value the loop variable holds. Anything else is silence.
+ * not change. The position is only reported while the sequence the loop was
+ * entered on holds, at that position, the value the loop variable holds. A loop
+ * that can be left early can also be re-entered unseen, so there the value must
+ * be unique in the sequence. Anything else is silence.
  */
 import { valueKey, type State } from "../replay";
 
@@ -59,20 +61,23 @@ export interface Iteration {
 
 export class LoopTracker {
   private last = new Map<number, number>();
-  private counts = new Map<string, number>();
+  /** per frame, per header line: how far a loop has got and what it was entered on */
+  private runs = new Map<number, Map<number, { n: number; end: number; oid?: number }>>();
   private active = new Map<number, Iteration[]>();
 
-  private headers = new Map<string, { header: LoopHeader; end: number } | null>();
+  private headers = new Map<string, { header: LoopHeader; end: number; leaves: boolean } | null>();
 
   constructor(private line: (fid: number, l: number) => string | undefined, private lines: (fid: number) => string[]) {}
 
   /** A source line is parsed once, however often it runs. */
-  private loopAt(fid: number, l: number): { header: LoopHeader; end: number } | null {
+  private loopAt(fid: number, l: number): { header: LoopHeader; end: number; leaves: boolean } | null {
     const key = `${fid}:${l}`;
     let hit = this.headers.get(key);
     if (hit === undefined) {
       const header = loopHeader(this.line(fid, l) ?? "");
-      this.headers.set(key, hit = header ? { header, end: bodyEnd(this.lines(fid), l) } : null);
+      const end = header ? bodyEnd(this.lines(fid), l) : l;
+      const leaves = header !== null && this.lines(fid).slice(l, end).some((t) => /\bbreak\b|\bgoto\b|\bcontinue\s+[A-Za-z_]/.test(t));
+      this.headers.set(key, hit = header ? { header, end, leaves } : null);
     }
     return hit;
   }
@@ -83,17 +88,21 @@ export class LoopTracker {
     this.last.set(fr, l);
     let running = this.active.get(fr);
     if (running?.some((it) => l < it.head || l > it.end)) this.active.set(fr, running = running.filter((it) => l >= it.head && l <= it.end));
-    const here = this.loopAt(fid, l);
+    const runs = this.runs.get(fr) ?? new Map<number, { n: number; end: number; oid?: number }>();
+    this.runs.set(fr, runs);
+    // Outside its block a loop is over, however it was left.
+    for (const [head, run] of runs) if (l < head || l > run.end) runs.delete(head);
     // Reaching a header from above enters the loop afresh; from its body it goes round.
-    if (here && (prev === undefined || prev < l)) this.counts.delete(`${fr}:${l}`);
+    if (this.loopAt(fid, l) && (prev === undefined || prev < l)) runs.delete(l);
     if (prev === undefined || prev === l) return null;
     const outer = this.loopAt(fid, prev);
     if (!outer || l <= prev || l > outer.end) return null;
-    const { header, end } = outer;
-    const key = `${fr}:${prev}`;
-    const k = this.counts.get(key) ?? 0;
-    this.counts.set(key, k + 1);
-    const found = this.resolve(fr, header, k, state);
+    const { header, end, leaves } = outer;
+    const run = runs.get(prev) ?? { n: 0, end };
+    runs.set(prev, run);
+    const k = run.n++;
+    const found = this.resolve(fr, header, k, state, run.oid, leaves);
+    if (k === 0) run.oid = found?.oid;
     if (!found) return null;
     const it: Iteration = { fr, head: prev, end, item: header.item, source: header.source, k, ...found };
     this.active.set(fr, [...(running ?? []).filter((x) => x.head !== prev), it]);
@@ -106,15 +115,24 @@ export class LoopTracker {
     return top ? this.active.get(top.fr) ?? [] : [];
   }
 
-  private resolve(fr: number, header: LoopHeader, k: number, state: State): { oid: number; total: number } | null {
+  private resolve(fr: number, header: LoopHeader, k: number, state: State, entered: number | undefined, unique: boolean): { oid: number; total: number } | null {
     const at = state.frames.findIndex((f) => f.fr === fr);
     if (at < 0) return null;
     const value = state.frames[at].locals[header.item];
-    let source = state.frames[at].locals[header.source];
-    for (let i = at - 1; !source && i >= 0; i--) source = state.frames[i].locals[header.source];
-    if (!value || source?.t !== "ref") return null;
-    const o = state.objects.get(source.oid);
+    // Only this frame and the module's globals: a caller's local of the same name is another variable.
+    const outermost = state.frames[0];
+    // Runtime-made scopes are bracketed (`<module>`), as elsewhere in the engine.
+    const label = outermost?.name;
+    const module = label?.startsWith("<") ? outermost.locals[header.source] : undefined;
+    const source = state.frames[at].locals[header.source] ?? module;
+    // The loop keeps iterating what it was entered on, even if the name is bound to something else.
+    const oid = k > 0 ? entered : source?.t === "ref" ? source.oid : undefined;
+    if (!value || oid === undefined) return null;
+    const o = state.objects.get(oid);
     if (!o || o.trunc || (o.kind !== "list" && o.kind !== "tuple") || k >= o.items.length) return null;
-    return valueKey(o.items[k]) === valueKey(value) ? { oid: source.oid, total: o.items.length } : null;
+    const want = valueKey(value);
+    if (valueKey(o.items[k]) !== want) return null;
+    if (unique && o.items.filter((item) => valueKey(item) === want).length > 1) return null;
+    return { oid, total: o.items.length };
   }
 }

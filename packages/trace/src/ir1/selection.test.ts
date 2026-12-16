@@ -39,6 +39,7 @@ test("an assignment that does not change the maximum still explains the candidat
     { k: "var.set", scope: "local", name: "i", v: int(2), fr: 1 },
     { k: "var.set", scope: "local", name: "farthest", v: int(4), fr: 1 },
     { k: "line", fr: 1, loc: { f: 1, l: 1 } },
+    { k: "frame.exit", fr: 1, how: "return" }, // the statement finished
   ]);
   const step = got.find((s) => s.includes("stays 4"));
   assert.ok(step, got.join(" | "));

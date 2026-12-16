@@ -69,7 +69,6 @@ test.describe("full-motion playback", () => {
         u.searchParams.set("motion", "full");
         await page.goto(u.toString(), { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
-        await page.getByTestId("play").click(); // pause autoplay
         await page.getByTestId("speed").selectOption("4");
         await expect(page.locator(".engine-wrap")).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
         const events: Record<string, unknown>[] = await page.evaluate(async () => {
@@ -177,7 +176,6 @@ test.describe("reduced-motion playback", () => {
       u.searchParams.set("motion", "reduce");
       await page.goto(u.toString(), { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
-      await page.getByTestId("play").click(); // pause autoplay
       await expect(page.locator(".app")).toHaveClass(/reduced/);
       await expect(page.locator(".engine-wrap")).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
 

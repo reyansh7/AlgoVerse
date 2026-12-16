@@ -108,7 +108,7 @@ function negation(expr: string, changes: StepChange[], sentence: string): string
   return `-(${want}) = ${wrote.next}`;
 }
 
-export function finishNote(pending: Map<string, StepChange>, after: State, expr: string | undefined, sentence: string, result: string | undefined): StepNote | undefined {
+export function finishNote(pending: Map<string, StepChange>, after: State, expr: string | undefined, sentence: string, result: string | undefined, standing: StepRead[] = []): StepNote | undefined {
   const changes = [...pending.values()].slice(0, MAX);
   pending.clear();
   const f = frame(after);
@@ -123,6 +123,7 @@ export function finishNote(pending: Map<string, StepChange>, after: State, expr:
       reads.push({ name: lengthOf(after, v) === undefined ? name : `len(${name})`, value: shown(after, v) });
     }
   }
+  for (const { name: shownAs, value } of standing) if (!changed.has(shownAs) && reads.every((x) => x.name !== shownAs)) reads.push({ name: shownAs, value });
   const title = f?.name;
   const note: StepNote = {
     fn: title && !title.startsWith("<") ? title : undefined,

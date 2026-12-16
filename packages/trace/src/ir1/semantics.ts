@@ -619,7 +619,7 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
   return {
     ...base,
     scene: "generic",
-    steps: analyseGeneric(stream),
+    steps: analyseGeneric(stream, { grain: opts.grain }),
     series: numericSeries(stream.events),
   };
 }
