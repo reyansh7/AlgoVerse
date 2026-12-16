@@ -370,7 +370,7 @@ def _unreadable(t) -> bool:
 
 
 class _Line:
-    __slots__ = ("stores", "loads", "mut", "n_subscr", "other", "hint", "aug", "loc", "call", "pair", "xl",
+    __slots__ = ("stores", "loads", "mut", "n_subscr", "other", "hint", "aug", "loc", "call", "pair", "xl", "iter_targets", "iter_body",
                  "range_for", "fast")
 
     def __init__(self) -> None:
@@ -387,6 +387,9 @@ class _Line:
         self.pair = False  # hint is exactly two slots of one container, not augmented (swap shape)
         self.xl: tuple = ()  # loads other than the hinted containers
         self.range_for = False  # ``for x in range(...)``: structure mode omits the induction var.set
+        # ``for`` header line: the names it binds, and the lines that mean an item was bound
+        self.iter_targets: frozenset = frozenset()
+        self.iter_body: frozenset = frozenset()
         self.fast = None  # swap-shape lines: (container name, idx0(b), idx1(b)) evaluated at LINE-enter on the int snapshot
 
 
@@ -396,7 +399,7 @@ class _Code:
 
 
 class _Frame:
-    __slots__ = ("fr", "info", "line", "dirty", "keys", "vals", "bind", "pend", "receiver",
+    __slots__ = ("fr", "info", "line", "next_line", "dirty", "keys", "vals", "bind", "pend", "receiver",
                  # settrace backend only (3.11): exception / branch bookkeeping
                  "exc_pending", "handled", "jump_off", "propagating", "last_exc_id", "last_exc_ref")
 
@@ -404,6 +407,7 @@ class _Frame:
         self.fr = fr
         self.info = info
         self.line: int | None = None
+        self.next_line: int | None = None  # the line about to run, while the finished one is flushed
         self.dirty = False
         self.keys: dict[str, Any] = {}
         # Encoded IR values, except small ints, which are stored raw and wrapped
@@ -587,6 +591,7 @@ def _analyse(code) -> tuple[dict[int, _Line], dict[int, int], dict[int, Any], di
         elif op == "FOR_ITER":
             for_iters.add(ins.offset)
             li.range_for = True  # refined below if the iterator is not range()
+    _iteration_targets(code, lines, off_line)
     for li in lines.values():
         # Only omit induction variables of ``for x in range(...)`` (and
         # ``reversed(range(...))``) in structure mode. Other for-loops bind
@@ -594,6 +599,27 @@ def _analyse(code) -> tuple[dict[int, _Line], dict[int, int], dict[int, Any], di
         if li.range_for:
             li.range_for = (not li.mut) and ("range" in li.loads)
     return lines, jumps, jump_if, off_line, for_iters
+
+
+def _iteration_targets(code, lines: dict, off_line: dict[int, int]) -> None:
+    """Note what each ``for`` header binds and which lines prove it bound an item."""
+    ins = list(dis.get_instructions(code))
+    for k, x in enumerate(ins):
+        if x.opname != "FOR_ITER" or not isinstance(x.argval, int) or x.offset not in off_line:
+            continue
+        head = off_line[x.offset]
+        names: set[str] = set()
+        for y in ins[k + 1:]:
+            if y.opname.startswith("STORE_FAST_LOAD_FAST"):
+                names.add(y.argval[0])
+            elif y.opname.startswith(("STORE_FAST", "STORE_DEREF", "STORE_GLOBAL", "STORE_NAME")):
+                names.update(y.argval if isinstance(y.argval, tuple) else (y.argval,))
+            elif not y.opname.startswith("UNPACK_"):
+                break
+        body = {off_line[y.offset] for y in ins[k + 1:] if y.offset < x.argval and y.offset in off_line} - {head}
+        li = lines[head]
+        li.iter_targets |= names
+        li.iter_body |= body  # empty for a one-line loop: CPython reports no line per item
 
 
 # ---------------------------------------------------------------- slot hints
@@ -1494,12 +1520,14 @@ class MonitoringBackend:
         # structure detail is "frames, objects, mutations" (api.md): induction
         # variables of ``for x in range(...)`` are not structure mutations.
         skip_range_for = li.range_for and not self.lines_detail
+        # A ``for`` target is bound once per item, even to the value it already had.
+        rebound = li.iter_targets if st.next_line in li.iter_body else ()
         for scope, nm in li.stores:
             v = g.get(nm, _MISSING) if scope == "global" else fl.get(nm, _MISSING)
             old = keys.get(nm, _MISSING)
             if type(v) is int and -_MAX_SAFE <= v <= _MAX_SAFE:
                 # hot path: exact small int (loop counters)
-                if old is not _MISSING and old[0] is int and old[1] == v:
+                if old is not _MISSING and old[0] is int and old[1] == v and nm not in rebound:
                     continue
                 keys[nm] = (int, v)
                 st.vals[nm] = v
@@ -1517,7 +1545,7 @@ class MonitoringBackend:
                 continue
             k = self._key(v)
             # exact built-in scalars or ids only: no user __eq__ can run here
-            if old is not _MISSING and old[0] is k[0] and (old[1] is k[1] or old[1] == k[1]):
+            if old is not _MISSING and old[0] is k[0] and (old[1] is k[1] or old[1] == k[1]) and nm not in rebound:
                 continue
             st.keys[nm] = k
             ev = self.enc(v)
@@ -1882,7 +1910,9 @@ class MonitoringBackend:
                     if st is None:
                         return None
                 elif st.line is not None:
+                    st.next_line = ln
                     backend._flush(st, frame)
+                    st.next_line = None
                 if lines_on[0]:
                     st.line = ln
                     ev_list.append((0, len(ev_list), _now() - t0, st.fr, st.info.fid, ln))

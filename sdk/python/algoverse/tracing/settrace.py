@@ -329,7 +329,9 @@ class SettraceBackend(MonitoringBackend):
                         backend._reraise_into_handler(st, frame)
                     if st.line is not None:
                         backend._mark(st)
+                        st.next_line = frame.f_lineno
                         backend._flush(st, frame)
+                        st.next_line = None
                     ln = frame.f_lineno
                     st.line = ln
                     if lines_on[0]:
