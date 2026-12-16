@@ -3,7 +3,7 @@
  * which recognised structures (ADR-0016) get a panel, and the sentence for
  * each recognised op, read from REPLAYED state. Layout lives in engine/.
  */
-import { display, type ObjState, type State } from "./replay";
+import { display, type State } from "./replay";
 import { nodeLabel } from "./engine/layout";
 import type { IrEvent, Value } from "./types";
 import { STR_CELL, type Recognition, type SemanticOpV1, type StructureKind, type OpTarget } from "./recognize";
