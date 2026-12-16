@@ -254,7 +254,8 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       const name = Object.entries(s.frames.find((f) => f.fr === o.fr)?.locals ?? {}).find(([, value]) => refOid(value) === t0?.oid)?.[0];
       const pos = idx ?? changed?.at;
       if (name && pos !== undefined && o.op === "insert") return { label, sentence: `Insert ${shown} into ${name}[${pos}]` };
-      const where = o.op === "push" ? "onto the top" : o.op === "enqueue" ? "at the back" : idx !== undefined ? `at position ${idx}` : changed ? `at position ${changed.at}` : "";
+      const side = /\b(?:at|from) the (front|back) of a FIFO/.exec(o.why)?.[1];
+      const where = o.op === "push" ? "onto the top" : o.op === "enqueue" ? (side ? `at the ${side}` : "") : idx !== undefined ? `at position ${idx}` : changed ? `at position ${changed.at}` : "";
       return { label, sentence: `${label} ${shown}${where ? " " + where : ""}` };
     }
     case "pop": case "dequeue": case "delete": {
@@ -267,7 +268,8 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         }
       }
       const changed = idx === undefined ? oneListChange(prev?.items, obj?.kind === "list" ? obj.items : undefined) : undefined;
-      const v = idx !== undefined ? prev?.items[idx] : changed?.v ?? (o.op === "pop" ? prev?.items[prev.items.length - 1] : o.op === "dequeue" ? prev?.items[0] : undefined);
+      const side = /\bfrom the (front|back) of a FIFO/.exec(o.why)?.[1];
+      const v = idx !== undefined ? prev?.items[idx] : changed?.v ?? (o.op === "pop" || side === "back" ? prev?.items[prev.items.length - 1] : side === "front" ? prev?.items[0] : undefined);
       const shown = v ? short(before, v) : "a value";
       if (o.structure === "heap") {
         const pulled = /^extracted (.+) from a (min-heap|max-heap|heap);/.exec(o.why);
@@ -279,7 +281,7 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         if (changed && head && vkey(changed.v) === vkey(head)) return { label: "Extract", sentence: `Extract ${short(before, changed.v)} from the ${which}` };
         return { label: "Remove", sentence: `Remove ${shown} from the ${which}` };
       }
-      const where = o.op === "pop" ? " from the top" : o.op === "dequeue" ? " from the front" : "";
+      const where = o.op === "pop" ? " from the top" : o.op === "dequeue" && side ? ` from the ${side}` : "";
       return { label, sentence: `${label} ${shown}${where}` };
     }
     case "read": {
