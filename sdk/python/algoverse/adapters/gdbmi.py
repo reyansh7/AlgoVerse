@@ -35,6 +35,9 @@ from ..ir.output import OutputCapture
 
 MAX_STEPS = 20000
 MAX_LOOP_TURNS = 1000  # stops made inside one loop written on one line
+# Each turn reads again everything the loop holds, so a container it fills makes
+# the cost quadratic. This bounds the debugger queries spent on one loop's turns.
+MAX_LOOP_QUERIES = 20000
 # A copy of the program's own stdout and stderr, kept for the recording while `trace_native` runs.
 _CAPTURE: OutputCapture | None = None
 
@@ -2032,6 +2035,7 @@ def trace_native(
             probe = (scope[0], expr)
             if probe in ill_typed:
                 return None
+            queries[0] += 1
             command = f"-data-evaluate-expression {_mi_quote(expr)}"
             asked.setdefault(command, None)
             known = sess.ready.get(command)
@@ -2706,6 +2710,8 @@ def trace_native(
 
         loop_stops: dict[str, tuple[int, int]] = {}  # breakpoint number -> (the loop's line, jump target)
         loop_turns: dict[int, int] = {}
+        loop_queries: dict[int, int] = {}  # line -> debugger queries spent at its turns
+        queries = [0]  # asked of the debugger about values, so far
 
         def watch_one_line_loops() -> None:
             """Stop at every backward jump that stays on its line: a line step
@@ -2793,6 +2799,7 @@ def trace_native(
             stop = last_stop(current)
             reason = _stop_reason(stop)
             results = (stop.get("results") or {}) if stop else {}
+            queries_before = queries[0]
             if reason in {"exited-normally", "exited", "exited-signalled"} or _exit_from(current) is not None:
                 maybe = _exit_from(current)
                 if maybe is not None:
@@ -3275,7 +3282,15 @@ def trace_native(
             turned = loop_stops.get(number, (None, 0))[0]
             if turned:
                 loop_turns[turned] = loop_turns.get(turned, 0) + 1
-                if loop_turns[turned] == MAX_LOOP_TURNS:
+                loop_queries[turned] = loop_queries.get(turned, 0) + queries[0] - queries_before
+                if loop_queries[turned] >= MAX_LOOP_QUERIES:
+                    unwatch_loops(turned)
+                    log.add("gap", "observed", {
+                        "lane": 0, "reason": "max_events", "scope": "events",
+                        "detail": f"the loop written on one line (line {turned}) is not recorded turn by turn "
+                                  "any further: reading what it holds at every turn became too costly",
+                    })
+                elif loop_turns[turned] == MAX_LOOP_TURNS:
                     unwatch_loops(turned)
                     log.add("gap", "observed", {
                         "lane": 0, "reason": "max_events", "scope": "events",

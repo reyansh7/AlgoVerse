@@ -226,3 +226,29 @@ def test_the_turn_cap_says_it_counts_every_run_of_the_loop(tmp_path, monkeypatch
     (detail,) = [e["detail"] for e in events if e["k"] == "gap" and "line 5" in e.get("detail", "")]
     assert "all its runs" in detail
     assert events[-1]["complete"] is False
+
+
+GROWING = """#include <iostream>
+#include <map>
+int main() {
+    std::map<int, int> seen;
+    for (int i = 0; i < 40; i++) seen[i] = i;
+    std::cout << seen.size() << std::endl;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_loop_that_grows_costly_to_read_stops_being_followed(tmp_path, monkeypatch):
+    """Every turn reads all the loop holds again, so a filling map is quadratic."""
+    import algoverse.adapters.gdbmi as gdbmi
+
+    monkeypatch.setattr(gdbmi, "MAX_LOOP_QUERIES", 200)
+    events = _trace_here(tmp_path, GROWING, monkeypatch)
+    (detail,) = [e["detail"] for e in events if e["k"] == "gap" and "line 5" in e.get("detail", "")]
+    assert "too costly" in detail
+    assert sum(e["k"] == "line" and e["loc"]["l"] == 5 for e in events) < 40
+    # The rest of the program is still recorded.
+    assert any(e["k"] == "line" and e["loc"]["l"] == 6 for e in events)
+    assert events[-1]["complete"] is False
