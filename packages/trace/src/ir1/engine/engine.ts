@@ -18,6 +18,7 @@ import { apply, emptyState, numeric, Replay, valueKey, type State } from "../rep
 import type { IrEvent, Value } from "../types";
 import { explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
 import { causalLoc, assignsName } from "../attribution";
+import { LoopTracker, loopHeader, type Iteration } from "./loops";
 
 function scalarShown(v: Value): string {
   if (v.t === "str") return JSON.stringify(v.v);
@@ -37,6 +38,15 @@ import {
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number }
 
 const NOT_PROGRESS = new Set(["and", "or", "not", "in", "is", "if", "elif", "else", "while", "for", "len", "range", "True", "False", "None", "return", "max", "min", "Math", "std"]);
+/** `n += 1`, `n++`, `n = n + x`. `name` is an identifier the recording reported. */
+function updatesItself(line: string, name: string): boolean {
+  if (!/^[A-Za-z_]\w*$/.test(name)) return false;
+  const body = line.replace(/\/\/.*$/, "").replace(/#.*$/, "");
+  const id = `(?<![\\w.])${name}(?![\\w])`;
+  return new RegExp(`${id}\\s*(?:\\+\\+|--|[-+*/%&|^]=|//=|\\*\\*=|<<=|>>=)`).test(body)
+    || new RegExp(`(?:\\+\\+|--)\\s*${id}`).test(body)
+    || new RegExp(`${id}\\s*=(?!=)[^;]*${id}`).test(body);
+}
 function progressIdents(text: string): string[] {
   return [...text.matchAll(/\b[A-Za-z_]\w*\b/g)].map((m) => m[0]).filter((n) => !NOT_PROGRESS.has(n));
 }
@@ -64,6 +74,8 @@ export interface EngineStep {
   shift?: { oid: number; from: number; to: number };
   /** Values read and written, from the replayed frame. Absent when nothing was bound. */
   note?: StepNote;
+  /** `for` loops this step runs inside: the item each one is on. */
+  iters?: Iteration[];
 }
 
 export interface EngineOptions {
@@ -288,13 +300,18 @@ export class Engine {
     const progress = this.progressNames(events, cursors);
     const loopSeen = new Map<string, string>();
     const anchored = new Set<number>();
+    const loops = new LoopTracker(
+      (f, l) => this.lineOf(f, l),
+      (f) => { this.lineOf(f, 1); return this.sourceLines.get(f) ?? []; },
+    );
     const push = (s: Omit<EngineStep, "i">) => {
       if (this.steps.length >= maxSteps) return false;
       if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
       const live = this.pickString(state);
       this.stringAt.push(live || this.stringAt[this.stringAt.length - 1] || "");
       const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, resultText);
-      this.steps.push({ ...s, note, i: this.steps.length });
+      const running = loops.current(state);
+      this.steps.push({ ...s, note, i: this.steps.length, ...(running.length ? { iters: running.slice() } : {}) });
       anchored.add(s.seq);
       for (const op of s.ids) applyId(ids, op);
       return true;
@@ -351,6 +368,19 @@ export class Engine {
       // obj.* events carry no location: use the line the active frame is on
       const top = state.frames[state.frames.length - 1];
       const loc = e.loc ?? (top?.line !== undefined ? { f: top.fid ?? 0, l: top.line } : undefined);
+      if (e.k === "line" && e.fr !== undefined) {
+        const it = loops.step(e.fr, e.loc.f, e.loc.l, state);
+        const value = it && state.frames.find((f) => f.fr === e.fr)?.locals[it.item];
+        if (it && value) {
+          const out: IdOp[] = [];
+          reconcile(out);
+          push({
+            seq: e.seq, primitive: "pointer", label: "Next item",
+            sentence: `${it.item} = ${short(state, value, 24)} · item ${it.k + 1} of ${it.total} in ${it.source}`,
+            evidence: [e.seq], fid: e.loc.f, line: it.head, hl: [[`o:${it.oid}:${it.k}`, "current"]], ids: out,
+          });
+        }
+      }
       // A tree or linked structure that arrives as an argument is complete at the call,
       // not at the first object allocation. Starting there shows the input, not an empty frame.
       const deferInput = nodePanelOids.size > 0 && !hasFrames;
@@ -890,12 +920,19 @@ export class Engine {
     const seeds = new Set<string>(cursors);
     const last = new Map<number, Map<string, string>>();
     const assign: [string, string[]][] = [];
+    // A name an executed statement updates from its own value holds a running
+    // result: every change to it is a step, whether or not it indexes anything.
+    const accumulated = new Set<string>();
     for (const e of events) {
       if ((e.k === "line" || e.k === "branch") && e.loc) {
         const text = (this.lineOf(e.loc.f, e.loc.l) ?? "").trim();
         if (/^\s*(while|for)\b/.test(text)) for (const n of progressIdents(text)) seeds.add(n);
         const m = /^([A-Za-z_]\w*)\s*(?:\+=|-=|\*=|\/\/=|=)(?!=)\s*([^\n#]+)/.exec(text);
         if (m) assign.push([m[1], progressIdents(m[2])]);
+      }
+      if (e.k === "var.set" && e.loc) {
+        const at = causalLoc(events, e, (l) => this.lineOf(l?.f, l?.l) ?? "") ?? e.loc;
+        if (updatesItself((this.lineOf(at.f, at.l) ?? "").trim(), e.name)) accumulated.add(e.name);
       }
       if (e.k === "var.set" && e.fr !== undefined && (e.v.t === "int" || e.v.t === "str" || e.v.t === "bool")) {
         const frame = last.get(e.fr) ?? new Map<string, string>();
@@ -914,6 +951,7 @@ export class Engine {
       if (rhs.some((r) => out.has(r))) out.add(lhs);
     }
     for (const n of NOT_PROGRESS) out.delete(n);
+    for (const n of accumulated) out.add(n);
     return out;
   }
 
@@ -1018,6 +1056,8 @@ export class Engine {
     }
     if (e.k !== "var.set" || this.sameStatementOp(events, e, opAt, atIndex)) return;
     const bound = e.name;
+    const header = e.loc ? loopHeader(this.lineOf(e.loc.f, e.loc.l) ?? "") : null;
+    if (header?.item === bound && state.frames.some((f) => f.locals[header.source]?.t === "ref")) return;
     if (!progress.has(bound)) return;
     if (e.v.t !== "int" && e.v.t !== "str" && e.v.t !== "bool") return;
     const key = valueKey(e.v);
@@ -1407,6 +1447,7 @@ export class Engine {
     }
     this.pointers(state, marks);
     this.cursorMarks(state, ids, marks);
+    this.iterationMarks(step, state, ids, marks);
     const scene: Scene = { step: step.i, primitive: step.primitive, width: this.width, height: this.height, panels, marks, available: live.map((p) => p.id) };
     if (step.shift) {
       const { oid, from, to } = step.shift;
@@ -1414,6 +1455,19 @@ export class Engine {
       if (items?.[from] && items[to]) scene.transfer = { from: items[from], to: items[to] };
     }
     return scene;
+  }
+
+  /** The loop variable, under the item its loop is on, for the whole iteration. */
+  private iterationMarks(step: EngineStep, state: State, ids: Map<number, string[]>, marks: Mark[]) {
+    for (const it of step.iters ?? []) {
+      const length = state.objects.get(it.oid)?.items.length ?? 0;
+      const id = itemIds({ state, ids, hl: new Map(), panel: "" }, it.oid, length)[it.k];
+      const cell = marks.find((m) => m.id === id);
+      if (!cell) continue;
+      const taken = marks.filter((m) => m.role === "current" && m.kind === "text" && Math.abs(m.x - (cell.x + cell.w / 2)) < 1).length;
+      marks.push({ id: `iter:${it.item}`, kind: "text", panel: cell.panel, x: cell.x + cell.w / 2, y: cell.y + cell.h + 34 + taken * 14, w: 0, h: 0, label: `↑ ${it.item}`, role: "current", fs: 12, anchor: "middle" });
+      if (cell.role === "idle") cell.role = "current";
+    }
   }
 
   /** Local variables (top frame) that point at drawn nodes: small labels under the node. */

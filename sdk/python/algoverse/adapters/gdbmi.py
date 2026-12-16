@@ -2090,7 +2090,8 @@ def trace_native(
                 if length and room and length <= room < 1 << 28:
                     _clip(length)
 
-        def snapshot_arrays(fr_id: int, variables: list[dict[str, Any]], loc: dict[str, int], executed: str = "") -> None:
+        def snapshot_arrays(fr_id: int, variables: list[dict[str, Any]], loc: dict[str, int], executed: str = "",
+                            stop_line: int = 0) -> None:
             nonlocal next_oid
 
             def _publish_rust_map(fr: int, bound: str, entries: list[tuple[Any, Any]], here: dict[str, int], type_name: str = "HashMap",
@@ -2146,7 +2147,7 @@ def trace_native(
                 if not name or name.startswith("__"):
                     continue
                 if (lang in {"c", "cpp"} and str(item.get("arg")) not in {"1", "true"}
-                        and not constructed(fr_id, name, int(loc.get("l") or 0))):
+                        and not constructed(fr_id, name, stop_line or int(loc.get("l") or 0))):
                     continue
                 if lang == "rust":
                     if "hash::map::HashMap" in raw:
@@ -2903,6 +2904,10 @@ def trace_native(
                 line_no = loc.get("l")
                 executed = ""
                 reread: set[str] = set()
+                # GDB shows a store only at a later stop, so it belongs to the
+                # line this frame was last on, not to the one about to run.
+                ran_line = last_line_at.get(fr_id) if lang in {"c", "cpp"} else None
+                stored = {**loc, "l": ran_line} if ran_line else loc
                 if line_no and last_line_at.get(fr_id) != line_no:
                     prev = last_line_at.get(fr_id)
                     if lang in {"c", "cpp"} and prev and 1 <= prev <= len(src_lines):
@@ -2956,7 +2961,7 @@ def trace_native(
                     if not name or name.startswith("__") or item.get("arg") in {"1", 1, "true", True}:
                         # still snapshot arrays even if args
                         pass
-                snapshot_arrays(fr_id, variables, loc, executed)
+                snapshot_arrays(fr_id, variables, stored, executed, int(loc.get("l") or 0))
                 if lang in {"c", "cpp"}:
                     # A local pointer is followed only once a line has written
                     # it; before that it holds whatever was on the stack.
@@ -2969,7 +2974,7 @@ def trace_native(
                         or (v.get("name") in written.get(fr_id, ())
                             if str(v.get("type") or "").rstrip().endswith(("*", "* const"))
                             else constructed(fr_id, str(v.get("name")), int(loc.get("l") or 0)))
-                    ], loc, [
+                    ], stored, [
                         g for g in user_globals
                         if not book.kind(array_type(g[1])[0]) and not array_type(g[1])[0].startswith("std::")
                     ])
@@ -3002,7 +3007,7 @@ def trace_native(
                             if objects.get(key) != json.dumps(text):
                                 objects[key] = json.dumps(text)  # type: ignore[assignment]
                                 log.add("var.set", "observed", {
-                                    "lane": 0, "fr": fr_id, "loc": loc, "scope": "local", "name": name, "v": text,
+                                    "lane": 0, "fr": fr_id, "loc": stored, "scope": "local", "name": name, "v": text,
                                 })
                             continue
                     kind = typed_kind(str(item.get("type") or ""), raw)
@@ -3013,7 +3018,7 @@ def trace_native(
                         if objects.get(key) != shown_key:
                             objects[key] = shown_key  # type: ignore[assignment]
                             log.add("var.set", "observed", {
-                                "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                                "lane": 0, "fr": fr_id, "loc": stored, "scope": "local",
                                 "name": name, "v": encoded,
                             })
                         continue
@@ -3031,7 +3036,7 @@ def trace_native(
                             if objects.get(key) != json.dumps(encoded):
                                 objects[key] = json.dumps(encoded)  # type: ignore[assignment]
                                 log.add("var.set", "observed", {
-                                    "lane": 0, "fr": fr_id, "loc": loc, "scope": "local", "name": name, "v": encoded,
+                                    "lane": 0, "fr": fr_id, "loc": stored, "scope": "local", "name": name, "v": encoded,
                                 })
                         continue
                     if lang == "rust" and raw.startswith(("alloc::", "std::", "core::")):
@@ -3050,7 +3055,7 @@ def trace_native(
                         if objects.get(key) != "uninit":
                             objects[key] = "uninit"
                             log.add("var.set", "observed", {
-                                "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                                "lane": 0, "fr": fr_id, "loc": stored, "scope": "local",
                                 "name": name, "v": {"t": "none"},
                             })
                         continue
@@ -3059,7 +3064,7 @@ def trace_native(
                         if prev != parsed:
                             objects[key] = parsed  # type: ignore[assignment]
                             log.add("var.set", "observed", {
-                                "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                                "lane": 0, "fr": fr_id, "loc": stored, "scope": "local",
                                 "name": name, "v": enc_value(parsed),
                             })
                     else:
@@ -3071,7 +3076,7 @@ def trace_native(
                         if isinstance(shown, str) and objects.get(key) != shown:
                             objects[key] = shown
                             log.add("var.set", "observed", {
-                                "lane": 0, "fr": fr_id, "loc": loc, "scope": "local",
+                                "lane": 0, "fr": fr_id, "loc": stored, "scope": "local",
                                 "name": name, "v": enc_value(shown),
                             })
                 if pending_line[0] is not None:

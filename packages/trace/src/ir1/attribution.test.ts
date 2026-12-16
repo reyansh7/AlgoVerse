@@ -157,8 +157,9 @@ test("repeated updates of one variable stay separate steps", () => {
   stream.sources.set(1, { fid: 1, path: "t.cpp", text });
   stream.events = events.map((e, i) => ({ seq: i + 1, t: i + 1, p: "observed" as const, ...e }) as IrEvent);
   const a = analyse(stream);
-  const counts = a.steps.filter((s) => s.sentence.includes("count++"));
+  const counts = a.steps.filter((s) => /^count changes from/.test(s.sentence));
   assert.equal(counts.length, 6, a.steps.map((s) => s.sentence).join(" | "));
+  assert.deepEqual(counts.map((s) => [s.sentence, s.line]), [0, 1, 2, 3, 4, 5].map((n) => [`count changes from ${n} to ${n + 1}`, 2]));
   assert.ok(counts.every((s) => !s.sentence.includes("count = 1, count")));
   assert.ok(a.steps.every((s) => !/edge/i.test(s.sentence) && s.label !== "Inspect edge"));
 });

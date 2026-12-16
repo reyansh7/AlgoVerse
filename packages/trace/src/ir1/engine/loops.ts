@@ -1,0 +1,108 @@
+/**
+ * Which item of a sequence a `for` loop is on, from line events.
+ *
+ * An iteration is counted when a frame moves from a loop header into its body,
+ * so two equal items stay two iterations even though the variable's value does
+ * not change. The position is only reported while the recorded sequence holds,
+ * at that position, the value the loop variable holds. Anything else is silence.
+ */
+import { valueKey, type State } from "../replay";
+
+export interface LoopHeader { item: string; source: string }
+
+/** `for x in xs:`, `for (int x : xs)`, `for (const auto& x : xs)`. Plain names only. */
+export function loopHeader(text: string): LoopHeader | null {
+  const py = /^\s*for\s+([A-Za-z_]\w*)\s+in\s+([A-Za-z_]\w*)\s*:/.exec(text);
+  if (py) return { item: py[1], source: py[2] };
+  const c = /^\s*for\s*\(\s*[^;()]*?[\s&*>\]]([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)\s*\)/.exec(text);
+  return c ? { item: c[1], source: c[2] } : null;
+}
+
+/** Last source line (1-based) of the block the header on `head` opens. */
+export function bodyEnd(lines: string[], head: number): number {
+  const first = lines[head - 1] ?? "";
+  if (/:\s*(#.*)?$/.test(first)) {
+    const indent = first.search(/\S/);
+    let end = head;
+    for (let l = head + 1; l <= lines.length; l++) {
+      const text = lines[l - 1];
+      if (!text.trim()) continue;
+      if (text.search(/\S/) <= indent) break;
+      end = l;
+    }
+    return end;
+  }
+  const bare = (s: string) => s.replace(/\/\/.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "");
+  let depth = 0, opened = false;
+  for (let l = head; l <= lines.length; l++) {
+    for (const ch of bare(lines[l - 1])) {
+      if (ch === "{") { depth++; opened = true; }
+      else if (ch === "}") depth--;
+    }
+    if (opened && depth <= 0) return l;
+    // no brace: the body is the single statement that ends here
+    if (!opened && l > head && /;\s*$/.test(bare(lines[l - 1]))) return l;
+  }
+  return head;
+}
+
+export interface Iteration {
+  fr: number;
+  head: number;
+  end: number;
+  item: string;
+  source: string;
+  oid: number;
+  k: number;
+  total: number;
+}
+
+export class LoopTracker {
+  private last = new Map<number, number>();
+  private counts = new Map<string, number>();
+  private active = new Map<number, Iteration[]>();
+
+  constructor(private line: (fid: number, l: number) => string | undefined, private lines: (fid: number) => string[]) {}
+
+  /** Feed one executed line. Returns the iteration that starts here, if any. */
+  step(fr: number, fid: number, l: number, state: State): Iteration | null {
+    const prev = this.last.get(fr);
+    this.last.set(fr, l);
+    const running = (this.active.get(fr) ?? []).filter((it) => l >= it.head && l <= it.end);
+    this.active.set(fr, running);
+    const here = loopHeader(this.line(fid, l) ?? "");
+    // Reaching a header from above enters the loop afresh; from its body it goes round.
+    if (here && (prev === undefined || prev < l)) this.counts.delete(`${fr}:${l}`);
+    if (prev === undefined || prev === l) return null;
+    const header = loopHeader(this.line(fid, prev) ?? "");
+    if (!header) return null;
+    const end = bodyEnd(this.lines(fid), prev);
+    if (l <= prev || l > end) return null;
+    const key = `${fr}:${prev}`;
+    const k = this.counts.get(key) ?? 0;
+    this.counts.set(key, k + 1);
+    const found = this.resolve(fr, header, k, state);
+    if (!found) return null;
+    const it: Iteration = { fr, head: prev, end, item: header.item, source: header.source, k, ...found };
+    this.active.set(fr, [...running.filter((x) => x.head !== prev), it]);
+    return it;
+  }
+
+  /** The loops the innermost frame is inside right now, outermost first. */
+  current(state: State): Iteration[] {
+    const top = state.frames[state.frames.length - 1];
+    return top ? this.active.get(top.fr) ?? [] : [];
+  }
+
+  private resolve(fr: number, header: LoopHeader, k: number, state: State): { oid: number; total: number } | null {
+    const at = state.frames.findIndex((f) => f.fr === fr);
+    if (at < 0) return null;
+    const value = state.frames[at].locals[header.item];
+    let source = state.frames[at].locals[header.source];
+    for (let i = at - 1; !source && i >= 0; i--) source = state.frames[i].locals[header.source];
+    if (!value || source?.t !== "ref") return null;
+    const o = state.objects.get(source.oid);
+    if (!o || o.trunc || (o.kind !== "list" && o.kind !== "tuple") || k >= o.items.length) return null;
+    return valueKey(o.items[k]) === valueKey(value) ? { oid: source.oid, total: o.items.length } : null;
+  }
+}

@@ -491,11 +491,20 @@ export function recognize(stream: IrStream): Recognition {
     cur = null;
   };
 
+  // One statement can jump several times (`a and b`, `a or b`): consecutive branch
+  // events, in evaluation order. `superseded` holds all but the last of each run.
   const superseded = new Set<number>();
+  const chains = new Map<number, Extract<IrEvent, { k: "branch" }>[]>();
   let at = 0;
   for (let i = 0; i + 1 < events.length; i++) {
     const a = events[i], b = events[i + 1];
-    if (a.k === "branch" && b.k === "branch" && a.fr === b.fr && a.loc?.l === b.loc?.l && a.loc?.f === b.loc?.f) superseded.add(a.seq);
+    if (a.k === "branch" && b.k === "branch" && a.fr === b.fr && a.loc?.l === b.loc?.l && a.loc?.f === b.loc?.f) {
+      superseded.add(a.seq);
+      const run = chains.get(a.seq) ?? [a];
+      chains.delete(a.seq);
+      run.push(b);
+      chains.set(b.seq, run);
+    }
   }
   // Next store of each (fr, name) after index i, before the next line/exit in that frame.
   // Built once (CR-05) so selection checks do not rescan the recording per line.
@@ -599,6 +608,12 @@ export function recognize(stream: IrStream): Recognition {
         const cond = text ? conditionOf(text) : null;
         if (cond && typeof jumpIf === "boolean" && !superseded.has(e.seq)) {
           const outcome = e.dir === "taken" ? jumpIf : !jumpIf;
+          const run = chains.get(e.seq);
+          const each = run ? chainFacts(cond, run, { state, fr: e.fr, reads: [] }, derived.get(e.fr ?? -1), state) : null;
+          if (each) {
+            for (const f of each) compares.push({ seq: f.seq, lineSeq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, ...f.fact, confirmed: true });
+            break;
+          }
           const fact = compareFact(cond, outcome, { state, fr: e.fr, reads: [] }, derived.get(e.fr ?? -1), state);
           if (fact) compares.push({ seq: e.seq, lineSeq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, ...fact, confirmed: true });
         }
@@ -845,6 +860,29 @@ function liveParts(cond: string, ctx: Ctx) {
   };
   return { parts, outcome: walk(cond, 0, 0) };
 }
+/**
+ * One fact per predicate a short-circuit statement evaluated. The k-th jump is the
+ * k-th predicate the recorded values say was reached. Any disagreement between
+ * those values and a jump returns null, and only the statement's outcome is told.
+ */
+function chainFacts(cond: string, run: { seq: number; dir: string; x?: unknown }[], ctx: Ctx, der: Set<string> | undefined, state: State) {
+  const { parts } = liveParts(cond, { state: ctx.state, fr: ctx.fr, reads: [] });
+  if (parts.length !== run.length) return null;
+  const out: { seq: number; fact: NonNullable<ReturnType<typeof decideOne>> }[] = [];
+  for (let i = 0; i < run.length; i++) {
+    const jumpIf = (run[i].x as { py?: { jump_if?: boolean } } | undefined)?.py?.jump_if;
+    if (typeof jumpIf !== "boolean") return null;
+    const outcome = run[i].dir === "taken" ? jumpIf : !jumpIf;
+    // The jump already folds a leading `not`, so the outcome is the operand's.
+    const text = parts[i].text.replace(/^not\s+/, "");
+    const value = evalCond(text, { state: ctx.state, fr: ctx.fr, reads: [] });
+    if (value !== null && value !== outcome) return null;
+    const fact = decideOne(text, outcome, { state: ctx.state, fr: ctx.fr, reads: [] }, der, state);
+    if (fact) out.push({ seq: run[i].seq, fact });
+  }
+  return out.length ? out : null;
+}
+
 function decideOne(last0: string, outcome0: boolean, ctx: Ctx, der: Set<string> | undefined, state: State): { targets: OpTarget[]; text: string; partial?: boolean; values?: string; hit?: boolean } | null {
   let last = last0, outcome = outcome0;
   const neg = /^not\s+(.*)$/.exec(last);

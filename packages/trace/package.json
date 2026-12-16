@@ -25,7 +25,7 @@
   "files": ["src", "schema", "dist"],
   "sideEffects": false,
   "scripts": {
-    "test": "tsx --test $(find src -name '*.test.ts' | sort)",
+    "test": "tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "tsup src/index.ts --format esm --dts --clean --sourcemap"
   },
