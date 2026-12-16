@@ -52,6 +52,8 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -126,8 +128,10 @@ public class JavaTrace {
     private final Set<Long> expanding = new HashSet<>();
     private boolean uncaught = false;  // an exception nothing in the main thread caught
     private int steps = 0;
-    /** Lines holding a whole loop, and where each frame depth last stopped on one. */
-    private Set<Integer> loopLines;
+    /** Lines stepped by instruction, and where each frame depth last stopped on one. */
+    private Set<Integer> fineLines;
+    private Set<Integer> repeatingLines;  // of those, the ones recorded change by change
+    private final Map<Method, byte[]> bytecodes = new HashMap<>();
     private final Map<Integer, Location> onLoopLine = new HashMap<>();
     private final Map<Integer, Integer> inScope = new HashMap<>();
     private StepRequest stepping;
@@ -407,7 +411,9 @@ public class JavaTrace {
         sr.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
         sr.enable();
         stepping = sr;
-        loopLines = oneLineLoops(sourceText);
+        fineLines = oneLineLoops(sourceText);
+        repeatingLines = repeatingLines(sourceText);
+        fineLines.addAll(repeatingLines);
     }
 
     private static final Pattern LOOP_HEAD = Pattern.compile("\\b(?:for|while)\\s*\\(");
@@ -434,9 +440,71 @@ public class JavaTrace {
         return found;
     }
 
+    private static final Pattern CALL = Pattern.compile(
+        "(?<![\\w$])(?!(?:if|for|while|switch|catch|return|synchronized)\\b)[A-Za-z_$][\\w$]*\\s*\\(");
+    private static final Pattern WRITE = Pattern.compile(
+        "([A-Za-z_$][\\w$.]*(?:\\s*\\[[^\\]]*\\])*)\\s*(?:(?:[-+*/%&|^]|<<|>>>?)?=(?!=)|\\+\\+|--)");
+
     /**
-     * A line step stops once for a loop written on one line, so such a line is
-     * stepped by instruction and each jump back within it counts as a new stop.
+     * Line numbers where one statement can hide what another did: two of them
+     * make calls, or two write the same place. A swap written on one line
+     * writes different places, so it is still seen as one swap.
+     */
+    private static Set<Integer> repeatingLines(String text) {
+        Set<Integer> found = new HashSet<>();
+        String[] lines = text.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            int calling = 0;
+            Set<String> written = new HashSet<>();
+            for (String statement : statements(NOT_CODE.matcher(lines[i]).replaceAll("_"))) {
+                if (CALL.matcher(statement).find()) calling++;
+                Set<String> here = new HashSet<>();
+                Matcher write = WRITE.matcher(statement);
+                while (write.find()) here.add(write.group(1).replaceAll("\\s", ""));
+                for (String place : here) if (!written.add(place)) found.add(i + 1);
+            }
+            if (calling > 1) found.add(i + 1);
+        }
+        return found;
+    }
+
+    /** The statements of one line. The ';' of a for header does not end one; one in a lambda body does. */
+    private static List<String> statements(String code) {
+        List<String> out = new ArrayList<>();
+        Deque<Integer> outer = new ArrayDeque<>();
+        int parens = 0, from = 0;
+        for (int i = 0; i < code.length(); i++) {
+            char c = code.charAt(i);
+            if (c == '(') parens++;
+            else if (c == ')') parens--;
+            else if (c == '{') { outer.push(parens); parens = 0; }
+            else if (c == '}') parens = outer.isEmpty() ? 0 : outer.pop();
+            else if (c == ';' && parens == 0) {
+                out.add(code.substring(from, i));
+                from = i + 1;
+            }
+        }
+        out.add(code.substring(from));
+        return out;
+    }
+
+    /** Whether the instruction at {@code at} can change a variable or an object. */
+    private boolean changesState(Location at) {
+        if (!at.virtualMachine().canGetBytecodes()) return false;
+        byte[] code = bytecodes.computeIfAbsent(at.method(), Method::bytecodes);
+        long index = at.codeIndex();
+        if (index < 0 || index >= code.length) return false;
+        int op = code[(int) index] & 0xff;
+        return (op >= 0x36 && op <= 0x56)     // local and array stores
+            || op == 0x84 || op == 0xc4       // iinc, wide
+            || op == 0xb3 || op == 0xb5       // putstatic, putfield
+            || (op >= 0xb6 && op <= 0xba);    // invoke
+    }
+
+    /**
+     * A line step stops once for a line, however many statements or iterations
+     * it holds. Such a line is stepped by instruction: a jump back within it is
+     * a new stop, and what an instruction changed is recorded right after it.
      * Returns false for the instructions in between.
      */
     private boolean atStop(StepEvent se, EventRequestManager erm) {
@@ -446,15 +514,15 @@ public class JavaTrace {
         try { depth = se.thread().frameCount(); } catch (Exception e) { return true; }
         if (fine && ++fineSteps == MAX_FINE_STEPS) {
             incomplete = true;
-            addGap("max_events", "later iterations of loops written on one line were not recorded one by one");
-            loopLines.clear();
+            addGap("max_events", "later statements or loop iterations sharing one line were not recorded one by one");
+            fineLines.clear();
         }
-        boolean loopLine = isUserLocation(loc) && loopLines.contains(loc.lineNumber());
-        Location last = loopLine ? onLoopLine.put(depth, loc) : onLoopLine.remove(depth);
-        if (loopLine != fine) restep(erm, se.thread(), loopLine ? StepRequest.STEP_MIN : StepRequest.STEP_LINE);
-        boolean sameLine = loopLine && last != null && last.method().equals(loc.method())
+        boolean fineLine = isUserLocation(loc) && fineLines.contains(loc.lineNumber());
+        Location last = fineLine ? onLoopLine.put(depth, loc) : onLoopLine.remove(depth);
+        if (fineLine != fine) restep(erm, se.thread(), fineLine ? StepRequest.STEP_MIN : StepRequest.STEP_LINE);
+        boolean sameLine = fineLine && last != null && last.method().equals(loc.method())
             && last.lineNumber() == loc.lineNumber();
-        int visible = loopLine ? variablesInScope(se.thread()) : 0;
+        int visible = fineLine ? variablesInScope(se.thread()) : 0;
         Integer before = inScope.put(depth, visible);
         if (!sameLine) return true;
         int fr = framesOpen.isEmpty() ? 0 : framesOpen.get(framesOpen.size() - 1).fr();
@@ -462,8 +530,9 @@ public class JavaTrace {
             lastLineAt.remove(fr);
             return true;
         }
-        // A variable of the body exists only there: record it as it appears.
-        if (before != null && visible > before) {
+        // A variable of a loop body exists only there: record it as it appears.
+        boolean changed = repeatingLines.contains(loc.lineNumber()) && changesState(last);
+        if (changed || (before != null && visible > before)) {
             walked.clear();
             snapshotFrame(se.thread(), loc, fr);
         }

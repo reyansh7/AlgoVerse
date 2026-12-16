@@ -69,6 +69,58 @@ THROWS = """public class Main {
 }
 """
 
+WINDOW = """import java.util.*;
+
+public class Main {
+  static void slide(int[] nums, int k) {
+    Deque<Integer> window = new ArrayDeque<>();
+    for (int i = 0; i < nums.length; i++) {
+      if (!window.isEmpty() && window.peekFirst() <= i - k) window.pollFirst();
+      while (!window.isEmpty() && nums[window.peekLast()] <= nums[i]) window.pollLast();
+      window.addLast(i);
+    }
+  }
+  public static void main(String[] args) {
+    slide(new int[]{5, 4, 3, 2, 6, 1, 7}, %d);
+  }
+}
+"""
+
+COMPOUND = """import java.util.*;
+
+public class Main {
+  public static void main(String[] args) {
+    Deque<Integer> q = new ArrayDeque<>(List.of(1, 2, 3, 4, 5, 6));
+    q.pollLast(); q.pollLast();
+    q.pollFirst(); q.addLast(9); q.pollLast();
+    for (int i = 0; i < 2; i++) { q.pollLast(); q.pollLast(); }
+    int[] a = {1, 2};
+    a[0] = 7; a[1] = 8;
+    int x = 0;
+    x = 1; x = 2;
+  }
+}
+"""
+
+
+SWAPS = """public class Main {
+  public static void main(String[] args) {
+    int n = 80;
+    int[] a = new int[n];
+    for (int i = 0; i < n; i++) a[i] = n - i;
+    for (int i = 0; i < n; i++)
+      for (int j = 0; j + 1 < n - i; j++)
+        if (a[j] > a[j + 1]) {
+          int t = a[j]; a[j] = a[j + 1]; a[j + 1] = t;
+        }
+    int[] b = {1, 2, 3, 4};
+    for (int l = 0, r = 3; l < r; l++, r--) { int t = b[l]; b[l] = b[r]; b[r] = t; }
+    System.out.println(a[0] + b[0]);
+  }
+}
+"""
+
+
 def record(tmp_path: Path, source: str, timeout_s: str | None = None) -> tuple[list[dict], subprocess.CompletedProcess]:
     path = tmp_path / "Main.java"
     path.write_text(source, encoding="utf-8")
@@ -139,3 +191,66 @@ def test_an_uncaught_exception_still_unwinds(tmp_path: Path) -> None:
     events, proc = record(tmp_path, THROWS)
     assert proc.returncode == 1
     assert frames(events) == {"main": ["unwind"], "boom": ["unwind"]}
+
+
+def states(events: list[dict], oid: int) -> list[tuple[int, list]]:
+    """(line, contents) of every recorded change to one deque or array."""
+    out = []
+    items: list = []
+    for e in events:
+        if e["k"] == "obj.new" and e["oid"] == oid:
+            items = [v["v"] for v in e["snap"]["items"]]
+        elif e["k"] == "obj.mut" and e["oid"] == oid:
+            if e["op"] == "replace":
+                items = [v["v"] for v in e["snap"]["items"]]
+            elif e["op"] == "set":
+                items = list(items)
+                items[e["path"][0]] = e["v"]["v"]
+            else:
+                raise AssertionError(f"unexpected op {e['op']}")
+            out.append((e["loc"]["l"], items))
+    return out
+
+
+def made(events: list[dict], type_name: str) -> int:
+    return next(e["oid"] for e in events if e["k"] == "obj.new" and e["type"]["name"] == type_name)
+
+
+@pytest.mark.parametrize("k", [3, 7])
+def test_every_window_removal_is_its_own_change_on_its_line(tmp_path: Path, k: int) -> None:
+    nums = [5, 4, 3, 2, 6, 1, 7]
+    expected, window = [], []
+    for i, n in enumerate(nums):
+        if window and window[0] <= i - k:
+            window.pop(0)
+            expected.append((7, list(window)))
+        while window and nums[window[-1]] <= n:
+            window.pop()
+            expected.append((8, list(window)))
+        window.append(i)
+        expected.append((9, list(window)))
+    events, _ = record(tmp_path, WINDOW % k)
+    assert states(events, made(events, "java.util.ArrayDeque")) == expected
+    assert frames(events) == {"main": ["return"], "slide": ["return"]}
+    assert events[-1]["complete"] is True
+
+
+def test_statements_sharing_a_line_are_separate_changes(tmp_path: Path) -> None:
+    events, _ = record(tmp_path, COMPOUND)
+    assert states(events, made(events, "java.util.ArrayDeque")) == [
+        (6, [1, 2, 3, 4, 5]), (6, [1, 2, 3, 4]),
+        (7, [2, 3, 4]), (7, [2, 3, 4, 9]), (7, [2, 3, 4]),
+        (8, [2, 3]), (8, [2]), (8, []),
+    ]
+    assert states(events, made(events, "int[]")) == [(10, [7, 2]), (10, [7, 8])]
+    assert [e["v"]["v"] for e in events if e["k"] == "var.set" and e["name"] == "x"] == [0, 1, 2]
+    assert events[-1]["complete"] is True
+
+
+def test_lines_that_swap_are_not_stepped_by_statement(tmp_path: Path) -> None:
+    events, proc = record(tmp_path, SWAPS)
+    assert proc.stdout.split() == [b"5"]
+    assert gaps(events) == []
+    assert events[-1]["complete"] is True
+    reverse = [e for e in events if e["k"] == "obj.mut" and e["loc"]["l"] == 12]
+    assert [e["op"] for e in reverse] == ["set", "set", "set", "set"]

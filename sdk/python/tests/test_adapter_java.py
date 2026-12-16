@@ -127,11 +127,11 @@ class Main {
     refs = [e["v"] for e in events if e.get("name") in ("a", "alias") and e["k"] == "var.set"]
     assert len(refs) == 2 and refs[0] == refs[1]
     writes = [e for e in events if e["k"] == "obj.mut" and e["oid"] == refs[0]["oid"]]
-    assert [(e["old"]["v"], e["v"]["v"]) for e in writes[:3]] == [(0, 1), (1, 2), (2, 4)]
-    assert [e["loc"]["l"] for e in writes[:3]] == [6, 7, 8]
-    assert [e["x"]["attribution"]["observedAt"]["l"] for e in writes[:3]] == [7, 8, 9]
-    assert [(e["path"], e["old"]["v"], e["v"]["v"]) for e in writes[3:5]] == [([0], 4, 6), ([1], 0, 6)]
-    assert all(e["x"]["attribution"]["from"]["loc"]["l"] == 10 for e in writes[3:5])
+    assert [(e["old"]["v"], e["v"]["v"]) for e in writes[:4]] == [(0, 1), (1, 2), (2, 3), (3, 4)]
+    assert [e["loc"]["l"] for e in writes[:4]] == [6, 7, 8, 8]
+    assert [e["x"]["attribution"]["observedAt"]["l"] for e in writes[:4]] == [7, 8, 8, 9]
+    assert [(e["path"], e["old"]["v"], e["v"]["v"]) for e in writes[4:6]] == [([0], 4, 6), ([1], 0, 6)]
+    assert all(e["x"]["attribution"]["from"]["loc"]["l"] == 10 for e in writes[4:6])
     assert {e["path"][0]: e["v"]["v"] for e in writes} == {0: 8, 1: 8}
 
 
