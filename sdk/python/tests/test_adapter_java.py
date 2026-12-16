@@ -70,7 +70,7 @@ def _trace(tmp_path, source: str, stdout: str):
             continue
         attribution = event["x"]["attribution"]
         assert event["p"] == "reconstructed"
-        assert attribution["observedAt"] == event["loc"]
+        assert attribution["observedAt"]["f"] == event["loc"]["f"]  # loc: executed; observedAt: the stop
         assert "cause" not in attribution
         assert all(0 <= seq < event["seq"] for seq in attribution["evidence"])
         if event["k"] == "obj.new":
@@ -101,9 +101,9 @@ class Main {
 """, "[[0, 1], [1, 2]]")
     adds = [e for e in events if e.get("op") == "append"]
     assert [e["path"] for e in adds] == [[0], [1]]
-    assert all(e["loc"]["l"] == 5 for e in adds)
+    assert all(e["loc"]["l"] == 7 and e["x"]["attribution"]["observedAt"]["l"] == 5 for e in adds)
     assert all(events[e["x"]["attribution"]["from"]["seq"]]["loc"]["l"] == 7 for e in adds)
-    assert all(events[next(i for i, ev in enumerate(events) if ev.get("oid") == e["v"]["oid"])]["loc"]["l"] == 5
+    assert all(events[next(i for i, ev in enumerate(events) if ev.get("oid") == e["v"]["oid"])]["loc"]["l"] == 7
                for e in adds)
     assert [e["name"] for e in events if e["k"] == "var.del"].count("col") == 2
 
@@ -128,7 +128,8 @@ class Main {
     assert len(refs) == 2 and refs[0] == refs[1]
     writes = [e for e in events if e["k"] == "obj.mut" and e["oid"] == refs[0]["oid"]]
     assert [(e["old"]["v"], e["v"]["v"]) for e in writes[:3]] == [(0, 1), (1, 2), (2, 4)]
-    assert [e["loc"]["l"] for e in writes[:3]] == [7, 8, 9]
+    assert [e["loc"]["l"] for e in writes[:3]] == [6, 7, 8]
+    assert [e["x"]["attribution"]["observedAt"]["l"] for e in writes[:3]] == [7, 8, 9]
     assert [(e["path"], e["old"]["v"], e["v"]["v"]) for e in writes[3:5]] == [([0], 4, 6), ([1], 0, 6)]
     assert all(e["x"]["attribution"]["from"]["loc"]["l"] == 10 for e in writes[3:5])
     assert {e["path"][0]: e["v"]["v"] for e in writes} == {0: 8, 1: 8}
@@ -204,3 +205,32 @@ def test_java_compile_error_is_confirmed_and_does_not_run(tmp_path):
     if rec.is_file():
         text = rec.read_text(encoding="utf-8")
         assert "session.end" not in text
+
+
+def test_java_stores_are_attributed_to_the_line_that_ran(tmp_path):
+    """JDI only shows a store at the next stop. The event's location is the
+    statement that ran, not the statement about to run."""
+    events = _trace(tmp_path, """class Main {
+    static int find(int[] nums, int target) {
+        int lo = 0, hi = nums.length - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) / 2;
+            if (nums[mid] == target) return mid;
+            if (nums[mid] < target) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        return -1;
+    }
+    public static void main(String[] args) {
+        int[] nums = {1, 3, 5, 7, 9, 11};
+        System.out.println(find(nums, 7));
+    }
+}
+""", "3")
+    stores = [(e["name"], e["v"].get("v"), e["loc"]["l"]) for e in events
+              if e["k"] == "var.set" and e["name"] in ("lo", "hi", "mid")]
+    assert stores == [("lo", 0, 3), ("hi", 5, 3), ("mid", 2, 5), ("lo", 3, 7),
+                      ("mid", 4, 5), ("hi", 3, 8), ("mid", 3, 5)]
+    built = [e for e in events if e["k"] == "obj.new" and e.get("snap", {}).get("len") == 6]
+    assert [e["loc"]["l"] for e in built] == [13]
+    assert [e["loc"]["l"] for e in events if e["k"] == "var.set" and e["name"] == "nums" and e["fr"] == 1] == [13]

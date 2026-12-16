@@ -104,7 +104,10 @@ public class JavaTrace {
         final Map<String, Object> attrs = new HashMap<>();
     }
     private int curFr = 0;
+    /** The statement whose effects are being recorded. */
     private Map<String, Object> curLoc = Map.of("f", 1);
+    /** Where the debugger is stopped while it records them: usually the next statement. */
+    private Map<String, Object> stopLoc = Map.of("f", 1);
     private final Map<Integer, Integer> lastLineAt = new HashMap<>();
     private final Map<Integer, Map<String, LocalVariable>> visibleLocals = new HashMap<>();
     private static final Object NULL_VALUE = new Object();
@@ -423,7 +426,7 @@ public class JavaTrace {
         raise.put("lane", 0);
         raise.put("fr", fr);
         // Thrown inside a library: the program's line is the one that called it.
-        raise.put("loc", thrownHere ? locOf(ev.location()) : curLoc);
+        raise.put("loc", thrownHere ? locOf(ev.location()) : stopLoc);
         raise.put("exc", exc);
         addEvent("exc.raise", "observed", raise);
         if (caughtHere) {
@@ -515,14 +518,18 @@ public class JavaTrace {
             // After the snapshot, so a comparison on this line sees the values
             // the debugger is showing for it.
             sample.put("seq", seq);
-            addEvent("line", "observed", mapOf("lane", 0, "fr", fr, "loc", curLoc));
+            addEvent("line", "observed", mapOf("lane", 0, "fr", fr, "loc", stopLoc));
         }
     }
 
     private void beginSample(int fr, Location loc) {
         curFr = fr;
-        curLoc = locOf(loc);
-        sample = mapOf("fr", fr, "loc", curLoc);
+        stopLoc = locOf(loc);
+        // JDI shows a store only at a later stop. The line this frame was last
+        // on is what ran; a frame's first stop has no earlier line.
+        Integer ran = lastLineAt.get(fr);
+        curLoc = ran == null ? stopLoc : mapOf("f", 1, "l", ran);
+        sample = mapOf("fr", fr, "loc", stopLoc);
     }
 
     private void snapshotFrame(ThreadReference thread, Location loc, int fr) {
@@ -1356,7 +1363,7 @@ public class JavaTrace {
             List<Integer> evidence = new ArrayList<>();
             Integer prior = lastState.put(oid, (Integer) ev.get("seq"));
             if (prior != null) evidence.add(prior);
-            Map<String, Object> attribution = mapOf("observedAt", curLoc, "status", "unknown", "evidence", evidence);
+            Map<String, Object> attribution = mapOf("observedAt", stopLoc, "status", "unknown", "evidence", evidence);
             if (from != null && from != sample) {
                 attribution.put("status", "interval");
                 attribution.put("from", from);
