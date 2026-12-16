@@ -1149,6 +1149,9 @@ function scanReads(text: string, ctx: Ctx, reached?: string[]): { targets: OpTar
       }
     }
     if (end < 0) continue;
+    // A plain store names the element without reading it; its index expressions
+    // are still found, because the search resumes inside the brackets.
+    if (/^\s*=(?!=)/.test(body.slice(end + 1))) continue;
     const expr = body.slice(start, end + 1);
     if (/:/.test(expr)) {
       // slice load: a read of the base container as a whole

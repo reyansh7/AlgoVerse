@@ -538,13 +538,13 @@ export class Engine {
         } else if (e.how !== "yield") {
           const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "frame";
           const expand = depth === CAP_FRAMES;
-          const out = e.how === "unwind" ? leftEarly(name, e) : `${name} returns${e.v ? ` ${short(state, e.v, 12)}` : ""}`;
+          const out = e.how === "unwind" ? leftEarly(name, e) : e.v ? `${name} returns ${short(state, e.v, 12)}` : `Return from ${name}`;
           push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
             evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
         }
       } else if (e.k === "frame.exit" && e.seq > firstSeq && e.how !== "yield" && (nodePanelOids.size > 0 || returnedIndex(e.v).length > 0 || holdsText(e.fr))) {
         const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "The function";
-        const out = e.how === "unwind" ? leftEarly(name, e) : `${name} returns${e.v ? ` ${short(state, e.v, 16)}` : ""}`;
+        const out = e.how === "unwind" ? leftEarly(name, e) : e.v ? `${name} returns ${short(state, e.v, 16)}` : `Return from ${name}`;
         push({ seq: e.seq, primitive: "frame-exit", label: "Return", sentence: out, evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
       }
       // ---- semantic ops landing on this event

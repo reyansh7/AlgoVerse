@@ -10,7 +10,7 @@ import { analyse, engineOf } from "./semantics";
 import { Engine } from "./engine/engine";
 import { recognize } from "./recognize";
 import { Replay } from "./replay";
-import { layoutList } from "./engine/layout";
+import { cellText, layoutList } from "./engine/layout";
 
 const fixtureText = (name: string) => readFileSync(new URL(`../../fixtures/regress/${name}.avtrace`, import.meta.url), "utf8");
 function analysed(name: string) {
@@ -226,4 +226,27 @@ test("only a flag the program raised marks a graph node visited", () => {
   const { roles } = (engine as unknown as { graphRoles(s: unknown, step: unknown, g: unknown): { roles: Map<string, string> } })
     .graphRoles(state, { hl: [] }, { oid: 1, keys: ["i:0", "i:1"], edges: [] });
   assert.deepEqual([...roles], [["i:1", "visited"]]);
+});
+
+test("a cell shows a string's text, so a narrow cell still shows the value", () => {
+  const state = new Replay([]).seek(0);
+  const str = (v: string) => ({ t: "str" as const, v, len: v.length });
+  assert.equal(cellText(state, str("5"), 4), "5");
+  assert.equal(cellText(state, str("."), 4), ".");
+  assert.equal(cellText(state, str("path"), 10), "path");
+  assert.equal(cellText(state, str(""), 4), '""');
+  assert.equal(cellText(state, str(" "), 4), '" "');
+  assert.equal(cellText(state, int(5) as never, 4), "5");
+});
+
+test("writing an element is not narrated as reading it", () => {
+  const said = sentences("java-writes");
+  assert.deepEqual(said.filter((s) => /^Read slot/.test(s)), []);
+  assert.ok(said.some((s) => /^Read cell \[1\]\[1\]/.test(s)), "the value that is read is still read");
+});
+
+test("a return with no value is a complete sentence", () => {
+  const said = sentences("java-writes");
+  assert.deepEqual(said.filter((s) => /\breturns$/.test(s)), []);
+  assert.ok(said.includes("Return from place"), said.filter((s) => /place/.test(s)).join(" | "));
 });
