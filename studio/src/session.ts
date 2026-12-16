@@ -96,7 +96,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
       timer = null;
     }
     const n = stream.events.length;
-    const live = !stream.complete;
+    const live = !stream.ended;
     // Live first-paint: analyse a short prefix so heavy programs show marks quickly.
     // Grow only to FIRST_PAINT, then once to LIVE_PREFIX — never re-analyse every
     // SSE batch of the unbounded live stream (that starved the latency gate).
@@ -133,7 +133,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
         header: stream.header,
         sources: [...stream.sources.values()],
         received: view.events.length + (stream.header ? 1 : 0),
-        complete: stream.complete,
+        ended: stream.ended,
         corrupt: stream.corrupt,
         problems: stream.problems.slice(0, 20),
         diags: diagsOf(stream.events),
@@ -145,7 +145,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
   function schedule() {
     if (timer) return;
     const n = stream.events.length;
-    const gap = stream.complete ? 0 : n > 50_000 ? 1500 : n > 5_000 ? 500 : 120;
+    const gap = stream.ended ? 0 : n > 50_000 ? 1500 : n > 5_000 ? 500 : 120;
     const wait = Math.max(0, gap - (performance.now() - lastPost));
     timer = setTimeout(snapshot, wait);
   }
@@ -170,7 +170,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
         header: null,
         sources: load.sources,
         received: load.analysis.events,
-        complete: true,
+        ended: true,
         corrupt: false,
         problems: load.problems,
         diags: [],
@@ -202,7 +202,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
       if (m.type === "lines") {
         if (legacy) reset();
         for (const l of m.lines) if (!stream.push(l)) break;
-        if (stream.complete && timer) {
+        if (stream.ended && timer) {
           clearTimeout(timer);
           timer = null;
         }

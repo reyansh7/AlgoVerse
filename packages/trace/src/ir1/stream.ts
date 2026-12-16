@@ -82,8 +82,14 @@ export class IrStream {
     return this.header ? this.events.length : -1;
   }
 
-  get complete(): boolean {
+  /** The stream has said everything it will: nothing more is coming. */
+  get ended(): boolean {
     return !!this.end;
+  }
+
+  /** The recording covers the whole run. Only the producer can say so. */
+  get complete(): boolean {
+    return this.end?.complete === true;
   }
 
   /** Event by seq (seq 0 is the header, so events[seq - 1]). */

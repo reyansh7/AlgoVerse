@@ -211,6 +211,21 @@ export class Engine {
     return [...(o?.items ?? []), ...(o?.entries.map(([, v]) => v) ?? [])].some((v) => refOid(v) === list);
   }
 
+  /** The graph as it is drawn at the end: the one reading of it every consumer gets. */
+  graphMeta(): { oid: number; directed: boolean; nodes: { key: string; label: string }[]; edges: [string, string][] } | undefined {
+    const oid = this.panels.find((p) => p.kind === "graph")?.oids[0];
+    if (oid === undefined) return undefined;
+    const g = adjacency(this.replay.seek(this.stream.events.at(-1)?.seq ?? 0), oid, this.graphForm, this.graphEnd);
+    const arrows = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
+    const seen = new Set<string>();
+    const edges: [string, string][] = [];
+    for (const [a, b] of g.edges) {
+      const id = a < b ? `${a}|${b}` : `${b}|${a}`;
+      if (!seen.has(id)) { seen.add(id); edges.push([a, b]); }
+    }
+    return { oid, directed: g.edges.some(([a, b]) => !arrows.has(`${b}>${a}`)), nodes: g.keys.map((key) => ({ key, label: g.labels.get(key) ?? key })), edges };
+  }
+
   // ---------------------------------------------------------------- panels
   private choose(opts: EngineOptions) {
     // Generic presentation shares plan() but draws no structure panels.

@@ -12,9 +12,10 @@ import { recognize } from "./recognize";
 import { Replay } from "./replay";
 import { layoutList } from "./engine/layout";
 
+const fixtureText = (name: string) => readFileSync(new URL(`../../fixtures/regress/${name}.avtrace`, import.meta.url), "utf8");
 function analysed(name: string) {
   const stream = new IrStream();
-  stream.pushText(readFileSync(new URL(`../../fixtures/regress/${name}.avtrace`, import.meta.url), "utf8"));
+  stream.pushText(fixtureText(name));
   return analyse(stream);
 }
 const sentences = (name: string) => analysed(name).steps.map((s) => s.sentence);
@@ -181,4 +182,25 @@ test("a doubly linked list is drawn forward, without the nodes the program dropp
   assert.deepEqual(boxes.map((m) => m.label), ["0", "4", "3", "0"]);
   const edges = marks.filter((m) => m.id.startsWith("ne:")).map((m) => m.id.slice(3).split(">").map((oid) => `n:${oid}`));
   assert.deepEqual(edges, boxes.slice(0, -1).map((m, i) => [m.id, boxes[i + 1].id]));
+});
+
+test("an analysis is complete only when the recording says it is", () => {
+  const text = fixtureText("graph-returned");
+  const truncated = text.replace('"complete":true', '"complete":false');
+  assert.notEqual(truncated, text);
+  const stream = new IrStream();
+  stream.pushText(truncated);
+  assert.equal(stream.ended, true);
+  assert.equal(analyse(stream).complete, false);
+});
+
+test("graph metadata names the nodes and edges that are drawn", () => {
+  for (const name of ["edge-list-directed", "weighted-sink", "graph-returned"]) {
+    const a = analysed(name);
+    const engine = engineOf(a)!;
+    const marks = engine.sceneAt(engine.steps.length - 1).marks;
+    const drawn = (p: string) => marks.filter((m) => m.id.startsWith(p)).map((m) => m.id.split(":").slice(2).join(":")).sort();
+    assert.deepEqual(a.graph!.nodes.map((n) => n.key).sort(), drawn("g:"), name);
+    assert.deepEqual(a.graph!.edges.map(([x, y]) => [x, y].sort().join("~")).sort(), drawn("ge:").map((e) => e.split(/[>~]/).sort().join("~")).sort(), name);
+  }
 });

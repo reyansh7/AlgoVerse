@@ -253,6 +253,6 @@ def _inspect_ir1(out: dict, lines: list[str]) -> dict:
         "sources": sources,
         "lanes": len(lanes) or (1 if events else 0),
         "outcome": (end or {}).get("outcome") if end else None,
-        "complete": bool(end and end.get("complete", end.get("outcome") in {"return", "exception", "cancelled", "timeout"})),
+        "complete": bool(end and end.get("complete") is True),
     })
     return out

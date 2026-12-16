@@ -272,7 +272,7 @@ export function App() {
 
   const timeline = useMemo(() => (snap ? new Timeline(snap.analysis) : null), [snap]);
   const n = timeline?.length ?? 0;
-  const complete = !!snap?.complete;
+  const complete = !!snap?.ended;
   // Paused on the first step unless the link asks for playback.
   const autoplay = new URLSearchParams(location.search).get("autoplay") === "1";
   const pb = usePlayback(n, complete, autoplay);
@@ -699,7 +699,7 @@ export function App() {
                 <button className="ctl" onClick={pb.end} aria-label="Last step" title="Last (End)"><Icon.end /></button>
               </div>
               <div className="ctl-right">
-                <span className="meta" title="A step can group several recorded events. Raw events stops on each one. Open Evidence to inspect the inputs.">{step && !a.legacy ? `Event ${step.seq}${step.evidence.length > 1 ? ` · ${step.evidence.length} events in this step` : ""} · ` : ""}{snap!.received.toLocaleString()} events{a.gaps ? ` · ${a.gaps} gap${a.gaps > 1 ? "s" : ""}` : ""}{!complete ? " · incomplete" : ""}</span>
+                <span className="meta" title="A step can group several recorded events. Raw events stops on each one. Open Evidence to inspect the inputs.">{step && !a.legacy ? `Event ${step.seq}${step.evidence.length > 1 ? ` · ${step.evidence.length} events in this step` : ""} · ` : ""}{snap!.received.toLocaleString()} events{a.gaps ? ` · ${a.gaps} gap${a.gaps > 1 ? "s" : ""}` : ""}{!complete || !a.complete ? " · incomplete" : ""}</span>
               </div>
             </div>
           </section>
@@ -722,7 +722,7 @@ export function App() {
               </div>
               <div className="tab-body">
                 {tab === "diag" && snap && <Diagnostics snap={snap} fault={fault} />}
-                {tab === "output" && <OutputPanel output={snap?.output} complete={!!snap?.complete} />}
+                {tab === "output" && <OutputPanel output={snap?.output} complete={!!snap?.ended} />}
                 {tab === "vars" && <Vars view={stateView} />}
                 {tab === "step" && step && <Evidence step={step} events={stateView?.evidence ?? []} />}
                 {tab === "stack" && <Stack view={stateView} />}
@@ -805,7 +805,7 @@ function statusText(s: LinkStatus, complete: boolean, snap: Snapshot | null): st
   return "Local session";
 }
 function statusTitle(s: LinkStatus, complete: boolean): string {
-  if (complete) return "Program finished; the full trace is loaded.";
+  if (complete) return "Program finished; the recording is loaded.";
   if (s === "live") return "Receiving events from the running program.";
   if (s === "unreachable") return "This page cannot reach AlgoVerse. The hub for this window has exited.";
   if (s === "connecting") return "Opening the connection. Not connected yet.";

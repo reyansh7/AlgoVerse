@@ -348,44 +348,6 @@ function arrayPresentationMeta(stream: IrStream, sc: Scan, oid: number): ArrayMe
   return { oid, initial, labels, settledFrom, sortedAtEnd };
 }
 
-/** Graph node/edge meta only — no step list. Dict adjacency or list-of-lists. */
-function graphPresentationMeta(_stream: IrStream, sc: Scan, gid: number): GraphMeta {
-  const g = sc.objects.get(gid)!;
-  const adj = new Map<string, string[]>();
-  const nodes: { key: string; label: string }[] = [];
-  if (g.kind === "dict" && g.snapEntries.length) {
-    for (const [k, v] of g.snapEntries) {
-      nodes.push({ key: valueKey(k), label: display(k) });
-      if (v.t !== "ref") continue;
-      const child = sc.objects.get(v.oid);
-      if (child) adj.set(valueKey(k), child.snapItems.map((x) => valueKey(x)));
-    }
-  } else if (g.kind === "list") {
-    for (let i = 0; i < g.snapItems.length; i++) {
-      const key = `i:${i}`;
-      nodes.push({ key, label: String(i) });
-      const v = g.snapItems[i];
-      if (v?.t !== "ref") continue;
-      const child = sc.objects.get(v.oid);
-      if (child) adj.set(key, child.snapItems.map((x) => valueKey(x)));
-    }
-  }
-  const edgeSet = new Set<string>();
-  const edges: [string, string][] = [];
-  let directed = false;
-  for (const [a, list] of adj) {
-    for (const b of list) {
-      if (!adj.get(b)?.includes(a)) directed = true;
-      const id = a < b ? `${a}|${b}` : `${b}|${a}`;
-      if (!edgeSet.has(id)) {
-        edgeSet.add(id);
-        edges.push([a, b]);
-      }
-    }
-  }
-  return { oid: gid, directed, nodes, edges };
-}
-
 /**
  * Terminal evidence common to every scene: an exception that escaped the
  * traced function, or a recording gap (limit, tracer error). Appended as a
@@ -607,8 +569,7 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
       if (built) {
         // Presentation adapters: attach array/graph meta without a second step list.
         const array = aid !== null ? arrayPresentationMeta(stream, sc, aid) : undefined;
-        const graph = withFrontier !== undefined ? graphPresentationMeta(stream, sc, withFrontier) : undefined;
-        return { ...base, ...built, ...(array ? { array } : {}), ...(graph ? { graph } : {}) };
+        return { ...base, ...built, ...(array ? { array } : {}) };
       }
     }
   }
@@ -636,7 +597,7 @@ const PRIM_TONE: Record<string, Tone> = {
   highlight: "done", pointer: "look", "frame-enter": "structure", "frame-exit": "structure", expand: "structure", collapse: "structure",
 };
 
-function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; arrayOid?: number; callStack?: boolean; grain?: AnalyseOptions["grain"] }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted"> | null {
+function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; arrayOid?: number; callStack?: boolean; grain?: AnalyseOptions["grain"] }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted" | "graph"> | null {
   // end.complete is the honesty flag; stream.complete only means session.end arrived.
   const done = stream.end?.complete === true && stream.end?.outcome === "return";
   const engine = new Engine(stream, rec, { ...opts, done });
@@ -648,5 +609,6 @@ function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: numb
   if (engine.omitted) steps[steps.length - 1].tone = "gap";
   ENGINES.set(steps, engine);
   return { scene: "structures", steps, omitted: engine.omitted || undefined,
+    graph: engine.graphMeta(),
     engine: { panels: engine.panels.map((p) => ({ id: p.id, kind: p.kind, title: p.title, caption: p.caption })), width: engine.width, height: engine.height, steps: engine.steps.length } };
 }

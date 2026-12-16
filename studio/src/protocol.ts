@@ -38,7 +38,8 @@ export interface Snapshot {
   header: SessionHeader | null;
   sources: { fid: number; path: string; text?: string }[];
   received: number;
-  complete: boolean;
+  /** the stream is over; whether the recording covers the run is analysis.complete */
+  ended: boolean;
   corrupt: boolean;
   problems: string[];
   diags?: DiagView[];
