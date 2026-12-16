@@ -52,3 +52,19 @@ Re-assessed 2026-12-16 against the code, not against earlier reports.
 | mid | C++ uncaught drain respects `ALGOVERSE_RUN_TIMEOUT` with short per-continue timeout (GDB 17 hang root cause) |
 | mid | Playback `motion=full` only for intermediate-frame sampling; reduced-motion playback has its own e2e (still frames, ≤2 distinct samples, seek equality) |
 | mid | M2 e2e asserts rewritten to Engine selectors without dropping UX: 20 cells+settled; 24 circles + 10 path-role + 9 link edges; Done/Finished narration |
+
+## Findings from the independent QA run on `9b23414`
+
+Reproduced with small programs of our own before changing anything.
+
+| Finding | Status on this branch |
+|---|---|
+| Edge list drawn with invented nodes and edges | fixed; adjacency matrices had the same fault (`structure-evidence.test.ts`) |
+| Removal from the back of a deque narrated as the front | fixed for Python, Java, C++. Grouping of several mutations into one step: not examined |
+| Stale C++ list contents | not reproduced as described. Found and fixed: a global array of `std::list` read as one list (`test_cpp_abi_tagged_globals.py`) |
+| Undirected edge list drawn with arrows | fixed for edge lists. Adjacency rows with both directions already draw no arrow |
+| Missing detached objects | linked lists: fixed. Trees: still counted in a footnote |
+| Trie nodes missing | **open**: a tree whose children sit in a dict is not recognised as a tree at all |
+| Internal object ids in narration | not reproduced |
+| 20,000-step cap before the solved board | **open**: declared by a gap, not raised |
+| Overlapping segment-tree nodes, clipped infinity | **open**: not yet examined |
