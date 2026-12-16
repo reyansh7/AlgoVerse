@@ -1,8 +1,9 @@
 /**
  * Where events come from: the local hub (SSE over fetch so the token travels in
  * a header, never a query string; resumes with Last-Event-ID) or a dropped
- * .avtrace file. The token arrives in the URL fragment, is moved to
- * sessionStorage for this tab and stripped from the address bar.
+ * .avtrace file. A token in the URL fragment is moved to sessionStorage for
+ * this tab and stripped from the address bar; a one-time launch code stays
+ * there until the hub has answered for it, so a reload cannot lose it.
  */
 export type LinkStatus = "idle" | "connecting" | "live" | "reconnecting" | "complete" | "offline" | "unreachable" | "denied" | "file";
 
@@ -14,6 +15,14 @@ export function isUnreachable(err: unknown): boolean {
 }
 
 export interface HubParams { session: string | null; token: string | null; code: string | null }
+
+/** Remove a secret from the address bar, leaving the rest of the fragment. */
+function strip(key: "token" | "code") {
+  const h = new URLSearchParams(location.hash.replace(/^#/, ""));
+  if (!h.has(key)) return;
+  h.delete(key);
+  history.replaceState(null, "", `${location.pathname}${location.search}${h.toString() ? "#" + h : ""}`);
+}
 
 export function readParams(): HubParams {
   const h = new URLSearchParams(location.hash.replace(/^#/, ""));
@@ -33,11 +42,7 @@ export function readParams(): HubParams {
       token = null;
     }
   }
-  if (h.has("token") || h.has("code")) {
-    const keep = new URLSearchParams();
-    if (session) keep.set("session", session);
-    history.replaceState(null, "", `${location.pathname}${location.search}${keep.toString() ? "#" + keep : ""}`);
-  }
+  if (h.has("token")) strip("token");
   if (!session) session = null;
   return { session, token, code };
 }
@@ -47,13 +52,17 @@ export function readParams(): HubParams {
 export async function redeemCode(code: string, held: string | null): Promise<string | null> {
   try {
     const r = await fetch("/v1/redeem", { method: "POST", body: code, headers: { "Content-Type": "text/plain" }, cache: "no-store" });
-    if (!r.ok) return held;
+    if (!r.ok) {
+      strip("code"); // refused: spent or expired, and of no further use
+      return held;
+    }
     const token = String((await r.json()).token);
     try {
       sessionStorage.setItem("algoverse.token", token);
     } catch {
       /* storage disabled: keep in memory */
     }
+    strip("code");
     return token;
   } catch {
     return held;

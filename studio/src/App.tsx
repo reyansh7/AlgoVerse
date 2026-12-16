@@ -241,6 +241,11 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [workerReady, loadText]);
 
+  // Redeem at once: until then this tab holds nothing that survives a reload.
+  useEffect(() => {
+    if (params.code) redeemed.current ??= redeemCode(params.code, params.token);
+  }, [params]);
+
   // hub connection — wait for the worker so the first SSE batch is not dropped
   useEffect(() => {
     if (!workerReady) return;
