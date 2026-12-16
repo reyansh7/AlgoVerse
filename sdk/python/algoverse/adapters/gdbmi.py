@@ -2704,7 +2704,7 @@ def trace_native(
             kind = book.kind(type_text)
             return None if kind == "int" and _INT.match(raw) else kind
 
-        loop_stops: dict[str, int] = {}  # breakpoint number -> the loop's line
+        loop_stops: dict[str, tuple[int, int]] = {}  # breakpoint number -> (the loop's line, jump target)
         loop_turns: dict[int, int] = {}
 
         def watch_one_line_loops() -> None:
@@ -2728,12 +2728,13 @@ def trace_native(
                               if r.get("kind") == "^" and r.get("cls") == "done"), None)
                 read = read and found is not None
                 code.setdefault(line, []).extend((int(i["address"], 16), str(i["inst"])) for i in found or [])
-            jumps = [(line, at) for line, held in code.items() for at in backward_jumps(held, ranges[line])]
-            for (line, _), records in zip(jumps, sess.cmd_many([f"-break-insert *{at:#x}" for _, at in jumps])):
+            jumps = [(line, at, to) for line, held in code.items() for at, to in backward_jumps(held, ranges[line])]
+            inserted = sess.cmd_many([f"-break-insert *{at:#x}" for _, at, _ in jumps])
+            for (line, _, target), records in zip(jumps, inserted):
                 numbers = [str(b["number"]) for r in records
                            if isinstance(b := (r.get("results") or {}).get("bkpt"), dict) and b.get("number")]
                 read = read and bool(numbers)
-                loop_stops.update((number, line) for number in numbers)
+                loop_stops.update((number, (line, target)) for number in numbers)
             if not read:
                 log.add("gap", "observed", {
                     # Not unsupported/events: that pair is C's note and leaves a trace complete.
@@ -2743,7 +2744,7 @@ def trace_native(
 
         def unwatch_loops(line: int | None = None) -> None:
             """Remove the stops inside the loops of ``line``, or all of them."""
-            numbers = [n for n, at in loop_stops.items() if line is None or at == line]
+            numbers = [n for n, (at, _) in loop_stops.items() if line is None or at == line]
             if numbers:
                 sess.cmd("-break-delete " + " ".join(numbers))
                 for number in numbers:
@@ -2828,6 +2829,16 @@ def trace_native(
                 current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
                 steps += 1
                 continue
+
+            number = str(results.get("bkptno") or "")
+            if number in loop_stops:
+                # The stop is on the jump back, before it is decided. Only a
+                # jump taken is another turn: the last test ends the loop.
+                stepped = sess.cmd("-exec-step-instruction", running=True, timeout=run_timeout)
+                if _ptr_int(str(_stop_frame(last_stop(stepped)).get("addr") or "")) != loop_stops[number][1]:
+                    current = stepped
+                    steps += 1
+                    continue
 
             # Return value of a just-finished function
             if reason == "function-finished":
@@ -3067,7 +3078,7 @@ def trace_native(
                 ran_line = last_line_at.get(fr_id) if lang in {"c", "cpp"} else None
                 stored = {**loc, "l": ran_line} if ran_line else loc
                 # A turn of a one-line loop: the line ran again without being left.
-                turn = loop_stops.get(str(results.get("bkptno") or "")) == line_no and bool(line_no)
+                turn = bool(line_no) and loop_stops.get(number, (None, 0))[0] == line_no
                 if line_no and (turn or last_line_at.get(fr_id) != line_no):
                     prev = last_line_at.get(fr_id)
                     if lang in {"c", "cpp"} and prev and 1 <= prev <= len(src_lines):
@@ -3261,7 +3272,7 @@ def trace_native(
                     log.add("line", "observed", {"lane": 0, "fr": fr_id, "loc": pending_line[0]})
                     pending_line[0] = None
 
-            turned = loop_stops.get(str(results.get("bkptno") or ""))
+            turned = loop_stops.get(number, (None, 0))[0]
             if turned:
                 loop_turns[turned] = loop_turns.get(turned, 0) + 1
                 if loop_turns[turned] == MAX_LOOP_TURNS:

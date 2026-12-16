@@ -67,15 +67,16 @@ def line_ranges(table: list[tuple[int, int]]) -> dict[int, list[tuple[int, int]]
     return ranges
 
 
-def backward_jumps(instructions: list[tuple[int, str]], ranges: list[tuple[int, int]]) -> list[int]:
-    """Addresses of the jumps of one line that go back to an earlier place on it."""
+def backward_jumps(instructions: list[tuple[int, str]],
+                   ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """(address, target) of each jump of one line that goes back to an earlier place on it."""
     found = []
     for address, text in instructions:
         hit = _JUMP.match(text.strip())
         if hit:
             target = int(hit[1], 16)
             if target < address and any(start <= target < end for start, end in ranges):
-                found.append(address)
+                found.append((address, target))
     return found
 
 

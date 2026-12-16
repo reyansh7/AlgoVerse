@@ -71,6 +71,16 @@ def test_loops_that_cannot_be_followed_make_the_trace_incomplete(tmp_path, monke
     assert events[-1]["complete"] is False
 
 
+@needs_cxx
+def test_the_test_that_ends_a_loop_is_not_a_turn(tmp_path):
+    events, result = _record(tmp_path, "main.cpp", TWO_TURNS)
+    assert result.split() == [b"12"]
+    lines = [e["loc"]["l"] for e in events if e["k"] == "line"]
+    # Arriving, then one for each turn taken, as Java records the same program.
+    assert [lines.count(n) for n in (4, 5, 7, 8)] == [1, 3, 1, 3]
+    assert events[-1]["complete"] is True
+
+
 DEAD_ROWS = """#include <iostream>
 #include <vector>
 using namespace std;
