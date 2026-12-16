@@ -1575,6 +1575,10 @@ def trace_native(
     src_lines = src_text.splitlines()
     # Functions defined in this file. Step into those; step over library calls.
     user_fns = set(re.findall(r"(?m)^[ \t]*(?:[\w:<>,\*&]+\s+)+([A-Za-z_]\w*)\s*\(", src_text))
+    if lang == "cpp":
+        user_fns |= set(re.findall(
+            r"[{};][ \t]*(?:[\w:<>,\*&]+[\s\*&]+)+([A-Za-z_]\w*)\s*\([^;{}()]*\)\s*"
+            r"(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?\{", src_text))
     user_fns -= {"if", "for", "while", "switch", "return", "catch"}
     # Names bound to lambdas or std::function: calling one runs user code.
     lambda_names = set(re.findall(r"(?:\bauto|\bfunction\s*<[^;=]*>)\s*&?\s*([A-Za-z_]\w*)\s*(?:=\s*\[|;)", src_text))
@@ -2844,9 +2848,21 @@ def trace_native(
                     if isinstance(bkpt, dict) and bkpt.get("number"):
                         exit_stops.append(str(bkpt["number"]))
 
+        after_stops: list[str] = []  # in code that may still run after main returned
+
+        def watch_after_main() -> None:
+            """Breakpoints in the program's destructors. Its exit handlers already stop."""
+            names = {f"{name}::~{name}" for name in re.findall(r"~([A-Za-z_]\w*)\s*\(", src_text)}
+            for records in sess.cmd_many([f"-break-insert {name}" for name in sorted(names)]):
+                for record in records:
+                    bkpt = (record.get("results") or {}).get("bkpt")
+                    if isinstance(bkpt, dict) and bkpt.get("number"):
+                        after_stops.append(str(bkpt["number"]))
+
         def drop_all_stops() -> None:
             """Let the program run to its end; a stop would leave it unfinished."""
             sess.cmd("-break-delete")
+            after_stops.clear()
             loop_stops.clear()
             exit_stops.clear()
 
@@ -2913,6 +2929,16 @@ def trace_native(
                 break
             recovered = False
 
+            if str(results.get("bkptno") or "").split(".")[0] in after_stops:
+                log.add("gap", "observed", {
+                    "lane": 0, "reason": "unsupported", "scope": "values",
+                    "detail": "what destructors run after main returned do is not recorded",
+                })
+                drop_all_stops()
+                current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+                steps += 1
+                continue
+
             if str(results.get("bkptno") or "").split(".")[0] in exit_stops:
                 # With a frame of the program still on the stack, the program
                 # called it; without one, main has returned.
@@ -2930,6 +2956,7 @@ def trace_native(
                     unwatch_loops()
                     sess.cmd("-break-delete " + " ".join(exit_stops))
                     exit_stops.clear()
+                    watch_after_main()
                 current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
                 steps += 1
                 continue

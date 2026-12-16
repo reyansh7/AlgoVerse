@@ -156,3 +156,67 @@ def test_an_array_released_without_a_known_length_is_said(tmp_path, monkeypatch)
     events = _trace_here(tmp_path, UNSEEN_LENGTH, monkeypatch)
     assert [d for d in _gaps(events) if "length was not seen" in d]
     assert events[-1]["complete"] is False
+
+
+AFTER_MAIN = """#include <cstdio>
+struct G {
+    int n = 0;
+    ~G() {
+        for (int i = 0; i < 2; i++) n++;
+        printf("bye %d\\n", n);
+    }
+};
+G g;
+int main() {
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_destructors_run_after_main_are_said_to_be_missing(tmp_path, monkeypatch):
+    events = _trace_here(tmp_path, AFTER_MAIN, monkeypatch)
+    assert [d for d in _gaps(events) if "after main" in d]
+    assert events[-1]["complete"] is False
+
+
+@needs_cxx
+def test_destructors_that_only_ran_inside_main_leave_no_such_gap(tmp_path, monkeypatch):
+    source = AFTER_MAIN.replace("G g;\n", "").replace("    return 0;", "    { G g; }\n    return 0;")
+    events = _trace_here(tmp_path, source, monkeypatch)
+    assert not [d for d in _gaps(events) if "after main" in d]
+
+
+ONE_LINE_MEMBER = """struct P{int v; void bump(){ v++; } };
+int main(){
+    P{5}.bump();
+    P{6}.bump();
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_member_function_defined_on_the_line_of_its_class_has_frames(tmp_path, monkeypatch):
+    events = _trace_here(tmp_path, ONE_LINE_MEMBER, monkeypatch)
+    entered = [e["fn"]["name"] for e in events if e["k"] == "frame.enter"]
+    assert sum("bump" in name for name in entered) == 2
+
+
+HANDLER_AFTER_MAIN = """#include <cstdlib>
+int n = 0;
+void bye() {
+    n++;
+}
+int main() {
+    atexit(bye);
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_an_exit_handler_run_after_main_is_recorded(tmp_path, monkeypatch):
+    events = _trace_here(tmp_path, HANDLER_AFTER_MAIN, monkeypatch)
+    assert any(e["k"] == "line" and e["loc"]["l"] == 4 for e in events)
+    assert not _gaps(events)
