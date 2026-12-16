@@ -27,12 +27,14 @@ from pathlib import Path
 from typing import Any
 
 from .cxx_callables import find_callables, lambda_name
+from .cxx_loops import backward_jumps, line_ranges, loop_lines, through_loop
 from .cxx_objects import ObjectGraph, Places
 from .cxx_values import TypeBook, array_type, array_values, bare_type, is_handle, scalar_value, template_parts, typed_items
 from .processes import kill_tree, spawn
 from ..ir.output import OutputCapture
 
 MAX_STEPS = 20000
+MAX_LOOP_TURNS = 1000  # stops made inside one loop written on one line
 # A copy of the program's own stdout and stderr, kept for the recording while `trace_native` runs.
 _CAPTURE: OutputCapture | None = None
 
@@ -2680,6 +2682,53 @@ def trace_native(
             kind = book.kind(type_text)
             return None if kind == "int" and _INT.match(raw) else kind
 
+        loop_stops: dict[str, int] = {}  # breakpoint number -> the loop's line
+        loop_turns: dict[int, int] = {}
+
+        def watch_one_line_loops() -> None:
+            """Stop at every backward jump that stays on its line: a line step
+            alone records such a loop as if it ran once."""
+            candidates = loop_lines(src_lines)
+            if not candidates:
+                return
+            table: list[tuple[int, int]] = []
+            for rec in sess.cmd(f"-symbol-list-lines {_mi_quote(source.name)}", timeout=20.0):
+                for row in (rec.get("results") or {}).get("lines") or []:
+                    table.append((int(row["pc"], 16), int(row["line"])))
+            ranges = line_ranges(table)
+            asked_for = [(line, start, end) for line in candidates for start, end in ranges.get(line, [])]
+            answered = sess.cmd_many(
+                [f"-data-disassemble -s {start:#x} -e {end:#x} -- 0" for _, start, end in asked_for], timeout=20.0)
+            code: dict[int, list[tuple[int, str]]] = {}
+            read = bool(table)
+            for (line, _, _), records in zip(asked_for, answered):
+                found = next((r["results"].get("asm_insns") for r in records
+                              if r.get("kind") == "^" and r.get("cls") == "done"), None)
+                read = read and found is not None
+                code.setdefault(line, []).extend((int(i["address"], 16), str(i["inst"])) for i in found or [])
+            jumps = [(line, at) for line, held in code.items() for at in backward_jumps(held, ranges[line])]
+            for (line, _), records in zip(jumps, sess.cmd_many([f"-break-insert *{at:#x}" for _, at in jumps])):
+                numbers = [str(b["number"]) for r in records
+                           if isinstance(b := (r.get("results") or {}).get("bkpt"), dict) and b.get("number")]
+                read = read and bool(numbers)
+                loop_stops.update((number, line) for number in numbers)
+            if not read:
+                log.add("gap", "observed", {
+                    "lane": 0, "reason": "unsupported", "scope": "events",
+                    "detail": "the turns of loops written on one line could not be followed",
+                })
+
+        def unwatch_loops(line: int | None = None) -> None:
+            """Remove the stops inside the loops of ``line``, or all of them."""
+            numbers = [n for n, at in loop_stops.items() if line is None or at == line]
+            if numbers:
+                sess.cmd("-break-delete " + " ".join(numbers))
+                for number in numbers:
+                    del loop_stops[number]
+
+        if lang in {"c", "cpp"} and not gdb_failed and not exited_immediately:
+            watch_one_line_loops()
+
         steps = 0
         current = recs
         recovered = False
@@ -2801,6 +2850,7 @@ def trace_native(
                 # and use a short per-continue timeout so a stuck GDB cannot
                 # monopolise the Playwright budget.
                 if uncaught:
+                    unwatch_loops()
                     finished = False
                     drain_timeout = min(run_timeout, 3.0) if deadline is not None else min(run_timeout, 5.0)
                     for _ in range(64):
@@ -2972,14 +3022,18 @@ def trace_native(
                 # line this frame was last on, not to the one about to run.
                 ran_line = last_line_at.get(fr_id) if lang in {"c", "cpp"} else None
                 stored = {**loc, "l": ran_line} if ran_line else loc
-                if line_no and last_line_at.get(fr_id) != line_no:
+                # A turn of a one-line loop: the line ran again without being left.
+                turn = loop_stops.get(str(results.get("bkptno") or "")) == line_no and bool(line_no)
+                if line_no and (turn or last_line_at.get(fr_id) != line_no):
                     prev = last_line_at.get(fr_id)
                     if lang in {"c", "cpp"} and prev and 1 <= prev <= len(src_lines):
                         executed = src_lines[prev - 1]
+                        if turn and prev == line_no:
+                            executed = through_loop(executed)
                         written.setdefault(fr_id, set()).update(names_written(executed))
                         reread = line_idents(executed)
                         ran.setdefault(fr_id, set()).update(reread)
-                    if lang in {"c", "cpp"}:
+                    if lang in {"c", "cpp"} and not turn:  # a turn declares nothing anew
                         written.get(fr_id, set()).difference_update(
                             unset_on_arrival(source_line(top_user), prev is None or prev < line_no))
                     last_line_at[fr_id] = line_no
@@ -3019,6 +3073,16 @@ def trace_native(
                         first.setdefault(str(v.get("name") or ""), v)
                     # None: none of them is declared yet, so there is nothing to record.
                     variables = [v for n, v in first.items() if n not in shadowed and seen_by.get(n, True)]
+                if turn:
+                    # An array the loop is still filling for the first time holds
+                    # whatever was on the stack: it is read once the line is done.
+                    filling = line_idents(executed)
+                    variables = [
+                        v for v in variables
+                        if not (array_type(str(v.get("type") or ""))[1] and v.get("name") in filling
+                                and f"{fr_id}:{v.get('name')}" not in objects
+                                and not graph.bound(fr_id, str(v.get("name"))))
+                    ]
                 # var.set for scalar ints
                 for item in variables:
                     name = str(item.get("name") or "")
@@ -3153,6 +3217,17 @@ def trace_native(
                     log.add("line", "observed", {"lane": 0, "fr": fr_id, "loc": pending_line[0]})
                     pending_line[0] = None
 
+            turned = loop_stops.get(str(results.get("bkptno") or ""))
+            if turned:
+                loop_turns[turned] = loop_turns.get(turned, 0) + 1
+                if loop_turns[turned] == MAX_LOOP_TURNS:
+                    unwatch_loops(turned)
+                    log.add("gap", "observed", {
+                        "lane": 0, "reason": "max_events", "scope": "events",
+                        "detail": f"only the first {MAX_LOOP_TURNS} turns of the loop written on one line "
+                                  f"(line {turned}) are recorded",
+                    })
+
             # Decide the next debugger command
             steps += 1
             if in_user and top_user is not None:
@@ -3259,9 +3334,11 @@ def trace_native(
                     "scope": "events",
                     "detail": f"stopped after {MAX_STEPS} debugger steps",
                 })
+                unwatch_loops()
                 sess.cmd("-exec-continue", running=True, timeout=run_timeout)
         if gdb_failed:
             # Stepping stopped, but the program can still finish and print.
+            unwatch_loops()
             tail = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
             maybe = _exit_from(tail)
             if maybe is not None:

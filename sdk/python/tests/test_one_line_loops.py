@@ -1,7 +1,7 @@
 """A loop written on one line must not be recorded as if it ran once.
 
-Python and Java record every iteration. The GDB adapter stops once per line and
-does not yet; that is a strict xfail below until it does.
+Python, Java and C++ record every iteration. The GDB adapter stops once per line, so
+it also stops at the backward jumps of such a loop.
 """
 from __future__ import annotations
 
@@ -86,8 +86,10 @@ def test_a_long_java_one_line_loop_stops_stepping_and_says_so(tmp_path: Path) ->
     assert events[-1]["complete"] is False
 
 
-@pytest.mark.xfail(strict=True, reason="known defect: GDB stops once per line, and the trace still says complete")
 @pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="g++ and gdb not found")
-def test_cpp_records_every_iteration_or_says_it_did_not(tmp_path: Path) -> None:
+def test_cpp_records_every_iteration(tmp_path: Path) -> None:
     events = record(tmp_path, "main.cpp", CPP)
-    assert stored(events, "t") == [0, 1, 3, 6, 10] or events[-1]["complete"] is False
+    # A C++ local is "none" until a line has written it.
+    values = [e["v"]["v"] for e in events if e["k"] == "var.set" and e["name"] == "t" and e["v"]["t"] == "int"]
+    assert values == [0, 1, 3, 6, 10]
+    assert events[-1]["complete"] is True

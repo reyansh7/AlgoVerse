@@ -554,6 +554,9 @@ class ObjectGraph:
         for unread in [k for k in self._unread if k[0] == oid]:
             del self._unread[unread]
 
+    def bound(self, fr: int, name: str) -> bool:
+        return (fr, name) in self._bound
+
     def live_keys(self) -> set:
         return set(self._containers)
 
