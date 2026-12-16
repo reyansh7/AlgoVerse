@@ -1,0 +1,94 @@
+"""Only returns that happened are recorded as returns."""
+from __future__ import annotations
+
+import pytest
+
+from algoverse.adapters.c import find_gdb
+from algoverse.adapters.cpp import find_cxx
+from test_native_value_capture import _record
+
+needs_cxx = pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs a C++ compiler and gdb")
+
+EXIT = """#include <cstdlib>
+#include <iostream>
+void f(int n) {
+    std::cout << n << std::endl;
+    %s;
+}
+int main() {
+    f(1);
+    std::cout << "not reached" << std::endl;
+    return 0;
+}
+"""
+
+
+def _exits(events):
+    return [(e["how"], e.get("x")) for e in events if e["k"] == "frame.exit"]
+
+
+@needs_cxx
+@pytest.mark.parametrize("call", ["std::exit(3)", "exit(3)", "_Exit(3)"])
+def test_frames_left_by_exit_are_not_returns(tmp_path, call):
+    events, result = _record(tmp_path, "main.cpp", EXIT % call)
+    assert result.split() == [b"1"]
+    assert _exits(events) == [("unwind", {"cpp": {"exit": 3}})] * 2
+    end = events[-1]
+    assert (end["outcome"], end["exit_code"], end["complete"]) == ("return", 3, True)
+
+
+@needs_cxx
+def test_exit_with_status_zero_is_still_not_a_return(tmp_path):
+    events, _ = _record(tmp_path, "main.cpp", EXIT % "std::exit(0)")
+    assert _exits(events) == [("unwind", {"cpp": {"exit": 0}})] * 2
+    assert events[-1]["complete"] is True
+
+
+@needs_cxx
+def test_returning_from_main_is_still_a_return(tmp_path):
+    events, _ = _record(tmp_path, "main.cpp", EXIT % "(void) 0")
+    assert [how for how, _ in _exits(events)] == ["return", "return"]
+    assert events[-1]["complete"] is True
+
+
+DEEP = """int spin(int n) {
+    volatile int x = 0;
+    while (true) {
+        x = x + 1;
+    }
+    return n;
+}
+int main() {
+    return spin(1);
+}
+"""
+
+
+@needs_cxx
+def test_a_timeout_leaves_the_open_frames_open(tmp_path, monkeypatch):
+    import test_trace_fidelity
+
+    monkeypatch.setitem(test_trace_fidelity.ENV, "ALGOVERSE_RUN_TIMEOUT", "3")
+    events, _ = _record(tmp_path, "main.cpp", DEEP)
+    assert any(e["k"] == "gap" and e["reason"] == "timeout" for e in events)
+    assert not _exits(events)
+    assert events[-1]["complete"] is False
+
+
+@needs_cxx
+def test_the_step_cap_leaves_the_open_frames_open(tmp_path, monkeypatch):
+    import algoverse.adapters.gdbmi as gdbmi
+    from algoverse.adapters.cpp import run_cpp
+
+    monkeypatch.setattr(gdbmi, "MAX_STEPS", 12)
+    source = tmp_path / "main.cpp"
+    source.write_text(DEEP.replace("while (true)", "for (int i = 0; i < 50; i++)\n"), encoding="utf-8")
+    out = tmp_path / "t.avtrace"
+    monkeypatch.setenv("ALGOVERSE_OPEN", "0")
+    run_cpp(source, [], save=str(out), open_browser=False)
+    import json
+
+    events = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert any(e["k"] == "gap" and e["reason"] == "max_events" for e in events)
+    assert not _exits(events)
+    assert events[-1]["complete"] is False

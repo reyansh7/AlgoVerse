@@ -2768,6 +2768,14 @@ def trace_native(
                     if isinstance(bkpt, dict) and bkpt.get("number"):
                         exit_stops.append(str(bkpt["number"]))
 
+        def drop_all_stops() -> None:
+            """Let the program run to its end; a stop would leave it unfinished."""
+            sess.cmd("-break-delete")
+            loop_stops.clear()
+            exit_stops.clear()
+
+        exited_by_call = False
+        cut_short = False  # the recording ends while the program still runs
         if lang in {"c", "cpp"} and not gdb_failed and not exited_immediately:
             watch_one_line_loops()
             watch_exit()
@@ -2830,9 +2838,22 @@ def trace_native(
             recovered = False
 
             if str(results.get("bkptno") or "").split(".")[0] in exit_stops:
-                unwatch_loops()
-                sess.cmd("-break-delete " + " ".join(exit_stops))
-                exit_stops.clear()
+                # With a frame of the program still on the stack, the program
+                # called it; without one, main has returned.
+                frames = list_frames()
+                if user_stack(frames):
+                    sync_frames(frames, stop)
+                    exited_by_call = True
+                    if cxx_destructors or re.search(r"\b(?:atexit|at_quick_exit)\s*\(", src_text):
+                        log.add("gap", "observed", {
+                            "lane": 0, "reason": "unsupported", "scope": "values",
+                            "detail": "what destructors and atexit handlers do during exit() is not recorded",
+                        })
+                    drop_all_stops()
+                else:
+                    unwatch_loops()
+                    sess.cmd("-break-delete " + " ".join(exit_stops))
+                    exit_stops.clear()
                 current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
                 steps += 1
                 continue
@@ -3404,11 +3425,17 @@ def trace_native(
                     "scope": "events",
                     "detail": f"stopped after {MAX_STEPS} debugger steps",
                 })
-                unwatch_loops()
+                cut_short = True
+                drop_all_stops()
                 sess.cmd("-exec-continue", running=True, timeout=run_timeout)
         if gdb_failed:
             # Stepping stopped, but the program can still finish and print.
-            unwatch_loops()
+            cut_short = True
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "tracer_error", "scope": "events",
+                "detail": "the debugger could not go on stepping",
+            })
+            drop_all_stops()
             tail = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
             maybe = _exit_from(tail)
             if maybe is not None:
@@ -3477,6 +3504,10 @@ def trace_native(
             "component": "adapter",
             "data": {"category": "runtime", "certainty": "confirmed"},
         })
+        log.add("gap", "observed", {
+            "lane": 0, "reason": "tracer_error", "scope": "events", "detail": "the tracer stopped",
+        })
+        cut_short = True
         exit_code = exit_code or 1
     finally:
         try:
@@ -3494,12 +3525,14 @@ def trace_native(
         if bridge is not None:
             bridge.close()
 
-    # Close any still-open user frames
-    for name, fr_id in reversed(list(frames_open.items())):
-        ret = pending_return.get(name)
-        payload = {"lane": 0, "fr": fr_id, "how": "return"}
-        if ret is not None:
-            payload["v"] = enc_value(ret)
+    # Frames still open when the program ended. After a cap, a timeout or a
+    # tracer failure nobody saw them end, so nothing is said about them.
+    for name, fr_id in [] if cut_short or timed_out else reversed(list(frames_open.items())):
+        payload = {"lane": 0, "fr": fr_id, "how": "unwind" if exited_by_call or uncaught else "return"}
+        if exited_by_call:
+            payload["x"] = {lang: {"exit": exit_code}}
+        elif not uncaught and pending_return.get(name) is not None:
+            payload["v"] = enc_value(pending_return[name])
         log.add("frame.exit", "observed", payload)
 
     log.add("lane.end", "observed", {"lane": 0})
