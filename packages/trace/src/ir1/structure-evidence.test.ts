@@ -135,3 +135,9 @@ test("a node the program unlinked and let go of is not drawn", () => {
   const marks = layoutList({ state, panel: "p", hl: new Map(), ids: new Map() } as never, [1, 2, 3], { x: 0, y: 0, w: 600, h: 300 }, ["next"]);
   assert.deepEqual(marks.filter((m) => m.kind === "rect").map((m) => m.label).sort(), ["1", "2"]);
 });
+
+test("a program that exits is not told as one that threw", () => {
+  const said = sentences("java-system-exit");
+  assert.equal(said.filter((t) => /exception|unwind|raised/i.test(t)).length, 0, said.join(" | "));
+  assert.ok(said.some((t) => /exited with status 3/.test(t)), said.join(" | "));
+});

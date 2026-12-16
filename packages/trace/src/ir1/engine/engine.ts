@@ -14,7 +14,7 @@
  */
 import type { IrStream } from "../stream";
 import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex } from "../cursors";
-import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
+import { apply, emptyState, numeric, Replay, valueKey, type State, exitStatus } from "../replay";
 import type { IrEvent, Value } from "../types";
 import { evaluateIn, explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
 import { causalLoc, assignsName } from "../attribution";
@@ -140,6 +140,12 @@ function lightHolders(panels: { oids: number[] }[], state: State, targets: { oid
       for (const v of o.items) if (v.t === "ref" && mutated.has(v.oid)) hl.push([`o:${oid}:${valueKey(v)}`, role]);
     }
   }
+}
+
+/** A frame left without returning: an exit call ended the program, or an exception passed through. */
+function leftEarly(name: string, e: IrEvent): string {
+  const status = exitStatus(e);
+  return status === undefined ? `${name} unwinds (exception)` : `${name} ends: the program exited with status ${status}`;
 }
 
 export class Engine {
@@ -509,13 +515,13 @@ export class Engine {
         } else if (e.how !== "yield") {
           const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "frame";
           const expand = depth === CAP_FRAMES;
-          const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns${e.v ? ` ${short(state, e.v, 12)}` : ""}`;
+          const out = e.how === "unwind" ? leftEarly(name, e) : `${name} returns${e.v ? ` ${short(state, e.v, 12)}` : ""}`;
           push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
             evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
         }
       } else if (e.k === "frame.exit" && e.seq > firstSeq && e.how !== "yield" && (nodePanelOids.size > 0 || returnedIndex(e.v).length > 0 || holdsText(e.fr))) {
         const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "The function";
-        const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns${e.v ? ` ${short(state, e.v, 16)}` : ""}`;
+        const out = e.how === "unwind" ? leftEarly(name, e) : `${name} returns${e.v ? ` ${short(state, e.v, 16)}` : ""}`;
         push({ seq: e.seq, primitive: "frame-exit", label: "Return", sentence: out, evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
       }
       // ---- semantic ops landing on this event
@@ -752,7 +758,7 @@ export class Engine {
       this.calls.set(e.fr, { fr: e.fr, parent: vp, label: `${e.fn.name}(${args})`, enter: e.seq, col: 0, depth: 0 });
     } else if (e.k === "frame.exit" && e.how !== "yield") {
       const c = this.calls.get(e.fr);
-      if (c) { c.exit = e.seq; c.unwound = e.how === "unwind"; c.ret = e.v ? short(state, e.v, 8) : ""; }
+      if (c) { c.exit = e.seq; const exited = exitStatus(e) !== undefined; c.unwound = e.how === "unwind" && !exited; c.ret = exited ? "exit" : e.v ? short(state, e.v, 8) : ""; }
     }
   }
 
@@ -1335,7 +1341,7 @@ export class Engine {
       label = "Call";
       primitive = "frame-enter";
     } else if (e.k === "frame.exit") {
-      sentence = e.how === "unwind" ? "The call unwinds" : `Returns ${e.v ? short(state, e.v, 24) : ""}`.trim();
+      sentence = e.how === "unwind" ? (exitStatus(e) === undefined ? "The call unwinds" : leftEarly("The call", e)) : `Returns ${e.v ? short(state, e.v, 24) : ""}`.trim();
       label = "Return";
       primitive = "frame-exit";
     } else if (grain === "raw" && e.k === "obj.mut") {
@@ -1416,6 +1422,9 @@ export class Engine {
     const line = stepLater ? shown.line : end?.loc.l ?? hit.line;
     const endFr = end?.fr;
     if (hit.text && endFr !== undefined && hit.fr !== endFr) hit.text = `last call ${hit.text.replace(" returns ", " returned ")}`;
+    // An exit call ends the program under its open frames: that is how it ended.
+    const status = this.stream.events.flatMap((e) => (e.k === "frame.exit" ? [exitStatus(e) ?? []].flat() : []))[0];
+    if (status !== undefined) return { text: `the program exited with status ${status}`, fid, line };
     return { text: hit.text, fid, line };
   }
 

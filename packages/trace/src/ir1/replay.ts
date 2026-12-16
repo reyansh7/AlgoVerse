@@ -91,6 +91,15 @@ export function newLocals(): Record<string, Value> {
   return Object.create(null) as Record<string, Value>;
 }
 
+/** The status the program left with, when a frame was abandoned by an exit call rather than a throw. */
+export function exitStatus(e: IrEvent): number | undefined {
+  for (const lang of Object.values(e.x ?? {})) {
+    const status = (lang as { exit?: unknown } | null)?.exit;
+    if (typeof status === "number") return status;
+  }
+  return undefined;
+}
+
 export function display(v: Value | undefined): string {
   if (!v) return "?";
   switch (v.t) {
