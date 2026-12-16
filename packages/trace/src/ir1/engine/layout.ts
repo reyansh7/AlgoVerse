@@ -448,11 +448,39 @@ function pairEnds(state: State, v: Value): number[] | null {
   return nums.every((n) => n !== null && Number.isInteger(n)) ? (nums as number[]) : null;
 }
 
-export function adjacency(state: State, oid: number): { keys: string[]; labels: Map<string, string>; edges: [string, string, string?][] } {
+export type GraphForm = "rows" | "edges" | "matrix";
+
+export function adjacency(state: State, oid: number, form: GraphForm = "rows"): { keys: string[]; labels: Map<string, string>; edges: [string, string, string?][] } {
   const o = state.objects.get(oid);
   const keys: string[] = [];
   const labels = new Map<string, string>();
   const edges: [string, string, string?][] = [];
+  // Edge list: every record is one edge. Only the nodes it names exist.
+  if (form === "edges") {
+    const seen = new Set<number>();
+    for (const item of o?.items ?? []) {
+      const record = state.objects.get(refOid(item) ?? -1);
+      if (!record) continue;
+      const fields = record.kind === "dict" ? record.entries.map((e) => e[1]) : record.items;
+      const [a, b] = fields.slice(0, 2).map((x) => numeric(x));
+      if (a === null || b === null || a === undefined || b === undefined) continue;
+      seen.add(a); seen.add(b);
+      edges.push([`i:${a}`, `i:${b}`, fields[2] ? short(state, fields[2], 5) : undefined]);
+    }
+    for (const n of [...seen].sort((x, y) => x - y)) { keys.push(`i:${n}`); labels.set(`i:${n}`, String(n)); }
+    return { keys, labels, edges };
+  }
+  // Adjacency matrix: cell (i, j) is the edge from i to j, absent when zero.
+  if (form === "matrix") {
+    const rows = (o?.items ?? []).map((v) => state.objects.get(refOid(v) ?? -1)?.items ?? []);
+    rows.forEach((_, i) => { keys.push(`i:${i}`); labels.set(`i:${i}`, String(i)); });
+    rows.forEach((row, i) => row.forEach((cell, j) => {
+      const w = numeric(cell);
+      if (w === null || w === 0 || j >= rows.length) return;
+      edges.push([`i:${i}`, `i:${j}`, w === 1 ? undefined : short(state, cell, 5)]);
+    }));
+    return { keys, labels, edges };
+  }
   // Array of rows: the index is the source. A row holds neighbour ids or pairs.
   if (o?.kind === "list" && o.items.some((v) => v.t === "ref")) {
     const n = o.items.length;

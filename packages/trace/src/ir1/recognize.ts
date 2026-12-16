@@ -1351,6 +1351,7 @@ function classify(
     else for (const [, v] of o.entries) childLists.delete((v as { oid: number }).oid);
   }
   if (treeDicts.length) label("tree", treeDicts, 0.7, [], "reconstructed", "a dict maps each node to at most two children; every child has one parent");
+  let graphForm: "edge list" | "adjacency matrix" | undefined;
   // edge list: >= 3 unmutated records with two same-typed node fields, and a node-indexed container that is written
   const writtenLists = [...objs.values()].filter((o) => o.kind === "list" && (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set"));
   for (const o of objs.values()) {
@@ -1364,6 +1365,7 @@ function classify(
     const n = Math.max(...ids) + 1;
     if (Math.min(...ids) < 0 || !writtenLists.some((w) => w.items.length === n)) continue;
     graphOids.push(o.oid);
+    graphForm = "edge list";
     for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
   }
   // adjacency matrix: square, unmutated, zero diagonal, read; plus a written matrix of the same size
@@ -1375,6 +1377,7 @@ function classify(
     if (!rows.every((r, i) => num(r!.items[i]) === 0) || rows.some((r) => (mutsBy.get(r!.oid) ?? []).length)) continue;
     if (!matrixOids.some((m) => m !== o.oid && objs.get(m)!.items.length === n)) continue;
     graphOids.push(o.oid);
+    graphForm = "adjacency matrix";
     for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
   }
   // An array of adjacency rows: position i holds the edges that leave i.
@@ -1415,7 +1418,11 @@ function classify(
     }
   }
   const hasGraph = graphOids.length > 0;
-  if (hasGraph) label("graph", graphOids, 0.8, [], "reconstructed", "an adjacency structure whose entries name its own nodes");
+  // The wording is read back by the layout: the three forms are drawn differently.
+  if (hasGraph) label("graph", graphOids, 0.8, [], "reconstructed",
+    graphForm === "edge list" ? "an edge list: each record names two nodes"
+    : graphForm === "adjacency matrix" ? "an adjacency matrix: a non-zero cell joins its row and column"
+    : "an adjacency structure whose entries name its own nodes");
 
   // ---- container roles (stack / queue / heap)
   const role = new Map<number, "stack" | "queue" | "heap">();

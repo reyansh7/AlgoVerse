@@ -31,7 +31,7 @@ import { choosePanels, describe, streamHasString } from "../structures";
 import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
 import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote, type StepRead } from "./note";
 import {
-  adjacency, CAP_CELLS, CAP_FRAMES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
+  adjacency, type GraphForm, CAP_CELLS, CAP_FRAMES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
   layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
@@ -155,6 +155,7 @@ export class Engine {
   private idCheckpoints: Map<number, string[]>[] = [];
   private K = 128;
   private graphPositions?: GraphLayout["pos"];
+  private graphForm: GraphForm = "rows";
   private maxAbs = new Map<number, number>();
   private matrixCells = new Map<number, number>();
   private sourceLines = new Map<number, string[]>();
@@ -203,6 +204,8 @@ export class Engine {
     const ps = choosePanels(rec, budget);
     // Every recognised structure is tracked. The stage draws four large and
     // lists the rest. maxStructures is the only ceiling, and it is optional.
+    const graphWhy = rec.structures.find((x) => x.kind === "graph")?.why ?? "";
+    this.graphForm = graphWhy.startsWith("an edge list") ? "edges" : graphWhy.startsWith("an adjacency matrix") ? "matrix" : "rows";
     if (opts.graphOid !== undefined && opts.graphOid !== null) this.panels.push({ id: "graph", kind: "graph", oids: [opts.graphOid], title: TITLE.graph });
     for (const p of ps) {
       if (this.panels.length >= budget) break;
@@ -584,7 +587,7 @@ export class Engine {
         }
         for (const spec of touched) spec.heat = (spec.heat ?? 0) + 1;
         const role: Role = o.decision ? (o.decision.outcome ? "match" : "differ") : o.op === "compare" ? compareRole(o.why) : (OP_ROLE[o.op] ?? "focus");
-        const graphKeys = graphPanel ? new Set(adjacency(state, graphPanel.oids[0]).keys) : null;
+        const graphKeys = graphPanel ? new Set(adjacency(state, graphPanel.oids[0], this.graphForm).keys) : null;
         for (const t of o.targets) {
           const parent = this.rowParent(t.oid);
           if (parent && typeof t.path?.[0] === "number") {
@@ -713,7 +716,7 @@ export class Engine {
     }
     if (graphPanel) {
       const oid = graphPanel.oids[0];
-      const adj = adjacency(state, oid);
+      const adj = adjacency(state, oid, this.graphForm);
       this.graphPositions = layoutGraphLayers(adj.keys, adj.edges);
     }
     for (const p of this.panels) {
@@ -900,7 +903,7 @@ export class Engine {
     if (!v || !this.panels.some((p) => p.kind === "graph")) return undefined;
     const tup = state.objects.get(refOid(v) ?? -1);
     if (tup && tup.kind === "tuple") {
-      const keys = new Set(adjacency(state, this.panels.find((p) => p.kind === "graph")!.oids[0]).keys);
+      const keys = new Set(adjacency(state, this.panels.find((p) => p.kind === "graph")!.oids[0], this.graphForm).keys);
       for (const x of tup.items) if (keys.has(valueKey(x))) return valueKey(x);
       return undefined;
     }
@@ -1488,10 +1491,11 @@ export class Engine {
         case "tree": marks.push(...layoutTree(ctx, p.oids, box, p.slots ?? [])); break;
         case "graph": {
           // Keep a stable coordinate system but only draw edges that exist at this seq.
-          const adj = adjacency(state, oid);
+          const adj = adjacency(state, oid, this.graphForm);
           const pos = this.graphPositions && adj.keys.every((key) => this.graphPositions!.has(key))
             ? this.graphPositions : layoutGraphLayers(adj.keys, adj.edges);
-          const graph = { ...adj, oid, pos, directed: true };
+          // An edge list does not say which way an edge points, so none is claimed.
+          const graph = { ...adj, oid, pos, directed: this.graphForm !== "edges" };
           const { roles, order } = this.graphRoles(state, step, graph);
           marks.push(...layoutGraph(ctx, oid, graph, roles, box, order));
           break;

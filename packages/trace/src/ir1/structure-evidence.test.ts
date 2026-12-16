@@ -6,16 +6,37 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { IrStream } from "./stream";
-import { analyse } from "./semantics";
+import { analyse, engineOf } from "./semantics";
 
-function sentences(name: string): string[] {
+function analysed(name: string) {
   const stream = new IrStream();
-  for (const line of readFileSync(new URL(`../../fixtures/regress/${name}.avtrace`, import.meta.url), "utf8").split("\n")) stream.push(line);
-  return analyse(stream).steps.map((s) => s.sentence);
+  stream.pushText(readFileSync(new URL(`../../fixtures/regress/${name}.avtrace`, import.meta.url), "utf8"));
+  return analyse(stream);
+}
+const sentences = (name: string) => analysed(name).steps.map((s) => s.sentence);
+
+/** Node labels and edges ("a>b" when arrowed, "a-b" when not) of the graph on the last step. */
+function graph(name: string): { nodes: string[]; edges: string[] } {
+  const engine = engineOf(analysed(name))!;
+  const marks = engine.sceneAt(engine.steps.length - 1).marks;
+  const label = new Map(marks.filter((m) => m.kind === "circle" && m.id.startsWith("g:")).map((m) => [m.id.replace(/^g:\d+:/, ""), m.label!]));
+  const edges = marks.filter((m) => m.kind === "edge" && m.id.startsWith("ge:")).map((m) => {
+    const [a, b] = m.id.replace(/^ge:\d+:/, "").split(/[~>]/);
+    return `${label.get(a)}${m.arrow ? ">" : "-"}${label.get(b)}`;
+  });
+  return { nodes: [...label.values()].sort(), edges: edges.sort() };
 }
 
 test("a removal from the back of a deque is not narrated as a removal from the front", () => {
   const removals = sentences("deque").filter((s) => /^Dequeue/.test(s));
   // pollLast three times (lines 8), then pollFirst once.
   assert.deepEqual(removals, ["Dequeue 1 from the back", "Dequeue 2 from the back", "Dequeue 3 from the back", "Dequeue 5 from the front"], removals.join(" | "));
+});
+
+test("an edge list draws its own edges and no other node, with no direction claimed", () => {
+  assert.deepEqual(graph("edge-list"), { nodes: ["1", "2", "3"], edges: ["1-2", "1-3", "2-3"] });
+});
+
+test("an adjacency matrix draws an edge per non-zero cell, not the cell values as nodes", () => {
+  assert.deepEqual(graph("adj-matrix"), { nodes: ["0", "1", "2"], edges: ["0-1", "1-2"] });
 });
