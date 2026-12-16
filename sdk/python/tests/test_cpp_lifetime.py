@@ -37,3 +37,24 @@ def test_c_sibling_calls_do_not_share_an_object(tmp_path):
     events, _ = _record(tmp_path, "main.c", C_SIBLINGS)
     first, second = _named(events, "p")
     assert first != second
+
+
+STATUS = """#include <cstdio>
+int main() {
+    int s = 0;
+    for (int i = 0; i < 50; i++)
+        s += i;
+    printf("%d\\n", s);
+    return 2;
+}
+"""
+
+
+@needs_cxx
+def test_the_step_cap_keeps_the_exit_status(tmp_path, monkeypatch):
+    import algoverse.adapters.gdbmi as gdbmi
+
+    monkeypatch.setattr(gdbmi, "MAX_STEPS", 12)
+    events = _trace_here(tmp_path, STATUS, monkeypatch)
+    assert events[-1]["exit_code"] == 2
+    assert events[-1]["complete"] is False
