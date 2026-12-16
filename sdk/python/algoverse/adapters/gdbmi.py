@@ -2749,8 +2749,21 @@ def trace_native(
                 for number in numbers:
                     del loop_stops[number]
 
+        exit_stops: list[str] = []  # breakpoints where the process starts to end
+
+        def watch_exit() -> None:
+            """``exit`` runs when main returns too: past it, loop stops would only
+            record the destructors of globals."""
+            names = ("exit", "_exit", "_Exit", "quick_exit")
+            for records in sess.cmd_many([f"-break-insert --qualified {name}" for name in names]):
+                for record in records:
+                    bkpt = (record.get("results") or {}).get("bkpt")
+                    if isinstance(bkpt, dict) and bkpt.get("number"):
+                        exit_stops.append(str(bkpt["number"]))
+
         if lang in {"c", "cpp"} and not gdb_failed and not exited_immediately:
             watch_one_line_loops()
+            watch_exit()
 
         steps = 0
         current = recs
@@ -2807,6 +2820,14 @@ def trace_native(
                 gdb_failed = True
                 break
             recovered = False
+
+            if str(results.get("bkptno") or "").split(".")[0] in exit_stops:
+                unwatch_loops()
+                sess.cmd("-break-delete " + " ".join(exit_stops))
+                exit_stops.clear()
+                current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+                steps += 1
+                continue
 
             # Return value of a just-finished function
             if reason == "function-finished":

@@ -183,3 +183,25 @@ def test_sibling_calls_do_not_share_what_only_their_callees_saw(tmp_path):
         (oid,) = this
         # The parameter names the member itself: one live vector, one id.
         assert _bound(events, fr, "r") == {v["oid"] for v in _attribute(events, oid, "v")}
+
+
+AFTER_MAIN = """#include <iostream>
+struct G {
+    int n = 0;
+    ~G() { for (int i = 0; i < 3; i++) n += i; }
+} g;
+int main() {
+    int t = 0;
+    for (int i = 0; i < 2; i++) t += i;
+    std::cout << t << std::endl;
+    %s
+}
+"""
+
+
+@needs_cxx
+@pytest.mark.parametrize("ending", ["return 0;", ""])
+def test_loops_are_not_followed_once_main_has_returned(tmp_path, ending):
+    events, result = _record(tmp_path, "main.cpp", AFTER_MAIN % ending)
+    assert result.split() == [b"1"]
+    assert [e["fn"]["name"] for e in events if e["k"] == "frame.enter"] == ["main"]
