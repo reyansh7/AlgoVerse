@@ -448,7 +448,8 @@ function pairEnds(state: State, v: Value): number[] | null {
   return nums.every((n) => n !== null && Number.isInteger(n)) ? (nums as number[]) : null;
 }
 
-export type GraphForm = "rows" | "edges" | "matrix";
+/** Neighbour rows, one record per edge, or a square table of cells. */
+export type GraphForm = "rows" | "records" | "cells";
 
 export function adjacency(state: State, oid: number, form: GraphForm = "rows"): { keys: string[]; labels: Map<string, string>; edges: [string, string, string?][] } {
   const o = state.objects.get(oid);
@@ -456,7 +457,7 @@ export function adjacency(state: State, oid: number, form: GraphForm = "rows"): 
   const labels = new Map<string, string>();
   const edges: [string, string, string?][] = [];
   // Edge list: every record is one edge. Only the nodes it names exist.
-  if (form === "edges") {
+  if (form === "records") {
     const seen = new Set<number>();
     for (const item of o?.items ?? []) {
       const record = state.objects.get(refOid(item) ?? -1);
@@ -471,7 +472,7 @@ export function adjacency(state: State, oid: number, form: GraphForm = "rows"): 
     return { keys, labels, edges };
   }
   // Adjacency matrix: cell (i, j) is the edge from i to j, absent when zero.
-  if (form === "matrix") {
+  if (form === "cells") {
     const rows = (o?.items ?? []).map((v) => state.objects.get(refOid(v) ?? -1)?.items ?? []);
     rows.forEach((_, i) => { keys.push(`i:${i}`); labels.set(`i:${i}`, String(i)); });
     rows.forEach((row, i) => row.forEach((cell, j) => {

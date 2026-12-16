@@ -75,7 +75,7 @@ export interface Recognition {
 }
 
 // ---------------------------------------------------------------- facts
-interface Mut { seq: number; p: string; oid: number; op: string; key?: number | Value; key2?: number | Value; v?: Value; old?: Value; lenBefore: number; lenAfter?: number; existed: boolean; end?: "front" | "back" }
+interface Mut { seq: number; p: string; oid: number; op: string; key?: number | Value; key2?: number | Value; v?: Value; old?: Value; lenBefore: number; lenAfter?: number; existed: boolean; atFront?: boolean }
 interface Batch { seq: number; fr?: number; fid?: number; line?: number; muts: Mut[] }
 interface CompareFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; text: string; partial?: boolean; values?: string; hit?: boolean; confirmed?: boolean; effect?: Decision["effect"]; lineSeq?: number; narration?: string }
 interface ReadFact { seq: number; fr?: number; fid?: number; line?: number; targets: OpTarget[]; conditional: boolean; narration?: string }
@@ -590,7 +590,7 @@ export function recognize(stream: IrStream): Recognition {
             o.items.slice(1).every((v, i) => valueKey(v) === valueKey(e.snap?.items?.[i]))) {
           k0 = 0;
         }
-        const end = o?.kind === "list" && !o.trunc
+        const atFront = o?.kind === "list" && !o.trunc
           ? changedEnd(o.items, e.snap?.kind === "list" ? e.snap.items : undefined, e.op, k0, lineText(e.loc?.f, line) ?? undefined)
           : undefined;
         let existed = false;
@@ -599,7 +599,7 @@ export function recognize(stream: IrStream): Recognition {
           existed = o.entries.some((en) => valueKey(en[0]) === kk);
         }
         const lenAfter = e.op === "replace" && e.snap ? (e.snap.items ?? e.snap.entries ?? []).length : undefined;
-        cur.muts.push({ seq: e.seq, p: e.p, oid: e.oid, op: e.op, key: k0, key2: e.path?.[1], v: e.v, old: e.old, lenBefore: o ? (o.kind === "dict" || o.kind === "object" ? o.entries.length : o.items.length) : 0, lenAfter, existed, end });
+        cur.muts.push({ seq: e.seq, p: e.p, oid: e.oid, op: e.op, key: k0, key2: e.path?.[1], v: e.v, old: e.old, lenBefore: o ? (o.kind === "dict" || o.kind === "object" ? o.entries.length : o.items.length) : 0, lenAfter, existed, atFront });
         if (o && o.kind === "object" && e.op === "attr.set" && isRef(e.v)) {
           const t = state.objects.get(e.v.oid);
           if (t && typeKey(t) === typeKey(o) && k0 && (k0 as Value).t === "str") {
@@ -1774,26 +1774,26 @@ function briefValue(v: Value): string {
   return "?";
 }
 /**
- * Which end of a list one mutation changed. The contents before and after say
+ * Whether one mutation changed the front of a list (false: the back). The contents before and after say
  * it; when they cannot (one item, or equal neighbours), the method named on the
  * line does. Unknown stays unknown.
  */
-function changedEnd(before: Value[], after: Value[] | undefined, how: string, key: unknown, source: string | undefined): "front" | "back" | undefined {
+function changedEnd(before: Value[], after: Value[] | undefined, how: string, key: unknown, source: string | undefined): boolean | undefined {
   if (typeof key === "number" && (how === "pop" || how === "delete" || how === "insert")) {
-    if (key === 0 && before.length > (how === "insert" ? 0 : 1)) return "front";
-    if (key === before.length - (how === "insert" ? 0 : 1) && key > 0) return "back";
+    if (key === 0 && before.length > (how === "insert" ? 0 : 1)) return true;
+    if (key === before.length - (how === "insert" ? 0 : 1) && key > 0) return false;
   }
   if (after && Math.abs(after.length - before.length) === 1) {
     const [short, long] = after.length < before.length ? [after, before] : [before, after];
     const matches = (from: number) => short.every((v, i) => valueKey(v) === valueKey(long[i + from]));
-    const front = matches(1), back = matches(0);
-    if (front !== back) return front ? "front" : "back";
+    const first = matches(1), last = matches(0);
+    if (first !== last) return first;
   }
   const call = /(pollLast|removeLast|pop_back|addLast|offerLast|push_back|emplace_back|pollFirst|removeFirst|popleft|pop_front|poll\b|addFirst|offerFirst|appendleft|push_front|emplace_front)\s*\(/.exec(source ?? "")?.[1];
   if (!call) return undefined;
-  return /Last|_back/.test(call) ? "back" : "front";
+  return !/Last|_back/.test(call);
 }
-const endOf = (m: Mut) => (m.end ? `the ${m.end}` : "one end");
+const endOf = (m: Mut) => (m.atFront === undefined ? "one end" : m.atFront ? "the front" : "the back");
 
 function op(kind: OpKind, b: Batch, ms: Mut[], confidence: number, targets: OpTarget[], why: string): SemanticOpV1 {
   return { op: kind, p: "inferred", basis: weakest(ms.map((m) => m.p)), confidence, evidence: ms.map((m) => m.seq), targets, seq: ms[0].seq, fr: b.fr, fid: b.fid, line: b.line, why };

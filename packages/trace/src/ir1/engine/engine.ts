@@ -205,7 +205,7 @@ export class Engine {
     // Every recognised structure is tracked. The stage draws four large and
     // lists the rest. maxStructures is the only ceiling, and it is optional.
     const graphWhy = rec.structures.find((x) => x.kind === "graph")?.why ?? "";
-    this.graphForm = graphWhy.startsWith("an edge list") ? "edges" : graphWhy.startsWith("an adjacency matrix") ? "matrix" : "rows";
+    this.graphForm = graphWhy.startsWith("an edge list") ? "records" : graphWhy.startsWith("an adjacency matrix") ? "cells" : "rows";
     if (opts.graphOid !== undefined && opts.graphOid !== null) this.panels.push({ id: "graph", kind: "graph", oids: [opts.graphOid], title: TITLE.graph });
     for (const p of ps) {
       if (this.panels.length >= budget) break;
@@ -1495,7 +1495,7 @@ export class Engine {
           const pos = this.graphPositions && adj.keys.every((key) => this.graphPositions!.has(key))
             ? this.graphPositions : layoutGraphLayers(adj.keys, adj.edges);
           // An edge list does not say which way an edge points, so none is claimed.
-          const graph = { ...adj, oid, pos, directed: this.graphForm !== "edges" };
+          const graph = { ...adj, oid, pos, directed: this.graphForm !== "records" };
           const { roles, order } = this.graphRoles(state, step, graph);
           marks.push(...layoutGraph(ctx, oid, graph, roles, box, order));
           break;
