@@ -117,3 +117,13 @@ def test_a_tracer_failure_leaves_the_open_frames_open(tmp_path, monkeypatch):
     assert any(e["k"] == "gap" and e["reason"] == "tracer_error" for e in events)
     assert not _exits(events)
     assert events[-1]["complete"] is False
+
+
+def test_the_breakpoint_answer_says_where_it_landed_or_why_not() -> None:
+    from algoverse.adapters.gdbmi import _breakpoint_answer
+
+    done = [{"kind": "^", "cls": "done", "results": {"bkpt": {"addr": "<PENDING>"}}}]
+    assert _breakpoint_answer(done) == "set at <PENDING>"
+    failed = [{"kind": "^", "cls": "error", "results": {"msg": "No symbol"}}]
+    assert _breakpoint_answer(failed) == "No symbol"
+    assert _breakpoint_answer([]) == "no reply"

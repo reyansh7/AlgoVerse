@@ -1333,6 +1333,15 @@ def last_error(recs: list[dict[str, Any]]) -> str | None:
     return None
 
 
+def _breakpoint_answer(recs: list[dict[str, Any]]) -> str:
+    """What -break-insert replied: where it landed, or why it did not."""
+    for r in recs:
+        bkpt = (r.get("results") or {}).get("bkpt")
+        if isinstance(bkpt, dict):
+            return f"set at {bkpt.get('addr') or 'unknown address'}"
+    return (last_error(recs) or "no reply")[:160]
+
+
 def session_result(outcome: str, exit_code: int, events: list[dict[str, Any]]) -> tuple[str, bool]:
     """A debugger error is not a successful recording.
 
@@ -1697,11 +1706,13 @@ def trace_native(
                 entry_points.add(fn_name)
                 mark_entry(inserted)
         recs = answered[-1]
+        entry_said = [_breakpoint_answer(recs)]
         if last_error(recs):
             # Fall back to an unquoted insert or the C ABI main.
             recs = sess.cmd(f"-break-insert {entry}")
+            entry_said.append(_breakpoint_answer(recs))
             if last_error(recs) and entry != "main":
-                sess.cmd("-break-insert main")
+                entry_said.append(_breakpoint_answer(sess.cmd("-break-insert main")))
         # GDB's own stdin is the MI pipe, so an interactive inferior must be
         # attached to the real terminal. A file or a pipe is redirected.
         if interactive and sys.platform == "win32":
@@ -1744,6 +1755,7 @@ def trace_native(
         else:
             recs = sess.cmd("-exec-run", running=True, timeout=run_timeout)
         code = _exit_from(recs)
+        first_stop = _stop_reason(last_stop(recs)) or "none"
         exited_immediately = False
         gdb_failed = False
         gdb_detail = ""
@@ -3668,7 +3680,8 @@ def trace_native(
     if not any(e.get("k") == "line" for e in log.events):
         log.add("gap", "observed", {
             "lane": 0, "reason": "tracer_error", "scope": "events",
-            "detail": "no line of the program was observed",
+            # What the debugger answered tells a missing breakpoint from a missing stop.
+            "detail": f"no line of the program was observed (entry breakpoint: {'; then '.join(entry_said)}; first stop: {first_stop})",
         })
     captured, _CAPTURE = _CAPTURE, None
     if captured is not None and captured.any():
