@@ -59,7 +59,8 @@ export function short(state: State, v: Value | undefined, max = 10, seen?: Set<n
 }
 /** A node's caption: its first scalar field, in attribute order. */
 export function nodeLabel(state: State, o: ObjState): string {
-  for (const [, v] of o.entries) if (v.t !== "ref" && v.t !== "none") return short(state, v);
+  // A flag says little about which node this is, so it never names one.
+  for (const [, v] of o.entries) if (v.t !== "ref" && v.t !== "none" && v.t !== "bool") return short(state, v);
   for (const [, v] of o.entries) if (v.t === "ref" && state.objects.get(v.oid)?.kind === "tuple") return short(state, v);
   return o.type.name;
 }
@@ -275,13 +276,27 @@ export function layoutMatrix(ctx: Ctx, oid: number, box: Box): Mark[] {
 }
 
 // ------------------------------------------------------------------ linked nodes
-function childList(state: State, oid: number, slots: string[], nodes: Set<number>): (number | null)[] {
+/**
+ * The nodes each link attribute leads to, with the name of the link: the
+ * attribute itself, or the key inside a child dict. A missing direct child is
+ * ``null`` so that left and right stay apart.
+ */
+function links(state: State, oid: number, slots: string[], nodes: Set<number>): { to: number | null; name: string }[] {
   const o = state.objects.get(oid);
-  return slots.map((s) => {
+  return slots.flatMap<{ to: number | null; name: string }>((s) => {
     const r = refOid(o?.entries.find(([k]) => k.t === "str" && k.v === s)?.[1]);
-    return r !== undefined && nodes.has(r) ? r : null;
+    if (r === undefined) return [{ to: null, name: s }];
+    if (nodes.has(r)) return [{ to: r, name: s }];
+    const held = state.objects.get(r);
+    const children = !held ? [] : held.kind === "dict"
+      ? held.entries.map(([k, v]) => ({ to: refOid(v), name: k.t === "str" ? k.v : short(state, k, 4) }))
+      : held.items.map((v) => ({ to: refOid(v), name: "" }));
+    const got = children.filter((c): c is { to: number; name: string } => c.to !== undefined && nodes.has(c.to));
+    return got.length ? got : [{ to: null, name: s }];
   });
 }
+
+const childList = (state: State, oid: number, slots: string[], nodes: Set<number>): (number | null)[] => links(state, oid, slots, nodes).map((c) => c.to);
 
 /** Attributes that hold node references, first-seen order; back-pointers (child.parent) removed. */
 export function nodeSlots(state: State, nodes: Set<number>): string[] {
@@ -290,7 +305,10 @@ export function nodeSlots(state: State, nodes: Set<number>): string[] {
     for (const [k, v] of state.objects.get(oid)?.entries ?? []) {
       if (k.t !== "str") continue;
       const r = refOid(v);
-      if ((r !== undefined && nodes.has(r)) && !slots.includes(k.v)) slots.push(k.v);
+      if (r === undefined || slots.includes(k.v)) continue;
+      const held = nodes.has(r) ? undefined : state.objects.get(r);
+      const inside = held ? (held.kind === "dict" ? held.entries.map((e) => e[1]) : held.items) : [];
+      if (nodes.has(r) || inside.some((x) => nodes.has(refOid(x) ?? -1))) slots.push(k.v);
     }
   }
   const fanIn = (slot: string) => {
@@ -304,7 +322,7 @@ export function nodeSlots(state: State, nodes: Set<number>): string[] {
       const y = childList(state, oid, [sl], nodes)[0];
       if (y === null) continue;
       pairs++;
-      if (slots.some((t) => t !== sl && childList(state, y, [t], nodes)[0] === oid)) mirrored++;
+      if (slots.some((t) => t !== sl && childList(state, y, [t], nodes).includes(oid))) mirrored++;
     }
     if (!pairs || mirrored !== pairs) return false;
     const mine = fanIn(sl), other = Math.max(0, ...slots.filter((t) => t !== sl).map(fanIn));
@@ -435,8 +453,10 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   const place = (n: number, d: number): number => {
     if (seen.has(n) || seen.size >= CAP_NODES) return next;
     seen.add(n);
-    const kids = childList(state, n, slots, nodes);
-    if (binary) {
+    const found = links(state, n, slots, nodes);
+    const kids = found.map((c) => c.to);
+    // Two direct link attributes are a binary shape; a child container is not.
+    if (binary && kids.length === 2 && found.every((c, i) => c.name === slots[i])) {
       // slot order = attribute order: first child slot left, second right
       if (kids[0] !== null) { place(kids[0], d + 1); edges.push([n, kids[0], slots[0] ?? ""]); }
       const me = next++;
@@ -445,7 +465,7 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
       return me;
     }
     const xs: number[] = [];
-    kids.forEach((k, i) => { if (k !== null) { xs.push(place(k, d + 1)); edges.push([n, k, slots[i] ?? ""]); } });
+    found.forEach(({ to, name }) => { if (to !== null) { xs.push(place(to, d + 1)); edges.push([n, to, name]); } });
     const me = xs.length ? (xs[0] + xs[xs.length - 1]) / 2 : next++;
     pos.set(n, { x: me, y: d });
     return me;
@@ -469,6 +489,9 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   for (const [id, p] of pos) {
     const c = xy(p);
     out.push({ id: `n:${id}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: nodeLabel(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(10, Math.min(17, r * 0.72)) });
+    // Flags that are set on this node (end of a word, visited) are named under it.
+    const on = (state.objects.get(id)?.entries ?? []).flatMap(([k, v]) => (k.t === "str" && v.t === "bool" && v.v ? [k.v] : []));
+    if (on.length) out.push({ id: `nf:${id}`, kind: "text", panel: ctx.panel, x: c.x, y: c.y + r + 11, w: 0, h: 0, label: on.join(" "), role: "muted", fs: 10, anchor: "middle" });
   }
   const hidden = nodes.size - pos.size;
   if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });

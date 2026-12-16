@@ -4,6 +4,7 @@
  * each recognised op, read from REPLAYED state. Layout lives in engine/.
  */
 import { display, type ObjState, type State } from "./replay";
+import { nodeLabel } from "./engine/layout";
 import type { IrEvent, Value } from "./types";
 import { STR_CELL, type Recognition, type SemanticOpV1, type StructureKind, type OpTarget } from "./recognize";
 
@@ -38,7 +39,7 @@ export function streamHasString(events: IrEvent[]): boolean {
  */
 export function wantsStructureScene(rec: Recognition): boolean {
   const special = rec.structures.filter((s) => SPECIAL.has(s.kind));
-  const actingOnSpecial = rec.ops.some((o) => o.op !== "read" && special.some((s) => s.oids.length && touches(o, s.oids)));
+  const actingOnSpecial = rec.ops.some((o) => o.op !== "read" && special.some((s) => s.oids.length && (touches(o, s.oids) || touches(o, s.parts ?? []))));
   const acting = rec.ops.filter((o) => o.op !== "read" && o.targets.length > 0);
   const panels = choosePanels(rec);
   const legacy = panels.filter((p) => p.kind !== "string" && p.kind !== "set" && p.kind !== "map");
@@ -46,7 +47,8 @@ export function wantsStructureScene(rec: Recognition): boolean {
   // Legacy specialised panels keep the original coverage rule, and a newly drawn
   // map/set panel must not raise coverage enough to steal a generic object scene.
   if (actingOnSpecial) {
-    const covered = acting.filter((o) => legacy.some((p) => touches(o, p.oids))).length;
+    const parts = rec.structures.flatMap((s) => s.parts ?? []);
+    const covered = acting.filter((o) => touches(o, parts) || legacy.some((p) => touches(o, p.oids))).length;
     return acting.length > 0 && covered / acting.length >= 0.5;
   }
   // A tree or list that is only read (or only received as input) still has a shape to draw.
@@ -131,11 +133,6 @@ function short(state: State, v: Value | undefined, seen?: Set<number>): string {
   return s.length > 10 ? s.slice(0, 9) + "…" : s;
 }
 /** A node's caption: its first scalar field, in attribute order. */
-function nodeLabel(state: State, o: ObjState): string {
-  for (const [, v] of o.entries) if (v.t !== "ref" && v.t !== "none") return short(state, v);
-  for (const [, v] of o.entries) if (v.t === "ref" && state.objects.get(v.oid)?.kind === "tuple") return short(state, v);
-  return o.type.name;
-}
 function vkey(v: Value): string {
   if (v.t === "ref") return `ref:${v.oid}`;
   if (v.t === "int" || v.t === "float") return `${v.t}:${"v" in v ? v.v : v.s}`;

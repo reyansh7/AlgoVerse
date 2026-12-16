@@ -87,3 +87,12 @@ test("a plan cut at the step cap ends on the last recorded state, and says what 
   const cells = engine.sceneAt(engine.steps.length - 1).marks.filter((m) => m.kind === "rect" && m.panel.startsWith("array")).map((m) => m.label);
   assert.deepEqual(cells, ["0", "4", "1", "2", "3", "1"]);
 });
+
+test("a tree whose children sit in a dict is drawn, edge by edge", () => {
+  const engine = engineOf(analysed("trie-dict-children"));
+  assert.ok(engine, "no structure scene");
+  const marks = engine!.sceneAt(engine!.steps.length - 1).marks;
+  // root, c-a-t, r, d-o
+  assert.equal(marks.filter((m) => m.kind === "circle").length, 7);
+  assert.equal(marks.filter((m) => m.kind === "edge").length, 6);
+});

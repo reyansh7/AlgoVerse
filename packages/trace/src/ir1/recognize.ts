@@ -67,6 +67,8 @@ export interface StructureLabel {
   confidence: number;
   evidence: number[];
   why: string;
+  /** containers that hold the structure's own links: a write to one is a write to the structure */
+  parts?: number[];
 }
 
 export interface Recognition {
@@ -1287,6 +1289,7 @@ function classify(
     if (oids.length >= 2) {
       const ev = oids.flatMap((oid) => (mutsBy.get(oid) ?? []).filter((m) => m.op === "attr.set" && isRef(m.v)).map((m) => m.seq));
       label(kind, oids, 0.85, ev, "reconstructed", kind === "tree" ? "objects of one type link to several objects of their own type (directly, or through a dict/list of children)" : "objects of one type link to one object of their own type (or a mutual next/prev pair)");
+      if (kind === "tree" && treeEdgeContainers.size) structures.at(-1)!.parts = [...treeEdgeContainers];
     }
   }
 
