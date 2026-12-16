@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from algoverse.toolchain import find_cxx, find_gdb
+from algoverse.adapters.c import find_gdb
+from algoverse.adapters.cpp import find_cxx
 
 SOURCE = """\
 #include <iostream>

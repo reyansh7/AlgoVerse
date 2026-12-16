@@ -3896,6 +3896,8 @@ def _cxx_container(evaluate, name: str, type_text: str = "") -> tuple[list[Any],
         if args:
             return _std_bitset(evaluate, name, args[0])
         return _std_tuple(evaluate, name, _tmpl_args(type_text, "tuple") or [])
+    if type_text.strip().rstrip("& ").endswith("]"):
+        return None  # an array of containers is not one: ``list<int> [3]``
     if _PLAIN_VECTOR.match(type_text):
         # The debugger already named the layout; skip probing the others.
         seq = _cxx_vector(evaluate, name)
