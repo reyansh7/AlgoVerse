@@ -1,0 +1,39 @@
+"""What has died is not what later lives at its address, and nothing run goes unsaid."""
+
+from __future__ import annotations
+
+import pytest
+
+from algoverse.adapters.c import find_gdb
+from algoverse.adapters.cpp import find_cxx
+from test_cpp_review_findings import _trace_here
+from test_native_value_capture import _record
+
+needs_cxx = pytest.mark.skipif(not find_cxx() or not find_gdb(), reason="needs g++ and gdb")
+
+
+def _named(events, name):
+    """The object ids ``name`` pointed at, in the order it did."""
+    return [e["v"]["oid"] for e in events if e["k"] == "var.set" and e["name"] == name and e["v"]["t"] == "ref"]
+
+
+def _gaps(events):
+    return [e["detail"] for e in events if e["k"] == "gap"]
+
+
+C_SIBLINGS = """struct P { int v; };
+void touch(struct P* p) { p->v++; }
+void one(int n) { struct P s = {n}; touch(&s); }
+int main() {
+    one(1);
+    one(2);
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_c_sibling_calls_do_not_share_an_object(tmp_path):
+    events, _ = _record(tmp_path, "main.c", C_SIBLINGS)
+    first, second = _named(events, "p")
+    assert first != second

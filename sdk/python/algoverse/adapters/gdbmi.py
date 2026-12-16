@@ -2660,7 +2660,7 @@ def trace_native(
                     if caller_id is not None:
                         refresh_caller(users[1], caller_id, frame_stem(fr))
                 frames_open[name] = fr_id
-                if lang == "cpp" and len(entering) == 1:
+                if lang in {"c", "cpp"} and len(entering) == 1:
                     # Read at this stop, so the frame is the one just entered.
                     found = _ptr_int(evaluate("$sp"))
                     if found:
@@ -3445,7 +3445,9 @@ def trace_native(
                 })
                 cut_short = True
                 drop_all_stops()
-                sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+                maybe = _exit_from(sess.cmd("-exec-continue", running=True, timeout=run_timeout))
+                if maybe is not None:
+                    exit_code = maybe
         if gdb_failed:
             # Stepping stopped, but the program can still finish and print.
             cut_short = True
