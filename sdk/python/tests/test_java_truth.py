@@ -51,7 +51,7 @@ SLEEPS = """public class Main {
 
 EXITS = """public class Main {
   static void stop() {
-    System.exit(0);
+    System.exit(3);
   }
   public static void main(String[] args) {
     stop();
@@ -181,10 +181,12 @@ def test_a_timeout_leaves_open_frames_open(tmp_path: Path) -> None:
     assert events[-1]["complete"] is False
 
 
-def test_system_exit_is_not_a_return(tmp_path: Path) -> None:
+def test_system_exit_unwinds_and_returns_nothing(tmp_path: Path) -> None:
     events, proc = record(tmp_path, EXITS)
-    assert proc.returncode == 0
-    assert frames(events) == {"main": [], "stop": []}
+    assert proc.returncode == 3
+    assert frames(events) == {"main": ["unwind"], "stop": ["unwind"]}
+    assert [e["x"]["java"]["exit"] for e in events if e["k"] == "frame.exit"] == [3, 3]
+    assert events[-1]["complete"] is True
 
 
 def test_an_uncaught_exception_still_unwinds(tmp_path: Path) -> None:

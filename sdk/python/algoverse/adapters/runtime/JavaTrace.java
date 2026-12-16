@@ -135,6 +135,7 @@ public class JavaTrace {
     private final Map<Integer, Location> onLoopLine = new HashMap<>();
     private final Map<Integer, Integer> inScope = new HashMap<>();
     private StepRequest stepping;
+    private BreakpointRequest exitRequest;
     private boolean capped = false;
     private boolean failed = false;  // the tracer itself threw and stopped following
     private boolean incomplete = false;
@@ -276,7 +277,9 @@ public class JavaTrace {
                         continue;
                     }
                     if (ev instanceof BreakpointEvent bp) {
-                        if (!started) {
+                        if (bp.request() == exitRequest) {
+                            onExit(bp.thread());
+                        } else if (!started) {
                             started = true;
                             cpr.disable();
                             setupRequests(erm, bp.thread(), bp.location().declaringType());
@@ -388,6 +391,7 @@ public class JavaTrace {
     }
 
     private void setupRequests(EventRequestManager erm, ThreadReference thread, ReferenceType userType) {
+        watchExit(userType.virtualMachine(), erm);
         ExceptionRequest er = erm.createExceptionRequest(null, true, true);
         er.setSuspendPolicy(EventRequest.SUSPEND_ALL);
         er.enable();
@@ -414,6 +418,48 @@ public class JavaTrace {
         fineLines = oneLineLoops(sourceText);
         repeatingLines = repeatingLines(sourceText);
         fineLines.addAll(repeatingLines);
+    }
+
+    /** System.exit ends the program under its open frames, so it is watched for. */
+    private void watchExit(VirtualMachine vm, EventRequestManager erm) {
+        for (ReferenceType runtime : vm.classesByName("java.lang.Runtime")) {
+            for (Method exit : runtime.methodsByName("exit", "(I)V")) {
+                exitRequest = erm.createBreakpointRequest(exit.location());
+                exitRequest.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
+                exitRequest.enable();
+            }
+        }
+    }
+
+    /** Every open frame is left without returning, as when an exception nothing catches passes it. */
+    private void onExit(ThreadReference thread) {
+        if (capped || framesOpen.isEmpty()) return;
+        Integer status = null;
+        try {
+            List<StackFrame> stack = thread.frames();
+            if (stack.get(0).getArgumentValues().get(0) instanceof com.sun.jdi.IntegerValue code) status = code.value();
+            // What the program stored on the line that exits has not been seen yet.
+            for (int i = 0; i < stack.size() && thread.name().equals("main"); i++) {
+                Location loc = stack.get(i).location();
+                if (!isUserLocation(loc)) continue;
+                int fr = currentFr(thread);
+                walked.clear();
+                beginSample(fr, loc);
+                snapshotStatics(loc.declaringType(), fr, curLoc);
+                snapshotLocals(thread, i, fr, curLoc);
+                drainObjects();
+                break;
+            }
+        } catch (Exception e) {
+            unrecorded("the state at System.exit");
+        }
+        for (int i = framesOpen.size() - 1; i >= 0; i--) {
+            int fr = framesOpen.remove(i).fr();
+            forgetFrame(fr);
+            Map<String, Object> payload = mapOf("lane", 0, "fr", fr, "how", "unwind");
+            if (status != null) payload.put("x", mapOf("java", mapOf("exit", status)));
+            addEvent("frame.exit", "observed", payload);
+        }
     }
 
     private static final Pattern LOOP_HEAD = Pattern.compile("\\b(?:for|while)\\s*\\(");
@@ -1472,7 +1518,7 @@ public class JavaTrace {
 
     /**
      * A frame still open here returned nothing we saw: recording stopped, or the
-     * program ended under it (System.exit). It is left open. Only an exception
+     * program was ended under it. It is left open. Only an exception
      * that nothing caught is known to unwind it, and only while every frame was
      * still being followed.
      */
