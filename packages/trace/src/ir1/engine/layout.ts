@@ -375,6 +375,8 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   // Everything the longest chain misses is still on the heap: other lists, and
   // nodes being rewired. Follow their links and pack them below it.
   const placed = new Set(best);
+  const held = (id: number) => state.frames.some((f) => Object.values(f.locals).some((v) => refOid(v) === id))
+    || [...state.objects].some(([oid, o]) => oid !== id && (o.items.some((v) => refOid(v) === id) || o.entries.some(([, v]) => refOid(v) === id)));
   const rest: number[][] = [];
   const left = () => [...nodes].filter((n) => !placed.has(n)).sort((a, b) => a - b);
   for (let open = left(); open.length && placed.size < CAP_NODES; open = left()) {
@@ -385,7 +387,10 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
       chain.push(cur); placed.add(cur);
       cur = childList(state, cur, slots, nodes).find((c) => c !== null && !placed.has(c)) ?? null;
     }
-    rest.push(chain);
+    // A node with no link either way that nothing refers to has left the program.
+    const gone = chain.length === 1 && !held(chain[0]) && childList(state, chain[0], slots, nodes).every((c) => c === null)
+      && ![...nodes].some((n) => childList(state, n, slots, nodes).includes(chain[0]));
+    if (!gone) rest.push(chain);
   }
   const per = Math.min(Math.max(best.length, ...rest.map((c) => c.length), 1), 9);
   const mainRows = Math.ceil(best.length / per) || 1;

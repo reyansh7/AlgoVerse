@@ -9,6 +9,8 @@ import { IrStream } from "./stream";
 import { analyse, engineOf } from "./semantics";
 import { Engine } from "./engine/engine";
 import { recognize } from "./recognize";
+import { Replay } from "./replay";
+import { layoutList } from "./engine/layout";
 
 function analysed(name: string) {
   const stream = new IrStream();
@@ -115,4 +117,21 @@ test("recognising many calls that bind arguments before their first line stays l
   recognize(stream);
   const ms = performance.now() - t0;
   assert.ok(ms < 1500, `recognize took ${ms.toFixed(0)} ms`);
+});
+
+test("a node the program unlinked and let go of is not drawn", () => {
+  const rows: Record<string, unknown>[] = [];
+  const add = (e: Record<string, unknown>) => rows.push({ seq: rows.length + 1, t: rows.length, p: "observed", lane: 0, ...e });
+  const node = (oid: number, v: number) => add({ k: "obj.new", oid, gen: 1, type: { name: "Node", kind: "object" }, snap: { kind: "object", len: 2, attrs: { value: { t: "int", v }, next: { t: "none" } } } });
+  add({ k: "frame.enter", fr: 1, fn: { name: "f", fid: 1, line: 1 }, args: [] });
+  [1, 2, 3].forEach((v) => node(v, v));
+  add({ k: "var.set", fr: 1, scope: "local", name: "head", v: { t: "ref", oid: 1 } });
+  add({ k: "obj.mut", oid: 1, op: "attr.set", path: [{ t: "str", v: "next" }], v: { t: "ref", oid: 2 } });
+  const stream = new IrStream();
+  const head = readFileSync(new URL("../../fixtures/regress/trie-dict-children.avtrace", import.meta.url), "utf8").split("\n")[0];
+  stream.pushText([head, ...rows.map((r) => JSON.stringify(r))].join("\n") + "\n");
+  const replay = new Replay(stream.events);
+  const state = replay.seek(rows.length);
+  const marks = layoutList({ state, panel: "p", hl: new Map(), ids: new Map() } as never, [1, 2, 3], { x: 0, y: 0, w: 600, h: 300 }, ["next"]);
+  assert.deepEqual(marks.filter((m) => m.kind === "rect").map((m) => m.label).sort(), ["1", "2"]);
 });
