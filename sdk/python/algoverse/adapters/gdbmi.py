@@ -27,8 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from .cxx_callables import find_callables, lambda_name
-from .cxx_objects import ObjectGraph
-from .cxx_values import TypeBook, array_type, array_values, bare_type, is_handle, scalar_value, typed_items
+from .cxx_objects import ObjectGraph, Places
+from .cxx_values import TypeBook, array_type, array_values, bare_type, is_handle, scalar_value, template_parts, typed_items
 from .processes import kill_tree, spawn
 from ..ir.output import OutputCapture
 
@@ -1758,8 +1758,10 @@ def trace_native(
         next_oid = 1
         # C++: storage address of each observed container -> its key in
         # ``objects``, so a reference parameter shares the caller's object.
-        owners: dict[str, str] = {}
-        addressed: set[str] = set()  # keys whose address has been looked up
+        places = Places()
+        addressed: dict[Any, str] = {}  # key -> its type, once its address is known
+        aliases_of: dict[str, str] = {}
+        bound_aliases: dict[tuple[int, str], int] = {}
         pending_return: dict[str, Any] = {}
         return_candidate: tuple[str, Any] | None = None
         raised = False
@@ -2094,54 +2096,147 @@ def trace_native(
                 if length and room and length <= room < 1 << 28:
                     _clip(length)
 
-        def snapshot_arrays(fr_id: int, variables: list[dict[str, Any]], loc: dict[str, int], executed: str = "",
-                            stop_line: int = 0) -> None:
+        def publish(fr_id: int, loc: dict[str, int], key: str, items: list[Any], storage: str,
+                    bound: str | None = None) -> int:
             nonlocal next_oid
-
-            def _publish_rust_map(fr: int, bound: str, entries: list[tuple[Any, Any]], here: dict[str, int], type_name: str = "HashMap",
-                                  scope: str = "local") -> None:
-                nonlocal next_oid
-                encoded = [[enc_value(key), enc_value(val)] for key, val in entries[:_clip(len(entries))]]
-                snap = {"kind": "dict", "entries": encoded, "len": len(entries)}
-                key = f"g:{bound}" if scope == "global" else f"{fr}:{bound}"
-                current = {json.dumps(enc_value(k), sort_keys=True): (k, v) for k, v in entries}
-                if key not in objects:
-                    oid = next_oid
-                    next_oid += 1
-                    objects[key] = {"oid": oid, "entries": current}
-                    log.add("obj.new", "reconstructed", {
-                        "lane": 0, "fr": fr, "loc": here, "oid": oid, "gen": 1,
-                        "type": {"name": type_name, "kind": "dict"}, "snap": snap,
-                    })
+            encoded: list[Any] = []
+            for i, item in enumerate(items[:_clip(len(items))]):
+                if isinstance(item, list):
+                    base = objects.get(key, {}).get("key", key)
+                    encoded.append({"t": "ref", "oid": publish(fr_id, loc, f"{base}[{i}]", item, "vector")})
+                else:
+                    encoded.append(enc_value(item))
+            snap = {"kind": "list", "items": encoded, "len": len(items), **({"trunc": True} if len(items) > MAX_ITEMS else {})}
+            type_name = {
+                "priority_queue": "priority_queue", "queue": "queue", "stack": "stack",
+                "vector": "vector", "deque": "deque", "list": "list", "multiset": "multiset", "tuple": "tuple",
+                "optional": "optional", "bitset": "bitset",
+            }.get(storage, "array")
+            if key not in objects:
+                oid = next_oid
+                next_oid += 1
+                objects[key] = {"oid": oid, "items": items, "key": key}
+                log.add("obj.new", "reconstructed", {
+                    "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "gen": 1,
+                    "type": {"name": type_name, "kind": "list"}, "snap": snap,
+                })
+                if bound:
                     log.add("var.set", "observed", {
-                        "lane": 0, "fr": fr, "loc": here, "scope": scope,
+                        "lane": 0, "fr": fr_id, "loc": loc,
+                        "scope": "global" if key.startswith("g:") else "local",
                         "name": bound, "v": {"t": "ref", "oid": oid},
                     })
-                    return
+            else:
                 oid = objects[key]["oid"]
-                old = objects[key]["entries"]
-                if old == current:
-                    return
-                for ident, (k, v) in current.items():
-                    prev = old.get(ident)
-                    if prev is None:
+                old_items = objects[key]["items"]
+                if old_items != items:
+                    objects[key]["items"] = items
+                    # A priority_queue's internal sift is not stepped. One replace is the
+                    # verified before-and-after. A C array keeps the index that changed.
+                    if storage == "array":
+                        n = max(len(old_items), len(items))
+                        for i in range(min(n, MAX_ITEMS)):
+                            ov = old_items[i] if i < len(old_items) else None
+                            nv = items[i] if i < len(items) else None
+                            if ov != nv and not isinstance(nv, list) and not isinstance(ov, list):
+                                rec: dict[str, Any] = {
+                                    "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                                    "op": "set", "path": [i], "v": enc_value(nv),
+                                }
+                                if ov is not None:
+                                    rec["old"] = enc_value(ov)
+                                log.add("obj.mut", "reconstructed", rec)
+                    else:
                         log.add("obj.mut", "reconstructed", {
-                            "lane": 0, "fr": fr, "loc": here, "oid": oid,
-                            "op": "set", "path": [enc_value(k)], "v": enc_value(v),
+                            "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
+                            "op": "replace", "snap": snap,
                         })
-                    elif prev[1] != v:
-                        log.add("obj.mut", "reconstructed", {
-                            "lane": 0, "fr": fr, "loc": here, "oid": oid,
-                            "op": "set", "path": [enc_value(k)], "v": enc_value(v), "old": enc_value(prev[1]),
-                        })
-                for ident, (k, v) in old.items():
-                    if ident not in current:
-                        log.add("obj.mut", "reconstructed", {
-                            "lane": 0, "fr": fr, "loc": here, "oid": oid,
-                            "op": "delete", "path": [enc_value(k)], "old": enc_value(v),
-                        })
-                objects[key]["entries"] = current
+            return oid
 
+        def _publish_set(fr: int, bound: str, members: list[Any], here: dict[str, int], scope: str = "local",
+                         key: str = "") -> None:
+            nonlocal next_oid
+            encoded = [enc_value(item) for item in members[:_clip(len(members))]]
+            snap = {"kind": "set", "items": encoded, "len": len(members), "unordered": True}
+            key = key or (f"g:{bound}" if scope == "global" else f"{fr}:{bound}")
+            current = {json.dumps(enc_value(item), sort_keys=True): item for item in members}
+            if key not in objects:
+                oid = next_oid
+                next_oid += 1
+                objects[key] = {"oid": oid, "members": current}
+                log.add("obj.new", "reconstructed", {
+                    "lane": 0, "fr": fr, "loc": here, "oid": oid, "gen": 1,
+                    "type": {"name": "set", "kind": "set"}, "snap": snap,
+                })
+                log.add("var.set", "observed", {
+                    "lane": 0, "fr": fr, "loc": here, "scope": scope,
+                    "name": bound, "v": {"t": "ref", "oid": oid},
+                })
+                return
+            oid = objects[key]["oid"]
+            old = objects[key].get("members") or {}
+            if old == current:
+                return
+            for ident, item in current.items():
+                if ident not in old:
+                    log.add("obj.mut", "reconstructed", {
+                        "lane": 0, "fr": fr, "loc": here, "oid": oid,
+                        "op": "insert", "v": enc_value(item),
+                    })
+            for ident, item in old.items():
+                if ident not in current:
+                    log.add("obj.mut", "reconstructed", {
+                        "lane": 0, "fr": fr, "loc": here, "oid": oid,
+                        "op": "delete", "old": enc_value(item),
+                    })
+            objects[key]["members"] = current
+
+        def _publish_rust_map(fr: int, bound: str, entries: list[tuple[Any, Any]], here: dict[str, int], type_name: str = "HashMap",
+                              scope: str = "local", key: str = "") -> None:
+            nonlocal next_oid
+            encoded = [[enc_value(key), enc_value(val)] for key, val in entries[:_clip(len(entries))]]
+            snap = {"kind": "dict", "entries": encoded, "len": len(entries)}
+            key = key or (f"g:{bound}" if scope == "global" else f"{fr}:{bound}")
+            current = {json.dumps(enc_value(k), sort_keys=True): (k, v) for k, v in entries}
+            if key not in objects:
+                oid = next_oid
+                next_oid += 1
+                objects[key] = {"oid": oid, "entries": current}
+                log.add("obj.new", "reconstructed", {
+                    "lane": 0, "fr": fr, "loc": here, "oid": oid, "gen": 1,
+                    "type": {"name": type_name, "kind": "dict"}, "snap": snap,
+                })
+                log.add("var.set", "observed", {
+                    "lane": 0, "fr": fr, "loc": here, "scope": scope,
+                    "name": bound, "v": {"t": "ref", "oid": oid},
+                })
+                return
+            oid = objects[key]["oid"]
+            old = objects[key]["entries"]
+            if old == current:
+                return
+            for ident, (k, v) in current.items():
+                prev = old.get(ident)
+                if prev is None:
+                    log.add("obj.mut", "reconstructed", {
+                        "lane": 0, "fr": fr, "loc": here, "oid": oid,
+                        "op": "set", "path": [enc_value(k)], "v": enc_value(v),
+                    })
+                elif prev[1] != v:
+                    log.add("obj.mut", "reconstructed", {
+                        "lane": 0, "fr": fr, "loc": here, "oid": oid,
+                        "op": "set", "path": [enc_value(k)], "v": enc_value(v), "old": enc_value(prev[1]),
+                    })
+            for ident, (k, v) in old.items():
+                if ident not in current:
+                    log.add("obj.mut", "reconstructed", {
+                        "lane": 0, "fr": fr, "loc": here, "oid": oid,
+                        "op": "delete", "path": [enc_value(k)], "old": enc_value(v),
+                    })
+            objects[key]["entries"] = current
+
+        def snapshot_arrays(fr_id: int, variables: list[dict[str, Any]], loc: dict[str, int], executed: str = "",
+                            stop_line: int = 0) -> None:
             ints: dict[str, int] = {}
             arrays: list[tuple[str, list[Any], str]] = []
             ptrs: list[tuple[str, str]] = []
@@ -2223,107 +2318,30 @@ def trace_native(
                     parsed = parse_gdb_value(raw)
                     if isinstance(parsed, list):
                         arrays.append((name, parsed, "array"))
-            def publish(key: str, items: list[Any], storage: str, bound: str | None = None) -> int:
-                nonlocal next_oid
-                encoded: list[Any] = []
-                for i, item in enumerate(items[:_clip(len(items))]):
-                    if isinstance(item, list):
-                        base = objects.get(key, {}).get("key", key)
-                        encoded.append({"t": "ref", "oid": publish(f"{base}[{i}]", item, "vector")})
-                    else:
-                        encoded.append(enc_value(item))
-                snap = {"kind": "list", "items": encoded, "len": len(items), **({"trunc": True} if len(items) > MAX_ITEMS else {})}
-                type_name = {
-                    "priority_queue": "priority_queue", "queue": "queue", "stack": "stack",
-                    "vector": "vector", "deque": "deque", "list": "list", "multiset": "multiset", "tuple": "tuple",
-                    "optional": "optional", "bitset": "bitset",
-                }.get(storage, "array")
-                if key not in objects:
-                    oid = next_oid
-                    next_oid += 1
-                    objects[key] = {"oid": oid, "items": items, "key": key}
-                    log.add("obj.new", "reconstructed", {
-                        "lane": 0, "fr": fr_id, "loc": loc, "oid": oid, "gen": 1,
-                        "type": {"name": type_name, "kind": "list"}, "snap": snap,
-                    })
-                    if bound:
-                        log.add("var.set", "observed", {
-                            "lane": 0, "fr": fr_id, "loc": loc,
-                            "scope": "global" if key.startswith("g:") else "local",
-                            "name": bound, "v": {"t": "ref", "oid": oid},
-                        })
-                else:
-                    oid = objects[key]["oid"]
-                    old_items = objects[key]["items"]
-                    if old_items != items:
-                        objects[key]["items"] = items
-                        # A priority_queue's internal sift is not stepped. One replace is the
-                        # verified before-and-after. A C array keeps the index that changed.
-                        if storage == "array":
-                            n = max(len(old_items), len(items))
-                            for i in range(min(n, MAX_ITEMS)):
-                                ov = old_items[i] if i < len(old_items) else None
-                                nv = items[i] if i < len(items) else None
-                                if ov != nv and not isinstance(nv, list) and not isinstance(ov, list):
-                                    rec: dict[str, Any] = {
-                                        "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
-                                        "op": "set", "path": [i], "v": enc_value(nv),
-                                    }
-                                    if ov is not None:
-                                        rec["old"] = enc_value(ov)
-                                    log.add("obj.mut", "reconstructed", rec)
-                        else:
-                            log.add("obj.mut", "reconstructed", {
-                                "lane": 0, "fr": fr_id, "loc": loc, "oid": oid,
-                                "op": "replace", "snap": snap,
-                            })
-                return oid
-
-            def _publish_set(fr: int, bound: str, members: list[Any], here: dict[str, int], scope: str = "local") -> None:
-                nonlocal next_oid
-                encoded = [enc_value(item) for item in members[:_clip(len(members))]]
-                snap = {"kind": "set", "items": encoded, "len": len(members), "unordered": True}
-                key = f"g:{bound}" if scope == "global" else f"{fr}:{bound}"
-                current = {json.dumps(enc_value(item), sort_keys=True): item for item in members}
-                if key not in objects:
-                    oid = next_oid
-                    next_oid += 1
-                    objects[key] = {"oid": oid, "members": current}
-                    log.add("obj.new", "reconstructed", {
-                        "lane": 0, "fr": fr, "loc": here, "oid": oid, "gen": 1,
-                        "type": {"name": "set", "kind": "set"}, "snap": snap,
-                    })
-                    log.add("var.set", "observed", {
-                        "lane": 0, "fr": fr, "loc": here, "scope": scope,
-                        "name": bound, "v": {"t": "ref", "oid": oid},
-                    })
-                    return
-                oid = objects[key]["oid"]
-                old = objects[key].get("members") or {}
-                if old == current:
-                    return
-                for ident, item in current.items():
-                    if ident not in old:
-                        log.add("obj.mut", "reconstructed", {
-                            "lane": 0, "fr": fr, "loc": here, "oid": oid,
-                            "op": "insert", "v": enc_value(item),
-                        })
-                for ident, item in old.items():
-                    if ident not in current:
-                        log.add("obj.mut", "reconstructed", {
-                            "lane": 0, "fr": fr, "loc": here, "oid": oid,
-                            "op": "delete", "old": enc_value(item),
-                        })
-                objects[key]["members"] = current
-
+            declared_types = {str(v.get("name") or ""): str(v.get("type") or "") for v in variables}
+            own: list[str] = []  # names whose storage is their own
             for name, items, storage in arrays:
+                key = f"{fr_id}:{name}"
+                type_text = declared_types.get(name, "")
+                place = None
+                if lang == "cpp" and (type_text.endswith("&") or "(&)" in type_text):
+                    place = places.find(_ptr_int(address_of(name)) or 0, canonical(type_text))
+                if isinstance(place, tuple):  # a member: its own recorder updates it
+                    value = graph.refresh(place, name, canonical(type_text), fr_id, loc)
+                    if value is not None:
+                        bind_alias(fr_id, name, value, loc)
+                        continue
+                elif place in objects:
+                    key = place
+                    bind_alias(fr_id, name, {"t": "ref", "oid": objects[key]["oid"]}, loc)
+                else:
+                    own.append(name)
                 if storage == "map":
-                    _publish_rust_map(fr_id, name, items, loc, "map")
+                    _publish_rust_map(fr_id, name, items, loc, "map", key=key)
                     continue
                 if storage == "set":
-                    _publish_set(fr_id, name, items, loc)
+                    _publish_set(fr_id, name, items, loc, key=key)
                     continue
-                key = f"{fr_id}:{name}"
                 known = objects.get(key)
                 # The call is the line that just finished. Emitting it before the
                 # new snapshot keeps the recorded head as the value the call returned.
@@ -2337,8 +2355,8 @@ def trace_native(
                         log.add("call.native", "observed", {
                             "lane": 0, "fr": fr_id, "fn": fn, "args": [{"t": "ref", "oid": known["oid"]}],
                         })
-                publish(key, items, storage, name)
-            for name, _items, _storage in arrays:
+                publish(fr_id, loc, key, items, storage, name)
+            for name in own:
                 register_owner(f"{fr_id}:{name}", name)
             if lang not in {"c", "cpp"}:
                 return
@@ -2359,14 +2377,14 @@ def trace_native(
                     elif storage == "set":
                         _publish_set(fr_id, name, items, loc, scope="global")
                     else:
-                        publish(f"g:{name}", items, _storage_kind(name, storage), name)
-                    register_owner(f"g:{name}", name)
+                        publish(fr_id, loc, f"g:{name}", items, _storage_kind(name, storage), name)
+                    register_owner(f"g:{name}", expr)
                     continue
                 if not kind:
                     if len(dims) == 1 and dims[0] <= 32 and element.startswith("std::"):
                         rows = [field_items(f"{expr}[{i}]", f"type = {element}", fr_id, loc) for i in range(dims[0])]
                         if all(row is not None for row in rows):
-                            publish(f"g:{name}", [row[0] for row in rows], "array", name)
+                            publish(fr_id, loc, f"g:{name}", [row[0] for row in rows], "array", name)
                     continue
                 if len(dims) == 1 and dims[0] > MAX_ITEMS:
                     _clip(dims[0])
@@ -2377,7 +2395,7 @@ def trace_native(
                 if dims and not (kind == "char" and len(dims) == 1):
                     values = parse_gdb_value(raw) if kind == "char" else array_values(raw, kind, len(dims))
                     if isinstance(values, list):
-                        publish(f"g:{name}", values, "array", name)
+                        publish(fr_id, loc, f"g:{name}", values, "array", name)
                     continue
                 value = parse_gdb_value(raw) if dims else scalar_value(raw, kind)
                 if value is None:
@@ -2417,12 +2435,65 @@ def trace_native(
             found = re.search(r"0x[0-9a-fA-F]+", evaluate(f"&{name}") or "")
             return found.group(0) if found else None
 
+        def canonical(type_text: str) -> str:
+            """One spelling of a type, however a variable, member or pointer declares it."""
+            text = re.sub(r"\bconst\b", " ", type_text.removeprefix("type = ")).replace("(&)", "")
+            text = text.strip().rstrip("&").strip()
+            if re.fullmatch(r"[A-Za-z_][\w:]*", text) and not text.startswith("std::"):
+                if text not in aliases_of:
+                    aliases_of[text] = type_of(text)
+                text = aliases_of[text] or text
+            return re.sub(r"\s|__cxx11::", "", text)
+
+        def register_place(key: Any, expr: str) -> None:
+            """Remember where the container ``expr`` lives, and the rows inside it."""
+            if key not in addressed:
+                address = _ptr_int(address_of(expr))
+                if not address:
+                    return
+                addressed[key] = canonical(type_of(expr))
+                places.add(address, addressed[key], key)
+            head, args = template_parts(addressed[key])
+            if head == "vector" and args and args[0].startswith("std::"):
+                start = f"({expr})._M_impl._M_start"
+                first = _ptr_int(evaluate(start))
+                stride = _eval_int(evaluate, f"sizeof(*{start})")
+                count = _eval_int(evaluate, f"({expr})._M_impl._M_finish-{start}")
+                if first and stride and count:
+                    places.rows(key, first, stride, count, canonical(args[0]))
+
         def register_owner(key: str, name: str) -> None:
-            if lang == "cpp" and key in objects and key not in addressed:
-                addressed.add(key)
-                address = address_of(name)
-                if address:
-                    owners.setdefault(address, key)
+            if lang == "cpp" and key in objects:
+                register_place(key, name)
+
+        def bind_alias(fr_id: int, name: str, value: dict[str, Any], loc: dict[str, int]) -> None:
+            if bound_aliases.get((fr_id, name)) != value["oid"]:
+                bound_aliases[fr_id, name] = value["oid"]
+                log.add("var.set", "observed", {
+                    "lane": 0, "fr": fr_id, "loc": loc, "scope": "local", "name": name, "v": value,
+                })
+
+        def shared_container(address: int, type_text: str, lvalue: str, fr: int,
+                             loc: dict[str, int]) -> dict[str, Any] | None:
+            """The recorded container at ``address``, brought up to date through ``lvalue``."""
+            type_text = canonical(type_text)
+            place = places.find(address, type_text)
+            if isinstance(place, tuple):
+                return graph.refresh(place, lvalue, type_text, fr, loc)
+            if place not in objects:
+                return None
+            got = field_items(lvalue, type_text, fr, loc)
+            if got is not None:
+                items, storage = got
+                if storage == "map":
+                    _publish_rust_map(fr, "", items, loc, "map", key=place)
+                elif storage == "set":
+                    _publish_set(fr, "", items, loc, key=place)
+                elif "items" in objects[place]:
+                    held = storage if storage != "adapter" else next(
+                        (k for k in ("priority_queue", "stack", "deque", "queue") if f"std::{k}<" in type_text), "vector")
+                    publish(fr, loc, place, items, held)
+            return {"t": "ref", "oid": objects[place]["oid"]}
 
         def variables_at(level: Any) -> list[dict[str, Any]]:
             command = f"-stack-list-variables --thread 1 --frame {int(level or 0)} --simple-values"
@@ -2444,11 +2515,18 @@ def trace_native(
                 type_text = str(item.get("type") or "")
                 raw = deref_value(raw, type_text)
                 if lang == "cpp" and type_text.endswith("&") and int(fr.get("level") or 0) == 0:
-                    owner = owners.get(address_of(name) or "")
-                    if owner in objects:
+                    address = _ptr_int(address_of(name))
+                    owner = places.find(address, canonical(type_text)) if address else None
+                    oid = None
+                    if isinstance(owner, str) and owner in objects:
                         objects[f"{fr_id}:{name}"] = objects[owner]
                         oid = objects[owner]["oid"]
+                    elif isinstance(owner, tuple):
+                        value = graph.refresh(owner, name, canonical(type_text), fr_id, loc_of(fr))
+                        oid = value["oid"] if value else None
+                    if oid is not None:
                         aliases.append((name, oid))
+                        bound_aliases[fr_id, name] = oid
                         args.append({"name": name, "v": {"t": "ref", "oid": oid}})
                         continue
                 if not raw:
@@ -2518,8 +2596,12 @@ def trace_native(
                 fr_id = frames_open.pop(name, None)
                 if fr_id is None:
                     continue
-                for address in [a for a, key in owners.items() if key.startswith(f"{fr_id}:")]:
-                    del owners[address]
+                graph.retire(fr_id)
+                alive = graph.live_keys()
+                gone = [k for k in addressed if (k.startswith(f"{fr_id}:") if isinstance(k, str) else k not in alive)]
+                for key in gone:
+                    del addressed[key]
+                places.forget(lambda k: k in gone or (isinstance(k, str) and k.startswith(f"{fr_id}:")))
                 ret = pending_return.pop(name, None)
                 payload: dict[str, Any] = {"lane": 0, "fr": fr_id, "how": "unwind" if unwinding[0] else "return"}
                 if ret is not None:
@@ -2585,7 +2667,8 @@ def trace_native(
             return libstd_string(printed)
 
         book = TypeBook(members_text)
-        graph = ObjectGraph(log, evaluate, members_text, field_items, enc_value, new_object_id, book, string_text)
+        graph = ObjectGraph(log, evaluate, members_text, field_items, enc_value, new_object_id, book, string_text,
+                            register_place, shared_container)
         # C/C++: every local that should be in the recording, by (frame, name).
         # Whatever is still unbound at the end is reported as missing.
         locals_seen: dict[tuple[int, str], str] = {}
@@ -2982,8 +3065,12 @@ def trace_native(
                             text = {"t": "none"}
                         elif held and held[2] and pointer_type == "char *":
                             text = enc_value(parse_gdb_value(held[2]))
-                        elif held and pointer_type.count("*") == 1 and (owner := owners.get(held[1])) in objects:
-                            text = {"t": "ref", "oid": objects[owner]["oid"]}
+                        elif held and pointer_type.count("*") == 1 and lang == "cpp" and name != "this":
+                            target = pointer_type[:-1].strip()
+                            if target.startswith("std::"):
+                                text = shared_container(int(held[1], 16), target, f"*{name}", fr_id, stored)
+                            elif (owner := places.find(int(held[1], 16), canonical(target))) in objects:
+                                text = {"t": "ref", "oid": objects[owner]["oid"]}
                         if text is not None:
                             if objects.get(key) != json.dumps(text):
                                 objects[key] = json.dumps(text)  # type: ignore[assignment]
