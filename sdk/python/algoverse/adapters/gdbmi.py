@@ -990,7 +990,6 @@ class GdbSession:
     launched: bool = field(default=False, init=False)  # the program has been started
     banner: str = field(default="", init=False, repr=False)  # what came before the first prompt
     load_error: str = field(default="", init=False, repr=False)  # why the program was not loaded
-    load_said: str = field(default="", init=False, repr=False)  # the whole reply to loading it
     _startup_err: bytes = field(default=b"", init=False, repr=False)  # the debugger's own messages
     ready: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)  # see prefetch
 
@@ -1015,15 +1014,9 @@ class GdbSession:
             # Python would load the libstdc++ pretty printers and change the form
             # of every value read, and it would run scripts found beside the binary.
             self.cmd("-gdb-set auto-load off")
-            self.load_program()
-
-    def load_program(self) -> None:
-        loaded = self.cmd(f"-file-exec-and-symbols {_mi_quote(Path(self.binary).as_posix())}", timeout=60.0,
-                          encoding=FILE_NAME_ENCODING)
-        self.load_error = last_error(loaded) or ""
-        said = "".join(str(r.get("text") or "") for r in loaded if r.get("kind") in {"~", "&"})
-        done = any(r.get("kind") == "^" for r in loaded)
-        self.load_said = f"{'answered' if done else 'no answer'}: {said or 'nothing printed'}"[:400]
+            loaded = self.cmd(f"-file-exec-and-symbols {_mi_quote(Path(self.binary).as_posix())}", timeout=60.0,
+                              encoding=FILE_NAME_ENCODING)
+            self.load_error = last_error(loaded) or ""
 
     def startup_complaints(self) -> str:
         """What GDB reported while starting: why it could not load the program, for one."""
@@ -1691,12 +1684,6 @@ def trace_native(
         inserts += [f"-break-insert --source {_mi_quote(source.name)} --function {fn}" for fn in entry_fns]
         inserts.append(f"-break-insert {_mi_quote(entry)}")
         answered = sess.cmd_many(inserts)
-        if "No symbol table" in (last_error(answered[-1]) or ""):
-            # The freshly compiled file could not be read at first (a virus
-            # scanner can hold it): load it again.
-            time.sleep(1.0)
-            sess.load_program()
-            answered = sess.cmd_many(inserts)
         for body, records in zip(callable_bodies, answered):
             mark_entry(records)
             if not body.is_lambda:
@@ -1720,7 +1707,7 @@ def trace_native(
                 entry_points.add(fn_name)
                 mark_entry(inserted)
         recs = answered[-1]
-        entry_said = [_breakpoint_answer(recs), *([f"load {sess.load_said}", f"debugger said: {sess.startup_complaints()[-300:] or 'nothing'}"] if last_error(recs) else [])]
+        entry_said = [_breakpoint_answer(recs), *([sess.load_error] if sess.load_error else [])]
         if last_error(recs):
             # Fall back to an unquoted insert or the C ABI main.
             recs = sess.cmd(f"-break-insert {entry}")

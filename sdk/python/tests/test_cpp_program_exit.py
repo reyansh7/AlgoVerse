@@ -1,13 +1,11 @@
 """Only returns that happened are recorded as returns."""
 from __future__ import annotations
 
-import json
-from pathlib import Path
 
 import pytest
 
 from algoverse.adapters.c import find_gdb
-from algoverse.adapters.cpp import find_cxx, run_cpp
+from algoverse.adapters.cpp import find_cxx
 from test_native_value_capture import _record
 
 needs_cxx = pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs a C++ compiler and gdb")
@@ -130,25 +128,3 @@ def test_the_breakpoint_answer_says_where_it_landed_or_why_not() -> None:
     failed = [{"kind": "^", "cls": "error", "results": {"msg": "No symbol"}}]
     assert _breakpoint_answer(failed) == "No symbol"
     assert _breakpoint_answer([]) == "no reply"
-
-
-@needs_cxx
-def test_a_program_the_debugger_could_not_load_at_first_is_loaded_again(tmp_path: Path, monkeypatch) -> None:
-    """A freshly compiled file can be unreadable for a moment (Windows scanners)."""
-    from algoverse.adapters.gdbmi import GdbSession
-
-    real, calls = GdbSession.load_program, []
-
-    def flaky(self) -> None:
-        calls.append(1)
-        if len(calls) > 1:
-            real(self)
-
-    monkeypatch.setattr(GdbSession, "load_program", flaky)
-    source, saved = tmp_path / "main.cpp", tmp_path / "t.avtrace"
-    source.write_text("int main() {\n    int a = 1;\n    a += 2;\n    return 0;\n}\n", encoding="utf-8")
-    assert run_cpp(source, [], save=str(saved), open_browser=False) == 0
-    events = [json.loads(line) for line in saved.read_text(encoding="utf-8").splitlines()]
-    assert len(calls) == 2
-    assert [e for e in events if e["k"] == "line"]
-    assert events[-1]["complete"] is True
