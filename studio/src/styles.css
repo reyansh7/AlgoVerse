@@ -249,11 +249,11 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 
 @media (max-width: 720px) {
   .app { padding: 0 12px 12px; }
-  .body { grid-template-columns: 1fr; grid-template-rows: minmax(220px, 36vh) auto; overflow: auto; }
+  .body { grid-template-columns: 1fr; grid-template-rows: minmax(180px, 26vh) auto; overflow: auto; }
   .splitter { display: none; }
   /* The page scrolls here, so the panel takes its content's height and nothing is cut off. */
   .stage-panel { min-height: max-content; }
-  .stage { flex: none; height: 210px; }
+  .stage { flex: none; height: 180px; }
   .code { max-height: none; }
   .legend { display: none; }
   .status { margin-right: 0; }
@@ -262,6 +262,8 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
   /* Stack selects, transport, and meta so the play cluster cannot
      overflow the stage panel beside two grain/speed selects. */
   .controls { grid-template-columns: 1fr; gap: 6px; justify-items: stretch; }
+  /* The sentence under the drawing says the same; the source needs the room. */
+  .code-panel .op-box { display: none; }
   .ctl-left { display: flex; flex-wrap: wrap; gap: 6px; }
   .ctl-mid { justify-self: center; gap: 4px; }
   .ctl-right { justify-self: end; max-width: 100%; overflow: hidden; }
