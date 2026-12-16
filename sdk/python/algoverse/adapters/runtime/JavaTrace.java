@@ -132,6 +132,7 @@ public class JavaTrace {
     private final Map<Integer, Integer> inScope = new HashMap<>();
     private StepRequest stepping;
     private boolean capped = false;
+    private boolean failed = false;  // the tracer itself threw and stopped following
     private boolean incomplete = false;
     private String sourceNameLower;
 
@@ -323,6 +324,9 @@ public class JavaTrace {
                 }
             }
         } catch (Exception ex) {
+            failed = true;
+            complete = false;
+            addGap("tracer_error", "tracing stopped after an internal error");
             addEvent("diag", "observed", mapOf(
                 "level", "error",
                 "code", "tracer_error",
@@ -354,7 +358,7 @@ public class JavaTrace {
             errT.join();
             try { System.out.flush(); System.err.flush(); } catch (Exception ignored) {}
         }
-        String outcome = timedOut ? "timeout" : (uncaught && exit != 0) ? "exception" : "return";
+        String outcome = timedOut ? "timeout" : failed ? "tracer_error" : (uncaught && exit != 0) ? "exception" : "return";
         Map<String, Object> end = new LinkedHashMap<>();
         end.put("outcome", outcome);
         end.put("complete", complete && !incomplete);
@@ -1397,11 +1401,15 @@ public class JavaTrace {
         return framesOpen.isEmpty() ? 0 : framesOpen.get(framesOpen.size() - 1).fr();
     }
 
+    /**
+     * A frame still open here returned nothing we saw: recording stopped, or the
+     * program ended under it (System.exit). It is left open. Only an exception
+     * that nothing caught is known to unwind it, and only while every frame was
+     * still being followed.
+     */
     private void closeOpenFrames() {
-        for (int i = framesOpen.size() - 1; i >= 0; i--) {
-            if (uncaught) emitUnwind(framesOpen.remove(i).fr());
-            else emitExit(framesOpen.remove(i).fr(), null);
-        }
+        if (!uncaught || capped || timedOut || failed) return;
+        for (int i = framesOpen.size() - 1; i >= 0; i--) emitUnwind(framesOpen.remove(i).fr());
     }
 
     private void addSession() throws Exception {
