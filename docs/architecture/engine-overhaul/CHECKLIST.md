@@ -53,25 +53,35 @@ Re-assessed 2026-12-16 against the code, not against earlier reports.
 | mid | Playback `motion=full` only for intermediate-frame sampling; reduced-motion playback has its own e2e (still frames, ≤2 distinct samples, seek equality) |
 | mid | M2 e2e asserts rewritten to Engine selectors without dropping UX: 20 cells+settled; 24 circles + 10 path-role + 9 link edges; Done/Finished narration |
 
-## Findings from the independent QA run on `9b23414`
+## Findings from the independent QA runs on `9b23414` and `d414009`
 
-Each was re-created with a small program of our own. The QA run's own programs and
+Each was re-created with a small program of our own. The QA runs' own programs and
 traces are not on this machine, so none of these rows claims its files were replayed.
+"Fixed" means a regression test on our re-creation passes; independent re-testing
+of rows fixed after `d414009` has not happened.
 
 | Finding | Status on this branch |
 |---|---|
-| Edge list drawn with invented nodes and edges | fixed; adjacency matrices had the same fault |
-| Edge-list direction | fixed: arrows run first field to second, as recorded |
-| Input pair list drawn instead of the adjacency built from it | fixed |
-| Weighted entry re-targeted when a weight equals a node id | fixed: one endpoint position per graph |
-| Removal from the back of a deque narrated as the front | fixed for Python, Java, C++. Grouping of several mutations into one step: in progress |
+| Edge list drawn with invented nodes and edges; adjacency matrix likewise | fixed |
+| Input pair list drawn instead of the adjacency built from it; edge direction | fixed |
+| Weighted entry re-targeted when a weight equals a node id | fixed |
+| Deque end narrated wrongly; Java removals folded into one | fixed for Python and Java. C++ did not reproduce; regression test added |
 | Deque used as a stack drawn as a queue | fixed |
-| Stale C++ list contents | in progress: a class member published as a global. A related fault is fixed (global array of `std::list`) |
-| Missing detached objects | linked lists: fixed. Trees: still counted in a footnote |
-| Trie nodes missing | fixed: children in a dict or list are drawn and named by key |
-| Java returns narrated in Python spellings; void returns "None" | fixed in the structure scene |
-| 20,000-step cap hides the final state | the capped plan now ends on the last recorded state; raising or lazy planning is open |
-| Internal object ids in narration | not reproduced with our programs; still open |
-| Java truncation emits returns that were never observed | in progress |
-| Java analysis out of memory, C++ large-input timeouts | open |
-| Overlapping segment-tree nodes, clipped infinity, panel explosion | open: not yet examined |
+| Doubly linked list (LRU) drawn as a tree, with evicted nodes | fixed |
+| Trie disconnected; child links not narrated; nodes named after their type | fixed |
+| Analysis API says complete for a truncated recording | fixed |
+| Graph metadata differs from the drawn graph | fixed: one reading of the graph |
+| Nodes marked visited without the program marking them | fixed |
+| Java "Read slot = None" before a store; unfinished void return | fixed |
+| Matrix string cells shown as a quote mark and ellipsis | fixed |
+| Java truncation emits returns that were never observed | fixed |
+| Java analysis out of memory | fixed: independent measure 430-496 MB (was over 4 GB) |
+| C++ member published as a global; one board drawn twice | fixed |
+| C++ freed or removed objects lending their id to new ones | fixed for `new`/`malloc`, containers and frames. A dangling pointer, or a vector buffer reused by another allocator, can still share an id |
+| C++ loops written on one line recorded once | fixed, up to a disclosed per-line turn cap |
+| No graph panel for Java LC743 | not reproduced: our Dijkstra program draws one |
+| Steps beyond the 20,000 cap cannot be browsed | open: the last recorded state is shown, lazy navigation is not built |
+| C++ large-input timeouts; 258 s Java run; large playback passes 4 of 5 key checks | open |
+| `vector<set>`, `vector<map>` in C++ | not recorded; disclosed with a gap |
+| Segment-tree layout, clipped infinity, panel explosion on large programs | open in part: per-record panels removed |
+| Internal object ids in narration | not reproduced |
