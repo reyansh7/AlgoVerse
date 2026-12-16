@@ -8,7 +8,8 @@ Re-assessed 2026-12-16 against the code, not against earlier reports.
 | --- | --- | --- |
 | No algorithm-specific handlers | pass | `scripts/check-no-algorithm-branching.mjs` clean |
 | No invented values or decisions | partial | Fixed and tested: wrapped negative index outside Python, stale totals, borrowed caller locals, offset-bound dimming (`loop-evidence.test.ts`, `review-findings.test.ts`). Known: C++ shows an uninitialised local as none (IR has no such state); C++ can record `t = 0` for `int t = f(3)` before `f` runs |
-| Causal source attribution | partial | Python, Java, C/C++ report the statement that stored (`loc:statement`). Not covered: one-line Python loops are not recorded per item; split statements rely on a text rule |
+| Every iteration recorded | partial | Loops written on one line: Python and Java record each iteration (`tests/test_one_line_loops.py`; Java declares a gap past 30,000 instruction steps). **C/C++ does not, and still says `complete: true`** (strict xfail). GDB needs breakpoints inside inlined library code; not yet done |
+| Causal source attribution | partial | Python, Java, C/C++ report the statement that stored (`loc:statement`). Not covered: split statements rely on a text rule |
 | Cross-language semantic parity | fail | In `crosslang` mode only binsearch, maxscan and heldout-twosum of 12 committed program sets agree. Differences: relationships, operation sequence, operand values, checkpoints. The committed test checks maxscan only. jump fixtures are old (no source in the repo) |
 | One planner | pass | generic and structure scenes share `Engine.plan` |
 | Relationships, iterators, ranges | partial | Loop position with repeated values, `lo/mid/hi`, range dimming and running totals are tested on the owner programs; general relationship lifetimes are not |

@@ -37,6 +37,7 @@ from __future__ import annotations
 import base64
 import dis
 import hashlib
+import linecache
 import operator
 import os
 import re
@@ -69,6 +70,7 @@ _PKG_DIR = os.path.normcase(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 # run in user files and are traced on their own). Calls to anything else mark
 # the line "dirty" so the loaded containers are diffed afterwards.
 import builtins as _builtins
+from .loops import python_one_line_loop
 
 _PURE_CALLABLES: set[int] = set()
 for _name in ("len", "range", "abs", "isinstance", "issubclass", "min", "max", "sum", "sorted",
@@ -845,6 +847,7 @@ class MonitoringBackend:
         self.tool: int | None = None
         self.owner = _get_ident()
         self.codes: dict[Any, _Code] = {}
+        self.back_edges: dict = {}
         self.frames: dict[int, _Frame] = {}
         self.reg: dict[int, list] = {}
         # user objects: id -> [oid, weakref, names, values, has_children]
@@ -1378,14 +1381,28 @@ class MonitoringBackend:
               | _mon.events.CALL)
         if self.lines_on[0]:
             ev |= self._branch_events
+        ev |= self._back_edge_events(code)
         _mon.set_local_events(self.tool, code, ev)
+
+    def _back_edge_events(self, code) -> int:
+        """LINE does not fire again when a jump returns to the same line, so a
+        loop written on one line needs its backward jumps watched."""
+        edges = {}
+        for ins in dis.get_instructions(code):
+            line = ins.positions.lineno if ins.positions else None
+            if "JUMP_BACKWARD" in ins.opname and line and python_one_line_loop(linecache.getline(code.co_filename, line)):
+                edges[ins.offset] = line
+        if not edges:
+            return 0
+        self.back_edges[code] = edges
+        return _mon.events.JUMP
 
     def _on_degrade(self) -> None:
         no_branch = (_mon.events.LINE | _mon.events.PY_RETURN | _mon.events.PY_YIELD | _mon.events.PY_RESUME
                      | _mon.events.CALL)
         for code in list(self.codes):
             try:
-                _mon.set_local_events(self.tool, code, no_branch)
+                _mon.set_local_events(self.tool, code, no_branch | (_mon.events.JUMP if code in self.back_edges else 0))
             except Exception:  # noqa: BLE001
                 pass
 
@@ -1899,11 +1916,18 @@ class MonitoringBackend:
                 raise error
             return None
 
-        def line(code, ln):
+        def jump(code, off, dest):
+            ln = backend.back_edges.get(code, {}).get(off)
+            if ln is None or dest >= off:
+                return DISABLE
+            line(code, ln, _getframe(1))
+            return None
+
+        def line(code, ln, frame=None):
             if _get_ident() != owner:
                 return None
             try:
-                frame = _getframe(1)
+                frame = frame or _getframe(1)
                 st = frames.get(id(frame))
                 if st is None or st.info.code is not code:
                     st = backend._attach(frame, code)
@@ -2097,6 +2121,7 @@ class MonitoringBackend:
         reg = _mon.register_callback
         reg(tool, E.PY_START, py_start)
         reg(tool, E.LINE, line)
+        reg(tool, E.JUMP, jump)
         reg(tool, E.CALL, call)
         reg(tool, E.PY_RETURN, py_return)
         reg(tool, E.PY_YIELD, py_yield)
@@ -2111,7 +2136,7 @@ class MonitoringBackend:
         else:  # 3.14+
             reg(tool, E.BRANCH_LEFT, branch)
             reg(tool, E.BRANCH_RIGHT, branch)
-        self._registered = [E.PY_START, E.LINE, E.CALL, E.PY_RETURN, E.PY_YIELD, E.PY_RESUME, E.PY_UNWIND, E.PY_THROW,
+        self._registered = [E.PY_START, E.LINE, E.JUMP, E.CALL, E.PY_RETURN, E.PY_YIELD, E.PY_RESUME, E.PY_UNWIND, E.PY_THROW,
                             E.RAISE, E.RERAISE, E.EXCEPTION_HANDLED] + (
             [E.BRANCH] if hasattr(E, "BRANCH") else [E.BRANCH_LEFT, E.BRANCH_RIGHT])
 

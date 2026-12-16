@@ -60,9 +60,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class JavaTrace {
     private static final int MAX_STEPS = 20000;
+    /** Instruction steps spent inside one-line loops, under a millisecond each. */
+    private static final int MAX_FINE_STEPS = 30000;
+    private int fineSteps = 0;
     private static final int MAX_ITEMS = 256;
     private static final int MAX_OBJECTS = 5000;
     private static final String[] JDK_PREFIXES = {
@@ -121,6 +126,11 @@ public class JavaTrace {
     private final Set<Long> expanding = new HashSet<>();
     private boolean uncaught = false;  // an exception nothing in the main thread caught
     private int steps = 0;
+    /** Lines holding a whole loop, and where each frame depth last stopped on one. */
+    private Set<Integer> loopLines;
+    private final Map<Integer, Location> onLoopLine = new HashMap<>();
+    private final Map<Integer, Integer> inScope = new HashMap<>();
+    private StepRequest stepping;
     private boolean capped = false;
     private boolean incomplete = false;
     private String sourceNameLower;
@@ -274,6 +284,7 @@ public class JavaTrace {
                         continue;
                     }
                     if (capped) continue;
+                    if (ev instanceof StepEvent step && !atStop(step, erm)) continue;
                     if (ev instanceof MethodEntryEvent || ev instanceof MethodExitEvent || ev instanceof StepEvent) {
                         // Every one of these snapshots the frame, so all of them count.
                         if (++steps > MAX_STEPS) {
@@ -391,6 +402,84 @@ public class JavaTrace {
         for (String p : JDK_PREFIXES) sr.addClassExclusionFilter(p + "*");
         sr.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
         sr.enable();
+        stepping = sr;
+        loopLines = oneLineLoops(sourceText);
+    }
+
+    private static final Pattern LOOP_HEAD = Pattern.compile("\\b(?:for|while)\\s*\\(");
+    private static final Pattern NOT_CODE =
+        Pattern.compile("\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|/\\*.*?\\*/|//.*");
+
+    /** Line numbers where a loop's body shares the header's line. */
+    private static Set<Integer> oneLineLoops(String text) {
+        Set<Integer> found = new HashSet<>();
+        String[] lines = text.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String code = NOT_CODE.matcher(lines[i]).replaceAll("_");
+            Matcher head = LOOP_HEAD.matcher(code);
+            while (head.find()) {
+                int depth = 1, at = head.end();
+                for (; at < code.length() && depth > 0; at++) {
+                    depth += code.charAt(at) == '(' ? 1 : code.charAt(at) == ')' ? -1 : 0;
+                }
+                if (depth > 0) continue;
+                String rest = code.substring(at).replaceAll("[\\s_]+$", "").strip();
+                if (!rest.isEmpty() && rest.charAt(0) != ';' && !rest.equals("{")) found.add(i + 1);
+            }
+        }
+        return found;
+    }
+
+    /**
+     * A line step stops once for a loop written on one line, so such a line is
+     * stepped by instruction and each jump back within it counts as a new stop.
+     * Returns false for the instructions in between.
+     */
+    private boolean atStop(StepEvent se, EventRequestManager erm) {
+        Location loc = se.location();
+        boolean fine = ((StepRequest) se.request()).size() == StepRequest.STEP_MIN;
+        int depth;
+        try { depth = se.thread().frameCount(); } catch (Exception e) { return true; }
+        if (fine && ++fineSteps == MAX_FINE_STEPS) {
+            incomplete = true;
+            addGap("max_events", "later iterations of loops written on one line were not recorded one by one");
+            loopLines.clear();
+        }
+        boolean loopLine = isUserLocation(loc) && loopLines.contains(loc.lineNumber());
+        Location last = loopLine ? onLoopLine.put(depth, loc) : onLoopLine.remove(depth);
+        if (loopLine != fine) restep(erm, se.thread(), loopLine ? StepRequest.STEP_MIN : StepRequest.STEP_LINE);
+        boolean sameLine = loopLine && last != null && last.method().equals(loc.method())
+            && last.lineNumber() == loc.lineNumber();
+        int visible = loopLine ? variablesInScope(se.thread()) : 0;
+        Integer before = inScope.put(depth, visible);
+        if (!sameLine) return true;
+        int fr = framesOpen.isEmpty() ? 0 : framesOpen.get(framesOpen.size() - 1).fr();
+        if (loc.codeIndex() < last.codeIndex()) {
+            lastLineAt.remove(fr);
+            return true;
+        }
+        // A variable of the body exists only there: record it as it appears.
+        if (before != null && visible > before) {
+            walked.clear();
+            snapshotFrame(se.thread(), loc, fr);
+        }
+        return false;
+    }
+
+    private static int variablesInScope(ThreadReference thread) {
+        try {
+            return thread.frame(0).visibleVariables().size();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void restep(EventRequestManager erm, ThreadReference thread, int size) {
+        erm.deleteEventRequest(stepping);
+        stepping = erm.createStepRequest(thread, size, StepRequest.STEP_INTO);
+        for (String p : JDK_PREFIXES) stepping.addClassExclusionFilter(p + "*");
+        stepping.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
+        stepping.enable();
     }
 
     private void onException(ExceptionEvent ev) {
