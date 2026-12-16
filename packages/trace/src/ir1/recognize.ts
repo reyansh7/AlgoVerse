@@ -1352,40 +1352,14 @@ function classify(
   }
   if (treeDicts.length) label("tree", treeDicts, 0.7, [], "reconstructed", "a dict maps each node to at most two children; every child has one parent");
   let graphForm: "edge list" | "adjacency matrix" | undefined;
-  // edge list: >= 3 unmutated records with two same-typed node fields, and a node-indexed container that is written
-  const writtenLists = [...objs.values()].filter((o) => o.kind === "list" && (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set"));
-  for (const o of objs.values()) {
-    if (graphOids.length || o.kind !== "list" || o.items.length < 3 || !o.items.every(isRef) || mutsBy.has(o.oid)) continue;
-    const recs = o.items.map((v) => objs.get((v as { oid: number }).oid));
-    if (!recs.every((r) => r && (r.kind === "dict" || r.kind === "tuple" || r.kind === "list") && (r.kind === "dict" ? r.entries.length : r.items.length) >= 2 && (r.kind === "dict" ? r.entries.length : r.items.length) <= 3)) continue;
-    const vals = (r: ObjState) => (r.kind === "dict" ? r.entries.map((e) => e[1]) : r.items);
-    const ends = recs.map((r) => vals(r!).slice(0, 2));
-    if (!ends.every((e) => e.every((x) => x.t === "int"))) continue;
-    const ids = ends.flat().map((x) => num(x)!);
-    const n = Math.max(...ids) + 1;
-    if (Math.min(...ids) < 0 || !writtenLists.some((w) => w.items.length === n)) continue;
-    graphOids.push(o.oid);
-    graphForm = "edge list";
-    for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
-  }
-  // adjacency matrix: square, unmutated, zero diagonal, read; plus a written matrix of the same size
-  for (const o of objs.values()) {
-    if (graphOids.length || o.kind !== "list" || o.items.length < 3 || !o.items.every(isRef) || mutsBy.has(o.oid)) continue;
-    const rows = o.items.map((v) => objs.get((v as { oid: number }).oid));
-    const n = rows.length;
-    if (!rows.every((r) => r && r.kind === "list" && r.items.length === n && r.items.every((x) => num(x) !== null)) ) continue;
-    if (!rows.every((r, i) => num(r!.items[i]) === 0) || rows.some((r) => (mutsBy.get(r!.oid) ?? []).length)) continue;
-    if (!matrixOids.some((m) => m !== o.oid && objs.get(m)!.items.length === n)) continue;
-    graphOids.push(o.oid);
-    graphForm = "adjacency matrix";
-    for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
-  }
   // An array of adjacency rows: position i holds the edges that leave i.
   // A row is a list of neighbour ids, or of pairs whose endpoint is an index of the same array.
-  if (!graphOids.length) {
+  const adjacencyRows = (builtOnly: boolean): void => {
+    if (graphOids.length) return;
     let best: { oid: number; rows: number[]; edges: number } | null = null;
     for (const o of objs.values()) {
       if (o.kind !== "list" || o.items.length < 3 || !o.items.some(isRef)) continue;
+      if (builtOnly && !o.items.some((v) => isRef(v) && mutsBy.has(v.oid))) continue;
       const rowOids: number[] = [];
       const lengths: number[] = [];
       let edges = 0;
@@ -1416,7 +1390,39 @@ function classify(
       const o = objs.get(best.oid)!;
       for (let i = 0; i < o.items.length; i++) graphNodes.add(`i:${i}`);
     }
+  };
+  // Neighbour rows the program built itself are its graph; a pair list it was
+  // only handed is not drawn over them.
+  adjacencyRows(true);
+  // edge list: >= 3 unmutated records with two same-typed node fields, and a node-indexed container that is written
+  const writtenLists = [...objs.values()].filter((o) => o.kind === "list" && (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set"));
+  for (const o of objs.values()) {
+    if (graphOids.length || o.kind !== "list" || o.items.length < 3 || !o.items.every(isRef) || mutsBy.has(o.oid)) continue;
+    const recs = o.items.map((v) => objs.get((v as { oid: number }).oid));
+    if (!recs.every((r) => r && (r.kind === "dict" || r.kind === "tuple" || r.kind === "list") && (r.kind === "dict" ? r.entries.length : r.items.length) >= 2 && (r.kind === "dict" ? r.entries.length : r.items.length) <= 3)) continue;
+    const vals = (r: ObjState) => (r.kind === "dict" ? r.entries.map((e) => e[1]) : r.items);
+    const ends = recs.map((r) => vals(r!).slice(0, 2));
+    if (!ends.every((e) => e.every((x) => x.t === "int"))) continue;
+    const ids = ends.flat().map((x) => num(x)!);
+    const n = Math.max(...ids) + 1;
+    if (Math.min(...ids) < 0 || !writtenLists.some((w) => w.items.length === n)) continue;
+    graphOids.push(o.oid);
+    graphForm = "edge list";
+    for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
   }
+  // adjacency matrix: square, unmutated, zero diagonal, read; plus a written matrix of the same size
+  for (const o of objs.values()) {
+    if (graphOids.length || o.kind !== "list" || o.items.length < 3 || !o.items.every(isRef) || mutsBy.has(o.oid)) continue;
+    const rows = o.items.map((v) => objs.get((v as { oid: number }).oid));
+    const n = rows.length;
+    if (!rows.every((r) => r && r.kind === "list" && r.items.length === n && r.items.every((x) => num(x) !== null)) ) continue;
+    if (!rows.every((r, i) => num(r!.items[i]) === 0) || rows.some((r) => (mutsBy.get(r!.oid) ?? []).length)) continue;
+    if (!matrixOids.some((m) => m !== o.oid && objs.get(m)!.items.length === n)) continue;
+    graphOids.push(o.oid);
+    graphForm = "adjacency matrix";
+    for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
+  }
+  adjacencyRows(false);
   const hasGraph = graphOids.length > 0;
   // The wording is read back by the layout: the three forms are drawn differently.
   if (hasGraph) label("graph", graphOids, 0.8, [], "reconstructed",
@@ -1426,6 +1432,7 @@ function classify(
 
   // ---- container roles (stack / queue / heap)
   const role = new Map<number, "stack" | "queue" | "heap">();
+  const frontStacks = new Set<number>();
   for (const [oid, ms] of mutsBy) {
     const o = objs.get(oid);
     if (!o || o.kind !== "list" || rowOf.has(oid) || childLists.has(oid)) continue;
@@ -1439,6 +1446,16 @@ function classify(
     const declaredLeaf = declared.includes(".") ? declared.slice(declared.lastIndexOf(".") + 1) : declared;
     if (declaredLeaf === "stack") { role.set(oid, "stack"); continue; }
     if (declaredLeaf === "queue" || declaredLeaf === "deque" || declaredLeaf === "arraydeque") {
+      // The type allows both ends; what the program did says which it used. One
+      // and the same end for adding and removing is a stack.
+      const added = ms.filter((m) => m.atFront !== undefined && ((m.lenAfter ?? 0) > m.lenBefore || m.op === "append" || m.op === "insert"));
+      const removed = ms.filter((m) => m.atFront !== undefined && ((m.lenAfter ?? Infinity) < m.lenBefore || m.op === "pop" || m.op === "delete"));
+      const ends = new Set([...added, ...removed].map((m) => m.atFront));
+      if (added.length && removed.length && ends.size === 1) {
+        role.set(oid, "stack");
+        if (ends.has(true)) frontStacks.add(oid);
+        continue;
+      }
       role.set(oid, "queue");
       continue;
     }
@@ -1494,8 +1511,10 @@ function classify(
       // every removal happened at both ends at once (length 1): undecidable
     }
   }
+  // Read back by the layout, which has to know which end is the top.
+  if (frontStacks.size) label("stack", [...frontStacks], 0.85, [], "reconstructed", "elements are added and removed only at the front, which is the top");
   for (const r of ["stack", "queue", "heap"] as const) {
-    const oids = [...role].filter(([, v]) => v === r).map(([k]) => k);
+    const oids = [...role].filter(([k, v]) => v === r && !frontStacks.has(k)).map(([k]) => k);
     if (oids.length) label(r, oids, r === "heap" ? 0.75 : 0.85, oids.flatMap((o) => (mutsBy.get(o) ?? []).map((m) => m.seq)), "reconstructed",
       r === "stack" ? "elements are added and removed only at the same end (LIFO)" : r === "queue" ? "elements are added at one end and removed at the other (FIFO)" : "the list keeps the binary-heap order (parent/child swaps or the invariant after every change)");
   }

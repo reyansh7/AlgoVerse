@@ -153,9 +153,12 @@ export function layoutBars(ctx: Ctx, oid: number, box: Box, maxAbs: number): Mar
   return [...bars, ...linkCompared(ctx, bars, `arc:${oid}:`, box.y + 8)];
 }
 
-export function layoutStack(ctx: Ctx, oid: number, box: Box): Mark[] {
+export function layoutStack(ctx: Ctx, oid: number, box: Box, topIsFirst = false): Mark[] {
   const o = ctx.state.objects.get(oid);
-  const items = o?.items ?? [];
+  // Drawn bottom to top; a stack kept at the front of a deque is stored the other way round.
+  const stored = o?.items ?? [];
+  const items = topIsFirst ? [...stored].reverse() : stored;
+  const slot = (k: number) => (topIsFirst ? stored.length - 1 - k : k);
   const show = Math.min(items.length, 14);
   const ids = itemIds(ctx, oid, items.length);
   const w = Math.min(170, box.w * 0.5);
@@ -171,7 +174,7 @@ export function layoutStack(ctx: Ctx, oid: number, box: Box): Mark[] {
   const first = items.length - show;
   for (let k = first; k < items.length; k++) {
     const q = k - first;
-    out.push({ id: ids[k], kind: "rect", panel: ctx.panel, x, y: bottom - (q + 1) * (h + 6), w, h, label: short(ctx.state, items[k], 14), role: roleOf(ctx, `o:${oid}:${k}`), fs: Math.max(11, Math.min(18, h * 0.45)) });
+    out.push({ id: ids[slot(k)], kind: "rect", panel: ctx.panel, x, y: bottom - (q + 1) * (h + 6), w, h, label: short(ctx.state, items[k], 14), role: roleOf(ctx, `o:${oid}:${slot(k)}`), fs: Math.max(11, Math.min(18, h * 0.45)) });
   }
   if (first > 0) out.push({ id: `deeper:${oid}`, kind: "text", panel: ctx.panel, x: x + w + 24, y: bottom - 10, w: 0, h: 0, label: `+${first} below`, role: "muted", fs: 12, anchor: "start" });
   if (items.length) out.push({ id: `top:${oid}`, kind: "text", panel: ctx.panel, x: x + w + 24, y: bottom - show * (h + 6) + h / 2, w: 0, h: 0, label: "top", role: "muted", fs: 12, anchor: "start" });
@@ -488,7 +491,34 @@ function pairEnds(state: State, v: Value): number[] | null {
 /** Neighbour rows, one record per edge, or a square table of cells. */
 export type GraphForm = "rows" | "records" | "cells";
 
-export function adjacency(state: State, oid: number, form: GraphForm = "rows"): { keys: string[]; labels: Map<string, string>; edges: [string, string, string?][] } {
+/**
+ * Which half of a two-element neighbour entry names the neighbour. It is one
+ * position for the whole graph: chosen per edge, a weight that happens to equal
+ * a node id re-targets that edge. ``assumed`` marks a tie, read as (neighbour, weight).
+ */
+export function endpointPosition(state: State, oid: number): { at: 0 | 1; assumed: boolean } {
+  const o = state.objects.get(oid);
+  const known = new Set<string>();
+  const lists: Value[] = [];
+  if (o?.kind === "list") {
+    o.items.forEach((row, i) => { known.add(valueKey({ t: "int", v: i } as Value)); lists.push(row); });
+  } else {
+    for (const [k, v] of o?.entries ?? []) { known.add(valueKey(k)); lists.push(v); }
+    // Other node-keyed maps (distance, visited) name nodes the graph has no key for.
+    for (const [other, map] of state.objects) if (other !== oid && map.kind === "dict") for (const [k] of map.entries) if (k.t !== "ref") known.add(valueKey(k));
+  }
+  const hits = [0, 0];
+  for (const list of lists) {
+    for (const item of state.objects.get(refOid(list) ?? -1)?.items ?? []) {
+      const pair = state.objects.get(refOid(item) ?? -1);
+      if (!pair || (pair.kind !== "tuple" && pair.kind !== "list") || pair.items.length !== 2) continue;
+      pair.items.forEach((x, i) => { if (known.has(valueKey(x))) hits[i]++; });
+    }
+  }
+  return { at: hits[1] > hits[0] ? 1 : 0, assumed: hits[0] === hits[1] && hits[0] > 0 };
+}
+
+export function adjacency(state: State, oid: number, form: GraphForm = "rows", end: 0 | 1 = 0): { keys: string[]; labels: Map<string, string>; edges: [string, string, string?][] } {
   const o = state.objects.get(oid);
   const keys: string[] = [];
   const labels = new Map<string, string>();
@@ -533,11 +563,9 @@ export function adjacency(state: State, oid: number, form: GraphForm = "rows"): 
         let id = ends[0];
         let weight: string | undefined;
         if (ends.length === 2) {
-          const aIn = ends[0] >= 0 && ends[0] < n;
-          const bIn = ends[1] >= 0 && ends[1] < n;
-          if (aIn) { id = ends[0]; weight = String(ends[1]); }
-          else if (bIn) { id = ends[1]; weight = String(ends[0]); }
-          else continue;
+          if (ends[end] < 0 || ends[end] >= n) continue;
+          id = ends[end];
+          weight = String(ends[1 - end]);
         }
         const to = `i:${id}`;
         if (!known.has(to)) { known.add(to); keys.push(to); labels.set(to, String(id)); }
@@ -558,9 +586,8 @@ export function adjacency(state: State, oid: number, form: GraphForm = "rows"): 
       let weight: string | undefined = item[1] ? short(state, item[1], 5) : undefined;
       const tup = state.objects.get(refOid(target) ?? -1);
       if (tup && tup.kind === "tuple" && tup.items.length >= 2) {
-        // (neighbour, weight) or (weight, neighbour): the element that is a node key is the neighbour
-        const [p, q] = tup.items;
-        if (known.has(valueKey(p))) { target = p; weight = short(state, q, 5); } else if (known.has(valueKey(q))) { target = q; weight = short(state, p, 5); }
+        target = tup.items[end];
+        weight = short(state, tup.items[1 - end], 5);
       }
       const to = valueKey(target);
       if (!known.has(to)) { known.add(to); keys.push(to); labels.set(to, short(state, target, 6)); }

@@ -33,8 +33,8 @@ test("a removal from the back of a deque is not narrated as a removal from the f
   assert.deepEqual(removals, ["Dequeue 1 from the back", "Dequeue 2 from the back", "Dequeue 3 from the back", "Dequeue 5 from the front"], removals.join(" | "));
 });
 
-test("an edge list draws its own edges and no other node, with no direction claimed", () => {
-  assert.deepEqual(graph("edge-list"), { nodes: ["1", "2", "3"], edges: ["1-2", "1-3", "2-3"] });
+test("an edge list draws its own edges and no other node, from first field to second", () => {
+  assert.deepEqual(graph("edge-list"), { nodes: ["1", "2", "3"], edges: ["1>2", "1>3", "2>3"] });
 });
 
 test("an adjacency matrix draws an edge per non-zero cell, not the cell values as nodes", () => {
@@ -48,4 +48,24 @@ test("nodes outside the longest chain are drawn, not counted in a footnote", () 
   const labels = marks.filter((m) => m.kind === "rect" && m.id.startsWith("n:")).map((m) => m.label);
   // Entry 2 sits alone on the second ring; 3 stays on the first.
   assert.ok(labels.includes("2") && labels.includes("3"), labels.join(","));
+});
+
+test("the adjacency a program builds is drawn, not the pair list it was built from", () => {
+  assert.deepEqual(graph("built-beats-input"), { nodes: ["0", "1", "2", "3"], edges: ["0-1", "0-2", "1-2", "1-3"] });
+});
+
+test("an edge list points from its first field to its second, as recorded", () => {
+  assert.deepEqual(graph("edge-list-directed"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1>2", "1>5", "2>3", "3>4", "4>1"] });
+});
+
+test("a weighted tuple names its neighbour in one position, the same for every edge", () => {
+  assert.deepEqual(graph("weighted-sink"), { nodes: ["1", "2", "3", "4"], edges: ["1>4", "2>1", "2>3", "3>4"] });
+});
+
+test("a deque that only ever changes at one end is a stack, with that end on top", () => {
+  const engine = engineOf(analysed("front-stack"))!;
+  const kinds = (engine as unknown as { panels: { kind: string }[] }).panels.map((p) => p.kind);
+  assert.ok(kinds.includes("stack") && !kinds.includes("queue"), kinds.join(","));
+  const said = sentences("front-stack");
+  assert.equal(said.filter((t) => /queue/i.test(t)).length, 0, said.join(" | "));
 });

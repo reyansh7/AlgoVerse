@@ -31,7 +31,7 @@ import { choosePanels, describe, streamHasString } from "../structures";
 import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
 import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote, type StepRead } from "./note";
 import {
-  adjacency, type GraphForm, CAP_CELLS, CAP_FRAMES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
+  adjacency, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
   layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
@@ -156,6 +156,9 @@ export class Engine {
   private K = 128;
   private graphPositions?: GraphLayout["pos"];
   private graphForm: GraphForm = "rows";
+  private graphEnd: 0 | 1 = 0;
+  private graphEndAssumed = false;
+  private frontStacks = new Set<number>();
   private maxAbs = new Map<number, number>();
   private matrixCells = new Map<number, number>();
   private sourceLines = new Map<number, string[]>();
@@ -204,6 +207,7 @@ export class Engine {
     const ps = choosePanels(rec, budget);
     // Every recognised structure is tracked. The stage draws four large and
     // lists the rest. maxStructures is the only ceiling, and it is optional.
+    this.frontStacks = new Set(rec.structures.filter((x) => x.kind === "stack" && x.why.endsWith("which is the top")).flatMap((x) => x.oids));
     const graphWhy = rec.structures.find((x) => x.kind === "graph")?.why ?? "";
     this.graphForm = graphWhy.startsWith("an edge list") ? "records" : graphWhy.startsWith("an adjacency matrix") ? "cells" : "rows";
     if (opts.graphOid !== undefined && opts.graphOid !== null) this.panels.push({ id: "graph", kind: "graph", oids: [opts.graphOid], title: TITLE.graph });
@@ -587,7 +591,7 @@ export class Engine {
         }
         for (const spec of touched) spec.heat = (spec.heat ?? 0) + 1;
         const role: Role = o.decision ? (o.decision.outcome ? "match" : "differ") : o.op === "compare" ? compareRole(o.why) : (OP_ROLE[o.op] ?? "focus");
-        const graphKeys = graphPanel ? new Set(adjacency(state, graphPanel.oids[0], this.graphForm).keys) : null;
+        const graphKeys = graphPanel ? new Set(adjacency(state, graphPanel.oids[0], this.graphForm, this.graphEnd).keys) : null;
         for (const t of o.targets) {
           const parent = this.rowParent(t.oid);
           if (parent && typeof t.path?.[0] === "number") {
@@ -716,7 +720,8 @@ export class Engine {
     }
     if (graphPanel) {
       const oid = graphPanel.oids[0];
-      const adj = adjacency(state, oid, this.graphForm);
+      ({ at: this.graphEnd, assumed: this.graphEndAssumed } = endpointPosition(state, oid));
+      const adj = adjacency(state, oid, this.graphForm, this.graphEnd);
       this.graphPositions = layoutGraphLayers(adj.keys, adj.edges);
     }
     for (const p of this.panels) {
@@ -880,6 +885,7 @@ export class Engine {
   }
   private rowParent(oid: number) { return this.rowOf.get(oid); }
   private captionFor(p: PanelSpec): string | undefined {
+    if (p.kind === "graph" && this.graphEndAssumed) return "pairs read as (neighbour, weight)";
     // node structures: the pointer labels already name head/cur/...; a single caption would pick one arbitrarily
     if (p.kind === "callstack" || p.kind === "linked_list" || p.kind === "tree") return undefined;
     const got = p.oids.map((o) => this.names.get(o)).filter((x): x is [number, string] => !!x).sort((a, b) => a[0] - b[0]);
@@ -903,7 +909,7 @@ export class Engine {
     if (!v || !this.panels.some((p) => p.kind === "graph")) return undefined;
     const tup = state.objects.get(refOid(v) ?? -1);
     if (tup && tup.kind === "tuple") {
-      const keys = new Set(adjacency(state, this.panels.find((p) => p.kind === "graph")!.oids[0], this.graphForm).keys);
+      const keys = new Set(adjacency(state, this.panels.find((p) => p.kind === "graph")!.oids[0], this.graphForm, this.graphEnd).keys);
       for (const x of tup.items) if (keys.has(valueKey(x))) return valueKey(x);
       return undefined;
     }
@@ -1480,7 +1486,7 @@ export class Engine {
       switch (p.kind) {
         case "array": marks.push(...(p.bars ? layoutBars(ctx, oid, box, this.maxAbs.get(oid) ?? 1) : layoutRow(ctx, oid, box))); break;
         case "queue": marks.push(...layoutRow(ctx, oid, box, { ends: ["front", "back"] })); break;
-        case "stack": marks.push(...layoutStack(ctx, oid, box)); break;
+        case "stack": marks.push(...layoutStack(ctx, oid, box, this.frontStacks.has(oid))); break;
         case "heap": {
           if (heapLive) { marks.push(...layoutHeap(ctx, oid, box, p.base ?? 0)); if (p.base === 1) note = "slot 0 unused"; }
           else marks.push(...layoutRow(ctx, oid, box));
@@ -1491,11 +1497,11 @@ export class Engine {
         case "tree": marks.push(...layoutTree(ctx, p.oids, box, p.slots ?? [])); break;
         case "graph": {
           // Keep a stable coordinate system but only draw edges that exist at this seq.
-          const adj = adjacency(state, oid, this.graphForm);
+          const adj = adjacency(state, oid, this.graphForm, this.graphEnd);
           const pos = this.graphPositions && adj.keys.every((key) => this.graphPositions!.has(key))
             ? this.graphPositions : layoutGraphLayers(adj.keys, adj.edges);
-          // An edge list does not say which way an edge points, so none is claimed.
-          const graph = { ...adj, oid, pos, directed: this.graphForm !== "records" };
+          // Arrows run the way the data is written: row to neighbour, first field to second.
+          const graph = { ...adj, oid, pos, directed: true };
           const { roles, order } = this.graphRoles(state, step, graph);
           marks.push(...layoutGraph(ctx, oid, graph, roles, box, order));
           break;
