@@ -73,3 +73,36 @@ test("the active element stays marked through its whole iteration", () => {
     assert.ok(cell && at.x >= cell.x && at.x <= cell.x + cell.w, `step ${step.i + 1} marks the wrong slot`);
   }
 });
+
+// Binary search for 7 in [1,3,5,7,9,11]: (lo, hi, mid) per round, from the algorithm itself.
+const ROUNDS = [[0, 5, 2], [3, 5, 4], [3, 3, 3]] as const;
+
+for (const [name, lines] of [["binsearch-java.avtrace", { build: 14, mid: 6 }], ["binsearch-cpp.avtrace", { build: 14, mid: 6 }]] as const) {
+  test(`${name}: lo, mid and hi are drawn and the searched range shrinks`, () => {
+    const { analysis } = plan(name);
+    const engine = engineOf(analysis)!;
+    const probes = engine.steps.filter((s) => /nums\[mid\] == target/.test(s.sentence));
+    assert.equal(probes.length, ROUNDS.length);
+    const widths = probes.map((step, round) => {
+      const scene = engine.sceneAt(step.i);
+      const cells = scene.marks.filter((m) => m.kind === "rect" && /^\d+:\d+$/.test(m.id)).sort((a, b) => a.x - b.x);
+      assert.equal(cells.length, 6);
+      const under = (id: string) => {
+        const m = scene.marks.find((k) => k.id === id);
+        return m ? cells.findIndex((c) => m.x >= c.x && m.x <= c.x + c.w) : -1;
+      };
+      const [lo, hi, mid] = ROUNDS[round];
+      assert.deepEqual([under("cur:lo"), under("cur:hi"), under("cur:mid")], [lo, hi, mid], `round ${round + 1}`);
+      const out = cells.map((c, k) => (c.role === "muted" ? -1 : k)).filter((k) => k >= 0);
+      assert.deepEqual(out, cells.map((_, k) => k).filter((k) => k >= lo && k <= hi), `round ${round + 1}: slots outside [lo, hi] are dimmed`);
+      return hi - lo;
+    });
+    assert.deepEqual(widths, [5, 2, 0]);
+  });
+
+  test(`${name}: the array is introduced on the line that builds it`, () => {
+    const { analysis } = plan(name);
+    const created = analysis.steps.filter((s) => (s as { sentence: string }).sentence.startsWith("Create the"));
+    assert.deepEqual(created.map((s) => s.line), [lines.build]);
+  });
+}

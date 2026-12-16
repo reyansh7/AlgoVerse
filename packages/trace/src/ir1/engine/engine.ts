@@ -13,7 +13,7 @@
  * user code or delays it.
  */
 import type { IrStream } from "../stream";
-import { cursorTargets, discoverCursors, discoverWindows } from "../cursors";
+import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows } from "../cursors";
 import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
 import type { IrEvent, Value } from "../types";
 import { explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
@@ -169,6 +169,7 @@ export class Engine {
   /** matrix cell key -> seq of its first observed write, so computed cells stay distinct from the initial fill */
   private cellWritten = new Map<string, number>();
   private targets = new Map<string, Set<string>>();
+  private inclusive = new Set<string>();
   /** observed calls (implicit scopes such as <genexpr> / <module> are folded away) */
   private calls = new Map<number, CallNode>();
   private callVis = new Map<number, number | undefined>();
@@ -689,6 +690,7 @@ export class Engine {
       this.cursors = discoverCursors(events, this.stream.sources.values());
       this.targets = cursorTargets(this.stream.sources.values());
       this.windows = discoverWindows(this.stream.sources.values());
+      this.inclusive = inclusiveWindows(this.stream.sources.values());
     }
     for (const p of this.panels) {
       if (p.kind === "heap") { const [b0, b1] = heapVotes.get(p.oids[0]) ?? [0, 0]; p.base = b1 > b0 ? 1 : 0; }
@@ -794,7 +796,9 @@ export class Engine {
       if (!va || va.t !== "int" || !vb || vb.t !== "int") continue;
       const ia = Number((va as { v: unknown }).v), ib = Number((vb as { v: unknown }).v);
       if (!Number.isInteger(ia) || !Number.isInteger(ib) || ia < 0 || ib < 0) continue;
-      if (ia === ib) continue;
+      const bounded = this.inclusive.has(`${wa}\0${wb}`);
+      if (bounded) this.dimOutside(state, ids, marks, ia, ib);
+      if (bounded ? ia > ib : ia === ib) continue;
       const lo = Math.min(ia, ib), hi = Math.max(ia, ib);
       const ordered = [...this.panels].sort((a, b) => Number(b.kind === "string") - Number(a.kind === "string"));
       for (const p of ordered) {
@@ -816,6 +820,18 @@ export class Engine {
         marks.push({ id: `win:${wa}:${wb}`, kind: "rect", panel: p.id, x: x1, y, w: Math.max(4, x2 - x1), h: 6, role: "range", fs: 10 });
         break; // one span per window pair
       }
+    }
+  }
+
+  /** The slots a `while lo <= hi` range has ruled out. */
+  private dimOutside(state: State, ids: Map<number, string[]>, marks: Mark[], lo: number, hi: number) {
+    for (const p of this.panels) {
+      if (p.kind !== "array") continue;
+      const length = state.objects.get(p.oids[0])?.items.length ?? 0;
+      itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], length).forEach((id, k) => {
+        const cell = k < lo || k > hi ? marks.find((m) => m.id === id) : undefined;
+        if (cell && cell.role === "idle") cell.role = "muted";
+      });
     }
   }
 

@@ -10,6 +10,10 @@ import type { IrEvent } from "./types";
 
 export interface CursorSource { text?: string }
 
+/** `int `, `final var `, `const auto& `: what may precede a name a statement declares and assigns. */
+const DECLARED = "(?:(?:final|const|static|unsigned)[ \\t]+)*(?:[A-Za-z_][\\w:]*(?:<[^=;\\n]*>)?(?:\\[\\])*[ \\t]*[&*]?[ \\t]+)?";
+const assignment = () => new RegExp(`^[ \\t]*${DECLARED}([A-Za-z_]\\w*)[ \\t]*(?:[-+*\\/%]|\\/\\/)?=(?!=)[ \\t]*([^\\n#]+)`, "gm");
+
 export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSource>, extraSeqMax = 0): string[] {
   const stats = new Map<string, { n: number; min: number; max: number }>();
   let seqMax = extraSeqMax;
@@ -43,7 +47,7 @@ export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSourc
   const assigns: [string, string[]][] = [];
   for (const src of srcs) {
     if (!src.text) continue;
-    for (const m of src.text.matchAll(/^[ \t]*([A-Za-z_]\w*)[ \t]*(?:[-+*\/%]|\/\/)?=(?!=)[ \t]*([^\n#]+)/gm)) assigns.push([m[1], [...ids(m[2])].map((x) => x[0])]);
+    for (const m of src.text.matchAll(assignment())) assigns.push([m[1], [...ids(m[2])].map((x) => x[0])]);
   }
   for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) if (subscripted.has(lhs)) for (const r of rhs) subscripted.add(r);
   // A bound that did not move on this run is still a cursor when the source can
@@ -89,7 +93,7 @@ export function cursorTargets(sources: Iterable<CursorSource>): Map<string, Set<
     }
     for (const m of src.text.matchAll(/([A-Za-z_]\w*)\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of ids(m[2])) add(id, m[1]);
     for (const [bound, iter] of loopBounds(src.text)) { const t = out.get(iter); if (t) for (const b of t) add(bound, b); }
-    for (const m of src.text.matchAll(/^[ \t]*([A-Za-z_]\w*)[ \t]*(?:[-+*\/%]|\/\/)?=(?!=)[ \t]*([^\n#]+)/gm)) assigns.push([m[1], ids(m[2])]);
+    for (const m of src.text.matchAll(assignment())) assigns.push([m[1], ids(m[2])]);
   }
   for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) { const t = out.get(lhs); if (t) for (const r of rhs) for (const b of t) add(r, b); }
   return out;
@@ -133,6 +137,18 @@ export function discoverWindows(sources: Iterable<CursorSource>): [string, strin
     for (const m of src.text.matchAll(/for\s+[A-Za-z_]\w*\s+in\s+range\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)/g)) {
       add(m[1], m[2]);
     }
+  }
+  return out;
+}
+
+/**
+ * Pairs a `while a <= b` loop tests: both ends belong to the range, so `a > b`
+ * is an empty range and everything outside it is out of play.
+ */
+export function inclusiveWindows(sources: Iterable<CursorSource>): Set<string> {
+  const out = new Set<string>();
+  for (const src of sources) {
+    for (const m of (src.text ?? "").matchAll(/while\s*\(?\s*([A-Za-z_]\w*)\s*<=\s*([A-Za-z_]\w*)\s*[):&|]/g)) out.add(`${m[1]}\0${m[2]}`);
   }
   return out;
 }
