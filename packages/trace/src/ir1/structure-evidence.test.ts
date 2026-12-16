@@ -250,3 +250,33 @@ test("a return with no value is a complete sentence", () => {
   assert.deepEqual(said.filter((s) => /\breturns$/.test(s)), []);
   assert.ok(said.includes("Return from place"), said.filter((s) => /place/.test(s)).join(" | "));
 });
+
+test("putting a node into a node's child map is narrated as a link", () => {
+  const said = sentences("trie-dict-children");
+  const links = said.filter((s) => /^Link Node\.kids\["."\] → Node$/.test(s));
+  assert.equal(links.length, 6, said.slice(0, 20).join(" | "));
+});
+
+test("records stored inside a graph or a queue are not drawn as arrays of their own", () => {
+  const panels = (engineOf(analysed("java-adjacency-records")) as unknown as { panels: { kind: string }[] }).panels;
+  assert.ok(panels.some((p) => p.kind === "graph"));
+  assert.ok(panels.filter((p) => p.kind === "array").length <= 1, panels.map((p) => p.kind).join());
+});
+
+test("a deep graph in a wide panel is laid out sideways, with room between nodes", () => {
+  const engine = engineOf(analysed("java-adjacency-records"))!;
+  const nodes = engine.sceneAt(engine.steps.length - 1).marks.filter((m) => m.id.startsWith("g:"));
+  const spread = (k: "x" | "y") => Math.max(...nodes.map((m) => m[k])) - Math.min(...nodes.map((m) => m[k]));
+  assert.ok(spread("x") > spread("y"), `x ${spread("x")} y ${spread("y")}`);
+  for (const a of nodes) for (const b of nodes) {
+    if (a.id >= b.id) continue;
+    assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.w * 1.4, `${a.id} crowds ${b.id}`);
+  }
+});
+
+test("a keyed tree node without a value is not named after its type", () => {
+  const engine = engineOf(analysed("trie-words"))!;
+  const labels = engine.sceneAt(engine.steps.length - 1).marks.filter((m) => m.kind === "circle").map((m) => m.label);
+  assert.deepEqual(labels.filter((l) => l === "TrieNode"), []);
+  assert.equal(labels.filter((l) => l).length, 3, "the three stored words stay");
+});

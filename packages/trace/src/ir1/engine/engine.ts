@@ -204,6 +204,20 @@ export class Engine {
     this.addCallTree();
   }
 
+  /** Everything that was ever stored in these containers, rows and their records included. */
+  private everHeld(roots: number[]): Set<number> {
+    const held = new Set<number>();
+    const into = new Set(roots);
+    for (let depth = 0; depth < 2; depth++) {
+      for (const e of this.stream.events) {
+        const values = e.k === "obj.new" && into.has(e.oid) ? e.snap.items ?? [] : e.k === "obj.mut" && into.has(e.oid) ? [...(e.v ? [e.v] : []), ...(e.snap?.items ?? [])] : [];
+        for (const v of values) { const r = refOid(v); if (r !== undefined) held.add(r); }
+      }
+      for (const oid of held) into.add(oid);
+    }
+    return held;
+  }
+
   /** A neighbour row is already drawn, as the edges of its graph. */
   private graphRow(graph: number | undefined | null, list: number): boolean {
     if (graph === undefined || graph === null) return false;
@@ -254,6 +268,8 @@ export class Engine {
     if (!this.panels.some((p) => p.kind === "string") && this.panels.length < budget && this.tracedString()) {
       this.panels.push({ id: "string:main", kind: "string", oids: [], title: TITLE.string });
     }
+    const inside = this.everHeld(this.panels.filter((p) => p.kind === "graph" || p.kind === "heap").flatMap((p) => p.oids));
+    for (let i = this.panels.length - 1; i >= 0; i--) if (this.panels[i].kind === "array" && this.panels[i].oids.every((oid) => inside.has(oid))) this.panels.splice(i, 1);
     if (opts.callStack ?? rec.structures.some((s) => s.kind === "call_tree")) this.panels.push({ id: "callstack", kind: "callstack", oids: [], title: TITLE.callstack });
   }
 
@@ -269,6 +285,7 @@ export class Engine {
   private plan(maxSteps: number): number {
     const events = this.stream.events;
     const rec = this.rec;
+    const childMaps = new Set(rec.structures.flatMap((x) => x.parts ?? []));
     const listPanels = this.panels.filter((p) => p.kind === "array" || p.kind === "stack" || p.kind === "queue" || p.kind === "heap" || p.kind === "set");
     const listOids = new Set(listPanels.map((p) => p.oids[0]));
     const nodePanelOids = new Set(this.panels.filter((p) => p.kind === "linked_list" || p.kind === "tree").flatMap((p) => p.oids));
@@ -468,6 +485,19 @@ export class Engine {
         }
         push({ seq: e.seq, primitive: node ? "allocate" : "create", label: input ? "Input" : node ? "Allocate" : "Create", sentence,
           evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: node ? [[`n:${e.oid}`, "focus"]] : [], ids: out });
+      }
+      // A node put into another node's child map or list is a link being made.
+      if (e.k === "obj.mut" && childMaps.has(e.oid) && e.v && nodePanelOids.has(refOid(e.v) ?? -1)) {
+        const child = refOid(e.v)!;
+        for (const [owner, o] of state.objects) {
+          const field = nodePanelOids.has(owner) ? o.entries.find(([, v]) => refOid(v) === e.oid)?.[0] : undefined;
+          const at = e.path?.[0];
+          if (field?.t !== "str" || at === undefined) continue;
+          const key = typeof at === "number" ? String(at) : short(state, at, 6);
+          push({ seq: e.seq, primitive: "link", label: "Link", sentence: `Link ${o.type.name}.${field.v}[${key}] → ${state.objects.get(child)!.type.name}`,
+            evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: [[`e:${owner}>${child}`, "link"], [`n:${child}`, "focus"]], ids: [] });
+          break;
+        }
       }
       // A single-line loop can update an index before the next line stop.
       // Require the actual binding change as well as the source increment.

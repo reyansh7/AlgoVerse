@@ -288,17 +288,17 @@ export function layoutMatrix(ctx: Ctx, oid: number, box: Box): Mark[] {
  * attribute itself, or the key inside a child dict. A missing direct child is
  * ``null`` so that left and right stay apart.
  */
-function links(state: State, oid: number, slots: string[], nodes: Set<number>): { to: number | null; name: string }[] {
+function links(state: State, oid: number, slots: string[], nodes: Set<number>): { to: number | null; name: string; keyed?: boolean }[] {
   const o = state.objects.get(oid);
-  return slots.flatMap<{ to: number | null; name: string }>((s) => {
+  return slots.flatMap<{ to: number | null; name: string; keyed?: boolean }>((s) => {
     const r = refOid(o?.entries.find(([k]) => k.t === "str" && k.v === s)?.[1]);
     if (r === undefined) return [{ to: null, name: s }];
     if (nodes.has(r)) return [{ to: r, name: s }];
     const held = state.objects.get(r);
     const children = !held ? [] : held.kind === "dict"
-      ? held.entries.map(([k, v]) => ({ to: refOid(v), name: k.t === "str" ? k.v : short(state, k, 4) }))
+      ? held.entries.map(([k, v]) => ({ to: refOid(v), name: k.t === "str" ? k.v : short(state, k, 4), keyed: true }))
       : held.items.map((v) => ({ to: refOid(v), name: "" }));
-    const got = children.filter((c): c is { to: number; name: string } => c.to !== undefined && nodes.has(c.to));
+    const got = children.filter((c): c is { to: number; name: string; keyed?: boolean } => c.to !== undefined && nodes.has(c.to));
     return got.length ? got : [{ to: null, name: s }];
   });
 }
@@ -527,7 +527,10 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   // Nodes with no value of their own would all read the same type name; the
   // names on the links tell them apart, so the circles stay empty.
   const labelled = [...pos.keys()].map((id) => [id, nodeLabel(state, state.objects.get(id)!)] as const);
-  const names = new Map(labelled.every(([id, l]) => l === state.objects.get(id)!.type.name) ? labelled.map(([id]) => [id, ""] as const) : labelled);
+  const keyed = [...pos.keys()].some((id) => links(state, id, slots, nodes).some((c) => c.keyed));
+  const typed = ([id, l]: readonly [number, string]) => l === state.objects.get(id)!.type.name;
+  const blank = keyed || labelled.every(typed);
+  const names = new Map(labelled.map((n) => [n[0], blank && typed(n) ? "" : n[1]] as const));
   for (const [id, p] of pos) {
     const c = xy(p);
     out.push({ id: `n:${id}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: names.get(id), role: nodeRole(ctx, id), fs: Math.max(10, Math.min(17, r * 0.72)) });
@@ -705,8 +708,15 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   const n = g.keys.length;
   const rowsN = new Set([...g.pos.values()].map((p) => p.y)).size;
   const widest = Math.max(1, ...[...new Set([...g.pos.values()].map((p) => p.y))].map((y) => [...g.pos.values()].filter((p) => p.y === y).length));
-  const r = Math.max(16, Math.min(36, box.w / (widest * 2.35), box.h / (rowsN * 2.5)));
-  const xy = (k: string) => { const p = g.pos.get(k)!; return { x: box.x + r + p.x * (box.w - 2 * r), y: box.y + r + 4 + p.y * (box.h - 2 * r - 8) }; };
+  // Layers run down the panel, or across it when that leaves the nodes more room.
+  const radius = (across: number, down: number) => Math.min(36, box.w / (across * 2.35), box.h / (down * 2.5));
+  const sideways = radius(rowsN, widest) > radius(widest, rowsN);
+  const r = Math.max(16, sideways ? radius(rowsN, widest) : radius(widest, rowsN));
+  const xy = (k: string) => {
+    const p = g.pos.get(k)!;
+    const [u, v] = sideways ? [p.y, p.x] : [p.x, p.y];
+    return { x: box.x + r + u * (box.w - 2 * r), y: box.y + r + 4 + v * (box.h - 2 * r - 8) };
+  };
   const pair = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
   const drawn = new Set<string>();
   for (const [a, b, w] of g.edges) {
