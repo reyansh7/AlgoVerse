@@ -2,22 +2,26 @@
 
 Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 
-| Gate | Status | Evidence |
+Re-assessed 2026-12-16 against the code, not against earlier reports.
+
+| Gate | Status | Evidence / what is missing |
 | --- | --- | --- |
-| No algorithm-specific handlers | pass | architecture gate clean |
-| No fabricated execution evidence | pass | none locals not narrated; transfer needs read evidence |
-| Cross-language semantic parity | pass (harness) | Regression harness — not a proof. `diffSemantic(..., "crosslang")`: ordered decision sequences with multiplicity + operand values (`#…`), oid-normalized relationship endpoints (slot kept; density subset OK), identifier-normalized causal core, content checkpoints. Plan-level mutations (`mutateAnalysis`) before fingerprint extract. Remaining limits: causal is a shape *set* (not ordered); non-decision op density / relationship timeline order may still differ across adapters |
-| Unified planner (scene=presentation) | pass | Generic is `plan({ presentation: "generic" })` — shared state apply, push, grain, indexed `causalLoc`. Generic keeps narration-bearing compare/selection ops (marks cleared; no panels). `Engine.genericSteps` / `analyseGeneric` are thin adapters only |
-| Relationship lifetimes / string windows | pass | discoverWindows (slice/while/for); liveSpans; engine `role=range` + `data-testid=index-span`; Studio capture strwindow-py-mid.png |
-| Raw/Detailed/Semantic step honesty | pass | grain.test omitted/cap/extent; coderabbit-regressions |
-| Animation quality (no giant LIST / blank) | pass | contentViewBox structure guard; CAP_CELLS; empty map/set draw muted rect; browser probes non-blank for paths/fib/freq/bfs/alias/strwindow |
-| Causal source attribution | pass | unit + Java fixture; Jump for-loop window (`l`/`r`) for index-span |
-| Unfamiliar-program generalisation (150) | pass | CI ground-truth jobs |
-| Held-out corpus | pass | `benchmarks/crosslang/heldout/` twosum py/cpp/java; dump-plans PARITY OK |
-| Required CI checks green | partial | Hub idle: macOS `ps` cmdline + hub.json identity (4+20 kept). Jump: `data-cursor` + multi window spans. BFS: cx/cy sampling + Visit/Discover. Latency: live first-paint prefix (not a raised timeout). Full matrix pending this SHA |
-| Browser proof (unfamiliar py/java/cpp) | pass | Re-verified on this SHA: `browser-proof` mid/seek/reverse (reduced) for map_reach + ring_rotate py/cpp/java; local `playback.spec` full-motion bubble/BFS + reduced-motion; NOTES.json non-blank |
-| Packaging / clean install without Node | pass | CI wheel job (prior) |
-| Perf before/after (broader) | pass | evidence/perf-after.json + Studio captures |
+| No algorithm-specific handlers | pass | `scripts/check-no-algorithm-branching.mjs` clean |
+| No invented values or decisions | partial | Fixed and tested: wrapped negative index outside Python, stale totals, borrowed caller locals, offset-bound dimming (`loop-evidence.test.ts`, `review-findings.test.ts`). Known: C++ shows an uninitialised local as none (IR has no such state); C++ can record `t = 0` for `int t = f(3)` before `f` runs |
+| Causal source attribution | partial | Python, Java, C/C++ report the statement that stored (`loc:statement`). Not covered: one-line Python loops are not recorded per item; split statements rely on a text rule |
+| Cross-language semantic parity | fail | In `crosslang` mode only binsearch, maxscan and heldout-twosum of 12 committed program sets agree. Differences: relationships, operation sequence, operand values, checkpoints. The committed test checks maxscan only. jump fixtures are old (no source in the repo) |
+| One planner | pass | generic and structure scenes share `Engine.plan` |
+| Relationships, iterators, ranges | partial | Loop position with repeated values, `lo/mid/hi`, range dimming and running totals are tested on the owner programs; general relationship lifetimes are not |
+| Step honesty (caps, omissions) | pass | `grain.test.ts`, generic cap step (`review-findings.test.ts`) |
+| Narration and visual-sync mutation testing | partial | Plan mutations per parity dimension exist (`semantic-parity.test.ts`); narration and drawn-scene mutations do not |
+| Held-out / unseen programs | partial | 150-program ground truth checks output and trace shape, not semantics or narration |
+| Studio: paused start, layout, phone | pass | `paused-start.spec.ts`, visual baselines, screenshots under `evidence/` |
+| Animation quality | partial | Owner programs checked by eye. Still weak: large empty card around a one-row array, long Java lines wrap, `List.of()` shows as an opaque Java type |
+| Reverse / seek determinism | pass | playback and m5 browser specs |
+| Performance | partial | `packages/trace/scripts/bench-engine.mts`: see below. Trace capture, memory and frame time were not re-measured. Seeking at the 20,000-step cap costs over 100 ms per step (also true before this work) |
+| Security review | unverified | no dedicated review of this branch |
+| Clean install | unverified | see the release row below |
+| Full CI matrix incl. Windows | unverified | pending at the latest commit |
 | C# | deferred | owner: out of scope |
 
 ## Decisions log
