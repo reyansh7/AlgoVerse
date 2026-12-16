@@ -252,3 +252,36 @@ def test_a_loop_that_grows_costly_to_read_stops_being_followed(tmp_path, monkeyp
     # The rest of the program is still recorded.
     assert any(e["k"] == "line" and e["loc"]["l"] == 6 for e in events)
     assert events[-1]["complete"] is False
+
+
+SAME_NAME = """#include <iostream>
+#include <set>
+#include <vector>
+using namespace std;
+int main() {
+    vector<vector<int>> rows{{1, 2}};
+    for (auto& e : rows) {
+        e.push_back(0);
+    }
+    vector<set<int>> sets{{1, 2}, {3}};
+    for (auto& e : sets) {
+        e.insert(9);
+    }
+    cout << sets[0].size() << endl;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_one_name_declared_twice_is_read_by_the_type_in_scope(tmp_path, monkeypatch):
+    events = _trace_here(tmp_path, SAME_NAME, monkeypatch)
+    # The vector of sets itself is not recorded; the set that e names is.
+    unread = [e["detail"].split(": ", 1)[1].split(", ") for e in events
+              if e["k"] == "gap" and "could not be read:" in e.get("detail", "")]
+    assert not [names for names in unread if "e" in names]
+    # Nothing is ever taken out of a set here: each one e names is its own object.
+    assert not [e for e in events if e["k"] == "obj.mut" and e["op"] == "delete"]
+    made = [e["oid"] for e in events if e["k"] == "obj.new" and e["snap"]["kind"] == "set"]
+    assert len(made) == 2
+    assert {e["v"]["oid"] for e in events if e["k"] == "var.set" and e["name"] == "e"} >= set(made)

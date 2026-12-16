@@ -2058,6 +2058,19 @@ def trace_native(
 
         type_cache: dict[tuple[str, str], str] = {}
         unknown_here: set[tuple[str, str, str]] = set()
+        declared_as: dict[tuple[str, str], str] = {}  # (function, name) -> the type listed now
+
+        def note_declarations(variables: list[dict[str, Any]]) -> None:
+            """Two loops may each declare an ``e``: what was learnt of one is not the other."""
+            listed: dict[str, str] = {}
+            for item in variables:
+                listed.setdefault(str(item.get("name") or ""), str(item.get("type") or ""))
+            for name, declared in listed.items():
+                if declared_as.setdefault((scope[0], name), declared) != declared:
+                    declared_as[scope[0], name] = declared
+                    type_cache.pop((scope[0], name), None)
+                    ill_typed.difference_update({probe for probe in ill_typed if probe[0] == scope[0]})
+
         focus_line = [""]
         pending_line: list[dict[str, int] | None] = [None]
 
@@ -2247,6 +2260,7 @@ def trace_native(
             ints: dict[str, int] = {}
             arrays: list[tuple[str, list[Any], str]] = []
             ptrs: list[tuple[str, str]] = []
+            note_declarations(variables)
             for item in variables:
                 name = str(item.get("name") or "")
                 raw = str(item.get("value") or "")
@@ -2326,13 +2340,17 @@ def trace_native(
                     if isinstance(parsed, list):
                         arrays.append((name, parsed, "array"))
             declared_types = {str(v.get("name") or ""): str(v.get("type") or "") for v in variables}
-            own: list[str] = []  # names whose storage is their own
+            own: list[tuple[str, str]] = []  # (key, name) of what is recorded under this name
             for name, items, storage in arrays:
                 key = f"{fr_id}:{name}"
                 type_text = declared_types.get(name, "")
                 place = None
                 if lang == "cpp" and (type_text.endswith("&") or "(&)" in type_text):
-                    place = places.find(_ptr_int(address_of(name)) or 0, canonical(type_text))
+                    referred = _ptr_int(address_of(name)) or 0
+                    place = places.find(referred, canonical(type_text))
+                    if referred:
+                        # A reference that moves on names another object, not a changed one.
+                        key = f"{fr_id}:{name}@{referred:x}"
                 if isinstance(place, tuple):  # a member: its own recorder updates it
                     value = graph.refresh(place, name, canonical(type_text), fr_id, loc)
                     if value is not None:
@@ -2342,7 +2360,7 @@ def trace_native(
                     key = place
                     bind_alias(fr_id, name, {"t": "ref", "oid": objects[key]["oid"]}, loc)
                 else:
-                    own.append(name)
+                    own.append((key, name))
                 if storage == "map":
                     _publish_rust_map(fr_id, name, items, loc, "map", key=key)
                     continue
@@ -2363,8 +2381,8 @@ def trace_native(
                             "lane": 0, "fr": fr_id, "fn": fn, "args": [{"t": "ref", "oid": known["oid"]}],
                         })
                 publish(fr_id, loc, key, items, storage, name)
-            for name in own:
-                register_owner(f"{fr_id}:{name}", name)
+            for key, name in own:
+                register_owner(key, name)
             if lang not in {"c", "cpp"}:
                 return
             if not globals_listed[0]:
