@@ -2995,7 +2995,7 @@ def trace_native(
             if number in loop_stops:
                 # The stop is on the jump back, before it is decided. Only a
                 # jump taken is another turn: the last test ends the loop.
-                stepped = sess.cmd("-exec-step-instruction", running=True, timeout=run_timeout)
+                stepped = go("-exec-step-instruction")
                 if _ptr_int(str(_stop_frame(last_stop(stepped)).get("addr") or "")) != loop_stops[number][1]:
                     current = stepped
                     steps += 1
@@ -3553,9 +3553,9 @@ def trace_native(
                 if leave_loop is not None:
                     # A line step would walk every remaining turn, instruction by
                     # instruction. This also stops if the function returns first.
-                    current = sess.cmd(f"-exec-until *{leave_loop:#x}", running=True, timeout=run_timeout)
+                    current = go(f"-exec-until *{leave_loop:#x}")
                 elif is_return and len(users) <= 1:
-                    current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+                    current = go("-exec-continue")
                 elif is_return:
                     current = go("-exec-finish")
                 elif lang in {"c", "cpp"}:
@@ -3565,7 +3565,7 @@ def trace_native(
                     current = sess.cmd(command, running=True, timeout=run_timeout)
             else:
                 # Library / trampoline: step out, or continue if finish is meaningless.
-                current = sess.cmd("-exec-finish", running=True, timeout=run_timeout)
+                current = go("-exec-finish")
                 if last_error(current) and not last_stop(current):
                     current = resume_to_user_line()
         else:
