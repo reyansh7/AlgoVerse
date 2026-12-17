@@ -299,3 +299,15 @@ test("a flag table that is also cleared is not read as visiting anything", () =>
   assert.ok(!said.some((s) => /Visit a node/.test(s)), said.filter((s) => /Visit/.test(s)).join("|"));
   assert.ok(said.some((s) => /true|false/i.test(s) || /cell|slot/i.test(s)), "the writes are still narrated");
 });
+
+test("a list filled while the graph was built is not numbered as a visit order", () => {
+  const engine = engineOf(analysed("construction-then-walk"))!;
+  const withOrder = engine.steps.map((_, i) => engine.sceneAt(i).marks.some((m) => m.id.startsWith("go:")));
+  const first = withOrder.indexOf(true);
+  assert.ok(first > 0, "the walk's order is shown at some step");
+  // Edge insertions all happen before the first step that numbers anything.
+  const builtBy = engine.steps.findIndex((s) => /visited|Visit|Push|Pop/i.test(s.sentence ?? ""));
+  assert.ok(builtBy < 0 || first >= builtBy, `numbers appeared at step ${first}, before the walk began at ${builtBy}`);
+  const final = engine.sceneAt(engine.steps.length - 1).marks.filter((m) => m.id.startsWith("go:")).map((m) => m.label);
+  assert.deepEqual(final.sort(), ["1", "2", "3", "4"], "only the 4-entry visit order is numbered");
+});

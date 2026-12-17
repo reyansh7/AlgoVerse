@@ -1750,6 +1750,19 @@ export class Engine {
   }
   private grownLists?: Set<number>;
 
+  /** For each object: the seq of its first growth and of its last mutation of any kind. */
+  private get touched(): { firstGrow: Map<number, number>; lastMut: Map<number, number> } {
+    if (this.touchedAt) return this.touchedAt;
+    const firstGrow = new Map<number, number>(), lastMut = new Map<number, number>();
+    for (const e of this.stream.events) {
+      if (e.k !== "obj.mut") continue;
+      lastMut.set(e.oid, e.seq);
+      if ((e.op === "append" || e.op === "insert" || e.op === "replace" || e.op === "set") && !firstGrow.has(e.oid)) firstGrow.set(e.oid, e.seq);
+    }
+    return this.touchedAt = { firstGrow, lastMut };
+  }
+  private touchedAt?: { firstGrow: Map<number, number>; lastMut: Map<number, number> };
+
   private graphRoles(state: State, step: EngineStep, g: GraphLayout & { oid: number }) {
     const roles = new Map<string, Role>();
     const keys = new Set(g.keys);
@@ -1796,10 +1809,15 @@ export class Engine {
     // consecutive entries are real edges; a visit order is not a path.
     const frontierOids = new Set(this.panels.filter((p) => p.kind === "stack" || p.kind === "queue" || p.kind === "heap").map((p) => p.oids[0]));
     let best: string[] = [];
+    // A list is an order of something only once the graph is built: a list that was
+    // filled while the adjacency was still being written is how it was built, not
+    // how it was walked.
+    const { firstGrow, lastMut } = this.touched;
+    const built = Math.max(-1, lastMut.get(g.oid) ?? -1, ...[...adjacencyRows].map((r) => (r === undefined ? -1 : lastMut.get(r) ?? -1)));
     for (const [oid, o] of state.objects) {
       // Only a list the program built up is a result: an input record that happens
       // to hold node ids is not an order of anything.
-      if (o.kind !== "list" || oid === g.oid || adjacencyRows.has(oid) || frontierOids.has(oid) || !this.grown.has(oid)) continue;
+      if (o.kind !== "list" || oid === g.oid || adjacencyRows.has(oid) || frontierOids.has(oid) || !this.grown.has(oid) || (firstGrow.get(oid) ?? -1) < built) continue;
       const seq = o.items.map((v) => this.graphKey(state, v)).filter((k): k is string => !!k && keys.has(k));
       if (seq.length >= 2 && seq.length === o.items.length && new Set(seq).size === seq.length && seq.length > best.length) best = seq;
     }
