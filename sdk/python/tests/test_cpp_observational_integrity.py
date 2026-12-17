@@ -217,3 +217,25 @@ def test_a_block_stored_in_a_standard_map_is_found_from_the_maps_own_storage(tmp
     """``m[key] = new T`` needs no gap: the entry is read from the container's storage, not by operator[]."""
     *_, events = _traced(tmp_path, PROGRAMS[name])
     assert not _allocation_gaps(events), _allocation_gaps(events)
+
+
+VECTOR_ALLOCATION = """#include <vector>
+#include <iostream>
+struct Node { int v; Node(int x) : v(x) {} };
+int main() {
+    std::vector<Node*> nodes(3, nullptr);
+    for (int i = 0; i < 3; i++) nodes[i] = new Node(i * 10);
+    long t = 0;
+    for (int i = 0; i < 3; i++) t += nodes[i]->v;
+    for (int i = 0; i < 3; i++) delete nodes[i];
+    std::cout << t << "\\n";
+}
+"""
+
+
+@needs_cxx
+def test_a_block_stored_in_a_vector_is_found_from_the_vectors_storage_without_a_gap(tmp_path):
+    out, err, status = _untraced(tmp_path, VECTOR_ALLOCATION)
+    shown, shown_err, shown_status, events = _traced(tmp_path, VECTOR_ALLOCATION)
+    assert (shown, shown_err, shown_status) == (out, err, status)
+    assert not _allocation_gaps(events), _allocation_gaps(events)

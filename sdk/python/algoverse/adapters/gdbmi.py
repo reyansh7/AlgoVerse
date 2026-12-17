@@ -2630,32 +2630,42 @@ def trace_native(
                           "so values read from them later may belong to another object",
             })
 
-        def stored_in_map(target: str) -> int | None:
-            """The pointer a map or unordered_map holds under ``key`` for a target ``base[key]``.
+        def stored_in_container(target: str) -> tuple[int | None, bool]:
+            """(address, hazard) for a target ``base[key]`` that the debugger would not read.
 
-            ``base[key]`` itself is ``operator[]``, which the debugger will not run. The
-            container's own storage is read instead and the entry whose key equals the
-            key's current value is taken: no code of the program runs.
+            ``base[key]`` on a class is ``operator[]``, which the debugger will not run. For a
+            ``std::map``, ``std::unordered_map`` or ``std::vector`` the container's own storage
+            is read instead (the entry whose key equals the key's value, or the element at the
+            index): no code of the program runs. ``hazard`` says the address is unknown because
+            the base is a class whose indexing only running code could answer; a plain array or
+            pointer that cannot be read (out of scope at that stop) is not that.
             """
             hit = re.fullmatch(r"(.+?)\s*\[\s*([^\[\]]+?)\s*\]", target.strip())
             if not hit or not reads_only(hit[1]) or not reads_only(hit[2]):
-                return None
+                return None, False
             base, key_text = hit[1], hit[2]
             container_type = type_of(base)
-            if "map<" not in container_type:
-                return None
-            wanted = parse_gdb_value(evaluate(key_text) or "")
-            if wanted is None:
-                return None
+            if not container_type:
+                return None, False
+            if container_type.rstrip().endswith(("]", "*")):
+                return None, False  # an array or pointer: no code runs to index it
+            is_map = "map<" in container_type
+            is_vector = bool(re.search(r"std::(?:__cxx11::)?vector<", container_type)) and "vector<bool" not in container_type
+            if not (is_map or is_vector):
+                return None, True  # any other class indexes through code the debugger will not run
+            shown_key = evaluate(key_text)
+            if shown_key is None:
+                return None, False  # the key is out of scope at this stop: unreadable, not a hazard
+            if is_vector:
+                return _ptr_int(evaluate(f"({base})._M_impl._M_start[{key_text}]")), True
+            wanted = parse_gdb_value(shown_key)
             reader = _cxx_hash if "unordered_" in container_type else _cxx_assoc
-            read = reader(evaluate, base, container_type)
-            if not read:
-                return None
-            matches = [cell for cell in read[1] if isinstance(cell, tuple) and len(cell) == 2 and cell[0] == wanted]
+            read = reader(evaluate, base, container_type) if wanted is not None else None
+            matches = [cell for cell in (read[1] if read else []) if isinstance(cell, tuple) and len(cell) == 2 and cell[0] == wanted]
             if len(matches) != 1:
-                return None
+                return None, True
             value = matches[0][1]
-            return value if isinstance(value, int) and value > 0 else _ptr_int(str(value))
+            return (value if isinstance(value, int) and value > 0 else _ptr_int(str(value))), True
 
         def note_blocks(fr: int, line: int) -> None:
             """Blocks allocated by statements this frame has now run."""
@@ -2667,12 +2677,12 @@ def trace_native(
                     continue
                 read = evaluate(entry[2])
                 if read is None:
-                    stored = stored_in_map(entry[2])
+                    stored, hazard = stored_in_container(entry[2])
                     if stored:
                         graph.block(stored, entry[3])
-                        continue
-                    alloc_gap("an allocation stored through an expression the debugger would not read "
-                              "without running code (for example map[key] = new T)")
+                    elif hazard:
+                        alloc_gap("an allocation stored through an expression the debugger would not read "
+                                  "without running code (for example a user operator[])")
                     continue
                 address = _ptr_int(read)
                 if address:
