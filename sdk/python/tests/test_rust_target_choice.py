@@ -8,8 +8,9 @@ import pytest
 from algoverse.adapters import rust
 
 
+@pytest.mark.parametrize("machine, expected", [("AMD64", "x86_64-pc-windows-gnu"), ("ARM64", "aarch64-pc-windows-gnu")])
 @pytest.mark.parametrize("slow", [True, False])
-def test_windows_builds_for_gnu_even_when_rustc_is_slow_to_answer(tmp_path, monkeypatch, slow) -> None:
+def test_windows_builds_for_gnu_even_when_rustc_is_slow_to_answer(tmp_path, monkeypatch, slow, machine, expected) -> None:
     targets: list[str | None] = []
 
     def answer(cmd, **kwargs):
@@ -18,13 +19,14 @@ def test_windows_builds_for_gnu_even_when_rustc_is_slow_to_answer(tmp_path, monk
             raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
         if slow:
             raise OSError("rustc did not answer")
-        return subprocess.CompletedProcess(cmd, 0, "rustc 1.0\nhost: x86_64-pc-windows-msvc\n", "")
+        return subprocess.CompletedProcess(cmd, 0, f"rustc 1.0\nhost: {expected.replace('gnu', 'msvc')}\n", "")
 
     def built(rustc, script, out_dir, *, target=None):
         targets.append(target)
         return None, ["ERROR compile error: stop here"]
 
     monkeypatch.setattr(rust.sys, "platform", "win32")
+    monkeypatch.setattr(rust.platform, "machine", lambda: machine)
     monkeypatch.setattr(rust.subprocess, "run", answer)
     monkeypatch.setattr(rust, "compile_rust", built)
     monkeypatch.setattr(rust, "find_rustc", lambda: "rustc")
@@ -34,4 +36,4 @@ def test_windows_builds_for_gnu_even_when_rustc_is_slow_to_answer(tmp_path, monk
 
     rust.run_rust(source, [], save=str(tmp_path / "t.avtrace"), open_browser=False)
 
-    assert targets[0] == "x86_64-pc-windows-gnu"
+    assert targets[0] == expected
