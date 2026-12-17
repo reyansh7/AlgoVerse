@@ -10,6 +10,7 @@ import { analyse, engineOf } from "./semantics";
 import { Engine } from "./engine/engine";
 import { recognize } from "./recognize";
 import { Replay } from "./replay";
+import { discoverCursors } from "./cursors";
 import { cellText, layoutList } from "./engine/layout";
 
 const fixtureText = (name: string) => readFileSync(new URL(`../../fixtures/regress/${name}.avtrace`, import.meta.url), "utf8");
@@ -371,4 +372,12 @@ test("an exact integer is never rounded to an exponent: digits when they fit, th
   assert.equal(cellText(state, { t: "int", v: 2147483647 }, 8), "INT_MAX");
   assert.equal(cellText(state, { t: "int", v: -2147483648 }, 8), "INT_MIN");
   assert.equal(cellText(state, { t: "int", v: 123456789 }, 5), "1.23e8", "no named limit: the existing short form stays");
+});
+
+test("a second declarator on the same line is not part of the first one's right-hand side (a distance is not an index)", () => {
+  const s = new IrStream();
+  s.pushText(readFileSync(new URL("../../fixtures/regress/java-adjacency-records.avtrace", import.meta.url), "utf8"));
+  const cursors = discoverCursors(s.events, s.sources.values());
+  assert.ok(!cursors.includes("d"), `d is a distance, not an index: ${cursors.join(",")}`);
+  assert.ok(cursors.includes("u") && cursors.includes("v"), cursors.join(","));
 });

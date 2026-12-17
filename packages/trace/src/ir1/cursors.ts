@@ -12,7 +12,7 @@ export interface CursorSource { text?: string }
 
 /** `int `, `final var `, `const auto& `: what may precede a name a statement declares and assigns. */
 const DECLARED = "(?:(?:final|const|static|unsigned)[ \\t]+)*(?:[A-Za-z_][\\w:]*(?:<[^=;\\n]*>)?(?:\\[\\])*[ \\t]*[&*]?[ \\t]+)?";
-const assignment = () => new RegExp(`^[ \\t]*${DECLARED}([A-Za-z_]\\w*)[ \\t]*(?:[-+*\\/%]|\\/\\/)?=(?!=)[ \\t]*([^\\n#]+)`, "gm");
+const assignment = () => new RegExp(`^[ \\t]*${DECLARED}([A-Za-z_]\\w*)[ \\t]*(?:[-+*\\/%]|\\/\\/)?=(?!=)[ \\t]*((?:(?!,[ \\t]*[A-Za-z_]\\w*[ \\t]*=(?!=))[^\\n#])+)`, "gm");
 
 export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSource>, extraSeqMax = 0): string[] {
   const stats = new Map<string, { n: number; min: number; max: number }>();
