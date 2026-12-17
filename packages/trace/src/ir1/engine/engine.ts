@@ -1671,7 +1671,12 @@ export class Engine {
     const take = (v: Value) => { const r = refOid(v); if (r !== undefined && !seen.has(r)) { seen.add(r); todo.push(r); } };
     for (const f of state.frames) for (const v of Object.values(f.locals)) take(v);
     // Whatever is not a per-call local holds what it points at, however it was reached.
-    for (const [oid, o] of state.objects) if (!this.perCall.has(oid)) for (const v of [...o.items, ...o.entries.flat()]) take(v);
+    // No per-object arrays: this runs over the whole heap for each state drawn, and a long recording draws many.
+    for (const [oid, o] of state.objects) {
+      if (this.perCall.has(oid)) continue;
+      for (const v of o.items) take(v);
+      for (const e of o.entries) { take(e[0]); take(e[1]); }
+    }
     while (todo.length) {
       const o = state.objects.get(todo.pop()!);
       if (!o) continue;
