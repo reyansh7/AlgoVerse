@@ -11,7 +11,8 @@ import { Engine } from "./engine/engine";
 import { recognize } from "./recognize";
 import { Replay } from "./replay";
 import { discoverCursors } from "./cursors";
-import { cellText, exactTip, layoutList } from "./engine/layout";
+import { cellText, exactTip, layoutList, nodeCaption } from "./engine/layout";
+import type { Value } from "./types";
 
 const fixtureText = (name: string) => readFileSync(new URL(`../../fixtures/regress/${name}.avtrace`, import.meta.url), "utf8");
 function analysed(name: string) {
@@ -386,4 +387,11 @@ test("a cell whose label is a shortened form of the value carries the exact valu
   const state = { seq: 0, objects: new Map(), frames: [], done: false } as never;
   assert.equal(exactTip(state, { t: "int", v: 123456789 }, cellText(state, { t: "int", v: 123456789 }, 5)), "123456789");
   assert.equal(exactTip(state, { t: "int", v: 7 }, "7"), undefined, "nothing to add when the label is the value");
+});
+
+test("a node whose only text is empty is drawn blank, not captioned with two quote marks", () => {
+  const state = { seq: 0, objects: new Map(), frames: [], done: false } as never;
+  const node = (entries: [Value, Value][]) => ({ kind: "object", type: { name: "TrieNode" }, entries, items: [] }) as never;
+  assert.equal(nodeCaption(state, node([[{ t: "str", v: "word" }, { t: "str", v: "" }]])), "");
+  assert.equal(nodeCaption(state, node([[{ t: "str", v: "word" }, { t: "str", v: "tea" }]])), "\"tea\"");
 });

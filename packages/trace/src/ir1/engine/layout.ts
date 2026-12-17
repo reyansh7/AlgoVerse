@@ -89,6 +89,14 @@ export function nodeLabel(state: State, o: ObjState): string {
   return o.type.name;
 }
 
+/** What a drawn node says: nodeLabel, except that a node whose only scalar is an empty string is left blank
+ *  rather than captioned with the two quote marks of its empty text (a trie's `word`). */
+export function nodeCaption(state: State, o: ObjState): string {
+  const scalars = o.entries.filter(([, v]) => v.t !== "ref" && v.t !== "none" && v.t !== "bool");
+  if (scalars.length && scalars.every(([, v]) => v.t === "str" && !v.v.trim())) return "";
+  return nodeLabel(state, o);
+}
+
 /** ids for a list's current items: tracked ids reconciled with the replayed length (pure). */
 export function itemIds(ctx: Ctx, oid: number, n: number): string[] {
   const got = (ctx.ids.get(oid) ?? []).slice(0, n);
@@ -521,7 +529,7 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   for (const chain of rest) {
     chain.forEach((id, q) => {
       const p = cellAt(cells.get(id)!);
-      out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeLabel(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
+      out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeCaption(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
       const next = chain[q + 1];
       if (next === undefined || cells.get(next)![0] !== cells.get(id)![0]) return;
       const b = cellAt(cells.get(next)!);
@@ -530,7 +538,7 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   }
   best.forEach((id, q) => {
     const p = at(q);
-    out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeLabel(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
+    out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeCaption(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
   });
   for (let q = 0; q + 1 < best.length; q++) {
     const a = at(q), b = at(q + 1);
@@ -598,7 +606,7 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   }
   // Nodes with no value of their own would all read the same type name; the
   // names on the links tell them apart, so the circles stay empty.
-  const labelled = [...pos.keys()].map((id) => [id, nodeLabel(state, state.objects.get(id)!)] as const);
+  const labelled = [...pos.keys()].map((id) => [id, nodeCaption(state, state.objects.get(id)!)] as const);
   const keyed = [...pos.keys()].some((id) => links(state, id, slots, nodes).some((c) => c.keyed));
   const typed = ([id, l]: readonly [number, string]) => l === state.objects.get(id)!.type.name;
   const blank = keyed || labelled.every(typed);
