@@ -3931,9 +3931,9 @@ def _plain_items(items: list[Any]) -> list[Any]:
     """Pairs become ``v, w`` text. Nested vectors stay lists so they get their own objects."""
     out: list[Any] = []
     for item in items:
-        if isinstance(item, tuple) and len(item) == 2:
-            # A pair holding an object keeps its two parts; text would lose the reference.
-            out.append(list(item) if any(isinstance(x, dict) for x in item) else f"{item[0]}, {item[1]}")
+        if isinstance(item, tuple) and len(item) >= 2:
+            # A pair or tuple holding an object keeps its parts; text would lose the reference.
+            out.append(list(item) if any(isinstance(x, dict) for x in item) else ", ".join(str(x) for x in item))
         elif isinstance(item, list):
             out.append(_plain_items(item))
         else:
@@ -3998,9 +3998,40 @@ def _struct_text(value: Any) -> str | None:
     return None if "_M_" in text else text
 
 
+_TUPLE_HEAD = re.compile(r"<std::_Head_base<(\d+),[^<>]*(?:<[^<>]*>[^<>]*)*,\s*(?:true|false)>>\s*=\s*\{_M_head_impl\s*=\s*([^{}]*?)\}")
+
+
+def _tuple_cell(item: Any) -> tuple[Any, ...] | None:
+    """A libstdc++ ``std::tuple`` as its elements, read from the printed layout.
+
+    GDB prints it as nested ``_Tuple_impl`` base classes, each holding one
+    ``_Head_base<index, ...> = {_M_head_impl = value}``. Only a tuple whose every element
+    is a plain scalar is decoded; any other shape is left as printed, never guessed.
+    """
+    text = item[0] if isinstance(item, list) and item and isinstance(item[0], str) else item
+    if not isinstance(text, str) or not text.startswith("<std::_Tuple_impl<"):
+        return None
+    heads = _TUPLE_HEAD.findall(text)
+    declared = _tmpl_args(text[: text.index(">>") + 2], "_Tuple_impl")  # <0, int, int, int>: index, then each element's type
+    if not heads or not declared or len(heads) != len(declared) - 1 or len(heads) != text.count("<std::_Head_base<"):
+        return None
+    by_index: dict[int, Any] = {}
+    for index, shown in heads:
+        value = parse_gdb_value(shown.strip())
+        if not isinstance(value, (int, float, str)) or int(index) in by_index:
+            return None
+        by_index[int(index)] = value
+    if sorted(by_index) != list(range(len(by_index))):
+        return None
+    return tuple(by_index[i] for i in range(len(by_index)))
+
+
 def _cxx_cell(item: Any) -> Any:
     """A std::pair as its two observed fields, a plain struct as its fields' text.
     Anything else is left as printed."""
+    as_tuple = _tuple_cell(item)
+    if as_tuple is not None:
+        return as_tuple
     if isinstance(item, dict):
         # A std::array of numbers prints as the struct holding its C array.
         held = item.get("_M_elems") if set(item) == {"_M_elems"} else None
