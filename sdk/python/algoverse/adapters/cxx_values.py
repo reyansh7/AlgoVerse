@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from functools import lru_cache
 from typing import Any
 
 _INTEGERS = {
@@ -28,8 +29,9 @@ _REPEATS = re.compile(r"^(.*?)\s*<repeats (\d+) times>(.*)$", re.S)
 _NUMBER = re.compile(r"-?\d+(\.\d+)?([eE][+-]?\d+)?$")
 
 
+@lru_cache(maxsize=4096)
 def bare_type(type_text: str) -> str:
-    """The type without qualifiers or reference marks."""
+    """The type without qualifiers or reference marks. Pure, and asked for every element."""
     text = re.sub(r"\b(const|volatile)\b", " ", type_text).replace("(&)", " ").replace("&", " ")
     return " ".join(text.split())
 
