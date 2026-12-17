@@ -1558,11 +1558,17 @@ function classify(
       else if (writes.every((m) => m.v?.t === "bool" || (m.v?.t === "int" && (m.old === undefined || (num(m.old) ?? 0) < 0)))) flagOid.add(oid);
     }
   }
+  // A grid of flags is read as "visited" only when no row of it is ever cleared: a
+  // table that is also reset (constraint tables of a backtracking search) is not
+  // evidence of visiting anything, and the writes stay plain cell writes.
   const boolGrid = new Set<number>();
+  const clears = new Set<number>();
   for (const [row, { outer }] of rowOf) {
     const ms = mutsBy.get(row) ?? [];
     if (ms.length && ms.every((m) => m.op === "set" && m.v?.t === "bool" && m.v.v === true && m.old?.t === "bool")) boolGrid.add(outer);
+    else if (ms.some((m) => m.op !== "set" || m.v?.t !== "bool" || m.v.v !== true)) clears.add(outer);
   }
+  for (const outer of clears) boolGrid.delete(outer);
 
   // A heapq call's list edits are the library moving storage. The value a pop
   // returns is the head recorded when the call began, not the slot that was

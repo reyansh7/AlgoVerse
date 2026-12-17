@@ -293,3 +293,9 @@ test("a list of positions that the program follows is drawn as a forest; one onl
   assert.equal(refs("parent-list").length, 1, "the parent list is followed (x = parent[x]) and has roots");
   assert.equal(refs("board-list").length, 0, "queens' board holds columns that nothing follows");
 });
+
+test("a flag table that is also cleared is not read as visiting anything", () => {
+  const said = sentences("reset-flag-grid");
+  assert.ok(!said.some((s) => /Visit a node/.test(s)), said.filter((s) => /Visit/.test(s)).join("|"));
+  assert.ok(said.some((s) => /true|false/i.test(s) || /cell|slot/i.test(s)), "the writes are still narrated");
+});
