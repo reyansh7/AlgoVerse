@@ -398,7 +398,10 @@ class ObjectGraph:
             if elem.endswith("*"):
                 target = elem.rstrip("* ").strip()
                 if elem.count("*") > 1 or target.startswith("std::") or not self.members(target):
-                    return None
+                    # A pointer to a plain value or a library type has no object to name. It is
+                    # still one value of its container: kept as a typed opaque, so the pair or
+                    # element around it is read, never a made-up target.
+                    return {"t": "opaque", "type": elem}
                 raw = self._evaluate(lvalue) if raw is None else raw
                 found = _ADDRESS.search(raw or "")
                 return ref(target, found[0]) if found else None

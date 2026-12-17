@@ -58,3 +58,29 @@ def test_a_heap_and_a_vector_of_tuples_hold_readable_elements(tmp_path):
     text = json.dumps([e.get("snap") for e in events if e["k"] in {"obj.new", "obj.mut"}])
     assert "_Tuple_impl" not in text and "_Head_base" not in text, text
     assert "4, 5, 6" in text and "1, 2, 3" in text
+
+
+POINTER_PAIR = """#include <map>
+#include <iostream>
+using namespace std;
+int main() {
+    int a = 1, b = 2;
+    map<char, int*> m;
+    m['x'] = &a; m['y'] = &b;
+    long t = 0;
+    for (auto& kv : m) t += *kv.second;
+    cout << t << "\\n";
+}
+"""
+
+
+@needs_cxx
+def test_a_reference_to_a_pair_holding_a_plain_pointer_is_recorded_not_dropped(tmp_path):
+    """D21: ``for (auto& kv : m)`` over ``map<char, int*>`` was 'not recorded' because the pointer had no object to name."""
+    (tmp_path / "p.cpp").write_text(POINTER_PAIR)
+    subprocess.run([sys.executable, "-m", "algoverse", "run", str(tmp_path / "p.cpp"), "--no-open", "--save", str(tmp_path / "p.avtrace")],
+                   stdin=subprocess.DEVNULL, capture_output=True, timeout=250, check=True, env=ENV)
+    events = [json.loads(line) for line in (tmp_path / "p.avtrace").read_text(encoding="utf-8").splitlines()]
+    assert not [e for e in events if e["k"] == "gap" and "kv" in str(e.get("detail"))], [e for e in events if e["k"] == "gap"]
+    pairs = [e["snap"] for e in events if e["k"] == "obj.new" and e["snap"].get("kind") == "tuple"]
+    assert pairs and pairs[0]["items"][1] == {"t": "opaque", "type": "int *"}, pairs
