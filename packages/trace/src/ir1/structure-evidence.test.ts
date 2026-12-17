@@ -345,3 +345,8 @@ test("a board of real values is drawn full size beside the flag tables that serv
     assert.ok(panel && panel.h > 100, `board panel at step ${i}: ${JSON.stringify(panel)}`);
   }
 });
+
+test("an edge list is a graph when the program records the parents it finds with whole-vector writes (C++ parent array)", () => {
+  // D19: `parent[e[1]] = e[0]` arrives as a `replace` of the whole vector, not an element `set`.
+  assert.deepEqual(graph("cpp-parent-edges"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1>2", "1>3", "2>3", "3>4", "4>5"] });
+});

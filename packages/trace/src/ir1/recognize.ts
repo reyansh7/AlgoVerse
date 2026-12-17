@@ -1415,7 +1415,7 @@ function classify(
   // only handed is not drawn over them.
   adjacencyRows(true);
   // edge list: >= 3 unmutated records with two same-typed node fields, and a node-indexed container that is written
-  const writtenLists = [...objs.values()].filter((o) => o.kind === "list" && (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set"));
+  const writtenLists = [...objs.values()].filter((o) => o.kind === "list" && (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set" || m.op === "replace")); // a C++ vector write may arrive as a whole-list replace
   for (const o of objs.values()) {
     if (graphOids.length || o.kind !== "list" || o.items.length < 3 || !o.items.every(isRef) || mutsBy.has(o.oid)) continue;
     const recs = o.items.map((v) => objs.get((v as { oid: number }).oid));
