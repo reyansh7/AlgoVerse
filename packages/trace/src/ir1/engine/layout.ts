@@ -894,7 +894,7 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
 }
 
 /** What a structure needs from the stage. Independent of any one algorithm. */
-export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: number }
+export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: number; writes?: number }
 
 const CANVAS_KIND = new Set<PanelKind>(["graph", "tree", "linked_list", "matrix", "heap", "calltree"]);
 const BAND_KIND = new Set<PanelKind>(["array", "string", "queue", "map", "set"]);
@@ -904,7 +904,9 @@ export function structureScore(slot: StageSlot): number {
   const extent = Math.max(1, slot.extent);
   const attention = 1 + Math.log2(1 + Math.max(0, slot.heat));
   const spatial = CANVAS_KIND.has(slot.kind) ? 2.1 : BAND_KIND.has(slot.kind) ? 1 : 0.55;
-  return extent * spatial * attention;
+  // What the algorithm changes is its state; what it only reads is its input, however long.
+  const state = slot.writes === undefined || slot.writes > 0 ? 1 : 0.5;
+  return extent * spatial * attention * state;
 }
 
 /**

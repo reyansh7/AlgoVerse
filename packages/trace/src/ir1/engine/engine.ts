@@ -35,7 +35,7 @@ import {
   layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
-export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number }
+export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number }
 
 const NOT_PROGRESS = new Set(["and", "or", "not", "in", "is", "if", "elif", "else", "while", "for", "len", "range", "True", "False", "None", "return", "max", "min", "Math", "std"]);
 const code = (line: string) => line.replace(/\/\/.*$/, "").replace(/#.*$/, "");
@@ -673,7 +673,10 @@ export class Engine {
           const spec = this.panelOf(t.oid) ?? (parent ? this.panelOf(parent[0]) : undefined);
           if (spec) touched.add(spec);
         }
-        for (const spec of touched) spec.heat = (spec.heat ?? 0) + 1;
+        for (const spec of touched) {
+          spec.heat = (spec.heat ?? 0) + 1;
+          if (o.op !== "read" && o.op !== "compare") spec.writes = (spec.writes ?? 0) + 1;
+        }
         const role: Role = o.decision ? (o.decision.outcome ? "match" : "differ") : o.op === "compare" ? compareRole(o.why) : (OP_ROLE[o.op] ?? "focus");
         const graphKeys = graphPanel ? new Set(adjacency(state, graphPanel.oids[0], this.graphForm, this.graphEnd).keys) : null;
         for (const t of o.targets) {
@@ -1042,7 +1045,7 @@ export class Engine {
   /** Allocate space only to live structures. Hidden metadata keeps panel ids stable on seek. */
   private layoutBoxes(live: PanelSpec[]): Map<string, Box> {
     return packStage(live.map((p) => ({
-      id: p.id, kind: p.kind, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0,
+      id: p.id, kind: p.kind, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0, writes: p.writes ?? 0,
     })), this.pinned, this.width, this.height);
   }
 

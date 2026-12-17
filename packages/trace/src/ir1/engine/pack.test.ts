@@ -107,3 +107,14 @@ test("stacked panels leave room for the lower panel's title", () => {
     if (upper !== lower && overlapsAcross && upper.y < lower.y) assert.ok(lower.y - (upper.y + upper.h) >= 24, `${JSON.stringify(upper)} / ${JSON.stringify(lower)}`);
   }
 });
+
+test("a long list that is only read does not take the stage from a shorter one that is written", () => {
+  const slots: StageSlot[] = [
+    { id: "array:input", kind: "array", extent: 40, heat: 30, writes: 0 },
+    { id: "array:state", kind: "array", extent: 28, heat: 30, writes: 14 },
+    { id: "tree:t", kind: "tree", extent: 10, heat: 4, writes: 2 },
+  ];
+  const boxes = packStage(slots, [], W, H);
+  assert.ok((boxes.get("array:state")?.h ?? 0) > 40, "the written array is drawn in full");
+  assert.ok((boxes.get("array:input")?.h ?? 99) <= 40, "the input list is a chip");
+});

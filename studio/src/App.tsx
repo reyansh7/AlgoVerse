@@ -14,7 +14,7 @@ import { ArrayStage } from "./ArrayStage";
 import { GraphStage } from "./GraphStage";
 import { EngineStage, type Renderer } from "./EngineStage";
 import { highlight } from "./highlight";
-import { nextBreak, toggleBreak } from "./breakpoints";
+import { nextBreak, scanned, scanPage, toggleBreak, type Scan } from "./breakpoints";
 import { currentLine, functionSpan } from "./functionSpan";
 import { Icon } from "./icons";
 import { GenericStage } from "./GenericStage";
@@ -107,6 +107,7 @@ export function App() {
   const holdSeq = useRef<number | null>(null);
   /** Which step to show once another page of steps arrives, counted over all pages. */
   const holdStep = useRef<number | "last" | null>(null);
+  const scan = useRef<Scan | null>(null);
   const [workerReady, setWorkerReady] = useState(false);
   snapRef.current = snap;
   const fileRef = useRef<HTMLInputElement>(null);
@@ -300,8 +301,8 @@ export function App() {
   // A very long recording is planned a page of steps at a time.
   const page = snap?.analysis.page;
   const first = page?.first ?? 0;
-  const goPage = useCallback((from: number | "end", land: number | "last") => {
-    holdStep.current = land;
+  const goPage = useCallback((from: number | "end", land: number | "last" | "scan") => {
+    holdStep.current = land === "scan" ? null : land;
     pbRef.current.pause();
     send({ type: "page", from });
   }, [send]);
@@ -332,12 +333,31 @@ export function App() {
     (dir: 1 | -1) => {
       if (!timeline) return;
       const at = nextBreak(stepLines, si, dir, bps);
-      if (at === null) return;
-      pb.pause();
-      pb.seek(at);
+      if (at !== null) { pb.pause(); pb.seek(at); return; }
+      // Not on this page: search the pages beyond it, one at a time.
+      const more = dir === 1 ? page?.next : first > 0 ? Math.max(0, first - 19_000) : undefined;
+      if (more === undefined || !bps.size) return;
+      scan.current = { dir, bound: dir === 1 ? first + si : first, origin: { first, at: first + si } };
+      goPage(more, "scan");
     },
-    [timeline, stepLines, si, bps, pb],
+    [timeline, stepLines, si, bps, pb, page, first, goPage],
   );
+  useEffect(() => {
+    const s = scan.current;
+    if (!s || !timeline || holdStep.current !== null) return;
+    const hit = scanPage(stepLines, first, s, bps);
+    if (hit !== null) { scan.current = null; pbRef.current.pause(); pbRef.current.seek(hit); return; }
+    const after = scanned(s, first, stepLines.length);
+    const more = s.dir === 1 ? page?.next : first > 0 ? Math.max(0, first - 19_000) : undefined;
+    if (more === undefined) {
+      // Nothing anywhere: go back to where the search began.
+      scan.current = null;
+      goPage(s.origin.first, s.origin.at);
+      return;
+    }
+    scan.current = after;
+    goPage(more, "scan");
+  }, [snap?.ver, timeline, stepLines, first, page, bps, goPage]);
   const lastSi = useRef(si);
   useEffect(() => {
     const moved = lastSi.current !== si;
