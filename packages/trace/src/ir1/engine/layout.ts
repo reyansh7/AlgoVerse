@@ -938,7 +938,7 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
     return out;
   };
   const canvas = take(slots.filter((s) => CANVAS_KIND.has(s.kind)), 3);
-  const bands = take(slots.filter((s) => BAND_KIND.has(s.kind)), canvas.length ? 1 : 3);
+  const bands = take(slots.filter((s) => BAND_KIND.has(s.kind)), canvas.length ? 2 : 4);
   const rails = take(slots.filter((s) => railKind(s.kind)), 2);
   const used = new Set<string>([...canvas, ...bands, ...rails].map((s) => s.id));
   const rest = slots.filter((s) => !used.has(s.id));
@@ -961,7 +961,7 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
   if (!canvas.length) {
     const ranked = [...bands].sort((a, b) => structureScore(b) - structureScore(a) || (a.id < b.id ? -1 : 1));
     const hero = ranked[0];
-    const rest = ranked.slice(1, 3);
+    const rest = ranked.slice(1, 4);
     const restH = rest.length ? Math.min(150, Math.round(innerH * 0.32)) : 0;
     const heroH = innerH - (restH ? restH + rowGap : 0);
     if (hero) boxes.set(hero.id, { x: pad, y: top, w: mainW, h: Math.max(80, heroH) });
@@ -973,8 +973,7 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
     placeRest();
     return boxes;
   }
-  const band = bands[0];
-  const bandH = band ? Math.min(156, Math.round(innerH * 0.28)) : 0;
+  const bandH = bands.length ? Math.min(156, Math.round(innerH * 0.28)) : 0;
   const canvasH = Math.max(80, innerH - (bandH ? bandH + rowGap : 0));
   const scored = canvas.map((s) => Math.max(1, structureScore(s)));
   const sum = scored.reduce((a, x) => a + x, 0);
@@ -997,7 +996,11 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
     boxes.set(s.id, { x, y: top, w, h: canvasH });
     x += w + gap;
   });
-  if (band) boxes.set(band.id, { x: pad, y: top + canvasH + rowGap, w: mainW, h: bandH });
+  if (bands.length) {
+    // The structures an algorithm changes share the row under the canvas.
+    const bw = (mainW - gap * (bands.length - 1)) / bands.length;
+    bands.forEach((s, i) => boxes.set(s.id, { x: pad + i * (bw + gap), y: top + canvasH + rowGap, w: Math.max(40, bw), h: bandH }));
+  }
   placeRail(canvasH, top);
   placeRest();
   return boxes;
