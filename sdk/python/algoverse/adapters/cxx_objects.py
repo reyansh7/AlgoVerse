@@ -346,6 +346,7 @@ class ObjectGraph:
     def snapshot(
         self, fr: int, roots: list[tuple[str, str, str]], loc: dict[str, int],
         global_roots: list[tuple[str, str, str]] = (),
+        assigned: frozenset[str] = frozenset(),
     ) -> None:
         """Report the objects reachable from ``roots`` (name, type, address)."""
         where = {"lane": 0, "fr": fr, "loc": loc}
@@ -466,9 +467,9 @@ class ObjectGraph:
                 hit = _ADDRESS.match(raw.strip().removeprefix("(" + self._spelled(base) + " *) "))
                 address = int(hit[0], 16) if hit else 0
                 before = self._bound.get((owner, name))
-                if (address and self._pointed.get((owner, name)) == address and before is not None
+                if (address and name not in assigned and self._pointed.get((owner, name)) == address and before is not None
                         and before.get("t") == "ref" and value.get("t") == "ref" and before != value):
-                    # The pointer did not move; the memory under it was freed and reused.
+                    # No line assigned it and it did not move; the memory under it was freed and reused.
                     # It still denotes what it was bound to, not the newer object.
                     continue
                 self._pointed[owner, name] = address

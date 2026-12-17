@@ -301,7 +301,11 @@ export function App() {
   // A very long recording is planned a page of steps at a time.
   const page = snap?.analysis.page;
   const first = page?.first ?? 0;
+  const verNow = useRef<number | undefined>(undefined);
+  const scanSentAt = useRef<number | undefined>(undefined);
   const goPage = useCallback((from: number | "end", land: number | "last" | "scan") => {
+    // Any move of the user's own ends a search that was still looking.
+    if (land === "scan") scanSentAt.current = verNow.current; else scan.current = null;
     holdStep.current = land === "scan" ? null : land;
     pbRef.current.pause();
     send({ type: "page", from });
@@ -314,16 +318,18 @@ export function App() {
     pbRef.current.seek(land === "last" ? timeline.length - 1 : Math.max(0, Math.min(timeline.length - 1, land - first)));
   }, [snap?.ver, timeline, first]);
   const stepNext = useCallback(() => {
+    scan.current = null;
     if (page?.next !== undefined && si >= n - 1) goPage(page.next, first + si + 1);
     else pb.next();
   }, [page, first, si, n, goPage, pb]);
   const stepPrev = useCallback(() => {
+    scan.current = null;
     // A page holds 20,000 steps; starting one short of that before this page keeps the step before it.
     if (first > 0 && si === 0) goPage(Math.max(0, first - 19_000), first - 1);
     else pb.prev();
   }, [first, si, goPage, pb]);
-  const stepHome = useCallback(() => (first > 0 ? goPage(0, 0) : pb.home()), [first, goPage, pb]);
-  const stepEnd = useCallback(() => (page?.next !== undefined ? goPage("end", "last") : pb.end()), [page, goPage, pb]);
+  const stepHome = useCallback(() => { scan.current = null; if (first > 0) goPage(0, 0); else pb.home(); }, [first, goPage, pb]);
+  const stepEnd = useCallback(() => { scan.current = null; if (page?.next !== undefined) goPage("end", "last"); else pb.end(); }, [page, goPage, pb]);
   const fault = step?.tone === "error" ? step.fault : undefined;
   const stepLines = useMemo(() => timeline?.steps.map((s) => s.line) ?? [], [timeline]);
   const shownLine = currentLine(stepLines, si);
@@ -343,8 +349,10 @@ export function App() {
     [timeline, stepLines, si, bps, pb, page, first, goPage],
   );
   useEffect(() => {
+    verNow.current = snap?.ver;
     const s = scan.current;
-    if (!s || !timeline || holdStep.current !== null) return;
+    // Only a page that arrived after the request is searched, not the one still showing.
+    if (!s || !timeline || holdStep.current !== null || snap?.ver === scanSentAt.current) return;
     const hit = scanPage(stepLines, first, s, bps);
     if (hit !== null) { scan.current = null; pbRef.current.pause(); pbRef.current.seek(hit); return; }
     const after = scanned(s, first, stepLines.length);

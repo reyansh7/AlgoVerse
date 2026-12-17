@@ -281,8 +281,9 @@ export function layoutForest(ctx: Ctx, oid: number, box: Box): Mark[] {
   };
   for (let i = 0; i < n; i++) if (up[i] < 0) place(i);
   for (let i = 0; i < n; i++) if (!pos.has(i)) place(i); // a cycle with no root of its own
-  const rowH = Math.min(64, (box.h - 90) / (deepest + 1));
-  const r = Math.max(10, Math.min(20, rowH * 0.36, box.w / Math.max(1, slots) / 2.4));
+  const rowH = Math.max(18, Math.min(64, (box.h - 90) / (deepest + 1)));
+  // Nodes shrink with the width they get, so a list of 64 roots does not overlap.
+  const r = Math.max(4, Math.min(20, rowH * 0.36, box.w / Math.max(1, slots) / 2.4));
   const at = (i: number) => {
     const p = pos.get(i)!;
     return { x: box.x + ((p.slot + 0.5) / Math.max(1, slots)) * box.w, y: box.y + r + 2 + p.depth * rowH };

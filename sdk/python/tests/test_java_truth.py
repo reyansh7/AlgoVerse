@@ -293,3 +293,13 @@ def test_a_run_that_uses_up_its_tracing_time_goes_on_untraced(tmp_path, monkeypa
     gaps = [e["detail"] for e in events if e["k"] == "gap"]
     assert any("s of tracing were used" in d for d in gaps), gaps
     assert events[-1]["complete"] is False
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-5", "0", "soon"])
+def test_a_budget_that_is_not_a_positive_number_means_the_default(tmp_path, monkeypatch, value):
+    # NaN or infinity must not switch the limit off; every other bad value falls back to 120 s too.
+    monkeypatch.setenv("ALGOVERSE_TRACE_BUDGET_S", value)
+    events, proc = record(tmp_path, PAST_THE_CAP.replace("i < 6000", "i < 50") % "")
+    assert proc.returncode == 0
+    assert not any("s of tracing were used" in e.get("detail", "") for e in events if e["k"] == "gap")
+    assert events[-1]["complete"] is True

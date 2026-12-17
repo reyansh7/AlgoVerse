@@ -247,3 +247,23 @@ def test_a_dangling_pointer_keeps_the_object_it_was_bound_to(tmp_path):
     assert _named(events, "a") == [first]
     same = [e["v"] for e in events if e["k"] == "var.set" and e["name"] == "same" and e["v"]["t"] == "int"]
     assert same and same[-1]["v"] == 1  # the program's own comparison is not altered
+
+
+REASSIGNED = """#include <cstdio>
+struct N { int v; N* next; };
+int main() {
+    N* a = new N{1, nullptr};
+    delete a;
+    a = new N{2, nullptr};
+    printf("%d\\n", a->v);
+    delete a;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_pointer_assigned_after_delete_names_the_new_object(tmp_path):
+    events, _ = _record(tmp_path, "main.cpp", REASSIGNED)
+    oids = _named(events, "a")
+    assert len(oids) == 2 and oids[0] != oids[1]

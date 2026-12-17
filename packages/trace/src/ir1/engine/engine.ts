@@ -318,7 +318,7 @@ export class Engine {
         if (before === now || before < 0) continue;
         const list = this.replay.seek(e.seq).objects.get(oid);
         looked++;
-        if (!list) continue;
+        if (!list || list.items.length < 3 || list.items.length > CAP_NODES) continue; // bound the work before reading items
         const n = list.items.length;
         const ints = list.items.map((x) => (x.t === "int" ? intValue(x) : NaN));
         if (n < 3 || n > CAP_NODES || !ints.every((x) => Number.isInteger(x) && x >= -1 && x < n)) continue;

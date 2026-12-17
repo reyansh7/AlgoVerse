@@ -1279,8 +1279,11 @@ public class JavaTrace {
     }
 
     private static double traceBudget() {
-        try { return Double.parseDouble(System.getenv().getOrDefault("ALGOVERSE_TRACE_BUDGET_S", "120")); }
-        catch (NumberFormatException e) { return 120; }
+        try {
+            double seconds = Double.parseDouble(System.getenv().getOrDefault("ALGOVERSE_TRACE_BUDGET_S", "120"));
+            // NaN and infinity would switch the limit off without saying so.
+            return Double.isFinite(seconds) && seconds > 0 ? seconds : 120;
+        } catch (NumberFormatException e) { return 120; }
     }
 
     private boolean langField(Field f) {

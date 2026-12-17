@@ -3000,6 +3000,7 @@ def trace_native(
                     current = stepped
                     steps += 1
                     continue
+                sess.ready.clear()  # what rode with the step describes the next instruction, not this stop
 
             # Return value of a just-finished function
             if reason == "function-finished":
@@ -3322,7 +3323,7 @@ def trace_native(
                     ], stored, [
                         g for g in user_globals
                         if not book.kind(array_type(g[1])[0]) and not array_type(g[1])[0].startswith("std::")
-                    ])
+                    ], frozenset(names_written(executed)) if executed else frozenset())
                 for item in variables:
                     name = str(item.get("name") or "")
                     if not name or name.startswith("__"):
@@ -4333,7 +4334,21 @@ def _cxx_container(evaluate, name: str, type_text: str = "") -> tuple[list[Any],
     return None
 
 
+_SIDE_EFFECT = re.compile(r"\+\+|--|(?<![=!<>])=(?!=)|\b(?!sizeof\b)[A-Za-z_]\w*\s*\(|,")
+
+
+def reads_only(expr: str) -> bool:
+    """Whether ``expr`` can only read: no increment, assignment, call or comma operator.
+
+    Text taken from the program's own source goes to the debugger, which would run it
+    inside the program, and again at every later stop.
+    """
+    return not _SIDE_EFFECT.search(expr)
+
+
 def _eval_int(evaluate, expr: str) -> int | None:
+    if not reads_only(expr):
+        return None
     raw = evaluate(expr)
     if raw is None:
         return None
