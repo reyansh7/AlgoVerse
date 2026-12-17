@@ -21,6 +21,8 @@ export interface Ctx {
 export const CAP_CELLS = 64, CAP_BARS = 2000, CAP_GRID = 24, CAP_NODES = 64, CAP_FRAMES = 12;
 
 // ------------------------------------------------------------------ value text
+/** An int as a number; a big one recorded as text may lose precision, which is enough for a position. */
+export const intValue = (v: { v: number } | { s: string }): number => ("v" in v ? v.v : Number(v.s));
 export const refOid = (v: Value | undefined): number | undefined => (v && v.t === "ref" ? v.oid : undefined);
 export function short(state: State, v: Value | undefined, max = 10, seen?: Set<number>): string {
   if (!v) return "?";
@@ -243,6 +245,60 @@ export function layoutHeap(ctx: Ctx, oid: number, box: Box, base: 0 | 1): Mark[]
   const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + (depth - 1) * rowH + 24);
   const row = layoutRow({ ...ctx, ids: new Map([[oid, ids.map((id) => `${id}#row`)]]) }, oid, { x: box.x, y: rowY, w: box.w, h: 60 }, {});
   return out.concat(row);
+}
+
+/**
+ * A list whose entries are positions in itself, drawn as the forest those links make:
+ * entry i names the node i points to, and a node that names itself (or nothing) is a root.
+ * The list stays under the forest, as it does under a heap.
+ */
+export function layoutForest(ctx: Ctx, oid: number, box: Box): Mark[] {
+  const o = ctx.state.objects.get(oid);
+  const all = o?.items ?? [];
+  const n = Math.min(all.length, CAP_NODES);
+  const ids = itemIds(ctx, oid, all.length);
+  const up = all.slice(0, n).map((v, i) => {
+    const p = v.t === "int" ? intValue(v) : NaN;
+    return Number.isInteger(p) && p >= 0 && p < n && p !== i ? p : -1;
+  });
+  const kids: number[][] = Array.from({ length: n }, () => []);
+  up.forEach((p, i) => { if (p >= 0) kids[p].push(i); });
+  const pos = new Map<number, { slot: number; depth: number }>();
+  let slots = 0, deepest = 0;
+  const place = (root: number) => {
+    // A cycle is cut where it closes. Depth is at most CAP_NODES, so recursion is safe.
+    const seen = new Set<number>();
+    const visit = (node: number, depth: number): number => {
+      if (seen.has(node)) return slots;
+      seen.add(node);
+      deepest = Math.max(deepest, depth);
+      const below = kids[node].filter((k) => !seen.has(k)).map((k) => visit(k, depth + 1));
+      const slot = below.length ? below.reduce((a, b) => a + b, 0) / below.length : slots++;
+      pos.set(node, { slot, depth });
+      return slot;
+    };
+    visit(root, 0);
+  };
+  for (let i = 0; i < n; i++) if (up[i] < 0) place(i);
+  for (let i = 0; i < n; i++) if (!pos.has(i)) place(i); // a cycle with no root of its own
+  const rowH = Math.min(64, (box.h - 90) / (deepest + 1));
+  const r = Math.max(10, Math.min(20, rowH * 0.36, box.w / Math.max(1, slots) / 2.4));
+  const at = (i: number) => {
+    const p = pos.get(i)!;
+    return { x: box.x + ((p.slot + 0.5) / Math.max(1, slots)) * box.w, y: box.y + r + 2 + p.depth * rowH };
+  };
+  const out: Mark[] = [];
+  for (let i = 0; i < n; i++) {
+    if (up[i] < 0 || !pos.has(i) || !pos.has(up[i])) continue;
+    const a = at(up[i]), b = at(i);
+    out.push({ id: `fe:${oid}:${i}`, kind: "edge", panel: ctx.panel, x: a.x, y: a.y, x2: b.x, y2: b.y, w: 0, h: 0, role: "muted" });
+  }
+  for (let i = 0; i < n; i++) {
+    const p = at(i);
+    out.push({ id: ids[i], kind: "circle", panel: ctx.panel, x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r, label: String(i), role: roleOf(ctx, `o:${oid}:${i}`), fs: Math.max(10, Math.min(18, r * 0.8)) });
+  }
+  const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + deepest * rowH + 24);
+  return out.concat(layoutRow({ ...ctx, ids: new Map([[oid, ids.map((id) => `${id}#row`)]]) }, oid, { x: box.x, y: rowY, w: box.w, h: 60 }, {}));
 }
 
 // ------------------------------------------------------------------ table

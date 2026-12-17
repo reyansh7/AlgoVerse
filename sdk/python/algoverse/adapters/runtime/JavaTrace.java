@@ -830,10 +830,10 @@ public class JavaTrace {
             List<LocalVariable> vars = new ArrayList<>();
             List<Value> values = new ArrayList<>();
             for (LocalVariable lv : frame.visibleVariables()) {
-                if (!lv.isArgument()) continue;
-                vars.add(lv);
-                values.add(frame.getValue(lv));
+                if (lv.isArgument()) vars.add(lv);
             }
+            Map<LocalVariable, Value> got = frame.getValues(vars);
+            for (LocalVariable lv : vars) values.add(got.get(lv));
             for (int i = 0; i < vars.size(); i++) {
                 out.add(mapOf("name", vars.get(i).name(), "v", encValue(decodeValue(values.get(i)))));
             }
@@ -869,7 +869,9 @@ public class JavaTrace {
             // Reading a field invalidates the stack frame, so take the values first.
             List<Value> values = new ArrayList<>();
             StackFrame fresh = thread.frame(index);
-            for (LocalVariable lv : vars) values.add(fresh.getValue(lv));
+            // One request for all of them: each getValue is a round trip to the debuggee.
+            Map<LocalVariable, Value> got = fresh.getValues(vars);
+            for (LocalVariable lv : vars) values.add(got.get(lv));
             Map<String, LocalVariable> visible = new LinkedHashMap<>();
             for (LocalVariable lv : vars) visible.put(lv.name(), lv);
             Map<String, LocalVariable> previous = visibleLocals.put(fr, visible);

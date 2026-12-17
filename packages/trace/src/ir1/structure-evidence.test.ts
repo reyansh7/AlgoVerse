@@ -287,3 +287,9 @@ test("a row of a table is drawn in the table, not again as a list of its own", (
   assert.ok(kinds.includes("matrix"), kinds.join(","));
   assert.equal(kinds.filter((k) => k === "array").length, 0, kinds.join(","));
 });
+
+test("a list of positions that the program follows is drawn as a forest; one only written is not", () => {
+  const refs = (name: string) => (engineOf(analysed(name))! as unknown as { panels: { kind: string; links?: boolean; oids: number[] }[] }).panels.filter((p) => p.links);
+  assert.equal(refs("parent-list").length, 1, "the parent list is followed (x = parent[x]) and has roots");
+  assert.equal(refs("board-list").length, 0, "queens' board holds columns that nothing follows");
+});

@@ -31,11 +31,11 @@ import { choosePanels, describe, streamHasString } from "../structures";
 import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
 import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote, type StepRead } from "./note";
 import {
-  adjacency, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
-  layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
+  adjacency, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
+  intValue, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
-export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number }
+export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean }
 
 const NOT_PROGRESS = new Set(["and", "or", "not", "in", "is", "if", "elif", "else", "while", "for", "len", "range", "True", "False", "None", "return", "max", "min", "Math", "std"]);
 const code = (line: string) => line.replace(/\/\/.*$/, "").replace(/#.*$/, "");
@@ -280,7 +280,55 @@ export class Engine {
     }
     const inside = this.everHeld(this.panels.filter((p) => p.kind === "graph" || p.kind === "heap" || p.kind === "matrix").flatMap((p) => p.oids));
     for (let i = this.panels.length - 1; i >= 0; i--) if (this.panels[i].kind === "array" && this.panels[i].oids.every((oid) => inside.has(oid))) this.panels.splice(i, 1);
+    for (const oid of this.referenceLists()) {
+      const p = this.panels.find((x) => x.kind === "array" && x.oids.length === 1 && x.oids[0] === oid);
+      if (p) { p.links = true; p.title = "References"; }
+    }
     if (opts.callStack ?? rec.structures.some((s) => s.kind === "call_tree")) this.panels.push({ id: "callstack", kind: "callstack", oids: [], title: TITLE.callstack });
+  }
+
+  /**
+   * Lists whose entries are positions in the same list, and which the program follows:
+   * a variable that is repeatedly set to the entry at its own previous value (x = a[x]),
+   * and at least one entry that names itself. This reads the recorded values, not the
+   * source. A list of positions that is only written, or never followed (the columns
+   * of a board), stays a list.
+   */
+  private referenceLists(): number[] {
+    const candidates = this.panels.filter((p) => p.kind === "array" && p.oids.length === 1).map((p) => p.oids[0]);
+    if (!candidates.length) return [];
+    const found: number[] = [];
+    for (const oid of candidates) {
+      const last = new Map<string, number>();
+      const per = new Map<string, { hops: number; sets: number }>();
+      let selfNamed = false, looked = 0, seen = 0;
+      for (const e of this.stream.events) {
+        // A parameter is a first value: the first step of a lookup may be its only one.
+        if (e.k === "frame.enter") { for (const arg of e.args ?? []) if (arg.v.t === "int") last.set(`${e.fr}:${arg.name}`, intValue(arg.v)); continue; }
+        if (e.k !== "var.set" || e.scope !== "local" || e.v.t !== "int") continue;
+        if (++seen > 6000 || looked > 800) break;
+        const key = `${e.fr}:${e.name}`;
+        const now = intValue(e.v);
+        const before = last.get(key);
+        last.set(key, now);
+        if (before === undefined) continue;
+        // Calls make fresh frames, so a name is judged over all of them; a step is counted within one.
+        const stat = per.get(e.name) ?? per.set(e.name, { hops: 0, sets: 0 }).get(e.name)!;
+        stat.sets++;
+        if (before === now || before < 0) continue;
+        const list = this.replay.seek(e.seq).objects.get(oid);
+        looked++;
+        if (!list) continue;
+        const n = list.items.length;
+        const ints = list.items.map((x) => (x.t === "int" ? intValue(x) : NaN));
+        if (n < 3 || n > CAP_NODES || !ints.every((x) => Number.isInteger(x) && x >= -1 && x < n)) continue;
+        if (ints.some((x, k) => x === k)) selfNamed = true;
+        if (before < n && ints[before] === now) stat.hops++;
+      }
+      const follows = [...per.values()].some((s) => s.hops >= 2 && s.hops >= 0.6 * s.sets);
+      if (follows && selfNamed) found.push(oid);
+    }
+    return found;
   }
 
   private tracedString(): boolean {
@@ -1045,7 +1093,8 @@ export class Engine {
   /** Allocate space only to live structures. Hidden metadata keeps panel ids stable on seek. */
   private layoutBoxes(live: PanelSpec[]): Map<string, Box> {
     return packStage(live.map((p) => ({
-      id: p.id, kind: p.kind, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0, writes: p.writes ?? 0,
+      // A list drawn as the forest its entries make needs the room of a two-dimensional structure.
+      id: p.id, kind: p.links ? "heap" : p.kind, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0, writes: p.writes ?? 0,
     })), this.pinned, this.width, this.height);
   }
 
@@ -1591,7 +1640,7 @@ export class Engine {
       const ctx: Ctx = { state, ids, hl, panel: p.id };
       let note: string | undefined;
       switch (p.kind) {
-        case "array": marks.push(...(p.bars ? layoutBars(ctx, oid, box, this.maxAbs.get(oid) ?? 1) : layoutRow(ctx, oid, box))); break;
+        case "array": marks.push(...(p.links ? layoutForest(ctx, oid, box) : p.bars ? layoutBars(ctx, oid, box, this.maxAbs.get(oid) ?? 1) : layoutRow(ctx, oid, box))); break;
         case "queue": marks.push(...layoutRow(ctx, oid, box, { ends: ["front", "back"] })); break;
         case "stack": marks.push(...layoutStack(ctx, oid, box, this.frontStacks.has(oid))); break;
         case "heap": {
