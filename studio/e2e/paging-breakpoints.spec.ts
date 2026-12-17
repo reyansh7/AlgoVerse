@@ -61,6 +61,8 @@ test("run to a breakpoint across pages, both ways, and back to the start when th
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
+    // Studio animates towards the step the keys asked for; the counter follows it. Sample once it has arrived.
+    await expect.poll(() => counter(page), { timeout: 30_000 }).toMatch(/^Step 4 \//);
     const before = await counter(page);
     await page.keyboard.press("c"); // forward from step 4 with a breakpoint only on line 5, already passed
     await page.waitForTimeout(25_000);

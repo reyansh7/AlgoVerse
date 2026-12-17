@@ -23,3 +23,14 @@ def test_a_refused_expression_never_reaches_the_debugger():
     assert asked == []
     assert _eval_int(lambda expr: asked.append(expr) or "5", "n") == 5
     assert asked == ["n"]
+
+
+def test_the_tracer_trusts_only_a_debugger_that_says_calls_are_off():
+    from algoverse.adapters.gdbmi import _calls_refused
+
+    done = lambda value: [{"kind": "^", "cls": "done", "results": {"value": value}}]
+    assert _calls_refused(done("off"))
+    assert not _calls_refused(done("on"))
+    assert not _calls_refused(done("auto"))
+    assert not _calls_refused([{"kind": "^", "cls": "error", "results": {"msg": "unknown setting"}}])
+    assert not _calls_refused([])

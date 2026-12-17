@@ -1637,7 +1637,7 @@ def trace_native(
         sess.start()
         # Sent in one write (each alone waits about 15 ms on Windows). Older GDB
         # ignores unknown set commands with an error; that is fine.
-        sess.cmd_many([
+        setup = sess.cmd_many([
             "-gdb-set confirm off",
             "-gdb-set pagination off",
             "-gdb-set style enabled off",  # no ANSI codes in errors or values
@@ -1652,7 +1652,13 @@ def trace_native(
             # allocates) would change what the program does. GDB then refuses the
             # expression, and the tracer records a gap instead.
             "-gdb-set may-call-functions off",
+            "-gdb-show may-call-functions",
         ])
+        if not _calls_refused(setup[-1] if setup else []):
+            # Never trace with a debugger that could run the program's code.
+            _write_stderr(("ERROR this debugger cannot be told not to call functions in the program, "
+                           "so tracing it could change what the program does\n").encode("utf-8"))
+            return 2
         if env:
             for k, v in env.items():
                 sess.cli(f"set environment {k}={v}")
@@ -4337,6 +4343,14 @@ def _cxx_container(evaluate, name: str, type_text: str = "") -> tuple[list[Any],
         if seq is not None:
             return seq, "adapter"
     return None
+
+
+def _calls_refused(records: list[dict[str, Any]]) -> bool:
+    """Whether the answer to ``-gdb-show may-call-functions`` says the setting is off."""
+    for rec in records:
+        if rec.get("kind") == "^" and rec.get("cls") == "done":
+            return str((rec.get("results") or {}).get("value") or "").strip().lower() == "off"
+    return False
 
 
 _SIDE_EFFECT = re.compile(r"\+\+|--|(?<![=!<>])=(?!=)|\b(?!sizeof\b)[A-Za-z_]\w*\s*\(|,")

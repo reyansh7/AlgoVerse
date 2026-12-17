@@ -13,7 +13,10 @@ import pytest
 
 from algoverse.adapters.cpp import find_cxx
 from algoverse.adapters.c import find_gdb
-from test_trace_fidelity import _record
+import json
+import sys
+
+from test_trace_fidelity import ENV
 
 needs_cxx = pytest.mark.skipif(not find_cxx() or not find_gdb(), reason="needs g++ and gdb")
 
@@ -125,6 +128,17 @@ int main() {
     cout << found << " " << root->children.size() << "\\n";
 }
 """,
+    "stderr_and_exit_status": """#include <cstdio>
+#include <map>
+using namespace std;
+int main() {
+    map<int, int*> m;
+    for (int i = 0; i < 3; i++) if (!m.count(i)) m[i] = new int(i);
+    fprintf(stderr, "warn %d\\n", (int)m.size());
+    printf("out %d\\n", *m[2]);
+    return 3;
+}
+""",
     "member_getter_target": """#include <iostream>
 #include <vector>
 using namespace std;
@@ -143,23 +157,41 @@ int main() {
 }
 
 
+def _plain(text: str) -> str:
+    return text.replace("\r\n", "\n")
+
+
 def _untraced(tmp_path, source):
     (tmp_path / "plain.cpp").write_text(source, encoding="utf-8")
     exe = tmp_path / "plain.exe"
-    built = subprocess.run([find_cxx(), "-g", "-O0", "-o", str(exe), str(tmp_path / "plain.cpp")],
+    cxx = find_cxx()
+    assert cxx
+    built = subprocess.run([str(cxx), "-g", "-O0", "-o", str(exe), str(tmp_path / "plain.cpp")],
                            capture_output=True, text=True, timeout=120)
     assert built.returncode == 0, built.stderr
     ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30, input="")
-    return ran.stdout, ran.returncode
+    return _plain(ran.stdout), _plain(ran.stderr), ran.returncode
+
+
+def _traced(tmp_path, source):
+    (tmp_path / "main.cpp").write_text(source, encoding="utf-8")
+    run = subprocess.run([sys.executable, "-m", "algoverse", "run", "--no-open", "--save", "t.avtrace", "main.cpp"],
+                         cwd=tmp_path, input=b"", capture_output=True, timeout=280, env=ENV)
+    events = [json.loads(line) for line in (tmp_path / "t.avtrace").read_text(encoding="utf-8").splitlines()]
+    # The tracer's own notes ("algoverse: Compiling C++...") are not the program's stderr.
+    err = "".join(line for line in _plain(run.stderr.decode("utf-8", "replace")).splitlines(keepends=True)
+                  if not line.startswith("algoverse:"))
+    return _plain(run.stdout.decode("utf-8", "replace")), err, run.returncode, events
 
 
 @needs_cxx
 @pytest.mark.parametrize("name", sorted(PROGRAMS))
-def test_tracing_does_not_change_the_programs_output(tmp_path, name):
-    want, status = _untraced(tmp_path, PROGRAMS[name])
-    assert status == 0
-    events, shown = _record(tmp_path, "main.cpp", PROGRAMS[name])
-    assert shown.decode("utf-8", "replace").replace("\r\n", "\n").startswith(want) or want in shown.decode(
-        "utf-8", "replace").replace("\r\n", "\n"), (name, want, shown)
+def test_tracing_does_not_change_what_the_program_does(tmp_path, name):
+    out, err, status = _untraced(tmp_path, PROGRAMS[name])
+    shown, shown_err, shown_status, events = _traced(tmp_path, PROGRAMS[name])
+    assert shown == out, name
+    assert shown_err == err, name
+    assert shown_status == status, name
     end = next(e for e in reversed(events) if e["k"] == "session.end")
-    assert end.get("exit_code", 0) == 0, (name, end)
+    assert "exit_code" in end, end
+    assert end["exit_code"] == status, (name, end)
