@@ -844,7 +844,7 @@ public class JavaTrace {
         if (facts != null) {
             BitSet stored = state.method != null && state.method.equals(method) && facts.knows(state.line) ? facts.storesOn(state.line) : null;
             boolean follows = lastStopFr == fr && method.equals(lastStopMethod) && facts.knows(lastStopLine);
-            gate = new Gate(state, facts, stored, follows && !facts.writesHeap(lastStopLine), (int) loc.codeIndex());
+            gate = new Gate(state, facts, stored, follows && state.looks >= 2 && !facts.writesHeap(lastStopLine), (int) loc.codeIndex());
         } else {
             state.values.clear();
         }
@@ -963,6 +963,11 @@ public class JavaTrace {
 
     @SuppressWarnings("unchecked")
     private void snapshotLocals(ThreadReference thread, int index, int fr, Map<String, Object> loc, Gate gate) {
+        if (gate == null) {
+            // A look outside the gate records what the frame shows now, so what the gate cached is stale.
+            FrameState known = frameStates.get(fr);
+            if (known != null) { known.values.clear(); known.method = null; known.scope = null; }
+        }
         try {
             // A stop that follows a line which wrote nothing, which stores to no slot and which leaves
             // no variable's scope has nothing to read.
@@ -1005,7 +1010,7 @@ public class JavaTrace {
             }
             // A frame's first stop is at its entry, before the method has run a bytecode. What the
             // debugger shows there is not always the frame's own, so the next stop reads it all again.
-            if (state != null && !state.settled) { state.values.clear(); state.settled = true; }
+            if (state != null && state.looks++ == 0) state.values.clear();
         } catch (Exception ignored) {
             // A snapshot that failed part way leaves nothing to trust for the next stop.
             if (gate != null) { gate.frame().values.clear(); gate.frame().method = null; gate.frame().scope = null; }
@@ -1861,7 +1866,8 @@ public class JavaTrace {
         final Map<String, Value> values = new HashMap<>();
         Method method;
         int line = -1;
-        boolean settled;
+        /** Looks taken at this frame through the gate. The second still reads everything, like the first. */
+        int looks;
         /** Set when a look at this frame hit the cap on array reads: how the cap falls depends on order, so it is always read in full. */
         boolean ungated;
         /** The variables in scope at the last look; a change sends var.del for what left. */
