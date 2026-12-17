@@ -1647,6 +1647,11 @@ def trace_native(
             "-gdb-set new-console off",
             f"-gdb-set print elements {MAX_ITEMS}",
             "-gdb-set print repeats 0",
+            # Observation must never run the program's code: an inferior call
+            # (``m[k]`` on a std::map inserts, a user operator[] counts, a getter
+            # allocates) would change what the program does. GDB then refuses the
+            # expression, and the tracer records a gap instead.
+            "-gdb-set may-call-functions off",
         ])
         if env:
             for k, v in env.items():
@@ -2608,7 +2613,7 @@ def trace_native(
             """Blocks allocated by statements this frame has now run."""
             for entry in [e for e in blocks_due if e[0] == fr and e[1] != line]:
                 blocks_due.remove(entry)
-                address = _ptr_int(evaluate(entry[2]))
+                address = _ptr_int(evaluate(entry[2])) if reads_only(entry[2]) else None
                 if address:
                     graph.block(address, entry[3])
 
