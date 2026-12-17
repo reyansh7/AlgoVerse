@@ -762,7 +762,7 @@ export function App() {
                 <button className="ctl" onClick={stepEnd} aria-label="Last step" title="Last (End)"><Icon.end /></button>
               </div>
               <div className="ctl-right">
-                <span className="meta" title="A step can group several recorded events. Raw events stops on each one. Open Evidence to inspect the inputs.">{step && !a.legacy ? `Event ${step.seq}${step.evidence.length > 1 ? ` · ${step.evidence.length} events in this step` : ""} · ` : ""}{snap!.received.toLocaleString()} events{a.gaps ? ` · ${a.gaps} gap${a.gaps > 1 ? "s" : ""}` : ""}{!complete || !a.complete ? " · incomplete" : ""}</span>
+                <span className="meta" title="A step can group several recorded events. Raw events stops on each one. Open Evidence to inspect the inputs.">{step && !a.legacy ? `Event ${step.seq}${step.evidence.length > 1 ? ` · ${step.evidence.length} events in this step` : ""} · ` : ""}{snap!.received.toLocaleString()} events{a.gaps ? ` · ${a.gaps} gap${a.gaps > 1 ? "s" : ""}` : ""}{!complete || !a.complete ? ` · ${recordingNote(a)}` : ""}</span>
               </div>
             </div>
           </section>
@@ -854,6 +854,23 @@ function Story({ step }: { step: Step }) {
 function prettyName(n: string): string {
   const s = n.replace(/_/g, " ");
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+const STOPPED: Record<string, string> = {
+  execution_timeout: "the program timed out and was stopped",
+  time_budget: "recording hit its time budget",
+  event_limit: "recording hit its event limit",
+  tracer_error: "the tracer reported an error",
+  unsupported: "some values could not be recorded",
+  detached: "the debugger detached",
+};
+
+/** Says apart what happened to the recording and what happened to the program. */
+function recordingNote(a: { recording?: { termination?: string; executionContinued?: boolean } }): string {
+  const t = a.recording?.termination;
+  if (!t) return "incomplete";
+  const why = STOPPED[t] ?? "recording is incomplete";
+  return a.recording?.executionContinued ? `incomplete: ${why}; the program kept running` : `incomplete: ${why}`;
 }
 
 function statusText(s: LinkStatus, complete: boolean, snap: Snapshot | null): string {

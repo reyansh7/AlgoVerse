@@ -156,7 +156,20 @@ export function numericSeries(events: IrEvent[], maxVars = 4, maxPts = 400): Num
     });
 }
 
+/** What the program did, apart from what the recording kept of it. */
+export interface ProgramFacts { outcome?: string; exitCode?: number }
+export interface RecordingFacts {
+  complete: boolean;
+  /** Why recording is incomplete; absent when it is complete. */
+  termination?: "execution_timeout" | "time_budget" | "event_limit" | "tracer_error" | "unsupported" | "detached" | "recording_gap";
+  /** Whether the program ran on after recording stopped; absent when the record does not say. */
+  executionContinued?: boolean;
+}
+
 export interface Analysis {
+  /** The program's own end; ``complete`` and ``outcome`` below are kept for older readers. */
+  program?: ProgramFacts;
+  recording?: RecordingFacts;
   /** numeric histories for scalar-only programs (generic scene) */
   series?: NumSeries[];
   /** M9: int variables that index a sequence (observed subscripts + bounded values) */
@@ -355,6 +368,17 @@ function arrayPresentationMeta(stream: IrStream, sc: Scan, oid: number): ArrayMe
  * traced function, or a recording gap (limit, tracer error). Appended as a
  * final step that keeps the last scene state so it stays inspectable.
  */
+/**
+ * What the recording may say about the program once recording stopped, from how the
+ * session ended: a program that returned kept running untraced, a timed-out one was
+ * killed, and for anything else the record does not say.
+ */
+function programFate(outcome: string | undefined): string {
+  if (outcome === "return") return "; the program kept running";
+  if (outcome === "timeout") return "; the program was stopped";
+  return "";
+}
+
 function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number): void {
   const failed = stream.end?.outcome === "exception" || stream.end?.outcome === "timeout";
   if (failed && steps.length > 1 && steps[steps.length - 1].tone === "done") steps.pop(); // replaced by the error step
@@ -380,7 +404,7 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
     const lost = e.scope === "events" ? "Line-by-line detail" : `Some ${e.scope}`;
     const sentence = partial
       ? `${lost} no longer recorded (${why}); data changes are still recorded`
-      : `Recording stopped (${why}); the program kept running`;
+      : `Recording stopped (${why})${programFate(stream.end?.outcome)}`;
     // Decorate an existing raw/engine stop for this gap instead of appending a
     // duplicate that would send the scrubber backwards past session.end.
     const existing = steps.findIndex((s) => s.seq === e.seq && (s.tone === "gap" || s.evidence.includes(e.seq)));
@@ -408,7 +432,7 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
     if (e.k === "exc.raise") exc = e as typeof exc;
     if (e.k === "frame.exit" && e.how === "unwind") exit = e;
   }
-  const name = exc?.exc.type ?? (end.outcome === "timeout" ? "TraceTimeout" : "Exception");
+  const name = exc?.exc.type ?? (end.outcome === "timeout" ? "Timed out; the program was stopped" : "Exception");
   const arg0 = exc?.exc.args?.[0];
   const msg = arg0 && arg0.t === "str" ? `: ${arg0.v}` : "";
   const ev = [exc?.seq, exit?.seq].filter((q): q is number => typeof q === "number");
@@ -516,6 +540,24 @@ function programEntry(stream: IrStream, sc: Scan): { name: string; fid?: number;
   return chosen ? { name: chosen.fn.name, fid: chosen.fn.fid, line: chosen.fn.line } : first;
 }
 
+const TERMINATION: Record<string, NonNullable<RecordingFacts["termination"]>> = {
+  timeout: "time_budget", max_events: "event_limit", max_bytes: "event_limit", backpressure: "event_limit",
+  tracer_error: "tracer_error", unsupported: "unsupported", detached: "detached",
+};
+
+/** The program's end and the recording's end, kept apart: a program can return while recording stopped early. */
+function recordingFacts(stream: IrStream, gapEvents: IrEvent[]): { program: ProgramFacts; recording: RecordingFacts } {
+  const end = stream.end as ({ outcome?: string; exit_code?: number } | undefined);
+  const program: ProgramFacts = { outcome: end?.outcome, ...(typeof end?.exit_code === "number" ? { exitCode: end.exit_code } : {}) };
+  if (stream.complete) return { program, recording: { complete: true } };
+  const reasons = gapEvents.map((e) => (e.k === "gap" ? e.reason : ""));
+  let termination: RecordingFacts["termination"];
+  if (end?.outcome === "timeout") termination = "execution_timeout";
+  else termination = TERMINATION[reasons.find((r) => r in TERMINATION && r !== "unsupported") ?? reasons[0] ?? ""] ?? "recording_gap";
+  const executionContinued = end?.outcome === "timeout" ? false : end?.outcome === "return" ? true : undefined;
+  return { program, recording: { complete: false, termination, ...(executionContinued === undefined ? {} : { executionContinued }) } };
+}
+
 function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseOptions = {}): Analysis {
   const sc = scan(stream.events);
   const gapEvents = stream.events.filter((e) => e.k === "gap");
@@ -527,6 +569,7 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
     entry: withScope(programEntry(stream, sc)),
     complete: stream.complete,
     outcome: stream.end?.outcome,
+    ...recordingFacts(stream, gapEvents),
     events: stream.events.length + (stream.header ? 1 : 0),
     gaps,
     gapDetails,

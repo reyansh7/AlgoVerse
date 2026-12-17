@@ -405,6 +405,29 @@ test("limits: a real limited trace shows the degrade gap in place and the stop g
   for (let i = 1; i < a.steps.length; i++) assert.ok(a.steps[i].seq >= a.steps[i - 1].seq, `step order at ${i}`);
 });
 
+test("limits: a stop the program did not survive is not narrated as the program running on", () => {
+  const timeout = load("bubble40-limited.avtrace");
+  (timeout.end as { outcome: string }).outcome = "timeout";
+  const stops = analyse(timeout).steps.filter((x) => x.tone === "gap").map((x) => x.sentence);
+  assert.match(stops[1], /^Recording stopped \(max events\); the program was stopped$/);
+  const unknown = load("bubble40-limited.avtrace");
+  (unknown.end as { outcome: string }).outcome = "exception";
+  const said = analyse(unknown).steps.filter((x) => x.tone === "gap").map((x) => x.sentence);
+  assert.equal(said[1], "Recording stopped (max events)");
+});
+
+test("limits: the program's end and the recording's end are reported apart", () => {
+  const returned = analyse(load("bubble40-limited.avtrace"));
+  assert.equal(returned.program?.outcome, "return");
+  assert.deepEqual(returned.recording, { complete: false, termination: "event_limit", executionContinued: true });
+  const killed = load("bubble40-limited.avtrace");
+  (killed.end as { outcome: string }).outcome = "timeout";
+  const a = analyse(killed);
+  assert.equal(a.program?.outcome, "timeout");
+  assert.deepEqual(a.recording, { complete: false, termination: "execution_timeout", executionContinued: false });
+  assert.deepEqual(analyse(load("fail-index.avtrace")).recording, { complete: true });
+});
+
 test("objects: a real class-based trace replays attributes and containers held in attributes", () => {
   const s = load("objects-lru.avtrace");
   assert.deepEqual(s.problems, []);
