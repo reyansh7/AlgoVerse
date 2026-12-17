@@ -1659,7 +1659,7 @@ export class Engine {
    * call returns they are not part of the picture, at the end as well.
    */
   private gone(oids: number[], state: State): boolean {
-    if (!oids.every((o) => this.perCall.has(o))) return false;
+    if (!oids.length || !oids.every((o) => this.perCall.has(o))) return false; // text and call panels hold no objects
     return !oids.some((o) => this.reachableFrom(state).has(o));
   }
   private reach = new Map<number, Set<number>>();
@@ -1691,13 +1691,17 @@ export class Engine {
     const marks: Mark[] = [];
     const panels: PanelBox[] = [];
     const text = this.pickString(state) || (raw ? "" : this.stringAt[k]) || "";
-    const live = this.panels.filter((p) => {
+    const present = this.panels.filter((p) => {
       if (p.kind === "string") return !!text;
       // Empty after the last return is still the call stack; only the first step precedes it.
       if (p.kind === "callstack") return state.frames.length > 0 || k > 0;
       if (p.kind === "calltree") return this.tree?.nodes.some((n) => n.enter <= step.seq);
-      return p.oids.some((id) => state.objects.has(id)) && !this.gone(p.oids, state);
+      return p.oids.some((id) => state.objects.has(id));
     });
+    // Per-call locals that have returned are retired, but never the last structure drawn:
+    // a helper called once per test case keeps what its latest call built.
+    const kept = present.filter((p) => !this.gone(p.oids, state));
+    const live = kept.some((p) => p.kind !== "callstack" && p.kind !== "calltree") ? kept : present;
     const boxes = this.layoutBoxes(live);
     for (const p of this.panels) {
       const oid = p.oids[0];
