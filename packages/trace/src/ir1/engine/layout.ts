@@ -601,8 +601,13 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     const p = xy(pos.get(a)!), q = xy(pos.get(b)!);
     const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     out.push({ id: `ne:${a}>${b}`, kind: "edge", panel: ctx.panel, x: p.x + ((q.x - p.x) / d) * r, y: p.y + ((q.y - p.y) / d) * r, x2: q.x - ((q.x - p.x) / d) * r, y2: q.y - ((q.y - p.y) / d) * r, w: 0, h: 0, role: roleOf(ctx, `e:${a}>${b}`, "muted") });
-    // Beside a near-vertical link, not on top of it.
-    if (slot) out.push({ id: `nl:${a}>${b}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 + (Math.abs(q.x - p.x) < 4 ? 10 : 0), y: (p.y + q.y) / 2 - (Math.abs(q.x - p.x) < 4 ? -4 : 6), w: 0, h: 0, label: slot, role: "muted", fs: 11, anchor: "middle" });
+    // Beside the link, a little toward the child and to the side away from its parent's other link, never on the line.
+    if (slot) {
+      const nx = -(q.y - p.y) / d, ny = (q.x - p.x) / d; // unit normal of the link
+      const side = q.x >= p.x ? 1 : -1;
+      const off = Math.max(8, Math.min(14, r * 0.5));
+      out.push({ id: `nl:${a}>${b}`, kind: "text", panel: ctx.panel, x: p.x + (q.x - p.x) * 0.55 + nx * off * side * (Math.abs(q.x - p.x) < 4 ? 1.4 : 1), y: p.y + (q.y - p.y) * 0.55 + ny * off * side, w: 0, h: 0, label: slot, role: "muted", fs: Math.max(11, Math.min(15, r * 0.6)), anchor: "middle" });
+    }
   }
   // Nodes with no value of their own would all read the same type name; the
   // names on the links tell them apart, so the circles stay empty.

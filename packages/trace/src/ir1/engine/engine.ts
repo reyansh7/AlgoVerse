@@ -1806,7 +1806,11 @@ export class Engine {
     }
     for (const [oid, names] of byNode) {
       const m = marks.find((x) => x.id === `n:${oid}`)!;
-      names.sort().forEach((name, q) => marks.push({ id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w / 2, y: m.y + m.h + 16 + q * 14, w: 0, h: 0, label: `↑ ${name}`, role: "current", fs: 12, anchor: "middle" }));
+      // Under a rectangular node (a list cell); beside a round one, where the links to its children run below it.
+      const round = m.kind === "circle";
+      names.sort().forEach((name, q) => marks.push(round
+        ? { id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w + 3, y: m.y + m.h / 2 - 2 + q * 14, w: 0, h: 0, label: `◂ ${name}`, role: "current", fs: 12, anchor: "start" }
+        : { id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w / 2, y: m.y + m.h + 16 + q * 14, w: 0, h: 0, label: `↑ ${name}`, role: "current", fs: 12, anchor: "middle" }));
     }
   }
 
