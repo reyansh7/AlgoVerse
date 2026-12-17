@@ -197,12 +197,23 @@ def test_tracing_does_not_change_what_the_program_does(tmp_path, name):
     assert end["exit_code"] == status, (name, end)
 
 
+def _allocation_gaps(events):
+    return [e for e in events if e["k"] == "gap" and e.get("scope") == "objects" and "allocation" in str(e.get("detail"))]
+
+
 @needs_cxx
-@pytest.mark.parametrize("name", ["map_index_allocation", "unordered_map_index_allocation"])
+@pytest.mark.parametrize("name", ["user_operator_index_counts_calls", "call_in_allocation_target", "size_expression_with_side_effect"])
 def test_an_allocation_that_cannot_be_followed_is_a_gap_and_the_recording_is_not_complete(tmp_path, name):
-    """The debugger will not run ``operator[]``, so where the block landed is unknown: say so."""
+    """Where the block landed is only known by running the program's code: say so, do not guess."""
     *_, events = _traced(tmp_path, PROGRAMS[name])
-    gaps = [e for e in events if e["k"] == "gap" and e.get("scope") == "objects" and "allocation" in str(e.get("detail"))]
-    assert gaps, "an allocation whose address could not be read was dropped without a gap"
+    assert _allocation_gaps(events), "an allocation whose address could not be read was dropped without a gap"
     end = next(e for e in reversed(events) if e["k"] == "session.end")
     assert end.get("complete") is not True, end
+
+
+@needs_cxx
+@pytest.mark.parametrize("name", ["map_index_allocation", "unordered_map_index_allocation", "trie_with_map_children"])
+def test_a_block_stored_in_a_standard_map_is_found_from_the_maps_own_storage(tmp_path, name):
+    """``m[key] = new T`` needs no gap: the entry is read from the container's storage, not by operator[]."""
+    *_, events = _traced(tmp_path, PROGRAMS[name])
+    assert not _allocation_gaps(events), _allocation_gaps(events)

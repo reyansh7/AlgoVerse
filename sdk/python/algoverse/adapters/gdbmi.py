@@ -2630,6 +2630,33 @@ def trace_native(
                           "so values read from them later may belong to another object",
             })
 
+        def stored_in_map(target: str) -> int | None:
+            """The pointer a map or unordered_map holds under ``key`` for a target ``base[key]``.
+
+            ``base[key]`` itself is ``operator[]``, which the debugger will not run. The
+            container's own storage is read instead and the entry whose key equals the
+            key's current value is taken: no code of the program runs.
+            """
+            hit = re.fullmatch(r"(.+?)\s*\[\s*([^\[\]]+?)\s*\]", target.strip())
+            if not hit or not reads_only(hit[1]) or not reads_only(hit[2]):
+                return None
+            base, key_text = hit[1], hit[2]
+            container_type = type_of(base)
+            if "map<" not in container_type:
+                return None
+            wanted = parse_gdb_value(evaluate(key_text) or "")
+            if wanted is None:
+                return None
+            reader = _cxx_hash if "unordered_" in container_type else _cxx_assoc
+            read = reader(evaluate, base, container_type)
+            if not read:
+                return None
+            matches = [cell for cell in read[1] if isinstance(cell, tuple) and len(cell) == 2 and cell[0] == wanted]
+            if len(matches) != 1:
+                return None
+            value = matches[0][1]
+            return value if isinstance(value, int) and value > 0 else _ptr_int(str(value))
+
         def note_blocks(fr: int, line: int) -> None:
             """Blocks allocated by statements this frame has now run."""
             for entry in [e for e in blocks_due if e[0] == fr and e[1] != line]:
@@ -2640,6 +2667,10 @@ def trace_native(
                     continue
                 read = evaluate(entry[2])
                 if read is None:
+                    stored = stored_in_map(entry[2])
+                    if stored:
+                        graph.block(stored, entry[3])
+                        continue
                     alloc_gap("an allocation stored through an expression the debugger would not read "
                               "without running code (for example map[key] = new T)")
                     continue
