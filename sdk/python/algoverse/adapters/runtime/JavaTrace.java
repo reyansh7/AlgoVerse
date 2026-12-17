@@ -20,6 +20,7 @@ import com.sun.jdi.PrimitiveValue;
 import com.sun.jdi.ReferenceType;
 import com.sun.jdi.StackFrame;
 import com.sun.jdi.StringReference;
+import com.sun.jdi.ThreadGroupReference;
 import com.sun.jdi.ThreadReference;
 import com.sun.jdi.Value;
 import com.sun.jdi.VirtualMachine;
@@ -432,12 +433,28 @@ public class JavaTrace {
         }
     }
 
+    /** Whether a thread is the JVM's own (reference handler, finalizer, cleaner): its group leads up to "system" without passing through "main", where user threads live. */
+    private static boolean inSystemGroup(ThreadReference thread) {
+        boolean system = false;
+        for (ThreadGroupReference g = thread.threadGroup(); g != null; g = g.parent()) {
+            if ("main".equals(g.name())) return false;
+            if ("system".equals(g.name())) system = true;
+        }
+        return system;
+    }
+
     private void setupRequests(EventRequestManager erm, ThreadReference thread, ReferenceType userType) {
         watchExit(userType.virtualMachine(), erm);
         // Any other thread may write what a stop would skip reading.
         ThreadStartRequest tsr = erm.createThreadStartRequest();
         tsr.setSuspendPolicy(EventRequest.SUSPEND_NONE);
         tsr.enable();
+        // A thread started before this stop (by a static initializer, say) sends no ThreadStart event later.
+        try {
+            for (ThreadReference other : thread.virtualMachine().allThreads()) {
+                if (!other.equals(thread) && !inSystemGroup(other)) gating = false;
+            }
+        } catch (Exception e) { gating = false; }
         ExceptionRequest er = erm.createExceptionRequest(null, true, true);
         er.setSuspendPolicy(EventRequest.SUSPEND_ALL);
         er.enable();
@@ -1014,6 +1031,7 @@ public class JavaTrace {
         } catch (Exception ignored) {
             // A snapshot that failed part way leaves nothing to trust for the next stop.
             if (gate != null) { gate.frame().values.clear(); gate.frame().method = null; gate.frame().scope = null; }
+            lastStopFr = -1;
         }
     }
 
@@ -1994,7 +2012,9 @@ public class JavaTrace {
                     long length = in.readInt() & 0xffffffffL;
                     if (!"Code".equals(attr)) { in.skipNBytes(length); continue; }
                     in.skipNBytes(4);
-                    byte[] code = new byte[in.readInt()];
+                    int codeLength = in.readInt();
+                    if (codeLength < 0 || codeLength > 65535) throw new java.io.IOException("a method body this long is not a class file javac wrote");
+                    byte[] code = new byte[codeLength];
                     in.readFully(code);
                     in.skipNBytes(8L * in.readUnsignedShort());
                     int[][] lines = new int[0][];
@@ -2035,7 +2055,7 @@ public class JavaTrace {
                 Path file = Path.of(dir, owner.replace('.', '/') + ".class");
                 if (!Files.isRegularFile(file)) continue;
                 try { known = MethodFacts.parse(Files.readAllBytes(file)); }
-                catch (Exception e) { known = Map.of(); }
+                catch (Throwable e) { known = Map.of(); }
                 break;
             }
             classFacts.put(owner, known);

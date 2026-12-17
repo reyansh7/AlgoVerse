@@ -147,3 +147,37 @@ public class Main {
     assert proc.returncode == 0, proc.stderr
     writes = [e for e in events if e["k"] == "obj.mut" and e.get("op") == "set"]
     assert [(e["path"], e["v"]["v"]) for e in writes] == [([0], 1), ([1], 2), ([2], 3)]
+
+
+# A thread started by a static initializer is already running when the tracer reaches main, so no
+# ThreadStart event follows. Skipping must still switch itself off: a value that another thread keeps
+# changing is read at every stop, whatever the line before it did.
+BACKGROUND_THREAD = """
+public class Main {
+    static volatile int ticks;
+    static {
+        Thread t = new Thread(() -> { while (true) ticks++; });
+        t.setDaemon(true);
+        t.start();
+        try { Thread.sleep(40); } catch (InterruptedException e) { }
+    }
+    public static void main(String[] args) {
+        int a = ticks;
+        int b = ticks;
+        int c = ticks;
+        int d = ticks;
+        int e = ticks;
+        int f = ticks;
+        int g = ticks;
+        int h = ticks;
+        System.out.println(a < b && b < c && c < d && d < e && e < f && f < g && g < h);
+    }
+}
+"""
+
+
+def test_a_thread_already_running_before_main_turns_skipping_off(tmp_path):
+    proc, events = _trace(tmp_path, BACKGROUND_THREAD, "bg", every_read=False)
+    assert proc.returncode == 0, proc.stderr
+    seen = {json.dumps(e.get("v"), sort_keys=True) for e in events if e["k"] == "var.set" and e.get("name") == "ticks"}
+    assert len(seen) >= 4, f"the changing static was recorded with {len(seen)} value(s): it was not re-read"
