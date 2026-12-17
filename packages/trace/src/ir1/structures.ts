@@ -25,7 +25,8 @@ export const opRef = (o: SemanticOpV1): OpRef => ({ op: o.op, p: o.p, basis: o.b
 /** Frame arguments that are strings: enough to draw a text panel without a recognised string oid. */
 /** The one local variable that holds object `oid`, innermost call first; undefined when none does or several different names do. */
 function holderName(s: State, oid: number): string | undefined {
-  for (let i = s.frames.length - 1; i >= 0; i--) {
+  // The innermost few calls: a name from further out would be a different variable of a different call.
+  for (let i = s.frames.length - 1; i >= Math.max(0, s.frames.length - 3); i--) {
     const names = Object.entries(s.frames[i].locals).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n);
     if (names.length === 1) return names[0];
     if (names.length > 1) return undefined;

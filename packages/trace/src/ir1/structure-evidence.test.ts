@@ -402,3 +402,11 @@ test("narration never prints a collection placeholder as if it were a value", ()
     assert.deepEqual(bad.slice(0, 3), [], name);
   }
 });
+
+test("a second declarator is not part of the first one's right-hand side", () => {
+  const src = (text: string) => [{ text }] as never;
+  // `v`'s indexing reaches `e` and nothing of the second declarator.
+  const stats = (name: string, ...v: number[]) => v.map((n, i) => ({ seq: i, t: 0, p: "observed", k: "var.set", scope: "local", fr: 1, name, v: { t: "int", v: n } }));
+  const java = discoverCursors([...stats("v", 1, 2, 3), ...stats("d", 1, 2, 3)] as never, src("int v = e[0], d = z + 1;\nx[v] = 1;"));
+  assert.ok(!java.includes("d"), java.join(","));
+});

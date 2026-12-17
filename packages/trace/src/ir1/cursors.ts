@@ -12,7 +12,19 @@ export interface CursorSource { text?: string }
 
 /** `int `, `final var `, `const auto& `: what may precede a name a statement declares and assigns. */
 const DECLARED = "(?:(?:final|const|static|unsigned)[ \\t]+)*(?:[A-Za-z_][\\w:]*(?:<[^=;\\n]*>)?(?:\\[\\])*[ \\t]*[&*]?[ \\t]+)?";
-const assignment = () => new RegExp(`^[ \\t]*${DECLARED}([A-Za-z_]\\w*)[ \\t]*(?:[-+*\\/%]|\\/\\/)?=(?!=)[ \\t]*((?:(?!,[ \\t]*[A-Za-z_]\\w*[ \\t]*=(?!=))[^\\n#])+)`, "gm");
+/** The right-hand side of an assignment, cut at a second declarator (`int v = e[0], nd = d + 1`) but never inside
+ *  brackets, so a keyword argument (`sorted(xs, key=lo)`) keeps what follows it. */
+function rhsOf(text: string): string {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") depth--;
+    else if (c === "," && depth === 0 && /^,[ \t]*[A-Za-z_]\w*[ \t]*=(?!=)/.test(text.slice(i))) return text.slice(0, i);
+  }
+  return text;
+}
+const assignment = () => new RegExp(`^[ \\t]*${DECLARED}([A-Za-z_]\\w*)[ \\t]*(?:[-+*\\/%]|\\/\\/)?=(?!=)[ \\t]*([^\\n#]+)`, "gm");
 
 export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSource>, extraSeqMax = 0): string[] {
   const stats = new Map<string, { n: number; min: number; max: number }>();
@@ -47,7 +59,7 @@ export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSourc
   const assigns: [string, string[]][] = [];
   for (const src of srcs) {
     if (!src.text) continue;
-    for (const m of src.text.matchAll(assignment())) assigns.push([m[1], [...ids(m[2])].map((x) => x[0])]);
+    for (const m of src.text.matchAll(assignment())) assigns.push([m[1], [...ids(rhsOf(m[2]))].map((x) => x[0])]);
   }
   for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) if (subscripted.has(lhs)) for (const r of rhs) subscripted.add(r);
   // A bound that did not move on this run is still a cursor when the source can
@@ -93,7 +105,7 @@ export function cursorTargets(sources: Iterable<CursorSource>): Map<string, Set<
     }
     for (const m of src.text.matchAll(/([A-Za-z_]\w*)\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of ids(m[2])) add(id, m[1]);
     for (const [bound, iter] of loopBounds(src.text)) { const t = out.get(iter); if (t) for (const b of t) add(bound, b); }
-    for (const m of src.text.matchAll(assignment())) assigns.push([m[1], ids(m[2])]);
+    for (const m of src.text.matchAll(assignment())) assigns.push([m[1], ids(rhsOf(m[2]))]);
   }
   for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) { const t = out.get(lhs); if (t) for (const r of rhs) for (const b of t) add(r, b); }
   return out;
