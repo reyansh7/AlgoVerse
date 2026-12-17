@@ -31,7 +31,9 @@ import com.sun.jdi.event.EventSet;
 import com.sun.jdi.event.ExceptionEvent;
 import com.sun.jdi.event.MethodEntryEvent;
 import com.sun.jdi.event.MethodExitEvent;
+import com.sun.jdi.event.LocatableEvent;
 import com.sun.jdi.event.StepEvent;
+import com.sun.jdi.event.ThreadStartEvent;
 import com.sun.jdi.event.VMDeathEvent;
 import com.sun.jdi.event.VMDisconnectEvent;
 import com.sun.jdi.request.BreakpointRequest;
@@ -42,6 +44,7 @@ import com.sun.jdi.request.ExceptionRequest;
 import com.sun.jdi.request.MethodEntryRequest;
 import com.sun.jdi.request.MethodExitRequest;
 import com.sun.jdi.request.StepRequest;
+import com.sun.jdi.request.ThreadStartRequest;
 
 import java.io.BufferedOutputStream;
 import java.io.InputStream;
@@ -55,6 +58,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -77,6 +81,8 @@ public class JavaTrace {
     private int fineSteps = 0;
     private static final int MAX_ITEMS = 256;
     private static final int MAX_OBJECTS = 5000;
+    private static final int BUCKET_BLOCK = 64;
+    private static final java.util.regex.Pattern OPTIONAL_TYPE = java.util.regex.Pattern.compile("java\\.util\\.Optional(Int|Long|Double)?");
     private static final String[] JDK_PREFIXES = {
         "java.", "javax.", "jdk.", "sun.", "com.sun.", "org.ietf.", "org.w3c.", "org.xml."
     };
@@ -115,6 +121,22 @@ public class JavaTrace {
         final int oid = nextOid++;
         final Map<String, Object> attrs = new HashMap<>();
     }
+    /**
+     * Skipping reads that cannot have changed. Between two stops in one frame the program ran only
+     * the code of the earlier stop's line, and that line's bytecode (read from the class file) says
+     * which locals it can store to and whether it can write the heap. Anything else is read again.
+     * Off for good once a second thread, a cycle or an unreadable class file makes that unsound.
+     */
+    private boolean gating = System.getenv("ALGOVERSE_JDI_FULL_READS") == null;
+    private ThreadReference mainThread;
+    private final Map<Integer, FrameState> frameStates = new HashMap<>();
+    private final Map<String, Map<String, MethodFacts>> classFacts = new HashMap<>();
+    private boolean stackKnown;
+    private List<String> stackNames = List.of();
+    private Method stackTop;
+    private int lastStopFr = -1;
+    private Method lastStopMethod;
+    private int lastStopLine;
     private int curFr = 0;
     /** The statement whose effects are being recorded. */
     private Map<String, Object> curLoc = Map.of("f", 1);
@@ -128,9 +150,15 @@ public class JavaTrace {
     private final Map<Integer, Map<String, Object>> lastSample = new HashMap<>();
     private final Map<Integer, Integer> lastState = new HashMap<>();
     private Map<String, Object> sample;
+    private Set<Integer> seeing;
     private final Map<String, Object> objects = new HashMap<>();
     private final Map<Long, Map<String, Object>> identities = new HashMap<>();
     private final Set<Long> expanding = new HashSet<>();
+    private final Map<ReferenceType, Map<String, Field>> fieldIndexes = new HashMap<>();
+    private final Map<ReferenceType, List<Field>> objectFields = new HashMap<>();
+    private final Map<ReferenceType, List<Field>> staticFields = new HashMap<>();
+    /** Boxed primitives never change, so each is read once. The mirror is held so its id stays valid. */
+    private final Map<Long, Object[]> boxes = new HashMap<>();
     private boolean uncaught = false;  // an exception nothing in the main thread caught
     private int steps = 0;
     /** Lines stepped by instruction, and where each frame depth last stopped on one. */
@@ -281,14 +309,20 @@ public class JavaTrace {
                         }
                         continue;
                     }
+                    if (ev instanceof ThreadStartEvent) {
+                        gating = false;
+                        continue;
+                    }
+                    if (ev instanceof LocatableEvent le && mainThread != null && !mainThread.equals(le.thread())) gating = false;
                     if (ev instanceof BreakpointEvent bp) {
                         if (bp.request() == exitRequest) {
                             onExit(bp.thread());
                         } else if (!started) {
                             started = true;
+                            mainThread = bp.thread();
                             cpr.disable();
                             setupRequests(erm, bp.thread(), bp.location().declaringType());
-                            onUserStop(bp.thread(), bp.location(), null);
+                            onUserStop(bp.thread(), bp.location(), false);
                         }
                         continue;
                     }
@@ -316,7 +350,7 @@ public class JavaTrace {
                     }
                     if (ev instanceof MethodEntryEvent me) {
                         if (isUserLocation(me.location())) {
-                            onUserStop(me.thread(), me.location(), null);
+                            onUserStop(me.thread(), me.location(), false);
                         }
                         continue;
                     }
@@ -328,7 +362,7 @@ public class JavaTrace {
                     }
                     if (ev instanceof StepEvent se) {
                         if (isUserLocation(se.location())) {
-                            onUserStop(se.thread(), se.location(), null);
+                            onUserStop(se.thread(), se.location(), true);
                         }
                     }
                 }
@@ -400,6 +434,10 @@ public class JavaTrace {
 
     private void setupRequests(EventRequestManager erm, ThreadReference thread, ReferenceType userType) {
         watchExit(userType.virtualMachine(), erm);
+        // Any other thread may write what a stop would skip reading.
+        ThreadStartRequest tsr = erm.createThreadStartRequest();
+        tsr.setSuspendPolicy(EventRequest.SUSPEND_NONE);
+        tsr.enable();
         ExceptionRequest er = erm.createExceptionRequest(null, true, true);
         er.setSuspendPolicy(EventRequest.SUSPEND_ALL);
         er.enable();
@@ -610,6 +648,8 @@ public class JavaTrace {
     }
 
     private void onException(ExceptionEvent ev) {
+        lastStopFr = -1;
+        stackKnown = false;
         Location catchLoc = ev.catchLocation();
         boolean thrownHere = isUserLocation(ev.location());
         boolean caughtHere = catchLoc != null && isUserLocation(catchLoc);
@@ -662,6 +702,8 @@ public class JavaTrace {
     }
 
     private void onMethodExit(MethodExitEvent ev) {
+        lastStopFr = -1;
+        stackKnown = false;
         if (framesOpen.isEmpty()) return;
         OpenFrame top = framesOpen.get(framesOpen.size() - 1);
         if (!top.name().equals(frameName(ev.method()))) return;
@@ -693,6 +735,7 @@ public class JavaTrace {
         if (locals != null) for (String name : locals.keySet()) forgetLocal(fr, name);
         forgetLocal(fr, "this");
         lastLineAt.remove(fr);
+        frameStates.remove(fr);
     }
 
     private boolean forgetLocal(int fr, String name) {
@@ -722,13 +765,26 @@ public class JavaTrace {
         return type.substring(Math.max(type.lastIndexOf('.'), type.lastIndexOf('$')) + 1);
     }
 
-    private void onUserStop(ThreadReference thread, Location loc, Value unused) {
-        List<String> stack = userStack(thread);
+    /**
+     * A step stays in the frame it was in unless a call, a return or a throw came first, and each of
+     * those is its own event. So the open user frames of the last stop still hold.
+     */
+    private void onUserStop(ThreadReference thread, Location loc, boolean step) {
+        List<String> stack;
+        if (step && gating && stackKnown && loc.method() != null && loc.method().equals(stackTop)) {
+            stack = stackNames;
+        } else {
+            stack = userStack(thread);
+            stackNames = stack;
+            stackTop = loc.method();
+            stackKnown = !stack.isEmpty();
+        }
         walked.clear();
         syncFrames(thread, stack);
         if (stack.isEmpty()) return;
         int fr = framesOpen.isEmpty() ? 0 : framesOpen.get(framesOpen.size() - 1).fr();
-        snapshotFrame(thread, loc, fr);
+        Gate gate = gateFor(loc, fr, loc.lineNumber());
+        snapshotFrame(thread, loc, fr, gate);
         int line = loc.lineNumber();
         if (line > 0 && !Integer.valueOf(line).equals(lastLineAt.put(fr, line))) {
             // After the snapshot, so a comparison on this line sees the values
@@ -750,10 +806,54 @@ public class JavaTrace {
     }
 
     private void snapshotFrame(ThreadReference thread, Location loc, int fr) {
+        snapshotFrame(thread, loc, fr, null);
+    }
+
+    /**
+     * One look at the frame. With a gate, what the last line cannot have changed is not read again;
+     * the objects that a full look would have seen are still marked as seen at this sample.
+     */
+    private void snapshotFrame(ThreadReference thread, Location loc, int fr, Gate gate) {
         beginSample(fr, loc);
-        snapshotStatics(loc.declaringType(), fr, curLoc);
-        snapshotLocals(thread, 0, fr, curLoc);
+        FrameState state = gate == null ? null : gate.frame();
+        boolean full = gate == null || !gate.heapClean();
+        if (state != null) {
+            if (full) state.seen = new HashSet<>();
+            seeing = state.seen;
+        }
+        snapshotStatics(loc.declaringType(), fr, curLoc, full);
+        snapshotLocals(thread, 0, fr, curLoc, gate);
         drainObjects();
+        seeing = null;
+        if (state != null) {
+            if (!full) for (Integer oid : state.seen) lastSample.put(oid, sample);
+            if (arrayReads > MAX_ARRAY_READS) state.ungated = true;
+        }
+    }
+
+    /**
+     * What this stop may skip, or null to read everything. The heap is unchanged only when the stop
+     * follows the previous one in the same frame and that line has no store to an array, a field or
+     * a call. A local is unchanged unless the frame's last line stored to its slot.
+     */
+    private Gate gateFor(Location loc, int fr, int line) {
+        Method method = loc.method();
+        FrameState state = frameStates.computeIfAbsent(fr, k -> new FrameState());
+        MethodFacts facts = gating && !state.ungated && method != null && line > 0 ? factsOf(method) : null;
+        Gate gate = null;
+        if (facts != null) {
+            BitSet stored = state.method != null && state.method.equals(method) && facts.knows(state.line) ? facts.storesOn(state.line) : null;
+            boolean follows = lastStopFr == fr && method.equals(lastStopMethod) && facts.knows(lastStopLine);
+            gate = new Gate(state, facts, stored, follows && !facts.writesHeap(lastStopLine), (int) loc.codeIndex());
+        } else {
+            state.values.clear();
+        }
+        state.method = facts != null ? method : null;
+        state.line = line;
+        lastStopFr = fr;
+        lastStopMethod = method;
+        lastStopLine = line;
+        return gate;
     }
 
     private List<String> userStack(ThreadReference thread) {
@@ -857,21 +957,38 @@ public class JavaTrace {
         } catch (Exception ignored) {}
     }
 
-    @SuppressWarnings("unchecked")
     private void snapshotLocals(ThreadReference thread, int index, int fr, Map<String, Object> loc) {
+        snapshotLocals(thread, index, fr, loc, null);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void snapshotLocals(ThreadReference thread, int index, int fr, Map<String, Object> loc, Gate gate) {
         try {
-            if (thread.frameCount() <= index) return;
+            // A stop that follows a line which wrote nothing, which stores to no slot and which leaves
+            // no variable's scope has nothing to read.
+            if (gate != null && gate.heapClean() && !gate.wantsAny()) return;
+            // With a gate the stack depth is already known to hold a frame, and asking costs a round trip.
+            if (gate == null && thread.frameCount() <= index) return;
             StackFrame frame = thread.frame(index);
             List<LocalVariable> vars;
             try { vars = frame.visibleVariables(); } catch (AbsentInformationException e) { return; }
-            ObjectReference self = frame.thisObject();
-            if (self != null && isUserObject(self)) recordValue(fr, "this", "local", self, loc);
+            boolean all = gate == null || !gate.heapClean();
+            FrameState state = gate == null ? null : gate.frame();
+            if (all) {
+                ObjectReference self = frame.thisObject();
+                if (self != null && isUserObject(self)) recordValue(fr, "this", "local", self, loc);
+            }
             // Reading a field invalidates the stack frame, so take the values first.
-            List<Value> values = new ArrayList<>();
-            StackFrame fresh = thread.frame(index);
+            List<LocalVariable> wanted = new ArrayList<>();
+            for (LocalVariable lv : vars) if (gate == null || gate.mustRead(lv)) wanted.add(lv);
+            Map<LocalVariable, Value> got = Map.of();
             // One request for all of them: each getValue is a round trip to the debuggee.
-            Map<LocalVariable, Value> got = fresh.getValues(vars);
-            for (LocalVariable lv : vars) values.add(got.get(lv));
+            if (!wanted.isEmpty()) got = thread.frame(index).getValues(wanted);
+            Set<LocalVariable> fresh = new HashSet<>(wanted);
+            if (state != null) {
+                for (LocalVariable lv : wanted) state.values.put(lv.name(), got.get(lv));
+                state.scope = gate.facts().scopeAt(gate.codeIndex());
+            }
             Map<String, LocalVariable> visible = new LinkedHashMap<>();
             for (LocalVariable lv : vars) visible.put(lv.name(), lv);
             Map<String, LocalVariable> previous = visibleLocals.put(fr, visible);
@@ -880,18 +997,39 @@ public class JavaTrace {
                 if (forgetLocal(fr, name)) addEvent("var.del", "observed", mapOf(
                     "lane", 0, "fr", fr, "scope", "local", "name", name, "loc", loc));
             }
-            for (int v = 0; v < vars.size(); v++) {
-                try { recordValue(fr, vars.get(v).name(), "local", values.get(v), loc); }
-                catch (Exception e) { unrecorded("the local " + vars.get(v).name()); }
+            for (LocalVariable lv : vars) {
+                boolean read = fresh.contains(lv);
+                if (!all && !read) continue;
+                try { recordValue(fr, lv.name(), "local", read ? got.get(lv) : state.values.get(lv.name()), loc); }
+                catch (Exception e) { unrecorded("the local " + lv.name()); }
             }
-        } catch (Exception ignored) {}
+            // A frame's first stop is at its entry, before the method has run a bytecode. What the
+            // debugger shows there is not always the frame's own, so the next stop reads it all again.
+            if (state != null && !state.settled) { state.values.clear(); state.settled = true; }
+        } catch (Exception ignored) {
+            // A snapshot that failed part way leaves nothing to trust for the next stop.
+            if (gate != null) { gate.frame().values.clear(); gate.frame().method = null; gate.frame().scope = null; }
+        }
     }
 
     private void snapshotStatics(ReferenceType type, int fr, Map<String, Object> loc) {
+        snapshotStatics(type, fr, loc, true);
+    }
+
+    private void snapshotStatics(ReferenceType type, int fr, Map<String, Object> loc, boolean read) {
+        if (!read) return;
         try {
-            for (Field f : type.fields()) {
-                if (!f.isStatic() || f.isSynthetic()) continue;
-                try { recordValue(fr, f.name(), "global", type.getValue(f), loc); }
+            List<Field> fields = staticFields.get(type);
+            if (fields == null) {
+                fields = new ArrayList<>();
+                for (Field f : type.fields()) if (f.isStatic() && !f.isSynthetic()) fields.add(f);
+                staticFields.put(type, fields);
+            }
+            if (fields.isEmpty()) return;
+            Map<Field, Value> batch = null;
+            try { batch = type.getValues(fields); } catch (Exception e) { batch = null; }
+            for (Field f : fields) {
+                try { recordValue(fr, f.name(), "global", batch != null ? batch.get(f) : type.getValue(f), loc); }
                 catch (Exception e) { unrecorded("the field " + f.name()); }
             }
         } catch (Exception ignored) {}
@@ -977,9 +1115,22 @@ public class JavaTrace {
             if (!walked.add(uid)) continue;
             UserObject state = userObjects.get(uid);
             try {
-                for (Field f : obj.referenceType().allFields()) {
-                    if (f.isStatic() || f.isSynthetic() || isJdk(f.declaringType().name())) continue;
-                    Object now = encValue(decodeValue(obj.getValue(f)));
+                ReferenceType type = obj.referenceType();
+                List<Field> fields = objectFields.get(type);
+                if (fields == null) {
+                    fields = new ArrayList<>();
+                    for (Field f : type.allFields()) {
+                        if (f.isStatic() || f.isSynthetic() || isJdk(f.declaringType().name())) continue;
+                        fields.add(f);
+                    }
+                    objectFields.put(type, fields);
+                }
+                Map<Field, Value> batch = null;
+                if (!fields.isEmpty()) {
+                    try { batch = obj.getValues(fields); } catch (Exception e) { batch = null; }
+                }
+                for (Field f : fields) {
+                    Object now = encValue(decodeValue(batch != null ? batch.get(f) : obj.getValue(f)));
                     Object old = state.attrs.get(f.name());
                     if (now.equals(old)) continue;
                     state.attrs.put(f.name(), now);
@@ -995,6 +1146,7 @@ public class JavaTrace {
                     addEvent("obj.mut", "reconstructed", mut);
                 }
                 lastSample.put(state.oid, sample);
+                if (seeing != null) seeing.add(state.oid);
             } catch (Exception e) { unrecorded("the fields of a user object"); }
         }
     }
@@ -1016,7 +1168,7 @@ public class JavaTrace {
         if (!(val instanceof ObjectReference obj)) return null;
         long uid;
         try { uid = obj.uniqueID(); } catch (Exception e) { return null; }
-        if (!expanding.add(uid)) return null;
+        if (!expanding.add(uid)) { gating = false; return null; }
         try {
             String type = obj.referenceType().name();
             if (type.equals("java.util.Arrays$ArrayList") && obj.getValue(field(obj, "a")) instanceof ArrayReference a) {
@@ -1040,7 +1192,7 @@ public class JavaTrace {
                 view.total = total;
                 return view;
             }
-            if (type.matches("java\\.util\\.Optional(Int|Long|Double)?")) {
+            if (OPTIONAL_TYPE.matcher(type).matches()) {
                 // Its value or nothing, shown as a list of at most one element.
                 Value held = obj.getValue(field(obj, "value"));
                 Field present = field(obj, "isPresent");
@@ -1073,29 +1225,34 @@ public class JavaTrace {
             Field elementCount = field(obj, "elementCount");
             Field count = elementCount != null ? elementCount : size;
             if (elementData != null && jdkField(elementData) && count != null) {
-                Value data = obj.getValue(elementData);
-                Integer n = intOf(obj.getValue(count));
+                List<Value> got = fieldValues(obj, elementData, count);
+                Value data = got.get(0);
+                Integer n = intOf(got.get(1));
                 if (data instanceof ArrayReference arr && n != null) return new Observed("list", arrayPrefix(arr, n), null);
             }
             Field queue = field(obj, "queue");
             if (queue != null && jdkField(queue) && size != null) {
-                Value data = obj.getValue(queue);
-                Integer n = intOf(obj.getValue(size));
+                List<Value> got = fieldValues(obj, queue, size);
+                Value data = got.get(0);
+                Integer n = intOf(got.get(1));
                 if (data instanceof ArrayReference arr && n != null) return new Observed("list", arrayPrefix(arr, n), null);
             }
             Field elements = field(obj, "elements");
             Field head = field(obj, "head");
             Field tail = field(obj, "tail");
             if (elements != null && jdkField(elements) && head != null && tail != null) {
-                Value data = obj.getValue(elements);
-                Integer h = intOf(obj.getValue(head));
-                Integer t = intOf(obj.getValue(tail));
+                List<Value> got = fieldValues(obj, elements, head, tail);
+                Value data = got.get(0);
+                Integer h = intOf(got.get(1));
+                Integer t = intOf(got.get(2));
                 if (data instanceof ArrayReference arr && h != null && t != null) {
                     List<Object> items = new ArrayList<>();
                     int cap = arr.length();
                     if (cap > 0 && h >= 0 && t >= 0) {
+                        // The ring is read in one trip when it is small; a large one is read slot by slot.
+                        List<Value> ring = cap <= 4096 ? arr.getValues(0, cap) : null;
                         for (int i = h, guard = 0; i != t && items.size() < MAX_ITEMS && guard < cap; i = (i + 1) % cap, guard++) {
-                            items.add(decodeValue(arr.getValue(i)));
+                            items.add(decodeValue(ring != null ? ring.get(i) : arr.getValue(i)));
                         }
                         noteSize((t - h + cap) % cap);
                     }
@@ -1112,8 +1269,9 @@ public class JavaTrace {
                         Field item = field(cur, "item");
                         Field next = field(cur, "next");
                         if (item == null || next == null) return null;
-                        items.add(decodeValue(cur.getValue(item)));
-                        Value nxt = cur.getValue(next);
+                        List<Value> got = fieldValues(cur, item, next);
+                        items.add(decodeValue(got.get(0)));
+                        Value nxt = got.get(1);
                         cur = nxt instanceof ObjectReference o ? o : null;
                     }
                     if (cur != null) noteSize(MAX_ITEMS + 1);
@@ -1122,25 +1280,35 @@ public class JavaTrace {
             }
             Field table = field(obj, "table");
             if (table != null && jdkField(table) && size != null) {
-                Integer n = intOf(obj.getValue(size));
-                Value data = obj.getValue(table);
+                List<Value> got = fieldValues(obj, size, table);
+                Integer n = intOf(got.get(0));
+                Value data = got.get(1);
                 if (n == null) return null;
                 noteSize(n);
                 List<List<Object>> entries = new ArrayList<>();
                 if (n > 0 && data instanceof ArrayReference arr) {
-                    for (int i = 0; i < arr.length() && entries.size() < MAX_ITEMS; i++) {
-                        Value bucket = arr.getValue(i);
+                    int slots = arr.length();
+                    // Buckets are read a block at a time, not one round trip each.
+                    List<Value> block = List.of();
+                    int blockAt = 0;
+                    for (int i = 0; i < slots && entries.size() < MAX_ITEMS; i++) {
+                        if (i - blockAt >= block.size()) {
+                            blockAt = i;
+                            block = arr.getValues(i, Math.min(BUCKET_BLOCK, slots - i));
+                        }
+                        Value bucket = block.get(i - blockAt);
                         ObjectReference node = bucket instanceof ObjectReference o ? o : null;
                         for (int guard = 0; node != null && entries.size() < MAX_ITEMS && guard < 4096; guard++) {
                             Field key = field(node, "key");
                             Field value = field(node, "value");
                             Field next = field(node, "next");
                             if (key == null || value == null || next == null) break;
+                            List<Value> kv = fieldValues(node, key, value, next);
                             List<Object> pair = new ArrayList<>();
-                            pair.add(decodeValue(node.getValue(key)));
-                            pair.add(decodeValue(node.getValue(value)));
+                            pair.add(decodeValue(kv.get(0)));
+                            pair.add(decodeValue(kv.get(1)));
                             entries.add(pair);
-                            Value nxt = node.getValue(next);
+                            Value nxt = kv.get(2);
                             node = nxt instanceof ObjectReference o ? o : null;
                         }
                     }
@@ -1149,12 +1317,13 @@ public class JavaTrace {
             }
             Field root = field(obj, "root");
             if (root != null && jdkField(root) && "java.util.TreeMap".equals(root.declaringType().name()) && size != null) {
-                Integer n = intOf(obj.getValue(size));
+                List<Value> got = fieldValues(obj, size, root);
+                Integer n = intOf(got.get(0));
                 if (n == null) return null;
                 noteSize(n);
                 List<List<Object>> entries = new ArrayList<>();
                 if (n == 0) return new Observed("dict", null, entries);
-                Value node = obj.getValue(root);
+                Value node = got.get(1);
                 if (!(node instanceof ObjectReference tree)) return null;
                 inorder(tree, entries, new int[] {0});
                 return new Observed("dict", null, entries);
@@ -1176,15 +1345,16 @@ public class JavaTrace {
         Field valueF = field(node, "value");
         if (leftF == null || rightF == null || keyF == null || valueF == null) return;
         try {
-            Value left = node.getValue(leftF);
+            List<Value> got = fieldValues(node, leftF, rightF, keyF, valueF);
+            Value left = got.get(0);
             if (left instanceof ObjectReference o) inorder(o, entries, seen);
             if (entries.size() < MAX_ITEMS) {
                 List<Object> pair = new ArrayList<>();
-                pair.add(decodeValue(node.getValue(keyF)));
-                pair.add(decodeValue(node.getValue(valueF)));
+                pair.add(decodeValue(got.get(2)));
+                pair.add(decodeValue(got.get(3)));
                 entries.add(pair);
             }
-            Value right = node.getValue(rightF);
+            Value right = got.get(1);
             if (right instanceof ObjectReference o) inorder(o, entries, seen);
         } catch (Exception ignored) {}
     }
@@ -1232,6 +1402,7 @@ public class JavaTrace {
             }
         }
         lastSample.put(oid, sample);
+        if (seeing != null) seeing.add(oid);
         return new Ref(oid, type);
     }
 
@@ -1296,11 +1467,28 @@ public class JavaTrace {
         catch (Exception e) { return false; }
     }
 
+    /** The first field of that name among the type's own and inherited ones. Looked up once per type. */
     private Field field(ObjectReference obj, String name) {
-        try {
-            for (Field f : obj.referenceType().allFields()) if (name.equals(f.name())) return f;
-        } catch (Exception ignored) {}
-        return null;
+        try { return fieldIndex(obj.referenceType()).get(name); }
+        catch (Exception ignored) { return null; }
+    }
+
+    private Map<String, Field> fieldIndex(ReferenceType type) {
+        Map<String, Field> index = fieldIndexes.get(type);
+        if (index == null) {
+            index = new HashMap<>();
+            for (Field f : type.allFields()) index.putIfAbsent(f.name(), f);
+            fieldIndexes.put(type, index);
+        }
+        return index;
+    }
+
+    /** Several fields in one round trip. Same values as reading each, in the order given. */
+    private List<Value> fieldValues(ObjectReference obj, Field... fields) {
+        Map<Field, Value> got = obj.getValues(Arrays.asList(fields));
+        List<Value> out = new ArrayList<>(fields.length);
+        for (Field f : fields) out.add(got.get(f));
+        return out;
     }
 
     private Integer intOf(Value val) {
@@ -1354,7 +1542,7 @@ public class JavaTrace {
         if (val instanceof ArrayReference arr) {
             long uid = arr.uniqueID();
             // An array that contains itself is not expanded again.
-            if (!expanding.add(uid)) return new Ref(0, arr.referenceType().name());
+            if (!expanding.add(uid)) { gating = false; return new Ref(0, arr.referenceType().name()); }
             if (++arrayReads > MAX_ARRAY_READS) {
                 expanding.remove(uid);
                 unrecorded("arrays after the first " + MAX_ARRAY_READS + " read at one stop (the rows of a large nested array)");
@@ -1387,8 +1575,9 @@ public class JavaTrace {
                 Field k = field(user, "key");
                 Field v = field(user, "value");
                 if (k != null && v != null) {
+                    List<Value> kv = fieldValues(user, k, v);
                     return refContainer(user, new Observed("tuple",
-                        Arrays.asList(decodeValue(user.getValue(k)), decodeValue(user.getValue(v))), null));
+                        Arrays.asList(decodeValue(kv.get(0)), decodeValue(kv.get(1))), null));
                 }
             }
             if (name.contains("$$") || kinds.contains("java.util.Iterator") || isMachinery(cls)) return new Handle(name);
@@ -1453,6 +1642,8 @@ public class JavaTrace {
     /** Read a java.lang boxed primitive's value field. No method call. */
     private Object unbox(Value val) {
         if (!(val instanceof ObjectReference obj)) return null;
+        Object[] known = boxes.get(obj.uniqueID());
+        if (known != null) return known[1];
         String name;
         try { name = obj.referenceType().name(); } catch (Exception e) { return null; }
         if (!name.equals("java.lang.Integer") && !name.equals("java.lang.Long")
@@ -1461,7 +1652,11 @@ public class JavaTrace {
                 && !name.equals("java.lang.Float") && !name.equals("java.lang.Double")) return null;
         Field f = field(obj, "value");
         if (f == null || !langField(f)) return null;
-        try { return decodeValue(obj.getValue(f)); } catch (Exception e) { return null; }
+        try {
+            Object value = decodeValue(obj.getValue(f));
+            if (value != null) boxes.put(obj.uniqueID(), new Object[] {obj, value});
+            return value;
+        } catch (Exception e) { return null; }
     }
 
     private Map<String, Object> encValue(Object v) {
@@ -1608,6 +1803,238 @@ public class JavaTrace {
             ev.put("x", mapOf("attribution", attribution));
         }
         events.add(toJson(ev) + "\n");
+    }
+
+    /** The class file's constant pool: enough to name the method an invoke instruction calls. */
+    private static final class Pool {
+        final int[] tag, first, second;
+        final String[] text;
+        Pool(int size) { tag = new int[size]; first = new int[size]; second = new int[size]; text = new String[size]; }
+
+        /**
+         * True for a call that cannot change anything the tracer records: a JDK method that only
+         * reads, or one that changes JDK state the trace never shows. The runtime class may be a
+         * user subclass, but its code then runs as traced frames and ends the run of stops.
+         * A Map's get is left out: a LinkedHashMap in access order moves the entry it returns.
+         */
+        boolean readsOnly(int op, int index) {
+            try {
+                if (op == 0xba) return tag[index] == 18;
+                if (tag[index] != 10 && tag[index] != 11) return false;
+                String owner = text[first[first[index]]];
+                String name = text[first[second[index]]];
+                return READ_ONLY.test(owner, name);
+            } catch (RuntimeException e) { return false; }
+        }
+    }
+
+    private interface Names { boolean test(String owner, String name); }
+
+    private static final Set<String> SEQUENCE_READS = Set.of("size", "isEmpty", "contains", "get", "indexOf", "lastIndexOf",
+        "peek", "peekFirst", "peekLast", "getFirst", "getLast", "element", "first", "last", "iterator", "equals", "hashCode", "toString");
+    private static final Set<String> SEQUENCES = Set.of("java/util/List", "java/util/ArrayList", "java/util/LinkedList",
+        "java/util/Collection", "java/util/Set", "java/util/HashSet", "java/util/TreeSet", "java/util/LinkedHashSet",
+        "java/util/Deque", "java/util/ArrayDeque", "java/util/Queue", "java/util/PriorityQueue", "java/util/Stack", "java/util/Vector");
+    private static final Set<String> MAP_READS = Set.of("size", "isEmpty", "containsKey", "containsValue", "keySet", "values", "entrySet",
+        "firstKey", "lastKey", "firstEntry", "lastEntry", "floorKey", "ceilingKey", "higherKey", "lowerKey", "equals", "hashCode", "toString");
+    private static final Set<String> MAPS = Set.of("java/util/Map", "java/util/HashMap", "java/util/TreeMap", "java/util/LinkedHashMap", "java/util/SortedMap", "java/util/NavigableMap");
+    private static final Set<String> ARRAYS_READS = Set.of("toString", "deepToString", "equals", "deepEquals", "hashCode",
+        "deepHashCode", "copyOf", "copyOfRange", "asList", "binarySearch", "stream");
+    private static final Set<String> BUILDER_READS = Set.of("length", "charAt", "toString", "indexOf", "lastIndexOf", "isEmpty", "substring", "compareTo");
+    private static final Names READ_ONLY = (owner, name) -> switch (owner) {
+        case "java/lang/Math", "java/lang/StrictMath", "java/lang/Integer", "java/lang/Long", "java/lang/Short", "java/lang/Byte",
+             "java/lang/Double", "java/lang/Float", "java/lang/Boolean", "java/io/PrintStream", "java/util/Objects" -> true;
+        case "java/lang/Character" -> !name.equals("toChars");
+        case "java/lang/String" -> !name.equals("getChars") && !name.equals("getBytes");
+        case "java/lang/Object" -> name.equals("hashCode") || name.equals("equals") || name.equals("getClass") || name.equals("toString");
+        case "java/lang/StringBuilder", "java/lang/StringBuffer" -> BUILDER_READS.contains(name);
+        case "java/util/Arrays" -> ARRAYS_READS.contains(name);
+        case "java/util/Iterator" -> name.equals("hasNext") || name.equals("next");
+        case "java/util/Map$Entry" -> name.equals("getKey") || name.equals("getValue");
+        case "java/util/Scanner" -> true;
+        default -> SEQUENCES.contains(owner) ? SEQUENCE_READS.contains(name)
+            : MAPS.contains(owner) && (MAP_READS.contains(name) || (owner.equals("java/util/TreeMap") && (name.equals("get") || name.equals("getOrDefault"))));
+    };
+
+    /** What is known of one open frame: the values last read, and where it last stopped. */
+    private static final class FrameState {
+        final Map<String, Value> values = new HashMap<>();
+        Method method;
+        int line = -1;
+        boolean settled;
+        /** Set when a look at this frame hit the cap on array reads: how the cap falls depends on order, so it is always read in full. */
+        boolean ungated;
+        /** The variables in scope at the last look; a change sends var.del for what left. */
+        String scope;
+        /** Objects a full look at this frame reaches, marked as seen at each later sample. */
+        Set<Integer> seen = new HashSet<>();
+    }
+
+    /** What a stop may skip. */
+    private record Gate(FrameState frame, MethodFacts facts, BitSet stored, boolean heapClean, int codeIndex) {
+        /** Some variable in scope here is new to the frame or was stored to by the last line. */
+        boolean wantsAny() {
+            if (stored == null || !facts.scopeAt(codeIndex).equals(frame.scope)) return true;
+            return facts.anyVariable(codeIndex, (name, slot) -> !frame.values.containsKey(name) || stored.get(slot));
+        }
+
+        boolean mustRead(LocalVariable lv) {
+            if (stored == null || !frame.values.containsKey(lv.name())) return true;
+            int slot = facts.slotOf(lv.name(), lv.signature(), codeIndex);
+            return slot < 0 || stored.get(slot);
+        }
+    }
+
+    /** What a method's bytecode can change, per source line. Found by reading its class file. */
+    private static final class MethodFacts {
+        private final Map<Integer, BitSet> stores = new HashMap<>();
+        private final Set<Integer> heapWrites = new HashSet<>();
+        private final List<Object[]> variables = new ArrayList<>();
+
+        boolean knows(int line) { return stores.containsKey(line); }
+        BitSet storesOn(int line) { return stores.get(line); }
+        boolean writesHeap(int line) { return heapWrites.contains(line); }
+
+        /** Which variables are in scope at a code index. */
+        String scopeAt(int pc) {
+            StringBuilder sb = new StringBuilder();
+            for (Object[] v : variables) {
+                if ((int) v[2] <= pc && pc < (int) v[2] + (int) v[3]) sb.append(v[0]).append('@').append(v[2]).append(':').append(v[4]).append(';');
+            }
+            return sb.toString();
+        }
+
+        boolean anyVariable(int pc, java.util.function.BiPredicate<String, Integer> test) {
+            for (Object[] v : variables) {
+                if ((int) v[2] <= pc && pc < (int) v[2] + (int) v[3] && test.test((String) v[0], (Integer) v[4])) return true;
+            }
+            return false;
+        }
+
+        int slotOf(String name, String descriptor, int pc) {
+            for (Object[] v : variables) {
+                if (v[0].equals(name) && v[1].equals(descriptor) && (int) v[2] <= pc && pc < (int) v[2] + (int) v[3]) return (int) v[4];
+            }
+            return -1;
+        }
+
+        /**
+         * Every byte is read as if it began an instruction, so an operand can only add a false
+         * store or write. Nothing real is missed. A wide instruction gives up: its slot is two bytes.
+         */
+        static MethodFacts of(byte[] code, int[][] lines, List<Object[]> variables, Pool pool) {
+            MethodFacts facts = new MethodFacts();
+            facts.variables.addAll(variables);
+            int[][] byStart = lines.clone();
+            Arrays.sort(byStart, (a, b) -> Integer.compare(a[0], b[0]));
+            for (int[] entry : byStart) facts.stores.computeIfAbsent(entry[1], k -> new BitSet());
+            int at = -1;
+            for (int pc = 0; pc < code.length; pc++) {
+                while (at + 1 < byStart.length && byStart[at + 1][0] <= pc) at++;
+                if (at < 0) continue;
+                int line = byStart[at][1];
+                int op = code[pc] & 0xff;
+                BitSet stored = facts.stores.get(line);
+                if (op == 0xc4) return null;
+                if ((op >= 0x4f && op <= 0x56) || op == 0xb3 || op == 0xb5) facts.heapWrites.add(line);
+                else if (op >= 0xb6 && op <= 0xba) {
+                    if (!(pc + 2 < code.length && pool.readsOnly(op, ((code[pc + 1] & 0xff) << 8) | (code[pc + 2] & 0xff)))) facts.heapWrites.add(line);
+                } else if (op >= 0x36 && op <= 0x3a && pc + 1 < code.length) stored.set(code[pc + 1] & 0xff);
+                else if (op >= 0x3b && op <= 0x4e) stored.set((op - 0x3b) % 4);
+                else if (op == 0x84 && pc + 1 < code.length) stored.set(code[pc + 1] & 0xff);
+            }
+            return facts;
+        }
+
+        /** Facts for every method of a class file, keyed by name and descriptor. */
+        static Map<String, MethodFacts> parse(byte[] bytes) throws java.io.IOException {
+            java.io.DataInputStream in = new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes));
+            if (in.readInt() != 0xCAFEBABE) throw new java.io.IOException("not a class file");
+            in.readUnsignedShort();
+            in.readUnsignedShort();
+            int size = in.readUnsignedShort();
+            Pool pool = new Pool(size);
+            String[] text = pool.text;
+            for (int i = 1; i < size; i++) {
+                int tag = in.readUnsignedByte();
+                pool.tag[i] = tag;
+                switch (tag) {
+                    case 1 -> text[i] = in.readUTF();
+                    case 3, 4 -> in.skipNBytes(4);
+                    case 9, 10, 11, 12, 17, 18 -> { pool.first[i] = in.readUnsignedShort(); pool.second[i] = in.readUnsignedShort(); }
+                    case 5, 6 -> { in.skipNBytes(8); i++; }
+                    case 7, 8, 16, 19, 20 -> pool.first[i] = in.readUnsignedShort();
+                    case 15 -> in.skipNBytes(3);
+                    default -> throw new java.io.IOException("unknown constant " + tag);
+                }
+            }
+            in.skipNBytes(6);
+            in.skipNBytes(2L * in.readUnsignedShort());
+            int fields = in.readUnsignedShort();
+            for (int f = 0; f < fields; f++) {
+                in.skipNBytes(6);
+                int attrs = in.readUnsignedShort();
+                for (int a = 0; a < attrs; a++) { in.skipNBytes(2); in.skipNBytes(in.readInt() & 0xffffffffL); }
+            }
+            Map<String, MethodFacts> out = new HashMap<>();
+            int methods = in.readUnsignedShort();
+            for (int m = 0; m < methods; m++) {
+                in.readUnsignedShort();
+                String name = text[in.readUnsignedShort()];
+                String descriptor = text[in.readUnsignedShort()];
+                int attrs = in.readUnsignedShort();
+                for (int a = 0; a < attrs; a++) {
+                    String attr = text[in.readUnsignedShort()];
+                    long length = in.readInt() & 0xffffffffL;
+                    if (!"Code".equals(attr)) { in.skipNBytes(length); continue; }
+                    in.skipNBytes(4);
+                    byte[] code = new byte[in.readInt()];
+                    in.readFully(code);
+                    in.skipNBytes(8L * in.readUnsignedShort());
+                    int[][] lines = new int[0][];
+                    List<Object[]> variables = new ArrayList<>();
+                    int inner = in.readUnsignedShort();
+                    for (int i = 0; i < inner; i++) {
+                        String innerName = text[in.readUnsignedShort()];
+                        long innerLength = in.readInt() & 0xffffffffL;
+                        if ("LineNumberTable".equals(innerName)) {
+                            lines = new int[in.readUnsignedShort()][];
+                            for (int k = 0; k < lines.length; k++) lines[k] = new int[] {in.readUnsignedShort(), in.readUnsignedShort()};
+                        } else if ("LocalVariableTable".equals(innerName)) {
+                            int n = in.readUnsignedShort();
+                            for (int k = 0; k < n; k++) {
+                                int start = in.readUnsignedShort(), len = in.readUnsignedShort();
+                                String varName = text[in.readUnsignedShort()], varDesc = text[in.readUnsignedShort()];
+                                variables.add(new Object[] {varName, varDesc, start, len, in.readUnsignedShort()});
+                            }
+                        } else {
+                            in.skipNBytes(innerLength);
+                        }
+                    }
+                    MethodFacts facts = of(code, lines, variables, pool);
+                    if (facts != null) out.put(name + descriptor, facts);
+                }
+            }
+            return out;
+        }
+    }
+
+    /** Facts for a method, or null when its class file cannot be read: then every stop reads everything. */
+    private MethodFacts factsOf(Method method) {
+        String owner = method.declaringType().name();
+        Map<String, MethodFacts> known = classFacts.get(owner);
+        if (known == null) {
+            known = Map.of();
+            for (String dir : classPath.split(java.io.File.pathSeparator)) {
+                Path file = Path.of(dir, owner.replace('.', '/') + ".class");
+                if (!Files.isRegularFile(file)) continue;
+                try { known = MethodFacts.parse(Files.readAllBytes(file)); }
+                catch (Exception e) { known = Map.of(); }
+                break;
+            }
+            classFacts.put(owner, known);
+        }
+        return known.get(method.name() + method.signature());
     }
 
     private static Thread pump(InputStream in, OutputStream out) {
