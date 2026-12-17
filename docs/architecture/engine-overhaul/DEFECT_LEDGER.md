@@ -47,3 +47,14 @@ Status words: **open**, **fixed (local)** (fix and regression test in the branch
 | Pretty printers | would run Python in GDB | `auto-load off`; the tracer reads storage fields (`_M_impl`, ...) itself |
 | Java (JDI) | possible `invokeMethod` / `toString` on the debuggee | none in the repo (`grep invokeMethod`); values are read from mirrors; existing `toString` test in `test_adapter_java.py` |
 | Python (monitoring/settrace) | user `__repr__`/`__len__`/`__eq__` | documented and tested as never run (`failure.py`, `tests_gate/test_transparency.py`) |
+
+## Packaging and value-capture probes (HEAD d862fb1, my own programs, not GrokBot's)
+
+| Check | Result |
+|---|---|
+| `scripts/verify_wheel.py` (build wheel + sdist, clean venv outside the checkout, Node stripped from PATH, doctor, run, inspect, export, open) | VERIFY OK, `0.2.0b1` |
+| `twine check --strict` | both files PASSED |
+| sha256 `algoverse-0.2.0b1-py3-none-any.whl` | `80388a7af0aab5d2ff64324c4895cd3414e18809c606dcea07ae5c618a3a3514` (local build, working tree at d862fb1 plus this ledger) |
+| sha256 `algoverse-0.2.0b1.tar.gz` | `a345c362db947668608536da42ea40c32bc2a303fe1327b5ce2d34589dba24df` |
+| Publish workflow, target `dry-run` (uploads nothing) | dispatched on the branch (run 50138015206); result to be read |
+| C++ `unordered_map<string,int>` counts, `shared_ptr<Node>` list, `typedef struct {..} Pair`, `pair<int,int>`: one program | traced complete, no gaps, stdout `2236` matches, links recorded. D20 / N-C3 are therefore **not reproduced** with these shapes; the Stage 2 originals still need to be run to close or keep them |
