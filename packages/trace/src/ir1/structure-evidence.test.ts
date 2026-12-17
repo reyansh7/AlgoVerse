@@ -325,3 +325,13 @@ test("slot 0 of a table filled from 1 is padding, not a vertex", () => {
   assert.deepEqual(drawn.nodes, ["1", "2", "3", "4"]);
   assert.deepEqual(drawn.edges.sort(), ["1-2", "2-3", "3-4"]);
 });
+
+test("the locals of a helper that was called again and again are not panels once its calls have returned", () => {
+  // A C++ word search: each of ~100 dfs calls makes its own dr and dc arrays.
+  const engine = engineOf(analysed("cpp-trie-search"))!;
+  const shown = (i: number) => engine.sceneAt(i).panels.filter((p) => !p.hidden).map((p) => p.title);
+  assert.ok(engine.panels.filter((p) => /^List/.test(p.title)).length > 10, "the run does make many such lists");
+  const last = shown(engine.steps.length - 1);
+  assert.ok(last.length <= 6, `${last.length} panels at the end: ${last.join(", ")}`);
+  assert.ok(last.some((t) => /found/.test(t)), "the answer list is still drawn");
+});

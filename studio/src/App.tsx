@@ -687,12 +687,12 @@ export function App() {
             {(a.engine?.panels.length ?? 0) > 4 && (
               <div className="pin-row" role="group" aria-label="Other structures">
                 <input className="pin-find" value={panelQuery} placeholder="Find a structure" aria-label="Find a structure" onChange={(ev) => setPanelQuery(ev.target.value)} />
-                {a.engine!.panels.filter((p) => `${p.title} ${p.caption ?? ""}`.toLowerCase().includes(panelQuery.trim().toLowerCase())).map((p) => {
-                  const on = pinned.includes(p.id);
+                {pinGroups(a.engine!.panels.filter((p) => `${p.title} ${p.caption ?? ""}`.toLowerCase().includes(panelQuery.trim().toLowerCase()))).map(({ label, id, count }) => {
+                  const on = pinned.includes(id);
                   return (
-                    <button key={p.id} type="button" className={`pin${on ? " on" : ""}`} aria-pressed={on}
-                      onClick={() => setPinned((cur) => cur.includes(p.id) ? cur.filter((id) => id !== p.id) : [...cur, p.id].slice(-4))}>
-                      {p.caption ? `${p.title} · ${p.caption}` : p.title}
+                    <button key={id} type="button" className={`pin${on ? " on" : ""}`} aria-pressed={on}
+                      onClick={() => setPinned((cur) => cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-4))}>
+                      {count > 1 ? `${label} ×${count}` : label}
                     </button>
                   );
                 })}
@@ -854,6 +854,17 @@ function Story({ step }: { step: Step }) {
 function prettyName(n: string): string {
   const s = n.replace(/_/g, " ");
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** One pin per distinct name: the calls of a recursive function each make a panel of the same name. */
+function pinGroups(panels: { id: string; title: string; caption?: string }[]): { label: string; id: string; count: number }[] {
+  const groups = new Map<string, { label: string; id: string; count: number }>();
+  for (const p of panels) {
+    const label = p.caption ? `${p.title} · ${p.caption}` : p.title;
+    const g = groups.get(label);
+    if (g) { g.count += 1; g.id = p.id; } else groups.set(label, { label, id: p.id, count: 1 });
+  }
+  return [...groups.values()];
 }
 
 const STOPPED: Record<string, string> = {

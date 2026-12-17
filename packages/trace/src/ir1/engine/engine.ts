@@ -1604,6 +1604,62 @@ export class Engine {
     return this.draw(step, k, true);
   }
 
+  /**
+   * For each object a variable of a repeatedly called function has held: true when no
+   * other kind of holder (a one-off function, the module) ever did. These are the
+   * per-call locals of a recursive or looping helper.
+   */
+  private get perCall(): Set<number> {
+    if (this.perCallSet) return this.perCallSet;
+    const calls = new Map<string, number>(), fnOf = new Map<number, string>();
+    for (const e of this.stream.events) {
+      if (e.k !== "frame.enter") continue;
+      const name = `${e.fn.name}@${(e as { loc?: { f?: number } }).loc?.f ?? ""}`;
+      fnOf.set(e.fr, name);
+      calls.set(name, (calls.get(name) ?? 0) + 1);
+    }
+    const repeated = new Set<number>(), other = new Set<number>();
+    for (const e of this.stream.events) {
+      if (e.k !== "var.set") continue;
+      const r = e.v ? refOid(e.v) : undefined;
+      if (r === undefined) continue;
+      const fn = fnOf.get(e.fr ?? -1);
+      ((fn && (calls.get(fn) ?? 0) > 1) ? repeated : other).add(r);
+    }
+    return this.perCallSet = new Set([...repeated].filter((o) => !other.has(o)));
+  }
+  private perCallSet?: Set<number>;
+
+  /**
+   * Whether every object of a panel is a per-call local of a helper that has since
+   * returned. The calls of a recursive function each make their own locals; once a
+   * call returns they are not part of the picture, at the end as well.
+   */
+  private gone(oids: number[], state: State): boolean {
+    if (!oids.every((o) => this.perCall.has(o))) return false;
+    return !oids.some((o) => this.reachableFrom(state).has(o));
+  }
+  private reach = new Map<number, Set<number>>();
+  private reachableFrom(state: State): Set<number> {
+    const hit = this.reach.get(state.seq);
+    if (hit) return hit;
+    const seen = new Set<number>();
+    const todo: number[] = [];
+    const take = (v: Value) => { const r = refOid(v); if (r !== undefined && !seen.has(r)) { seen.add(r); todo.push(r); } };
+    for (const f of state.frames) for (const v of Object.values(f.locals)) take(v);
+    // Whatever is not a per-call local holds what it points at, however it was reached.
+    for (const [oid, o] of state.objects) if (!this.perCall.has(oid)) for (const v of [...o.items, ...o.entries.flat()]) take(v);
+    while (todo.length) {
+      const o = state.objects.get(todo.pop()!);
+      if (!o) continue;
+      for (const v of o.items) take(v);
+      for (const [a, b] of o.entries) { take(a); take(b); }
+    }
+    if (this.reach.size > 64) this.reach.clear();
+    this.reach.set(state.seq, seen);
+    return seen;
+  }
+
   private draw(step: EngineStep, k: number, raw = false): Scene {
     const state = this.replay.seek(step.seq);
     const ids = k < 0 ? new Map<number, string[]>() : this.idsAt(k);
@@ -1617,7 +1673,7 @@ export class Engine {
       // Empty after the last return is still the call stack; only the first step precedes it.
       if (p.kind === "callstack") return state.frames.length > 0 || k > 0;
       if (p.kind === "calltree") return this.tree?.nodes.some((n) => n.enter <= step.seq);
-      return p.oids.some((id) => state.objects.has(id));
+      return p.oids.some((id) => state.objects.has(id)) && !this.gone(p.oids, state);
     });
     const boxes = this.layoutBoxes(live);
     for (const p of this.panels) {
