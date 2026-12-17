@@ -220,3 +220,30 @@ def test_an_exit_handler_run_after_main_is_recorded(tmp_path, monkeypatch):
     events = _trace_here(tmp_path, HANDLER_AFTER_MAIN, monkeypatch)
     assert any(e["k"] == "line" and e["loc"]["l"] == 4 for e in events)
     assert not _gaps(events)
+
+
+DANGLING = """#include <cstdio>
+struct N { int v; N* next; };
+int main() {
+    N* a = new N{1, nullptr};
+    N* old = a;
+    delete a;
+    N* b = new N{2, nullptr};
+    int same = (old == b);
+    printf("%d %d\\n", same, b->v);
+    delete b;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_dangling_pointer_keeps_the_object_it_was_bound_to(tmp_path):
+    events, _ = _record(tmp_path, "main.cpp", DANGLING)
+    first, second = _named(events, "a")[0], _named(events, "b")[0]
+    assert first != second
+    # `old` was never re-assigned: it still names the freed node, though its address now holds another.
+    assert _named(events, "old") == [first]
+    assert _named(events, "a") == [first]
+    same = [e["v"] for e in events if e["k"] == "var.set" and e["name"] == "same" and e["v"]["t"] == "int"]
+    assert same and same[-1]["v"] == 1  # the program's own comparison is not altered

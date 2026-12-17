@@ -220,6 +220,9 @@ class ObjectGraph:
         self._members: dict[str, list[tuple[str, str, int, bool]] | None] = {}
         self._objects: dict[tuple[str, int], tuple[int, dict[str, Any]]] = {}
         self._bound: dict[tuple[int, str], dict[str, Any]] = {}
+        # Where each pointer variable pointed when it was last bound: an unchanged
+        # address that now names another object is a dangling pointer over reused memory.
+        self._pointed: dict[tuple[int, str], int] = {}
         self._reported: set[str] = set()
         # Members whose latest read failed. An object read while its constructor
         # runs is not lost, so these become gaps only if they are never read.
@@ -460,6 +463,15 @@ class ObjectGraph:
                 if self.members(base) is None:
                     continue
                 value = ref(base, raw)
+                hit = _ADDRESS.match(raw.strip().removeprefix("(" + self._spelled(base) + " *) "))
+                address = int(hit[0], 16) if hit else 0
+                before = self._bound.get((owner, name))
+                if (address and self._pointed.get((owner, name)) == address and before is not None
+                        and before.get("t") == "ref" and value.get("t") == "ref" and before != value):
+                    # The pointer did not move; the memory under it was freed and reused.
+                    # It still denotes what it was bound to, not the newer object.
+                    continue
+                self._pointed[owner, name] = address
             else:
                 held = held_by_value(type_text)
                 if held is None:
