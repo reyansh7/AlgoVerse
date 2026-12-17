@@ -27,6 +27,7 @@
   --node-current: #3ee0c5;
   --node-path: #f5b85a;
   --edge: #263041;
+  --edge-line: #5b6b85; /* links drawn in a structure: at least 3:1 against the lane */
   --tk-kw: #c59cff;
   --tk-fn: #7fd1ff;
   --tk-str: #a5e3a1;
@@ -59,6 +60,7 @@
   --node-current: #0fa58c;
   --node-path: #e09422;
   --edge: #d3dae4;
+  --edge-line: #7d8aa0;
   --tk-kw: #7a3fd1;
   --tk-fn: #0b6fb3;
   --tk-str: #23863a;
@@ -496,14 +498,14 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .engine-stage .m.r-frame rect { fill: var(--panel-2); stroke: var(--line-2); stroke-width: 1.2; }
 .engine-stage .m.r-frame-top rect { fill: var(--hl); stroke: var(--active); stroke-width: 2; }
 .engine-stage .m .m-sub { fill: var(--muted); font-weight: 500; }
-.engine-stage line.m { stroke: var(--edge); stroke-width: 2; stroke-linecap: round; }
+.engine-stage line.m { stroke: var(--edge-line); stroke-width: 2; stroke-linecap: round; }
 .engine-stage line.m.r-match, .engine-stage line.m.r-compare { stroke: var(--active); stroke-width: 2.6; }
 .engine-stage line.m.r-differ { stroke: var(--err); stroke-width: 2.6; }
 .engine-stage text.m.r-match, .engine-stage text.m.r-differ { font-weight: 700; }
 .engine-stage text.m.r-differ { fill: var(--err); }
 .engine-stage line.m.r-link { stroke: var(--node-path); stroke-width: 3; }
 .engine-stage line.m.r-current, .engine-stage line.m.r-visit { stroke: var(--active); stroke-width: 3; stroke-dasharray: 5 4; }
-.engine-stage .m-head { fill: var(--edge); }
+.engine-stage .m-head { fill: var(--edge-line); }
 .engine-stage .m-head.hl { fill: var(--node-path); }
 .engine-stage text.m { fill: var(--text); font-family: var(--mono); font-weight: 500; }
 .engine-stage text.m.r-muted, .engine-stage text.m.r-index { fill: var(--faint); }

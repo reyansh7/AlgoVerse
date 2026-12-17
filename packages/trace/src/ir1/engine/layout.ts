@@ -807,7 +807,9 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   const xy = (k: string) => {
     const p = g.pos.get(k)!;
     const [u, v] = sideways ? [p.y, p.x] : [p.x, p.y];
-    return { x: box.x + r + u * (box.w - 2 * r), y: box.y + r + 4 + v * (box.h - 2 * r - 8) };
+    // Inset from the lane border: a node flush against it reads as clipped.
+    const m = 10;
+    return { x: box.x + r + m + u * Math.max(0, box.w - 2 * r - 2 * m), y: box.y + r + m + v * Math.max(0, box.h - 2 * r - 2 * m) };
   };
   const pair = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
   // Every link answered both ways is an undirected graph: one line, no heads. When
@@ -825,7 +827,7 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     const ux = (q.x - p.x) / d, uy = (q.y - p.y) / d;
     if (both && !und) {
-      const side = a < b ? 5 : -5; // the two arrows of a pair run side by side
+      const side = a < b ? 8 : -8; // the two arrows of a pair run side by side, far enough apart for both heads
       p = { x: p.x - uy * side, y: p.y + ux * side };
       q = { x: q.x - uy * side, y: q.y + ux * side };
     }
