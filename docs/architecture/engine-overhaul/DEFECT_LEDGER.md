@@ -6,7 +6,7 @@ Status words: **open**, **fixed (local)** (fix and regression test in the branch
 
 | ID | Sev | Layer | Reproducer | Root cause | Status at HEAD | Fix | Regression tests | Remaining |
 |---|---|---|---|---|---|---|---|---|
-| N-C2 | Critical | Tracer (C++/gdb) | `map<char,int*> m; m[ch] = new int(ch)` traced: `3 a NULL NULL`; LC212 small, LC208 small, LC460 small segfault | `note_blocks` evaluated a saved allocation target in the debuggee after the line ran; `operator[]` ran in the program | fixed (local) | 7d91ce6 `may-call-functions off`; later: setting is read back and tracing is refused if it is not `off`; targets evaluated only when read-only | `tests/test_cpp_observational_integrity.py` (10 programs: exact stdout, stderr, exit status vs untraced build); `test_cpp_source_expressions.py` | Original LC208/212/460 not run here (GrokBot workspace). Indexed allocations lose lifetime tracking (honest gap); recover through storage-based tracking. Other evaluation paths still to audit |
+| N-C2 | Critical | Tracer (C++/gdb) | `map<char,int*> m; m[ch] = new int(ch)` traced: `3 a NULL NULL`; LC212 small, LC208 small, LC460 small segfault | `note_blocks` evaluated a saved allocation target in the debuggee after the line ran; `operator[]` ran in the program | fixed (local) | 7d91ce6 `may-call-functions off`; later: setting is read back and tracing is refused if it is not `off`; targets evaluated only when read-only | `tests/test_cpp_observational_integrity.py` (10 programs: exact stdout, stderr, exit status vs untraced build); `test_cpp_source_expressions.py` | Original LC208/212/460 not run here (GrokBot workspace). Indexed allocations lose lifetime tracking (honest gap); recover through storage-based tracking. Audit done (see below): every evaluation reaches the debugger through one `evaluate()`; no inferior calls (`may-call-functions off`, read back) and no stores (`stores_into_program` guard) |
 | CI-1 | Major | Studio e2e | `paging-breakpoints.spec.ts:67` "Step 1" vs "Step 2" on bd00c20 and 7d91ce6 | The test sampled the counter while Studio still animated to step 4 (three ArrowRight presses); GrokBot measured the same lag | fixed (local) | test waits for "Step 4" before sampling; the 25 s no-movement assertion is unchanged | same spec | re-run CI |
 | N-C1 | Critical | Semantic narration | LC37 cpp normal, timeout | the budget sentence claimed the program kept running whatever the end | fixed (local) | `programFate()` in semantics.ts: kept running only after a return, stopped after a timeout, no claim otherwise; terminal step says the program was stopped | ir1.test.ts limits tests | not re-run on the LC37 C++ program |
 | N3 | Major | Trace metadata / API | Java LC37 normal | program outcome and recording outcome are one field | fixed (local) | Analysis gains `program{outcome,exitCode}` and `recording{complete,termination,executionContinued}`; `complete`/`outcome` kept; Studio status line names the cause | ir1.test.ts | session.end itself is unchanged (additive contract) |
@@ -36,4 +36,14 @@ Status words: **open**, **fixed (local)** (fix and regression test in the branch
 | `clears` too broad (any append disqualified a visited grid) | fixed: only a write of `false` clears |
 | Padding slot 0 decided per state (can flicker as edges are removed) | open nit |
 | `reachableFrom` allocates per new seq; closures/generators ignored by `perCall` | open nit |
-| Refused size expressions drop allocation identity without a gap | open nit |
+| Refused size expressions drop allocation identity without a gap | fixed: a one-time `unsupported`/`objects` gap, so the recording is not complete (test: `test_an_allocation_that_cannot_be_followed_is_a_gap...`) |
+
+## Observation-boundary audit (HEAD after b9bd106)
+
+| Path | Finding | Disposition |
+|---|---|---|
+| C++ `-data-evaluate-expression` (one `evaluate()` helper, plus `$_siginfo` read) | calls could run user code; stores (`i++`, `x = 1`, `$v = 1`) would run in the debugger | calls: `may-call-functions off`, read back, refuse to trace otherwise. Stores: `stores_into_program()` refuses them inside `evaluate()` itself (also `<<=`, `>>=`); builder expressions with casts, templates and `->` are tested as reads |
+| Source-derived text (allocation targets, sizes, released names, returns) | evaluated again at later stops | gated by `reads_only` / identifier-only patterns; unreadable targets now a gap |
+| Pretty printers | would run Python in GDB | `auto-load off`; the tracer reads storage fields (`_M_impl`, ...) itself |
+| Java (JDI) | possible `invokeMethod` / `toString` on the debuggee | none in the repo (`grep invokeMethod`); values are read from mirrors; existing `toString` test in `test_adapter_java.py` |
+| Python (monitoring/settrace) | user `__repr__`/`__len__`/`__eq__` | documented and tested as never run (`failure.py`, `tests_gate/test_transparency.py`) |

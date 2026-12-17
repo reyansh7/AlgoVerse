@@ -2617,12 +2617,33 @@ def trace_native(
                 del addressed[key]
 
         blocks_due: list[tuple[int, int, str, int]] = []  # (fr, line, expression, size)
+        untracked_alloc = [False]
+
+        def alloc_gap(why: str) -> None:
+            """A block whose lifetime cannot be followed is said so once, not dropped quietly."""
+            if untracked_alloc[0]:
+                return
+            untracked_alloc[0] = True
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "unsupported", "scope": "objects",
+                "detail": f"{why}; objects stored there are not followed through their lifetime, "
+                          "so values read from them later may belong to another object",
+            })
 
         def note_blocks(fr: int, line: int) -> None:
             """Blocks allocated by statements this frame has now run."""
             for entry in [e for e in blocks_due if e[0] == fr and e[1] != line]:
                 blocks_due.remove(entry)
-                address = _ptr_int(evaluate(entry[2])) if reads_only(entry[2]) else None
+                if not reads_only(entry[2]):
+                    alloc_gap("an allocation stored through an expression that could run code "
+                              "(for example map[key] = new T) was not read back")
+                    continue
+                read = evaluate(entry[2])
+                if read is None:
+                    alloc_gap("an allocation stored through an expression the debugger would not read "
+                              "without running code (for example map[key] = new T)")
+                    continue
+                address = _ptr_int(read)
                 if address:
                     graph.block(address, entry[3])
 
@@ -3479,8 +3500,10 @@ def trace_native(
                         graph.allocating()
                         here = int(loc_of(top_user).get("l") or 0)
                         fr_here = frames_open.get(last_user_stack[0], 0) if last_user_stack else 0
-                        blocks_due.extend((fr_here, here, target, size)
-                                          for target, size in new_blocks(text, evaluate))
+                        sized = new_blocks(text, evaluate)
+                        blocks_due.extend((fr_here, here, target, size) for target, size in sized)
+                        if len(sized) < len(_NEW_BLOCK.findall(text)):
+                            alloc_gap("an allocation whose size could not be read before the line ran")
                     released = released_by(text, evaluate)
                     if released is None and not untracked_release[0]:
                         untracked_release[0] = True

@@ -195,3 +195,14 @@ def test_tracing_does_not_change_what_the_program_does(tmp_path, name):
     end = next(e for e in reversed(events) if e["k"] == "session.end")
     assert "exit_code" in end, end
     assert end["exit_code"] == status, (name, end)
+
+
+@needs_cxx
+@pytest.mark.parametrize("name", ["map_index_allocation", "unordered_map_index_allocation"])
+def test_an_allocation_that_cannot_be_followed_is_a_gap_and_the_recording_is_not_complete(tmp_path, name):
+    """The debugger will not run ``operator[]``, so where the block landed is unknown: say so."""
+    *_, events = _traced(tmp_path, PROGRAMS[name])
+    gaps = [e for e in events if e["k"] == "gap" and e.get("scope") == "objects" and "allocation" in str(e.get("detail"))]
+    assert gaps, "an allocation whose address could not be read was dropped without a gap"
+    end = next(e for e in reversed(events) if e["k"] == "session.end")
+    assert end.get("complete") is not True, end
