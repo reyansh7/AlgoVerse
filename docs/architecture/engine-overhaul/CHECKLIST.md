@@ -80,8 +80,12 @@ of rows fixed after `d414009` has not happened.
 | C++ freed or removed objects lending their id to new ones | fixed for `new`/`malloc`, containers and frames. A dangling pointer, or a vector buffer reused by another allocator, can still share an id |
 | C++ loops written on one line recorded once | fixed, up to a disclosed per-line turn cap |
 | No graph panel for Java LC743 | not reproduced: our Dijkstra program draws one |
-| Steps beyond the 20,000 cap cannot be browsed | open: the last recorded state is shown, lazy navigation is not built |
-| C++ large-input timeouts; 258 s Java run; large playback passes 4 of 5 key checks | open |
+| Steps beyond the 20,000 cap cannot be browsed | fixed: the planner returns a page of steps starting anywhere, or the last steps, from the same pass, with scenes identical to an uncapped plan (tested). Studio: Next/Previous/Home/End cross pages; checked in a browser on a 60,003-step recording. Limits: a page costs a pass over the recording (about 9 s for End on 120,000 events, in the main thread of a standalone file), and run-to-breakpoint stays within a page |
+| Final state unreadable once the frames exit ("No active frame") | fixed: the inspector reads back to the last frame exit |
+| 258 s Java run | cause found with a re-creation of a segment-tree program (not GrokBot's): each stop read a 2-D static array a row at a time, and the run took 604 s traced against 0.2 s untraced. Now at most 128 arrays are read per stop (a gap says so) and tracing ends with a gap after 120 s (`ALGOVERSE_TRACE_BUDGET_S`), the program finishing untraced. The rest is the debugger's own stepping, about 6 ms a stop |
+| C++ tracing time | measured against the commit before the C++ work, 5 interleaved runs each: quick_sort 5.35 to 6.31 s, dijkstra 6.54 to 6.94 s, merge_sort 7.77 to 8.64 s (+6 to 18 %). Setup cost is unchanged; the extra is queries made while stepping for object identity and lifetime. Not reduced |
+| Large playback passes 4 of 5 key checks | not re-measured |
 | `vector<set>`, `vector<map>` in C++ | not recorded; disclosed with a gap |
+| C++ `unordered_map` unreadable; range-for reference unreadable | not reproduced: both are recorded. A structured binding `auto& [k, v]` hid `v` (fixed) |
 | Segment-tree layout, clipped infinity, panel explosion on large programs | open in part: per-record panels removed |
 | Internal object ids in narration | not reproduced |
