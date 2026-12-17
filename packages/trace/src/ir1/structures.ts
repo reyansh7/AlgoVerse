@@ -23,6 +23,16 @@ const PREFERRED: ReadonlySet<StructureKind> = new Set(["heap", "linked_list", "t
 export const opRef = (o: SemanticOpV1): OpRef => ({ op: o.op, p: o.p, basis: o.basis, confidence: o.confidence, evidence: o.evidence, why: o.why, structure: o.structure, decision: o.decision, targets: o.targets });
 
 /** Frame arguments that are strings: enough to draw a text panel without a recognised string oid. */
+/** The one local variable that holds object `oid`, innermost call first; undefined when none does or several different names do. */
+function holderName(s: State, oid: number): string | undefined {
+  for (let i = s.frames.length - 1; i >= 0; i--) {
+    const names = Object.entries(s.frames[i].locals).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n);
+    if (names.length === 1) return names[0];
+    if (names.length > 1) return undefined;
+  }
+  return undefined;
+}
+
 export function streamHasString(events: IrEvent[]): boolean {
   for (const e of events) {
     if (e.k !== "frame.enter") continue;
@@ -306,7 +316,7 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         const who = owner?.kind === "object" ? nodeLabel(s, owner) : "object";
         return { label: "Read", sentence: `Read ${who}.${name}${en ? " = " + short(s, en[1]) : ""}` };
       }
-      return { label: "Read", sentence: idx !== undefined ? `Read slot ${idx} = ${short(s, v)}` : "Read a value" };
+      return { label: "Read", sentence: idx !== undefined ? `Read ${t0 && holderName(s, t0.oid) ? `${holderName(s, t0.oid)}[${idx}]` : `slot ${idx}`} = ${short(s, v)}` : "Read a value" };
     }
     case "cell_update": {
       const r = t0?.path?.[0], c = t0?.path?.[1];
@@ -339,7 +349,17 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         const en = owner.entries.find((e) => e[0].t === "str" && e[0].v === name);
         if (en) return { label, sentence: `${verb} ${nodeLabel(s, owner)}.${name} to ${short(s, en[1])}` };
       }
-      return { label, sentence: idx !== undefined ? `${verb} slot ${idx} to ${short(s, v)}` : `${verb} a value` };
+      if (idx !== undefined) return { label, sentence: `${verb} ${t0 && holderName(s, t0.oid) ? `${holderName(s, t0.oid)}[${idx}]` : `slot ${idx}`} to ${short(s, v)}` };
+      // A whole-list write (a C++ vector reported as one replace) that changed exactly one slot is that slot's write.
+      const was = t0 ? before.objects.get(t0.oid)?.items : undefined, now = t0 ? s.objects.get(t0.oid)?.items : undefined;
+      if (t0 && was && now && was.length === now.length) {
+        const changed = now.flatMap((x, i) => (JSON.stringify(x) === JSON.stringify(was[i]) ? [] : [i]));
+        if (changed.length === 1) {
+          const who = holderName(s, t0.oid);
+          return { label, sentence: `${verb} ${who ? `${who}[${changed[0]}]` : `slot ${changed[0]}`} to ${short(s, now[changed[0]])}` };
+        }
+      }
+      return { label, sentence: `${verb} a value` };
     }
     case "visit": {
       const k = t0?.path?.[0];

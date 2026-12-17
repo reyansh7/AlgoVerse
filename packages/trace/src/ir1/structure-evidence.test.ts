@@ -357,3 +357,10 @@ test("a pair of node ids assigned in one go is a candidate, not the order the gr
   const painted = marks.filter((m) => m.kind === "circle" && m.id.startsWith("g:") && (m as { role?: string }).role === "path");
   assert.equal(painted.length, 0, "cand1/cand2 are two node ids written at once; neither is a traversal trail");
 });
+
+test("a write names the list it changed, also when a C++ vector reports it as one whole-list replace", () => {
+  const edge = sentences("edge-list");
+  assert.ok(edge.includes("Set parent[2] to 1"), edge.join(" | "));
+  const cpp = sentences("cpp-parent-edges");
+  assert.ok(cpp.some((x) => /^Set parent\[\d\] to \d$/.test(x)), cpp.join(" | "));
+});
