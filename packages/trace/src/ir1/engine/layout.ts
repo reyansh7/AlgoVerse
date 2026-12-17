@@ -51,6 +51,13 @@ export function short(state: State, v: Value | undefined, max = 10, seen?: Set<n
   }
   if (v.t === "int" || v.t === "float") {
     const n = numeric(v);
+    if (v.t === "int" && n !== null && Math.abs(n) >= 1e6) {
+      // An exact integer is not rounded: its digits if they fit, else the limit it equals.
+      const digits = String(n);
+      if (digits.length <= max) return digits;
+      const limit = n === 2147483647 ? "INT_MAX" : n === -2147483648 ? "INT_MIN" : undefined;
+      if (limit && limit.length <= Math.max(max, 8)) return limit;
+    }
     if (n !== null && Math.abs(n) >= 1e6) {
       const exp = n.toExponential(2).replace("e+", "e");
       if (exp.length <= Math.max(max, 8)) return exp;

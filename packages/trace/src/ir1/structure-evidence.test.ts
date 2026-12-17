@@ -364,3 +364,11 @@ test("a write names the list it changed, also when a C++ vector reports it as on
   const cpp = sentences("cpp-parent-edges");
   assert.ok(cpp.some((x) => /^Set parent\[\d\] to \d$/.test(x)), cpp.join(" | "));
 });
+
+test("an exact integer is never rounded to an exponent: digits when they fit, the limit it equals when they do not", () => {
+  const state = { seq: 0, objects: new Map(), frames: [], done: false } as never;
+  assert.equal(cellText(state, { t: "int", v: 2147483647 }, 12), "2147483647");
+  assert.equal(cellText(state, { t: "int", v: 2147483647 }, 8), "INT_MAX");
+  assert.equal(cellText(state, { t: "int", v: -2147483648 }, 8), "INT_MIN");
+  assert.equal(cellText(state, { t: "int", v: 123456789 }, 5), "1.23e8", "no named limit: the existing short form stays");
+});
