@@ -181,3 +181,19 @@ machine, so this report cannot say how much of the difference is noise.
 
 **Studio end-to-end.** 46 / 46 Playwright tests pass locally and in CI, including the new output
 panel tests and the Finished-step pointer check.
+
+## Update: Java read batching (this branch)
+
+The Java tracer spent 70 to 85 % of each stop in JDWP round trips (about 100 to 130 µs each on Windows `dt_shmem`). It now reads all locals, statics and object fields of a stop in one call, caches boxed values, and skips re-reading what the previous line of bytecode cannot have changed (read from the class file; skipping is off for a second thread, a cyclic container or an unreadable class file; `ALGOVERSE_JDI_FULL_READS=1` forces every read).
+
+Measured by the lead on Windows, one run each, my own programs, wall seconds of `algoverse run` including about 2 s of fixed JVM and javac cost. Recordings were compared event by event (ignoring `t`, `session.session`, `session.created`); stdout, stderr and exit status were equal.
+
+| Program | Events | Before | After | Recording |
+|---|---|---|---|---|
+| bubble sort, `int[70]` | 10,145 | 5.0 s | 4.1 s | identical |
+| 30 x 30 DP grid | 3,652 | 6.7 s | 4.2 s | identical |
+| HashMap + ArrayList, 600 iterations | 2,079 after | 121.3 s (hit the 120 s tracing budget at 1,942 events) | 16.6 s (complete) | identical over the 1,942 events the old build reached |
+
+The map workload is therefore at least 7 x faster, but not a like-for-like figure because the old build was cut off. The array programs gain 1.2 to 1.6 x wall time; their per-stop gain is larger because the fixed cost is included. A write to a 2D array still forces a re-read of every row (JDWP has no multi-array read), and the floor per stop is about 0.33 ms (the step event plus the thread resume). The subagent that wrote the change reported 2 to 6 x on its own larger programs and event-for-event equality on 46 programs; I reproduced the equality and the direction, not those exact ratios.
+
+C++ is unchanged: about 16 ms a stop, about 85 % of it GDB's own stepping. A real gain needs a different mechanism (breakpoint-driven stepping or selective instrumentation) and is not part of this release.
