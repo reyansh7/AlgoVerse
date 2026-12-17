@@ -84,6 +84,12 @@ export interface EngineOptions {
   arrayOid?: number | null;
   callStack?: boolean;
   maxSteps?: number;
+  /**
+   * The first step wanted, when the recording has more than one plan holds.
+   * "end" asks for the last ones. The plan still reads the recording from the
+   * start, so a page is the same steps as that part of a whole plan.
+   */
+  from?: number | "end";
   checkpointEvery?: number;
   /** add a final "Done" step (the program returned normally) */
   done?: boolean;
@@ -154,6 +160,10 @@ export class Engine {
   /** Panel ids the user pinned. They take a large cell ahead of automatic focus. */
   pinned: string[] = [];
   readonly omitted: number = 0;
+  /** Steps of the whole plan that come before `steps[0]`. */
+  first = 0;
+  /** Where the following page starts, when the plan was cut. */
+  next?: number;
   readonly width: number;
   readonly height: number;
   /** Last progress var.set that earned its own semantic step (structured de-dupe). */
@@ -359,8 +369,22 @@ export class Engine {
       (f, l) => this.lineOf(f, l),
       (f) => { this.lineOf(f, 1); return this.sourceLines.get(f) ?? []; },
     );
+    const from = this.opts.from ?? 0;
+    let sawInput = false;
+    // Steps before the page are planned, for what later steps build on, and then
+    // let go of a whole identity checkpoint at a time.
+    const drop = () => {
+      const K = this.K;
+      while (this.steps.length > K && (from === "end" ? this.steps.length >= maxSteps : this.first + K <= from)) {
+        this.steps.splice(0, K);
+        this.stringAt.splice(0, K);
+        this.idCheckpoints.shift();
+        this.first += K;
+      }
+    };
     const push = (s: Omit<EngineStep, "i">) => {
       if (this.steps.length >= maxSteps) return false;
+      if (s.label === "Input") sawInput = true;
       if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
       const live = this.pickString(state);
       this.stringAt.push(live || this.stringAt[this.stringAt.length - 1] || "");
@@ -370,6 +394,7 @@ export class Engine {
       this.steps.push({ ...s, note, i: this.steps.length, ...(running.length ? { iters: running.slice() } : {}) });
       anchored.add(s.seq);
       for (const op of s.ids) applyId(ids, op);
+      drop();
       return true;
     };
     const returnedIndex = (v: Value | undefined): [string, Role][] => {
@@ -452,7 +477,7 @@ export class Engine {
         reconcile(out);
         push({ seq: e.seq, primitive: "none", label: "Start", sentence: "Start", evidence: [], fid: loc?.f, line: loc?.l, hl: [], ids: out });
       }
-      if (deferInput && !sawLine && e.k === "frame.enter" && !this.steps.some((s) => s.label === "Input")) {
+      if (deferInput && !sawLine && e.k === "frame.enter" && !sawInput) {
         const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
         const out: IdOp[] = [];
         reconcile(out);
@@ -741,6 +766,7 @@ export class Engine {
         const remainingEvents = Math.max(0, events.length - q);
         omitted += Math.max(unusedOps, remainingEvents);
         capped = true;
+        this.next = this.first + this.steps.length - 1;
         break;
       }
     }
@@ -805,6 +831,7 @@ export class Engine {
       this.steps.push({ ...cut, i: this.steps.length, seq: events.at(-1)?.seq ?? cut.seq, primitive: "none", label: "More", evidence: [], hl: [], ids: [], op: undefined, note: undefined,
         sentence: `${omitted} further steps are not drawn (step cap). This is the last recorded state; the events and inspector have the rest` });
     }
+    this.steps.forEach((s, i) => { s.i = i; });
     return omitted;
   }
 
@@ -1740,7 +1767,8 @@ export class Engine {
    */
   static genericSteps(
     stream: IrStream,
-    opts: { grain?: EngineOptions["grain"]; maxSteps?: number } = {},
+    opts: { grain?: EngineOptions["grain"]; maxSteps?: number; from?: EngineOptions["from"] } = {},
+    page: { first: number; next?: number } = { first: 0 },
   ): {
     i: number; scene: "generic"; tone: "start" | "note"; label?: string; p: "inferred";
     confidence: number; evidence: number[]; seq: number; fr?: number; fid?: number; line?: number; sentence: string;
@@ -1750,7 +1778,10 @@ export class Engine {
       done: false,
       maxSteps: opts.maxSteps ?? 50_000,
       grain: opts.grain ?? "semantic",
+      from: opts.from,
     });
+    page.first = eng.first;
+    page.next = eng.next;
     const bySeq = new Map(stream.events.map((ev) => [ev.seq, ev]));
     const drawn: ReturnType<typeof Engine.genericSteps> = eng.steps.map((s) => {
       const ev = bySeq.get(s.seq);
@@ -1758,7 +1789,7 @@ export class Engine {
       return {
         i: s.i,
         scene: "generic" as const,
-        tone: (s.i === 0 ? "start" : "note") as "start" | "note",
+        tone: (eng.first + s.i === 0 ? "start" : "note") as "start" | "note",
         label: s.label,
         p: "inferred" as const,
         confidence: 1,

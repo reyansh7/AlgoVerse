@@ -209,6 +209,10 @@ button { font: inherit; color: inherit; }
 
 .controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding-top: 8px; flex: none; position: relative; z-index: 1; }
 .ctl-mid { display: flex; align-items: center; gap: 6px; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding-top: 4px; flex: none; }
+.pager-btn { font: inherit; font-size: 12.5px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+.pager-btn:hover:not(:disabled) { color: var(--text); }
+.pager-btn:disabled { opacity: 0.4; cursor: default; }
 .ctl-right { justify-self: end; }
 .ctl { width: 40px; height: 40px; border-radius: 12px; border: 1px solid transparent; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
 .ctl:hover { color: var(--text); background: var(--panel-2); border-color: var(--line); }

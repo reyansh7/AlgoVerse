@@ -11,7 +11,9 @@ export type ToWorker =
   | { type: "state"; id: number; seq: number; evidence?: number[] }
   | { type: "events"; id: number; from: number; to: number }
   | { type: "scenes"; id: number; ver: number; steps: number[]; pinned?: string[] }
-  | { type: "grain"; grain: "semantic" | "detailed" | "raw" };
+  | { type: "grain"; grain: "semantic" | "detailed" | "raw" }
+  /** Plan another page of a recording with more steps than one plan holds. */
+  | { type: "page"; from: number | "end" };
 
 export interface DiagView {
   level: string;

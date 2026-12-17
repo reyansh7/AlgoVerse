@@ -105,6 +105,8 @@ export function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [grain, setGrain] = useState<"semantic" | "detailed" | "raw">("semantic");
   const holdSeq = useRef<number | null>(null);
+  /** Which step to show once another page of steps arrives, counted over all pages. */
+  const holdStep = useRef<number | "last" | null>(null);
   const [workerReady, setWorkerReady] = useState(false);
   snapRef.current = snap;
   const fileRef = useRef<HTMLInputElement>(null);
@@ -295,6 +297,32 @@ export function App() {
     pbRef.current.pause();
     pbRef.current.seek(best);
   }, [snap?.ver, timeline]);
+  // A very long recording is planned a page of steps at a time.
+  const page = snap?.analysis.page;
+  const first = page?.first ?? 0;
+  const goPage = useCallback((from: number | "end", land: number | "last") => {
+    holdStep.current = land;
+    pbRef.current.pause();
+    send({ type: "page", from });
+  }, [send]);
+  useEffect(() => {
+    const land = holdStep.current;
+    if (land === null || !timeline) return;
+    holdStep.current = null;
+    pbRef.current.pause();
+    pbRef.current.seek(land === "last" ? timeline.length - 1 : Math.max(0, Math.min(timeline.length - 1, land - first)));
+  }, [snap?.ver, timeline, first]);
+  const stepNext = useCallback(() => {
+    if (page?.next !== undefined && si >= n - 1) goPage(page.next, first + si + 1);
+    else pb.next();
+  }, [page, first, si, n, goPage, pb]);
+  const stepPrev = useCallback(() => {
+    // A page holds 20,000 steps; starting one short of that before this page keeps the step before it.
+    if (first > 0 && si === 0) goPage(Math.max(0, first - 19_000), first - 1);
+    else pb.prev();
+  }, [first, si, goPage, pb]);
+  const stepHome = useCallback(() => (first > 0 ? goPage(0, 0) : pb.home()), [first, goPage, pb]);
+  const stepEnd = useCallback(() => (page?.next !== undefined ? goPage("end", "last") : pb.end()), [page, goPage, pb]);
   const fault = step?.tone === "error" ? step.fault : undefined;
   const stepLines = useMemo(() => timeline?.steps.map((s) => s.line) ?? [], [timeline]);
   const shownLine = currentLine(stepLines, si);
@@ -384,16 +412,16 @@ export function App() {
         pb.toggle();
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        pb.next();
+        stepNext();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        pb.prev();
+        stepPrev();
       } else if (e.key === "Home") {
         e.preventDefault();
-        pb.home();
+        stepHome();
       } else if (e.key === "End") {
         e.preventDefault();
-        pb.end();
+        stepEnd();
       } else if ((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         runToBreak(e.key === "C" ? -1 : 1);
@@ -419,7 +447,7 @@ export function App() {
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [pb, help, focusMode, doExport, toggleFocus, runToBreak]);
+  }, [pb, help, focusMode, doExport, toggleFocus, runToBreak, stepNext, stepPrev, stepHome, stepEnd]);
 
   useEffect(() => {
     const sync = () => {
@@ -665,10 +693,17 @@ export function App() {
                 ) : step && <Story step={step} />}
               </div>
               <span className="counter" data-testid="counter">
-                Step {si + 1} <span className="of">/ {n}{live ? "+" : ""}</span>
+                Step {(first + si + 1).toLocaleString("en-US")} <span className="of">/ {(first + n).toLocaleString("en-US")}{live || page?.next !== undefined ? "+" : ""}</span>
               </span>
             </div>
             <Scrubber p={si} n={n} onSeek={pb.seek} steps={timeline.steps} />
+            {page && (
+              <nav className="pager" aria-label="Pages of steps" data-testid="pager">
+                <button className="pager-btn" disabled={!first} onClick={() => goPage(Math.max(0, first - 19_000), first - 1)}>Earlier steps</button>
+                <span className="meta">This recording is long: the timeline shows steps {(first + 1).toLocaleString("en-US")} to {(first + n).toLocaleString("en-US")}.</span>
+                <button className="pager-btn" disabled={page.next === undefined} onClick={() => goPage(page.next!, page.next!)}>Later steps</button>
+              </nav>
+            )}
             <div className="controls">
               <div className="ctl-left">
                 <select className="speed" value={grain} aria-label="Timeline detail" data-testid="grain" title="Semantic groups structure operations. Detailed adds assignments, lines and branches. Raw stops on every recorded event. The program is not run again." onChange={(e) => {
@@ -690,13 +725,13 @@ export function App() {
                 </select>
               </div>
               <div className="ctl-mid">
-                <button className="ctl" onClick={pb.home} aria-label="First step" title="First (Home)"><Icon.start /></button>
-                <button className="ctl" onClick={pb.prev} aria-label="Previous step" title="Previous (←)" data-testid="prev"><Icon.prev /></button>
+                <button className="ctl" onClick={stepHome} aria-label="First step" title="First (Home)"><Icon.start /></button>
+                <button className="ctl" onClick={stepPrev} aria-label="Previous step" title="Previous (←)" data-testid="prev"><Icon.prev /></button>
                 <button className="ctl play" onClick={pb.toggle} aria-label={pb.playing ? "Pause" : "Play"} title="Play/Pause (Space)" data-testid="play">
                   {pb.playing ? <Icon.pause /> : <Icon.play />}
                 </button>
-                <button className="ctl" onClick={pb.next} aria-label="Next step" title="Next (→)" data-testid="next"><Icon.next /></button>
-                <button className="ctl" onClick={pb.end} aria-label="Last step" title="Last (End)"><Icon.end /></button>
+                <button className="ctl" onClick={stepNext} aria-label="Next step" title="Next (→)" data-testid="next"><Icon.next /></button>
+                <button className="ctl" onClick={stepEnd} aria-label="Last step" title="Last (End)"><Icon.end /></button>
               </div>
               <div className="ctl-right">
                 <span className="meta" title="A step can group several recorded events. Raw events stops on each one. Open Evidence to inspect the inputs.">{step && !a.legacy ? `Event ${step.seq}${step.evidence.length > 1 ? ` · ${step.evidence.length} events in this step` : ""} · ` : ""}{snap!.received.toLocaleString()} events{a.gaps ? ` · ${a.gaps} gap${a.gaps > 1 ? "s" : ""}` : ""}{!complete || !a.complete ? " · incomplete" : ""}</span>

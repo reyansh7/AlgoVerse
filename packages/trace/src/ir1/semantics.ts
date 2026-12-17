@@ -182,6 +182,8 @@ export interface Analysis {
   engine?: { panels: { id: string; kind: string; title: string; caption?: string }[]; width: number; height: number; steps: number };
   /** structure scene only: recognised ops not turned into steps because of the step cap */
   omitted?: number;
+  /** Set when `steps` is one page of a longer plan: `first` steps come before it. */
+  page?: { first: number; next?: number };
   /** Present when this Analysis was reduced from a legacy v0.x document, not IR v1 events. */
   legacy?: { version: string };
 }
@@ -353,7 +355,7 @@ function arrayPresentationMeta(stream: IrStream, sc: Scan, oid: number): ArrayMe
  * traced function, or a recording gap (limit, tracer error). Appended as a
  * final step that keeps the last scene state so it stays inspectable.
  */
-function terminalSteps(stream: IrStream, steps: Step[]): void {
+function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number): void {
   const failed = stream.end?.outcome === "exception" || stream.end?.outcome === "timeout";
   if (failed && steps.length > 1 && steps[steps.length - 1].tone === "done") steps.pop(); // replaced by the error step
   const last = steps[steps.length - 1];
@@ -370,6 +372,7 @@ function terminalSteps(stream: IrStream, steps: Step[]): void {
   const PROGRAM = new Set(["frame.enter", "frame.exit", "obj.new", "obj.mut", "var.set", "var.del", "line", "exc.raise", "exc.handled"]);
   for (const e of stream.events) {
     if (e.k !== "gap") continue;
+    if (firstSeqShown !== undefined && e.seq < firstSeqShown) continue;
     const why = e.reason.replace(/_/g, " ");
     // Evidence-based: if program events were still recorded after the gap, recording
     // only lost some detail (e.g. a limit degraded line events); otherwise it stopped.
@@ -427,6 +430,8 @@ function terminalSteps(stream: IrStream, steps: Step[]): void {
 export interface AnalyseOptions {
   /** Passed to the structure engine. The default keeps today's semantic scrubber. */
   grain?: "semantic" | "detailed" | "raw";
+  /** First step of the page wanted; "end" for the last steps. See Analysis.page. */
+  from?: number | "end";
 }
 
 export function analyse(stream: IrStream, opts: AnalyseOptions = {}): Analysis {
@@ -437,7 +442,7 @@ export function analyse(stream: IrStream, opts: AnalyseOptions = {}): Analysis {
     rec = null; // recognition is optional; the evidence scenes never depend on it
   }
   const a = analyseScenes(stream, rec, opts);
-  terminalSteps(stream, a.steps);
+  terminalSteps(stream, a.steps, a.page?.first ? a.steps[0]?.seq : undefined);
   assignProvenance(stream, a.steps);
   if (rec) {
     attachOps(a.steps, rec);
@@ -561,6 +566,7 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
     if (grainOnStructure || wantEngine) {
       const built = engineScene(stream, rec, {
         grain: opts.grain,
+        from: opts.from,
         callStack: grainEngine || callTree,
         graphOid: withFrontier !== undefined && (graphNeedsEngine || grainEngine || (useMulti && !!withFrontier))
           ? withFrontier : undefined,
@@ -580,7 +586,7 @@ function analyseScenes(stream: IrStream, rec: Recognition | null, opts: AnalyseO
   return {
     ...base,
     scene: "generic",
-    steps: analyseGeneric(stream, { grain: opts.grain }),
+    ...genericScene(stream, opts),
     series: numericSeries(stream.events),
   };
 }
@@ -597,18 +603,28 @@ const PRIM_TONE: Record<string, Tone> = {
   highlight: "done", pointer: "look", "frame-enter": "structure", "frame-exit": "structure", expand: "structure", collapse: "structure",
 };
 
-function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; arrayOid?: number; callStack?: boolean; grain?: AnalyseOptions["grain"] }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted" | "graph"> | null {
+/** Which part of the whole plan these steps are, when they are not all of it. */
+const pageOf = (engine: { first: number; next?: number }): Analysis["page"] =>
+  engine.first || engine.next !== undefined ? { first: engine.first, ...(engine.next !== undefined ? { next: engine.next } : {}) } : undefined;
+
+function genericScene(stream: IrStream, opts: AnalyseOptions): Pick<Analysis, "steps" | "page"> {
+  const page: { first: number; next?: number } = { first: 0 };
+  const steps = Engine.genericSteps(stream, { grain: opts.grain, from: opts.from }, page);
+  return { steps, page: pageOf(page) };
+}
+
+function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; arrayOid?: number; callStack?: boolean; grain?: AnalyseOptions["grain"]; from?: AnalyseOptions["from"] }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted" | "graph" | "page"> | null {
   // end.complete is the honesty flag; stream.complete only means session.end arrived.
   const done = stream.end?.complete === true && stream.end?.outcome === "return";
   const engine = new Engine(stream, rec, { ...opts, done });
-  if (engine.steps.length < 2 || !engine.panels.length) return null;
+  if ((engine.steps.length < 2 && !engine.first) || !engine.panels.length) return null;
   const steps: StructureStep[] = engine.steps.map((e: EngineStep) => ({
     i: e.i, scene: "structures", es: e.i, primitive: e.primitive, tone: PRIM_TONE[e.primitive] ?? "structure", p: "inferred", confidence: e.op?.confidence ?? 1,
     evidence: e.evidence.slice(), seq: e.seq, fr: e.op?.fr, fid: e.fid, line: e.line, sentence: e.sentence, label: e.label, note: e.note, ops: e.op ? [opRef(e.op)] : undefined,
   }));
   if (engine.omitted) steps[steps.length - 1].tone = "gap";
   ENGINES.set(steps, engine);
-  return { scene: "structures", steps, omitted: engine.omitted || undefined,
+  return { scene: "structures", steps, omitted: engine.omitted || undefined, page: pageOf(engine),
     graph: engine.graphMeta(),
     engine: { panels: engine.panels.map((p) => ({ id: p.id, kind: p.kind, title: p.title, caption: p.caption })), width: engine.width, height: engine.height, steps: engine.steps.length } };
 }

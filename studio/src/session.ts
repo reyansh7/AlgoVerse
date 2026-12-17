@@ -9,7 +9,7 @@ import { analyse, engineOf, type AnalyseOptions, type Analysis } from "@ir1/sema
 import { loadLegacyV0, type LegacyLoad } from "@ir1/legacyV0";
 import type { IrEvent } from "@ir1/types";
 import type { DiagView, FromWorker, OutputView, ToWorker } from "./protocol";
-import { framesForInspector } from "./inspectorFrames";
+import { framesForInspector, inspectorLookback } from "./inspectorFrames";
 
 /** While live, freeze recognition at this many events once the first paint exists. */
 const LIVE_PREFIX = 60_000;
@@ -31,6 +31,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
   let legacy: LegacyLoad | null = null;
   let analysedPrefix = -1;
   let grain: AnalyseOptions["grain"] = "semantic";
+  let from: number | "end" | undefined; // the page of steps being shown
   /** Grain that `analysedPrefix` was computed for (cache key with prefix). */
   let analysedGrain: AnalyseOptions["grain"] = grain;
 
@@ -39,6 +40,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
   }
 
   function reset() {
+    from = undefined;
     if (timer) {
       clearTimeout(timer);
       timer = null;
@@ -117,7 +119,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
     analysedGrain = grain;
     let analysis: Analysis;
     try {
-      analysis = analyse(view, { grain });
+      analysis = analyse(view, { grain, from });
     } catch (e) {
       // Say so. An exception here used to leave the page on "Open a trace" with no message.
       post({ type: "error", message: `Studio could not analyse this recording: ${e instanceof Error ? e.message : String(e)}` });
@@ -193,9 +195,16 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
         }
         return;
       }
+      if (m.type === "page") {
+        from = m.from;
+        analysedPrefix = -1;
+        if (stream.events.length) snapshot();
+        return;
+      }
       if (m.type === "grain") {
         if (m.grain === grain) return;
         grain = m.grain;
+        from = undefined; // step numbers differ between grains
         if (stream.events.length) snapshot();
         return;
       }
@@ -216,7 +225,7 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
         }
         const s = getReplay().seek(m.seq);
         const evidence = (m.evidence ?? []).map((q) => stream.at(q)).filter((e) => e !== undefined);
-        const choice = m.seq > 1 ? framesForInspector(s.frames, getReplay().seek(m.seq - 1).frames) : { frames: s.frames, returned: false };
+        const choice = m.seq > 1 ? framesForInspector(s.frames, getReplay().seek(inspectorLookback((q) => stream.at(q), m.seq, s.frames.length > 0)).frames) : { frames: s.frames, returned: false };
         post({ type: "state", id: m.id, state: { seq: s.seq, evidence: evidence as never, frames: choice.frames, objects: [...s.objects.entries()], returned: choice.returned } });
       } else if (m.type === "scenes") {
         const eng = current && m.ver === ver ? engineOf(current) : undefined;
