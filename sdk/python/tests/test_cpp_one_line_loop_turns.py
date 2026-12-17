@@ -132,3 +132,27 @@ def test_an_array_is_not_read_while_a_one_line_loop_first_fills_it(tmp_path):
     assert [v["v"] for v in made["snap"]["items"]] == [1, 2, 3, 4, 5, 6]
     assert not [e for e in events if e["k"] == "obj.mut"]
     assert events[-1]["complete"] is True
+
+
+BINDING = """#include <iostream>
+#include <map>
+#include <string>
+int main() {
+    std::map<std::string, int> freq = {{"be", 2}, {"not", 1}, {"to", 2}};
+    int best = 0;
+    for (auto& [k, v] : freq) {
+        if (v > best) best = v;
+    }
+    std::cout << best << std::endl;
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_a_structured_binding_to_an_int_is_read_through_its_reference(tmp_path):
+    events, result = _record(tmp_path, "main.cpp", BINDING)
+    assert result.split() == [b"2"]
+    read = {e["v"]["v"] for e in events if e["k"] == "var.set" and e["name"] == "v" and e["v"].get("t") == "int"}
+    assert read == {1, 2}, read
+    assert events[-1]["complete"] is True

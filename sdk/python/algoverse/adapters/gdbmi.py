@@ -160,11 +160,20 @@ def released_by(line: str, evaluate) -> list[str] | None:
     return [f"{counted[5]}[{index}]" for index in range(start, end)]
 
 
+_BINDING = re.compile(r"\bauto\s*(?:&&|&)?\s*\[([^\]]+)\]")
+
+
+def bound_names(code: str) -> set[str]:
+    """The names a structured binding (``auto& [k, v]``) declares."""
+    return {name.strip() for hit in _BINDING.findall(code) for name in hit.split(",") if name.strip()}
+
+
 def names_written(line: str) -> set[str]:
     """Names a C/C++ line assigns. Used so an unread local is not shown as a value."""
     code = line.split("//", 1)[0]
     # ``for (int x : xs)`` binds x with no assignment operator in sight.
     found: set[str] = set(_RANGE_FOR.findall(code))
+    found.update(bound_names(code))
     for groups in _WRITTEN.findall(code):
         name = next((g for g in groups if g), "")
         if name and name not in {"if", "while", "for", "return", "switch"}:
@@ -191,7 +200,9 @@ def unset_on_arrival(line: str, from_above: bool) -> set[str]:
     if declared:
         return {declared[1], *names_written(code)}
     loop = _FOR_DECLARES.search(code)
-    return {loop[1]} if loop and from_above else set()
+    if re.match(r"\s*for\b", code):  # a binding in a loop header exists once the loop is entered
+        return ({loop[1]} if loop else set()) | bound_names(code) if from_above else set()
+    return bound_names(code)
 
 
 _LINE_IDENT = re.compile(r"\b[A-Za-z_]\w*\b")
