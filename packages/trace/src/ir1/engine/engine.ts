@@ -1915,7 +1915,11 @@ export class Engine {
       // to hold node ids is not an order of anything.
       if (o.kind !== "list" || oid === g.oid || adjacencyRows.has(oid) || frontierOids.has(oid) || !this.grown.has(oid) || (firstGrow.get(oid) ?? -1) < built) continue;
       const seq = o.items.map((v) => this.graphKey(state, v)).filter((k): k is string => !!k && keys.has(k));
-      if (seq.length >= 2 && seq.length === o.items.length && new Set(seq).size === seq.length && seq.length > best.length) best = seq;
+      // A trail accumulates: about one growth event per element. A pair assigned in one
+      // go (a candidate edge, a (u, v) result) is a value, not the order something was visited.
+      const growth = grows.get(oid)?.length ?? 0;
+      const accumulated = growth >= seq.length - 1 && (seq.length >= 3 || growth >= seq.length);
+      if (accumulated && seq.length >= 2 && seq.length === o.items.length && new Set(seq).size === seq.length && seq.length > best.length) best = seq;
     }
     const touch = new Set(g.edges.flatMap(([a, b]) => [`${a}>${b}`, `${b}>${a}`]));
     const isPath = best.length > 1 && best.every((k, i) => i === 0 || touch.has(`${best[i - 1]}>${k}`));
