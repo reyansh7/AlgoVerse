@@ -1656,8 +1656,11 @@ def trace_native(
         ])
         if not _calls_refused(setup[-1] if setup else []):
             # Never trace with a debugger that could run the program's code.
-            _write_stderr(("ERROR this debugger cannot be told not to call functions in the program, "
-                           "so tracing it could change what the program does\n").encode("utf-8"))
+            answered = bool(setup and setup[-1])
+            _write_stderr((
+                (f"ERROR this GDB ({gdb}) does not report may-call-functions off; use GDB 8 or newer (the toolchain GDB)"
+                 if answered else "ERROR the debugger did not answer while it was being set up")
+                + ", so tracing could change what the program does\n").encode("utf-8"))
             return 2
         if env:
             for k, v in env.items():

@@ -1566,7 +1566,7 @@ function classify(
   for (const [row, { outer }] of rowOf) {
     const ms = mutsBy.get(row) ?? [];
     if (ms.length && ms.every((m) => m.op === "set" && m.v?.t === "bool" && m.v.v === true && m.old?.t === "bool")) boolGrid.add(outer);
-    else if (ms.some((m) => m.op !== "set" || m.v?.t !== "bool" || m.v.v !== true)) clears.add(outer);
+    else if (ms.some((m) => m.op === "set" && m.v?.t === "bool" && m.v.v === false)) clears.add(outer);
   }
   for (const outer of clears) boolGrid.delete(outer);
 

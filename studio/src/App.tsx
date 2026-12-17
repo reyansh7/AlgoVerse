@@ -687,12 +687,13 @@ export function App() {
             {(a.engine?.panels.length ?? 0) > 4 && (
               <div className="pin-row" role="group" aria-label="Other structures">
                 <input className="pin-find" value={panelQuery} placeholder="Find a structure" aria-label="Find a structure" onChange={(ev) => setPanelQuery(ev.target.value)} />
-                {pinGroups(a.engine!.panels.filter((p) => `${p.title} ${p.caption ?? ""}`.toLowerCase().includes(panelQuery.trim().toLowerCase()))).map(({ label, id, count }) => {
-                  const on = pinned.includes(id);
+                {pinGroups(a.engine!.panels.filter((p) => `${p.title} ${p.caption ?? ""}`.toLowerCase().includes(panelQuery.trim().toLowerCase()))).map(({ label, ids }) => {
+                  const on = ids.some((id) => pinned.includes(id));
+                  const last = ids[ids.length - 1];
                   return (
-                    <button key={id} type="button" className={`pin${on ? " on" : ""}`} aria-pressed={on}
-                      onClick={() => setPinned((cur) => cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-4))}>
-                      {count > 1 ? `${label} ×${count}` : label}
+                    <button key={label} type="button" className={`pin${on ? " on" : ""}`} aria-pressed={on}
+                      onClick={() => setPinned((cur) => on ? cur.filter((x) => !ids.includes(x)) : [...cur, last].slice(-4))}>
+                      {ids.length > 1 ? `${label} ×${ids.length}` : label}
                     </button>
                   );
                 })}
@@ -857,12 +858,12 @@ function prettyName(n: string): string {
 }
 
 /** One pin per distinct name: the calls of a recursive function each make a panel of the same name. */
-function pinGroups(panels: { id: string; title: string; caption?: string }[]): { label: string; id: string; count: number }[] {
-  const groups = new Map<string, { label: string; id: string; count: number }>();
+function pinGroups(panels: { id: string; title: string; caption?: string }[]): { label: string; ids: string[] }[] {
+  const groups = new Map<string, { label: string; ids: string[] }>();
   for (const p of panels) {
     const label = p.caption ? `${p.title} · ${p.caption}` : p.title;
     const g = groups.get(label);
-    if (g) { g.count += 1; g.id = p.id; } else groups.set(label, { label, id: p.id, count: 1 });
+    if (g) g.ids.push(p.id); else groups.set(label, { label, ids: [p.id] });
   }
   return [...groups.values()];
 }

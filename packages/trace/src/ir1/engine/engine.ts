@@ -1112,13 +1112,13 @@ export class Engine {
       if (e.k === "obj.new") for (const v of e.snap.items ?? []) take(e.oid, v);
       else if (e.k === "obj.mut" && e.v) take(e.oid, e.v);
     }
-    return this.flagSet = new Set([...seen].filter(([, set]) => set.size <= 2).map(([id]) => id));
+    return this.flagSet = new Set([...seen].filter(([, set]) => set.size === 2).map(([id]) => id));
   }
   private flagSet?: Set<string>;
 
   private layoutBoxes(live: PanelSpec[]): Map<string, Box> {
     return packStage(live.map((p) => ({
-      flags: this.flagPanels.has(p.id),
+      flags: this.flagPanels.has(p.id) && (p.writes ?? 0) > 0,
       // A list drawn as the forest its entries make needs the room of a two-dimensional structure.
       id: p.id, kind: p.links ? "heap" : p.kind, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0, writes: p.writes ?? 0,
     })), this.pinned, this.width, this.height);
@@ -1837,17 +1837,19 @@ export class Engine {
   private grownLists?: Set<number>;
 
   /** For each object: the seq of its first growth and of its last mutation of any kind. */
-  private get touched(): { firstGrow: Map<number, number>; lastMut: Map<number, number> } {
+  private get touched(): { firstGrow: Map<number, number>; grows: Map<number, number[]> } {
     if (this.touchedAt) return this.touchedAt;
-    const firstGrow = new Map<number, number>(), lastMut = new Map<number, number>();
+    const firstGrow = new Map<number, number>(), grows = new Map<number, number[]>();
     for (const e of this.stream.events) {
       if (e.k !== "obj.mut") continue;
-      lastMut.set(e.oid, e.seq);
-      if ((e.op === "append" || e.op === "insert" || e.op === "replace" || e.op === "set") && !firstGrow.has(e.oid)) firstGrow.set(e.oid, e.seq);
+      if (e.op === "append" || e.op === "insert" || e.op === "replace" || e.op === "set") {
+        if (!firstGrow.has(e.oid)) firstGrow.set(e.oid, e.seq);
+        (grows.get(e.oid) ?? grows.set(e.oid, []).get(e.oid)!).push(e.seq);
+      }
     }
-    return this.touchedAt = { firstGrow, lastMut };
+    return this.touchedAt = { firstGrow, grows };
   }
-  private touchedAt?: { firstGrow: Map<number, number>; lastMut: Map<number, number> };
+  private touchedAt?: { firstGrow: Map<number, number>; grows: Map<number, number[]> };
 
   private graphRoles(state: State, step: EngineStep, g: GraphLayout & { oid: number }) {
     const roles = new Map<string, Role>();
@@ -1898,8 +1900,16 @@ export class Engine {
     // A list is an order of something only once the graph is built: a list that was
     // filled while the adjacency was still being written is how it was built, not
     // how it was walked.
-    const { firstGrow, lastMut } = this.touched;
-    const built = Math.max(-1, lastMut.get(g.oid) ?? -1, ...[...adjacencyRows].map((r) => (r === undefined ? -1 : lastMut.get(r) ?? -1)));
+    // Growth up to this step only: removals (an Euler walk popping edges) are not building.
+    const { firstGrow, grows } = this.touched;
+    const lastGrowth = (oid: number | undefined) => {
+      const list = oid === undefined ? undefined : grows.get(oid);
+      if (!list) return -1;
+      let lo = 0, hi = list.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (list[mid] <= state.seq) lo = mid + 1; else hi = mid; }
+      return lo ? list[lo - 1] : -1;
+    };
+    const built = Math.max(lastGrowth(g.oid), ...[...adjacencyRows].map(lastGrowth));
     for (const [oid, o] of state.objects) {
       // Only a list the program built up is a result: an input record that happens
       // to hold node ids is not an order of anything.

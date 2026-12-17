@@ -24,3 +24,16 @@ Status words: **open**, **fixed (local)** (fix and regression test in the branch
 | D23 | Major | Performance | 9/10 large C++ timeouts; Java speedups from the 120 s budget | | open | | | |
 | N-P1 | Minor | Performance | LC239 cpp 1.6x slower per line | | open | | | |
 | N-U1, N-U2, RC8 | Minor | Studio / narration | | | open | | | |
+
+## Independent review (code-reviewer, HEAD 4dcd24b) and dispositions
+
+| Finding | Disposition |
+|---|---|
+| The GDB gate refuses GDB older than the first release with `may-call-functions` (MinGW 7.6.1 on PATH) | kept (fail safe); message now names the GDB and says to use GDB 8+; a debugger that gives no answer gets its own message. The toolchain GDB 18.1 is the one used |
+| Order-label gating used the last adjacency mutation of the whole stream | fixed: growth up to the current step only; removals do not count |
+| Flag-table demotion could demote a 0/1 input grid or an all-constant array | fixed: only tables with exactly two values that the algorithm writes |
+| Grouped pin kept only the last panel and lost state as ids changed | fixed: group keyed by label, toggles all of its ids |
+| `clears` too broad (any append disqualified a visited grid) | fixed: only a write of `false` clears |
+| Padding slot 0 decided per state (can flicker as edges are removed) | open nit |
+| `reachableFrom` allocates per new seq; closures/generators ignored by `perCall` | open nit |
+| Refused size expressions drop allocation identity without a gap | open nit |
