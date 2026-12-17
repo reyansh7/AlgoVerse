@@ -311,3 +311,17 @@ test("a list filled while the graph was built is not numbered as a visit order",
   const final = engine.sceneAt(engine.steps.length - 1).marks.filter((m) => m.id.startsWith("go:")).map((m) => m.label);
   assert.deepEqual(final.sort(), ["1", "2", "3", "4"], "only the 4-entry visit order is numbered");
 });
+
+test("a directed graph with a two-cycle keeps both arrows, and the API agrees with the drawing", () => {
+  const drawn = graph("directed-two-cycle");
+  assert.deepEqual(drawn.edges.sort(), ["0>2", "1>3", "2>0", "2>1"]);
+  const meta = engineOf(analysed("directed-two-cycle"))!.graphMeta()!;
+  assert.equal(meta.directed, true);
+  assert.equal(meta.edges.length, drawn.edges.length);
+});
+
+test("slot 0 of a table filled from 1 is padding, not a vertex", () => {
+  const drawn = graph("one-indexed-adjacency");
+  assert.deepEqual(drawn.nodes, ["1", "2", "3", "4"]);
+  assert.deepEqual(drawn.edges.sort(), ["1-2", "2-3", "3-4"]);
+});

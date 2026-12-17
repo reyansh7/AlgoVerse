@@ -241,13 +241,16 @@ export class Engine {
     if (oid === undefined) return undefined;
     const g = adjacency(this.replay.seek(this.stream.events.at(-1)?.seq ?? 0), oid, this.graphForm, this.graphEnd);
     const arrows = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
+    const directed = g.edges.some(([a, b]) => a !== b && !arrows.has(`${b}>${a}`));
+    // An undirected graph lists each link once; a directed one lists every arrow.
     const seen = new Set<string>();
     const edges: [string, string][] = [];
     for (const [a, b] of g.edges) {
-      const id = a < b ? `${a}|${b}` : `${b}|${a}`;
+      if (a === b) continue; // a link to itself is not drawn, so the API does not claim it as an edge
+      const id = directed ? `${a}>${b}` : a < b ? `${a}|${b}` : `${b}|${a}`;
       if (!seen.has(id)) { seen.add(id); edges.push([a, b]); }
     }
-    return { oid, directed: g.edges.some(([a, b]) => !arrows.has(`${b}>${a}`)), nodes: g.keys.map((key) => ({ key, label: g.labels.get(key) ?? key })), edges };
+    return { oid, directed, nodes: g.keys.map((key) => ({ key, label: g.labels.get(key) ?? key })), edges };
   }
 
   // ---------------------------------------------------------------- panels

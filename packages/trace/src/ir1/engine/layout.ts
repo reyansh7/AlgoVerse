@@ -701,7 +701,14 @@ export function adjacency(state: State, oid: number, form: GraphForm = "rows", e
       }
     }
     // Keep row-index vertices even before the first edge so seeking early does
-    // not draw an empty panel for a known list-backed graph.
+    // not draw an empty panel for a known list-backed graph. Slot 0 of a table that
+    // is filled from 1 is padding, not a vertex: it has no edge in or out while every
+    // other vertex has one.
+    const touched = new Set(edges.flatMap(([a, b]) => [a, b]));
+    if (n > 2 && !touched.has("i:0") && keys.slice(1).every((k) => touched.has(k))) {
+      keys.shift();
+      labels.delete("i:0");
+    }
     return { keys, labels, edges };
   }
   for (const [k] of o?.entries ?? []) { const kk = valueKey(k); keys.push(kk); labels.set(kk, short(state, k, 6)); }
@@ -775,16 +782,25 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     return { x: box.x + r + u * (box.w - 2 * r), y: box.y + r + 4 + v * (box.h - 2 * r - 8) };
   };
   const pair = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
+  // Every link answered both ways is an undirected graph: one line, no heads. When
+  // only some are, the graph is directed and a pair is two arrows, never one line.
+  const symmetric = g.edges.every(([a, b]) => a === b || pair.has(`${b}>${a}`));
   const drawn = new Set<string>();
   for (const [a, b, w] of g.edges) {
     if (!g.pos.has(a) || !g.pos.has(b) || a === b) continue;
-    const und = pair.has(`${b}>${a}`);
+    const both = pair.has(`${b}>${a}`);
+    const und = both && symmetric;
     const key = und ? [a, b].sort().join("~") : `${a}>${b}`;
     if (drawn.has(key)) continue;
     drawn.add(key);
-    const p = xy(a), q = xy(b);
+    let p = xy(a), q = xy(b);
     const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     const ux = (q.x - p.x) / d, uy = (q.y - p.y) / d;
+    if (both && !und) {
+      const side = a < b ? 5 : -5; // the two arrows of a pair run side by side
+      p = { x: p.x - uy * side, y: p.y + ux * side };
+      q = { x: q.x - uy * side, y: q.y + ux * side };
+    }
     const role = roles.get(`e:${a}>${b}`) ?? roles.get(`e:${b}>${a}`) ?? "muted";
     out.push({ id: `ge:${oid}:${key}`, kind: "edge", panel: ctx.panel, x: p.x + ux * r, y: p.y + uy * r, x2: q.x - ux * (r + (und ? 0 : 3)), y2: q.y - uy * (r + (und ? 0 : 3)), w: 0, h: 0, role, arrow: g.directed && !und });
     if (w !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 - uy * 12, y: (p.y + q.y) / 2 + ux * 12, w: 0, h: 0, label: w, role: "index", fs: 13, anchor: "middle" });
