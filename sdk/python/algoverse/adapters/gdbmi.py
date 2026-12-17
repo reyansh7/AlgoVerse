@@ -2116,7 +2116,7 @@ def trace_native(
             # is repeated in that function, and a failure costs far more than a
             # value (about 15 ms on Windows).
             probe = (scope[0], expr)
-            if probe in ill_typed:
+            if probe in ill_typed or stores_into_program(expr):
                 return None
             queries[0] += 1
             command = f"-data-evaluate-expression {_mi_quote(expr)}"
@@ -4357,6 +4357,20 @@ def _calls_refused(records: list[dict[str, Any]]) -> bool:
 
 
 _SIDE_EFFECT = re.compile(r"\+\+|--|(?<![=!<>])=(?!=)|\b(?!sizeof\b)[A-Za-z_]\w*\s*\(|,")
+
+
+# What the debugger would store into the program: ``++``, ``--``, ``=`` and the
+# compound assignments (but not ``==``, ``!=``, ``<=``, ``>=``).
+_STORES = re.compile(r"\+\+|--|<<=|>>=|(?<![=!<>])=(?!=)")
+
+
+def stores_into_program(expr: str) -> bool:
+    """Whether evaluating ``expr`` in the debugger would change the program's memory.
+
+    Function calls are refused by ``may-call-functions off``; this is the other half:
+    ``-data-evaluate-expression "i++"`` or ``"$x = 1"`` runs in the debugger itself.
+    """
+    return bool(_STORES.search(expr))
 
 
 def reads_only(expr: str) -> bool:

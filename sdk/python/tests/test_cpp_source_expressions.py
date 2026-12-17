@@ -25,6 +25,23 @@ def test_a_refused_expression_never_reaches_the_debugger():
     assert asked == ["n"]
 
 
+@pytest.mark.parametrize("text", ["i++", "--i", "n = 4", "$x = 1", "n += 1", "a[i++]", "*p = 0", "x<<=1"])
+def test_the_debugger_is_never_asked_to_store_into_the_program(text):
+    from algoverse.adapters.gdbmi import stores_into_program
+
+    assert stores_into_program(text)
+
+
+@pytest.mark.parametrize("text", [
+    "n", "a->b", "x == 3", "x != 3", "x <= 3", "x >= 3", "$sp", "*(p)@4", "*(int *)0x10@3",
+    "(std::map<int, int> *) q", "((std::_Rb_tree_node_base*)0x1)->_M_left", "(unsigned)$_siginfo._sifields._sigfault.si_addr",
+])
+def test_the_expressions_the_tracer_builds_for_itself_are_reads(text):
+    from algoverse.adapters.gdbmi import stores_into_program
+
+    assert not stores_into_program(text)
+
+
 def test_the_tracer_trusts_only_a_debugger_that_says_calls_are_off():
     from algoverse.adapters.gdbmi import _calls_refused
 
