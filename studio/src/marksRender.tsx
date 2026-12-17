@@ -84,6 +84,7 @@ function SvgMark({ m, marker }: { m: FrameMark; marker: string }) {
   if (m.kind === "circle") {
     return (
       <g className={cls} opacity={op} data-id={m.id} data-role={m.role} data-panel={m.panel} data-kind={m.kind}>
+        {m.tip && <title>{m.tip}</title>}
         <circle cx={m.x + m.w / 2} cy={m.y + m.h / 2} r={Math.max(0, m.w / 2)} />
         {m.label !== undefined && <text x={m.x + m.w / 2} y={m.y + m.h / 2} dy="0.35em" textAnchor="middle" fontSize={fitFs(m.label, m.w - 6, fs)}>{fitText(m.label, m.w - 6)}</text>}
       </g>
@@ -92,6 +93,7 @@ function SvgMark({ m, marker }: { m: FrameMark; marker: string }) {
   if (m.kind === "bar") {
     return (
       <g className={cls} opacity={op} data-id={m.id} data-role={m.role} data-panel={m.panel} data-kind={m.kind}>
+        {m.tip && <title>{m.tip}</title>}
         <rect x={m.x} y={m.y} width={Math.max(0, m.w)} height={Math.max(0, m.h)} rx={Math.max(0, Math.min(4, m.w / 3))} />
         {m.label !== undefined && <text x={m.x + m.w / 2} y={m.y - 8} textAnchor="middle" fontSize={fs}>{m.label}</text>}
       </g>
@@ -101,6 +103,7 @@ function SvgMark({ m, marker }: { m: FrameMark; marker: string }) {
   const isWindow = m.id.startsWith("win:");
   return (
     <g className={cls} opacity={op} data-id={m.id} data-role={m.role} data-panel={m.panel} data-kind={m.kind} data-testid={isWindow ? "index-span" : undefined}>
+      {m.tip && <title>{m.tip}</title>}
       <rect x={m.x} y={m.y} width={Math.max(0, m.w)} height={Math.max(0, m.h)} rx={isWindow ? 3 : Math.max(0, Math.min(10, m.w * 0.2, m.h * 0.3))} />
       {m.label !== undefined && <text x={start ? m.x + 12 : m.x + m.w / 2} y={m.y + m.h / 2} dy="0.35em" textAnchor={start ? "start" : "middle"} fontSize={start ? fs : fitFs(m.label, m.w - 12, fs)}>{start ? m.label : fitText(m.label, m.w - 12)}</text>}
       {m.sub && <text className="m-sub" x={m.x + m.w - 10} y={m.y + m.h / 2} dy="0.35em" textAnchor="end" fontSize={Math.max(10, fs - 2)}>{m.sub}</text>}

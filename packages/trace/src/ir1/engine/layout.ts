@@ -66,6 +66,12 @@ export function short(state: State, v: Value | undefined, max = 10, seen?: Set<n
   const s = display(v);
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
 }
+/** The exact value, when the cell's label shows a shortened form of it. */
+export function exactTip(_state: State, v: Value | undefined, label: string | undefined): string | undefined {
+  if (!v || v.t === "ref") return undefined;
+  const full = display(v);
+  return label !== undefined && full !== label && full.length <= 80 ? full : undefined;
+}
 /** What a container's cell says. The cell is already a value's place, so a string
  *  needs no quotes unless it would otherwise look empty. */
 export function cellText(state: State, v: Value | undefined, max: number): string {
@@ -145,7 +151,7 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
   const y = box.y + (box.h - h) / 2 - 8;
   const fs = Math.max(10, Math.min(22, Math.min(w * 0.36, h * 0.42)));
   for (let k = 0; k < n; k++) {
-    out.push({ id: ids[k], kind: "rect", panel: ctx.panel, x: x0 + k * (w + gap), y, w, h, label: cellText(ctx.state, items[k], w > 40 ? 10 : 5), role: roleOf(ctx, `o:${oid}:${k}`), fs });
+    out.push({ id: ids[k], kind: "rect", panel: ctx.panel, x: x0 + k * (w + gap), y, w, h, label: cellText(ctx.state, items[k], w > 40 ? 10 : 5), tip: exactTip(ctx.state, items[k], cellText(ctx.state, items[k], w > 40 ? 10 : 5)), role: roleOf(ctx, `o:${oid}:${k}`), fs });
     if (w >= 18) out.push({ id: `ix:${oid}:${k}`, kind: "text", panel: ctx.panel, x: x0 + k * (w + gap) + w / 2, y: y + h + 16, w: 0, h: 0, label: String(k), role: "index", fs: 11, anchor: "middle" });
   }
   if (items.length > n) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: x0 + total + 10, y: y + h / 2, w: 0, h: 0, label: `+${items.length - n}`, role: "muted", fs: 12, anchor: "start" });
@@ -170,7 +176,7 @@ export function layoutBars(ctx: Ctx, oid: number, box: Box, maxAbs: number): Mar
   const bars = items.map((v, k) => {
     const val = numeric(v) ?? 0;
     const bh = Math.max(3, (Math.abs(val) / (maxAbs || 1)) * usable);
-    return { id: ids[k], kind: "bar", panel: ctx.panel, x: box.x + k * slot + (slot - bw) / 2, y: base - bh, w: bw, h: bh, label: slot >= 22 ? cellText(ctx.state, v, 5) : undefined, role: roleOf(ctx, `o:${oid}:${k}`), fs: Math.max(9, Math.min(16, slot * 0.34)) } as Mark;
+    return { id: ids[k], kind: "bar", panel: ctx.panel, x: box.x + k * slot + (slot - bw) / 2, y: base - bh, w: bw, h: bh, label: slot >= 22 ? cellText(ctx.state, v, 5) : undefined, tip: exactTip(ctx.state, v, slot >= 22 ? cellText(ctx.state, v, 5) : undefined), role: roleOf(ctx, `o:${oid}:${k}`), fs: Math.max(9, Math.min(16, slot * 0.34)) } as Mark;
   });
   return [...bars, ...linkCompared(ctx, bars, `arc:${oid}:`, box.y + 8)];
 }
@@ -196,7 +202,7 @@ export function layoutStack(ctx: Ctx, oid: number, box: Box, topIsFirst = false)
   const first = items.length - show;
   for (let k = first; k < items.length; k++) {
     const q = k - first;
-    out.push({ id: ids[slot(k)], kind: "rect", panel: ctx.panel, x, y: bottom - (q + 1) * (h + 6), w, h, label: cellText(ctx.state, items[k], 14), role: roleOf(ctx, `o:${oid}:${slot(k)}`), fs: Math.max(11, Math.min(18, h * 0.45)) });
+    out.push({ id: ids[slot(k)], kind: "rect", panel: ctx.panel, x, y: bottom - (q + 1) * (h + 6), w, h, label: cellText(ctx.state, items[k], 14), tip: exactTip(ctx.state, items[k], cellText(ctx.state, items[k], 14)), role: roleOf(ctx, `o:${oid}:${slot(k)}`), fs: Math.max(11, Math.min(18, h * 0.45)) });
   }
   if (first > 0) out.push({ id: `deeper:${oid}`, kind: "text", panel: ctx.panel, x: x + w + 24, y: bottom - 10, w: 0, h: 0, label: `+${first} below`, role: "muted", fs: 12, anchor: "start" });
   if (items.length) out.push({ id: `top:${oid}`, kind: "text", panel: ctx.panel, x: x + w + 24, y: bottom - show * (h + 6) + h / 2, w: 0, h: 0, label: "top", role: "muted", fs: 12, anchor: "start" });
@@ -248,7 +254,7 @@ export function layoutHeap(ctx: Ctx, oid: number, box: Box, base: 0 | 1): Mark[]
     out.push({ id: `he:${oid}:${k}`, kind: "edge", panel: ctx.panel, x: p.x, y: p.y, x2: pos[k].x, y2: pos[k].y, w: 0, h: 0, role: "muted" });
   }
   items.forEach((v, k) => {
-    out.push({ id: ids[k + base], kind: "circle", panel: ctx.panel, x: pos[k].x - r, y: pos[k].y - r, w: 2 * r, h: 2 * r, label: cellText(ctx.state, v, 6), role: roleOf(ctx, `o:${oid}:${k + base}`), fs: Math.max(10, Math.min(18, r * 0.8)) });
+    out.push({ id: ids[k + base], kind: "circle", panel: ctx.panel, x: pos[k].x - r, y: pos[k].y - r, w: 2 * r, h: 2 * r, label: cellText(ctx.state, v, 6), tip: exactTip(ctx.state, v, cellText(ctx.state, v, 6)), role: roleOf(ctx, `o:${oid}:${k + base}`), fs: Math.max(10, Math.min(18, r * 0.8)) });
   });
   // the backing list sits right under the tree: the heap IS this list
   const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + (depth - 1) * rowH + 24);
@@ -334,7 +340,7 @@ export function layoutMatrix(ctx: Ctx, oid: number, box: Box): Mark[] {
     (row?.items ?? []).slice(0, CAP_GRID).forEach((v, ci) => {
       const x = x0 + ci * (s + 4), y = y0 + ri * (s + 4);
       const role = roleOf(ctx, `o:${oid}:${ri},${ci}`, roleOf(ctx, `o:${oid}:${ri}`));
-      out.push({ id: `m:${oid}:${ri},${ci}`, kind: "rect", panel: ctx.panel, x, y, w: s, h: s, label: s >= 16 ? cellText(ctx.state, v, 4) : undefined, role, fs: Math.max(9, Math.min(30, s * 0.4)) });
+      out.push({ id: `m:${oid}:${ri},${ci}`, kind: "rect", panel: ctx.panel, x, y, w: s, h: s, label: s >= 16 ? cellText(ctx.state, v, 4) : undefined, tip: exactTip(ctx.state, v, s >= 16 ? cellText(ctx.state, v, 4) : undefined), role, fs: Math.max(9, Math.min(30, s * 0.4)) });
       if (!pointed && s >= 20 && role !== "idle" && role !== "visited" && ctx.hl.has(`o:${oid}:${ri},${ci}`)) {
         // Stable IDs let the two axis markers travel between accessed cells.
         axis("col", x + s / 2, y0 + nr * (s + 4) + 8, "▲", true);

@@ -1186,6 +1186,13 @@ function fmt(v: Value | undefined, objs: Map<number, StateView["objects"][number
   if (v.t === "ref") {
     const o = objs.get(v.oid);
     if (!o) return `<object #${v.oid}>`;
+    if (o.kind === "object") {
+      // An instance: its type and fields, never an empty list.
+      const name = o.type?.name ?? "object";
+      if (depth > 1) return `${name} {…}`;
+      const body = o.entries.slice(0, 8).map(([k, x]) => `${k.t === "str" ? k.v : fmt(k, objs, depth + 1)}: ${fmt(x, objs, depth + 1)}`).join(", ");
+      return `${name} {${body}${o.trunc || o.entries.length > 8 ? ", …" : ""}}`;
+    }
     if (depth > 1) return o.kind === "dict" ? "{…}" : "[…]";
     if (o.kind === "dict") {
       const body = o.entries.slice(0, 12).map(([k, x]) => `${fmt(k, objs, depth + 1)}: ${fmt(x, objs, depth + 1)}`).join(", ");
