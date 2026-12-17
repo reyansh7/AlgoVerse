@@ -51,3 +51,28 @@ def test_the_tracer_trusts_only_a_debugger_that_says_calls_are_off():
     assert not _calls_refused(done("auto"))
     assert not _calls_refused([{"kind": "^", "cls": "error", "results": {"msg": "unknown setting"}}])
     assert not _calls_refused([])
+
+
+def test_the_debuggers_convenience_functions_are_not_reads():
+    from algoverse.adapters.gdbmi import stores_into_program
+    assert stores_into_program('$_shell("touch x")')
+    assert stores_into_program("$_strlen(s)")
+    assert not stores_into_program("a[i] + b[j]")
+    assert not stores_into_program("n == $rsp")
+
+
+def test_a_gzip_bomb_is_refused_not_expanded(tmp_path, monkeypatch):
+    import gzip
+
+    from algoverse import standalone
+    from algoverse.standalone import TraceError, read_trace_text
+
+    monkeypatch.setattr(standalone, "_MAX_DECOMPRESSED", 1000)
+    bomb = tmp_path / "x.avtrace.gz"
+    bomb.write_bytes(gzip.compress(b"0" * 5000))
+    import pytest
+    with pytest.raises(TraceError):
+        read_trace_text(bomb)
+    ok = tmp_path / "ok.avtrace.gz"
+    ok.write_bytes(gzip.compress(b"{}\n"))
+    assert read_trace_text(ok) == "{}\n"

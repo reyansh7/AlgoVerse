@@ -97,10 +97,11 @@ _NEW_BLOCK = re.compile(
     r"\s*(?:\[([^\]]+)\])?|(malloc|calloc|realloc)\s*\(([^;]*)\))")
 
 
-def new_blocks(line: str, evaluate) -> list[tuple[str, int]]:
+def new_blocks(line: str, evaluate, unread: list[str] | None = None) -> list[tuple[str, int]]:
     """(expression that will hold the address, size in bytes) for each block ``line`` allocates.
 
-    Read before the line runs; a size that cannot be read is left out.
+    Read before the line runs; a size that cannot be read is left out, and named in ``unread``
+    (a size that reads as zero is a block of no bytes, not an unread one).
     """
     found: list[tuple[str, int]] = []
     for match in _NEW_BLOCK.finditer(line):
@@ -124,6 +125,8 @@ def new_blocks(line: str, evaluate) -> list[tuple[str, int]]:
             size = None
             if values and None not in values:
                 size = values[0] * values[1] if call == "calloc" and len(values) == 2 else values[0]
+        if size is None and unread is not None:
+            unread.append(target)
         if size and size > 0:
             found.append((target, size))
     return found
@@ -1220,6 +1223,8 @@ class GdbSession:
         if running:
             self.ready.clear()  # the program moves, so earlier answers are stale
         assert self.proc is not None and self.proc.stdin is not None
+        if "\n" in command or "\r" in command:  # a second line would be run as a second command
+            raise ValueError("a debugger command cannot contain a line break")
         self.proc.stdin.write((command + "\n").encode("utf-8"))
         self.proc.stdin.flush()
         blob = self._wait_prompt(timeout=timeout)
@@ -2618,6 +2623,7 @@ def trace_native(
 
         blocks_due: list[tuple[int, int, str, int]] = []  # (fr, line, expression, size)
         untracked_alloc = [False]
+        pending_alloc: list[str | None] = [None]
 
         def alloc_gap(why: str) -> None:
             """A block whose lifetime cannot be followed is said so once, not dropped quietly."""
@@ -2657,6 +2663,11 @@ def trace_native(
             if shown_key is None:
                 return None, False  # the key is out of scope at this stop: unreadable, not a hazard
             if is_vector:
+                # The key is read at a later stop than the store ran at (a one-line loop has moved it on):
+                # an index outside the vector is not an element, so nothing is read from it.
+                index, size = _eval_int(evaluate, key_text), _eval_int(evaluate, f"({base})._M_impl._M_finish - ({base})._M_impl._M_start")
+                if index is None or size is None or not 0 <= index < size:
+                    return None, True
                 return _ptr_int(evaluate(f"({base})._M_impl._M_start[{key_text}]")), True
             wanted = parse_gdb_value(shown_key)
             reader = _cxx_hash if "unordered_" in container_type else _cxx_assoc
@@ -3541,10 +3552,17 @@ def trace_native(
                         graph.allocating()
                         here = int(loc_of(top_user).get("l") or 0)
                         fr_here = frames_open.get(last_user_stack[0], 0) if last_user_stack else 0
-                        sized = new_blocks(text, evaluate)
+                        unread: list[str] = []
+                        sized = new_blocks(text, evaluate, unread)
                         blocks_due.extend((fr_here, here, target, size) for target, size in sized)
-                        if len(sized) < len(_NEW_BLOCK.findall(text)):
+                        if unread:
                             alloc_gap("an allocation whose size could not be read before the line ran")
+                        # An allocation that is not ``name = new T`` (``v.push_back(new T)``, ``return new T``,
+                        # ``f(new T)``) has no address to follow. That only misleads once memory is released,
+                        # because only then can an address be reused: so the gap is said when a release happens.
+                        code = re.sub(r'//.*|"(?:\\.|[^"\\])*"', "", text)
+                        if len(_ALLOCATES.findall(code)) > len(_NEW_BLOCK.findall(code)):
+                            pending_alloc[0] = "an allocation whose address is not stored into a variable the tracer can follow"
                     released = released_by(text, evaluate)
                     if released is None and not untracked_release[0]:
                         untracked_release[0] = True
@@ -3553,6 +3571,8 @@ def trace_native(
                             "detail": "memory released inside a one-line loop is not tracked; "
                                       "values read from it afterwards are not the program's",
                         })
+                    if released and pending_alloc[0]:
+                        alloc_gap(pending_alloc[0])
                     for expression in released or []:
                         address = _ptr_int(evaluate(expression))
                         if address and not graph.release(address) and re.search(r"\bdelete\s*\[", text):
@@ -4457,6 +4477,8 @@ _SIDE_EFFECT = re.compile(r"\+\+|--|(?<![=!<>])=(?!=)|\b(?!sizeof\b)[A-Za-z_]\w*
 # What the debugger would store into the program: ``++``, ``--``, ``=`` and the
 # compound assignments (but not ``==``, ``!=``, ``<=``, ``>=``).
 _STORES = re.compile(r"\+\+|--|<<=|>>=|(?<![=!<>])=(?!=)")
+# GDB convenience functions (``$_shell(...)``, ``$_strlen(...)``) run in the debugger, not in a read of memory.
+_CONVENIENCE_CALL = re.compile(r"\$\w*\s*\(")
 
 
 def stores_into_program(expr: str) -> bool:
@@ -4465,7 +4487,7 @@ def stores_into_program(expr: str) -> bool:
     Function calls are refused by ``may-call-functions off``; this is the other half:
     ``-data-evaluate-expression "i++"`` or ``"$x = 1"`` runs in the debugger itself.
     """
-    return bool(_STORES.search(expr))
+    return bool(_STORES.search(expr) or _CONVENIENCE_CALL.search(expr))
 
 
 def reads_only(expr: str) -> bool:
@@ -4680,6 +4702,8 @@ def _rust_hashmap_entries(evaluate, name: str) -> list[tuple[Any, Any]] | None:
 def _redirect_path(path: Path) -> str:
     """``path`` as written after ``<`` or ``>``."""
     text = str(path.resolve()).replace("\\", "/").replace('"', "")
+    if "\n" in text or "\r" in text:  # the debugger would read what follows as another command
+        raise ValueError("a path with a line break cannot be given to the debugger")
     return '"' + re.sub(r"([$`])", r"\\\1", text) + '"'
 
 

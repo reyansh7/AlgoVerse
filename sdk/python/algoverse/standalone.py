@@ -9,6 +9,7 @@ are created when the file is opened.
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import re
 from pathlib import Path
@@ -41,15 +42,22 @@ def require_studio() -> Path:
     return d
 
 
+_MAX_DECOMPRESSED = 512 * 1024 * 1024
+
+
 def read_trace_text(path: Path) -> str:
     if not path.is_file():
         raise TraceError(f"file not found: {path}")
     data = path.read_bytes()
     if data.startswith(b"\x1f\x8b") or path.name.endswith(".gz"):
         try:
-            data = gzip.decompress(data)
-        except OSError as exc:
+            # A few kilobytes can expand to gigabytes: read through a cap, as the hub caps a session.
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+                data = stream.read(_MAX_DECOMPRESSED + 1)
+        except (OSError, EOFError) as exc:
             raise TraceError(f"not a valid gzip recording: {exc}") from exc
+        if len(data) > _MAX_DECOMPRESSED:
+            raise TraceError(f"recording larger than {_MAX_DECOMPRESSED >> 20} MiB once decompressed")
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
