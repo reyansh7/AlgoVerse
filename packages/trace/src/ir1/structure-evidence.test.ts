@@ -395,3 +395,10 @@ test("a node whose only text is empty is drawn blank, not captioned with two quo
   assert.equal(nodeCaption(state, node([[{ t: "str", v: "word" }, { t: "str", v: "" }]])), "");
   assert.equal(nodeCaption(state, node([[{ t: "str", v: "word" }, { t: "str", v: "tea" }]])), "\"tea\"");
 });
+
+test("narration never prints a collection placeholder as if it were a value", () => {
+  for (const name of ["edge-list", "cpp-parent-edges", "trie-words", "lru-evictions", "two-rings"]) {
+    const bad = sentences(name).filter((x) => /= (\{…\}|\[…\])/.test(x));
+    assert.deepEqual(bad.slice(0, 3), [], name);
+  }
+});

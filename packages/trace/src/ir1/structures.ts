@@ -314,7 +314,10 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         const owner = s.objects.get(t0.oid);
         const en = owner?.kind === "object" ? owner.entries.find((e) => e[0].t === "str" && e[0].v === name) : undefined;
         const who = owner?.kind === "object" ? nodeLabel(s, owner) : "object";
-        return { label: "Read", sentence: `Read ${who}.${name}${en ? " = " + short(s, en[1]) : ""}` };
+        // A collection too big to write inline is named, not shown as a placeholder.
+        const shown = en ? short(s, en[1]) : "";
+        const value = en && shown !== "{…}" && shown !== "[…]" ? " = " + shown : "";
+        return { label: "Read", sentence: `Read ${who}.${name}${value}` };
       }
       return { label: "Read", sentence: idx !== undefined ? `Read ${t0 && holderName(s, t0.oid) ? `${holderName(s, t0.oid)}[${idx}]` : `slot ${idx}`} = ${short(s, v)}` : "Read a value" };
     }
