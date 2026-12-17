@@ -278,7 +278,7 @@ export class Engine {
     if (!this.panels.some((p) => p.kind === "string") && this.panels.length < budget && this.tracedString()) {
       this.panels.push({ id: "string:main", kind: "string", oids: [], title: TITLE.string });
     }
-    const inside = this.everHeld(this.panels.filter((p) => p.kind === "graph" || p.kind === "heap").flatMap((p) => p.oids));
+    const inside = this.everHeld(this.panels.filter((p) => p.kind === "graph" || p.kind === "heap" || p.kind === "matrix").flatMap((p) => p.oids));
     for (let i = this.panels.length - 1; i >= 0; i--) if (this.panels[i].kind === "array" && this.panels[i].oids.every((oid) => inside.has(oid))) this.panels.splice(i, 1);
     if (opts.callStack ?? rec.structures.some((s) => s.kind === "call_tree")) this.panels.push({ id: "callstack", kind: "callstack", oids: [], title: TITLE.callstack });
   }

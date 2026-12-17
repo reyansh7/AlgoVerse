@@ -280,3 +280,10 @@ test("a keyed tree node without a value is not named after its type", () => {
   assert.deepEqual(labels.filter((l) => l === "TrieNode"), []);
   assert.equal(labels.filter((l) => l).length, 3, "the three stored words stay");
 });
+
+test("a row of a table is drawn in the table, not again as a list of its own", () => {
+  const engine = engineOf(analysed("lcs-table"))!;
+  const kinds = (engine as unknown as { panels: { kind: string }[] }).panels.map((p) => p.kind);
+  assert.ok(kinds.includes("matrix"), kinds.join(","));
+  assert.equal(kinds.filter((k) => k === "array").length, 0, kinds.join(","));
+});
