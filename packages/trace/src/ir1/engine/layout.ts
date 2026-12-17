@@ -62,6 +62,8 @@ export function short(state: State, v: Value | undefined, max = 10, seen?: Set<n
 /** What a container's cell says. The cell is already a value's place, so a string
  *  needs no quotes unless it would otherwise look empty. */
 export function cellText(state: State, v: Value | undefined, max: number): string {
+  // A cell too narrow for "false" says T or F rather than half a word.
+  if (v?.t === "bool" && max < 5) return v.v ? "T" : "F";
   if (v?.t !== "str" || !v.v.trim()) return short(state, v, max);
   const text = v.v.replace(/\s+/g, " ") + (v.trunc ? "…" : "");
   return text.length > max ? text.slice(0, max - 1) + "…" : text;
@@ -967,7 +969,7 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
 }
 
 /** What a structure needs from the stage. Independent of any one algorithm. */
-export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: number; writes?: number }
+export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: number; writes?: number; /** every cell only ever held one of two values */ flags?: boolean }
 
 const CANVAS_KIND = new Set<PanelKind>(["graph", "tree", "linked_list", "matrix", "heap", "calltree"]);
 const BAND_KIND = new Set<PanelKind>(["array", "string", "queue", "map", "set"]);
@@ -979,7 +981,9 @@ export function structureScore(slot: StageSlot): number {
   const spatial = CANVAS_KIND.has(slot.kind) ? 2.1 : BAND_KIND.has(slot.kind) ? 1 : 0.55;
   // What the algorithm changes is its state; what it only reads is its input, however long.
   const state = slot.writes === undefined || slot.writes > 0 ? 1 : 0.5;
-  return extent * spatial * attention * state;
+  // A table of two-valued flags (used, seen) serves a structure that holds real values.
+  const richness = slot.flags ? 0.4 : 1;
+  return extent * spatial * attention * state * richness;
 }
 
 /**

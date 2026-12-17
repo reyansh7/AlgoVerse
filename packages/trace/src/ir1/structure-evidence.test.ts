@@ -335,3 +335,13 @@ test("the locals of a helper that was called again and again are not panels once
   assert.ok(last.length <= 6, `${last.length} panels at the end: ${last.join(", ")}`);
   assert.ok(last.some((t) => /found/.test(t)), "the answer list is still drawn");
 });
+
+test("a board of real values is drawn full size beside the flag tables that serve it, and none of it is a visit", () => {
+  const a = analysed("java-board-and-flag-tables");
+  assert.ok(!a.steps.some((s) => /Visit a node/.test(s.sentence)), "boolean table writes are not visits");
+  const engine = engineOf(a)!;
+  for (const i of [40, Math.floor(engine.steps.length / 2), engine.steps.length - 1]) {
+    const panel = engine.sceneAt(i).panels.find((p) => /board/.test(p.title) && !p.hidden);
+    assert.ok(panel && panel.h > 100, `board panel at step ${i}: ${JSON.stringify(panel)}`);
+  }
+});

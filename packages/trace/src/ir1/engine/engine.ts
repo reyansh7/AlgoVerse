@@ -1094,8 +1094,31 @@ export class Engine {
   }
 
   /** Allocate space only to live structures. Hidden metadata keeps panel ids stable on seek. */
+  /**
+   * Panels whose cells only ever held two values (flag tables: visited, used, seen). They
+   * are bookkeeping for a structure with richer contents, so they rank below it.
+   */
+  private get flagPanels(): Set<string> {
+    if (this.flagSet) return this.flagSet;
+    const seen = new Map<string, Set<string>>();
+    const take = (oid: number, v: Value | undefined) => {
+      if (!v || v.t === "ref") return;
+      const spec = this.panelOf(oid) ?? (this.rowParent(oid) ? this.panelOf(this.rowParent(oid)![0]) : undefined);
+      if (!spec || (spec.kind !== "matrix" && spec.kind !== "array")) return;
+      const set = seen.get(spec.id) ?? seen.set(spec.id, new Set()).get(spec.id)!;
+      if (set.size < 3) set.add(valueKey(v));
+    };
+    for (const e of this.stream.events) {
+      if (e.k === "obj.new") for (const v of e.snap.items ?? []) take(e.oid, v);
+      else if (e.k === "obj.mut" && e.v) take(e.oid, e.v);
+    }
+    return this.flagSet = new Set([...seen].filter(([, set]) => set.size <= 2).map(([id]) => id));
+  }
+  private flagSet?: Set<string>;
+
   private layoutBoxes(live: PanelSpec[]): Map<string, Box> {
     return packStage(live.map((p) => ({
+      flags: this.flagPanels.has(p.id),
       // A list drawn as the forest its entries make needs the room of a two-dimensional structure.
       id: p.id, kind: p.links ? "heap" : p.kind, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0, writes: p.writes ?? 0,
     })), this.pinned, this.width, this.height);
