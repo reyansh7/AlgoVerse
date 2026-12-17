@@ -67,6 +67,11 @@ import java.util.regex.Pattern;
 
 public class JavaTrace {
     private static final int MAX_STEPS = 20000;
+    /** Arrays read from the program at one stop. Each read is a round trip, and a 2-D array reads one per row. */
+    private static final int MAX_ARRAY_READS = 128;
+    /** Seconds the debugger may spend on a run before the rest of it goes untraced. */
+    private static final double TRACE_BUDGET_S = traceBudget();
+    private int arrayReads = 0;
     /** Instruction steps spent inside one-line loops, under a millisecond each. */
     private static final int MAX_FINE_STEPS = 30000;
     private int fineSteps = 0;
@@ -295,10 +300,13 @@ public class JavaTrace {
                     if (ev instanceof StepEvent step && !atStop(step, erm)) continue;
                     if (ev instanceof MethodEntryEvent || ev instanceof MethodExitEvent || ev instanceof StepEvent) {
                         // Every one of these snapshots the frame, so all of them count.
-                        if (++steps > MAX_STEPS) {
+                        boolean late = (System.nanoTime() - startedAt) / 1e9 > TRACE_BUDGET_S;
+                        if (++steps > MAX_STEPS || late) {
                             capped = true;
                             complete = false;
-                            addGap("max_events", "stopped after " + MAX_STEPS + " debugger events");
+                            addGap("max_events", late
+                                ? "stopped after " + steps + " debugger events: " + (long) TRACE_BUDGET_S + " s of tracing were used"
+                                : "stopped after " + MAX_STEPS + " debugger events");
                             // Let the program finish at full speed.
                             erm.deleteEventRequests(new ArrayList<>(erm.stepRequests()));
                             erm.deleteEventRequests(new ArrayList<>(erm.methodEntryRequests()));
@@ -731,6 +739,7 @@ public class JavaTrace {
     }
 
     private void beginSample(int fr, Location loc) {
+        arrayReads = 0;
         curFr = fr;
         stopLoc = locOf(loc);
         // JDI shows a store only at a later stop. The line this frame was last
@@ -1267,6 +1276,11 @@ public class JavaTrace {
         return items;
     }
 
+    private static double traceBudget() {
+        try { return Double.parseDouble(System.getenv().getOrDefault("ALGOVERSE_TRACE_BUDGET_S", "120")); }
+        catch (NumberFormatException e) { return 120; }
+    }
+
     private boolean langField(Field f) {
         try { return f.declaringType().name().startsWith("java.lang."); }
         catch (Exception e) { return false; }
@@ -1336,6 +1350,11 @@ public class JavaTrace {
             long uid = arr.uniqueID();
             // An array that contains itself is not expanded again.
             if (!expanding.add(uid)) return new Ref(0, arr.referenceType().name());
+            if (++arrayReads > MAX_ARRAY_READS) {
+                expanding.remove(uid);
+                unrecorded("arrays after the first " + MAX_ARRAY_READS + " read at one stop (the rows of a large nested array)");
+                return new Ref(0, arr.referenceType().name());
+            }
             try {
                 Observed observed = new Observed("list", arrayItems(arr), null);
                 observed.total = arr.length();

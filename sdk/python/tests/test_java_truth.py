@@ -256,3 +256,40 @@ def test_lines_that_swap_are_not_stepped_by_statement(tmp_path: Path) -> None:
     assert events[-1]["complete"] is True
     reverse = [e for e in events if e["k"] == "obj.mut" and e["loc"]["l"] == 12]
     assert [e["op"] for e in reverse] == ["set", "set", "set", "set"]
+
+
+# 600 rows of 4: one read of the program per row at every stop.
+TALL = """public class Main {
+  static int[][] grid = new int[600][4];
+  public static void main(String[] args) {
+    for (int i = 0; i < 40; i++) {
+      grid[i][1] = i;
+    }
+    System.out.println(grid[39][1]);
+  }
+}
+"""
+
+
+def test_a_tall_nested_array_is_read_in_part_and_says_so(tmp_path):
+    import time
+    started = time.monotonic()
+    events, proc = record(tmp_path, TALL)
+    assert proc.stdout.split() == [b"39"], proc.stdout
+    gaps = [e["detail"] for e in events if e["k"] == "gap"]
+    assert any("rows of a large nested array" in d for d in gaps), gaps
+    new = [e for e in events if e["k"] == "obj.new" and e["snap"].get("kind") == "list" and e["snap"].get("len") == 600]
+    assert new, "the outer array is still recorded"
+    assert events[-1]["complete"] is False
+    assert time.monotonic() - started < 120
+
+
+def test_a_run_that_uses_up_its_tracing_time_goes_on_untraced(tmp_path, monkeypatch):
+    monkeypatch.setenv("ALGOVERSE_TRACE_BUDGET_S", "2")
+    events, proc = record(tmp_path, PAST_THE_CAP.replace("i < 6000", "i < 200000") % "")
+    assert proc.returncode == 0
+    # What the program prints untraced: the sum, wrapped to a Java int.
+    assert proc.stdout.split() == [str(sum(2 * i for i in range(200000)) % 2**32).encode()], proc.stdout
+    gaps = [e["detail"] for e in events if e["k"] == "gap"]
+    assert any("s of tracing were used" in d for d in gaps), gaps
+    assert events[-1]["complete"] is False
