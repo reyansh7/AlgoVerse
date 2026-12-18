@@ -174,6 +174,7 @@ public class JavaTrace {
     private boolean capped = false;
     private boolean failed = false;  // the tracer itself threw and stopped following
     private boolean incomplete = false;
+    private boolean anotherThreadReported = false;
     private String sourceNameLower;
 
     public JavaTrace(Path outPath, Path sourcePath, String mainClass, String classPath, List<String> userArgs, Path stdinPath, boolean interactive)
@@ -319,7 +320,12 @@ public class JavaTrace {
                         gating = false;
                         continue;
                     }
-                    if (ev instanceof LocatableEvent le && mainThread != null && !mainThread.equals(le.thread())) gating = false;
+                    if (ev instanceof LocatableEvent le && mainThread != null && !mainThread.equals(le.thread())
+                            && !(ev instanceof BreakpointEvent atExit && atExit.request() == exitRequest)) {
+                        // Another thread's call put on the main lane would read as main leaving and being entered again.
+                        anotherThread();
+                        continue;
+                    }
                     if (ev instanceof BreakpointEvent bp) {
                         if (bp.request() == exitRequest) {
                             onExit(bp.thread());
@@ -457,7 +463,7 @@ public class JavaTrace {
         // A thread started before this stop (by a static initializer, say) sends no ThreadStart event later.
         try {
             for (ThreadReference other : thread.virtualMachine().allThreads()) {
-                if (!other.equals(thread) && !inSystemGroup(other)) gating = false;
+                if (!other.equals(thread) && !inSystemGroup(other)) anotherThread();
             }
         } catch (Exception e) { gating = false; }
         ExceptionRequest er = erm.createExceptionRequest(null, true, true);
@@ -1803,6 +1809,16 @@ public class JavaTrace {
         addEvent("source", "observed", src);
         addEvent("checkpoint", "reconstructed", mapOf("objects", List.of(), "lanes", List.of()));
         addEvent("lane.start", "observed", mapOf("lane", 0, "kind", "main", "name", "main"));
+    }
+
+    /** A second thread of the program's: only the main one is recorded, and no read may be skipped. */
+    private void anotherThread() {
+        gating = false;
+        if (anotherThreadReported) return;
+        anotherThreadReported = true;
+        incomplete = true;
+        addEvent("gap", "observed", mapOf("lane", 0, "reason", "unsupported", "scope", "lanes",
+            "detail", "code run by another thread is not recorded; only what the main thread does is shown"));
     }
 
     private void addGap(String reason, String detail) {

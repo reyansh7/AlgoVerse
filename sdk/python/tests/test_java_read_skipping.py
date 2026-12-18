@@ -181,3 +181,14 @@ def test_a_thread_already_running_before_main_turns_skipping_off(tmp_path):
     assert proc.returncode == 0, proc.stderr
     seen = {json.dumps(e.get("v"), sort_keys=True) for e in events if e["k"] == "var.set" and e.get("name") == "ticks"}
     assert len(seen) >= 4, f"the changing static was recorded with {len(seen)} value(s): it was not re-read"
+
+
+def test_another_threads_calls_are_a_gap_not_part_of_the_main_threads_story(tmp_path):
+    proc, events = _trace(tmp_path, TWO_THREADS, "lanes", every_read=False)
+    assert proc.returncode == 0 and proc.stdout.strip() == "0 46", proc.stderr
+    # main is entered once and returns: the worker's lambda is not a call main made or left for.
+    assert [e["fn"]["name"] for e in events if e["k"] == "frame.enter"] == ["main"]
+    assert [e.get("how") for e in events if e["k"] == "frame.exit"] == ["return"]
+    assert [e["v"]["v"] for e in events if e["k"] == "var.set" and e["name"] == "sum"][-1] == 46
+    assert any(e["k"] == "gap" and e["scope"] == "lanes" for e in events)
+    assert events[-1]["complete"] is False
