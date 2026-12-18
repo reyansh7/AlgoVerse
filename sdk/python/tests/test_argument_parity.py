@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from algoverse.adapters.java import find_java, find_javac
-from test_trace_fidelity import ENV
+from test_trace_fidelity import ENV, needs_cxx
 
 # Spaces, quotes, a tab, backslashes (trailing too), an empty argument, a shell metacharacter and non-ASCII.
 ARGS = ["plain", "two words", 'say "hi"', "x\ty", "back\\slash", "", "trail\\", "a'b", "sp \\", "--flag=1", "$HOME", "a;b", "é"]
@@ -60,7 +60,7 @@ def test_java_receives_the_same_arguments(tmp_path):
     assert _traced(tmp_path, script) == _run([find_java(), "-cp", str(tmp_path / "out"), "Main", *ARGS], tmp_path)
 
 
-@pytest.mark.skipif(shutil.which("g++", path=ENV.get("PATH")) is None, reason="g++ is not available")
+@needs_cxx
 def test_cpp_receives_the_same_arguments(tmp_path):
     script = tmp_path / "args.cpp"
     script.write_text(CPP, encoding="utf-8")
@@ -70,7 +70,8 @@ def test_cpp_receives_the_same_arguments(tmp_path):
     assert _traced(tmp_path, script, args) == _run([str(exe), *args], tmp_path)
 
 
-@pytest.mark.skipif(os.name != "nt" or shutil.which("g++", path=ENV.get("PATH")) is None, reason="a Windows GDB limitation")
+@needs_cxx
+@pytest.mark.skipif(os.name != "nt", reason="a Windows GDB limitation")
 def test_cpp_refuses_an_argument_it_cannot_pass_rather_than_altering_it(tmp_path):
     script = tmp_path / "args.cpp"
     script.write_text(CPP, encoding="utf-8")
