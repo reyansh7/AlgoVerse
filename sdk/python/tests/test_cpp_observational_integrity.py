@@ -239,3 +239,31 @@ def test_a_block_stored_in_a_vector_is_found_from_the_vectors_storage_without_a_
     shown, shown_err, shown_status, events = _traced(tmp_path, VECTOR_ALLOCATION)
     assert (shown, shown_err, shown_status) == (out, err, status)
     assert not _allocation_gaps(events), _allocation_gaps(events)
+
+
+def _allocation_program(body: str) -> str:
+    return (
+        "#include <cstdio>\n#include <cstdlib>\n#include <vector>\n"
+        "struct Node { int val; };\n"
+        "int main() {\n" + body + '\n    puts("done");\n}\n'
+    )
+
+
+# The address of a block allocated straight into a call is stored into no variable the tracer
+# can follow. That matters once memory is released: a later block can reuse the address.
+UNFOLLOWED = {
+    "released": "    std::vector<Node*> nodes;\n    nodes.push_back(new Node{1});\n    delete nodes[0];",
+    "never_released": "    std::vector<Node*> nodes;\n    nodes.push_back(new Node{1});",
+    "empty_blocks": "    int* a = new int[0];\n    void* b = malloc(0);\n    delete[] a;\n    free(b);",
+}
+
+
+@needs_cxx
+@pytest.mark.parametrize("name,gaps", [("released", True), ("never_released", False), ("empty_blocks", False)])
+def test_an_allocation_stored_nowhere_is_a_gap_only_once_memory_is_released(tmp_path, name, gaps):
+    out, _, status, events = _traced(tmp_path, _allocation_program(UNFOLLOWED[name]))
+    assert (out.strip(), status) == ("done", 0)
+    assert bool(_allocation_gaps(events)) is gaps, _allocation_gaps(events)
+    end = next(e for e in reversed(events) if e["k"] == "session.end")
+    if name != "empty_blocks":  # its bare int* and void* locals are a gap of their own
+        assert bool(end.get("complete")) is not gaps, end
