@@ -50,6 +50,7 @@ import com.sun.jdi.request.ThreadStartRequest;
 import java.io.BufferedOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -227,11 +228,15 @@ public class JavaTrace {
         addSession();
         LaunchingConnector conn = Bootstrap.virtualMachineManager().defaultConnector();
         Map<String, Connector.Argument> cargs = conn.defaultArguments();
-        StringBuilder mainVal = new StringBuilder(mainClass);
-        for (String a : userArgs) {
-            mainVal.append(' ').append(quote(a));
-        }
-        cargs.get("main").setValue(mainVal.toString());
+        // JDI builds one command string and splits it again, which loses quotes, tabs and empty arguments.
+        // The main class and the program's arguments go through an @argument file the java launcher reads itself.
+        Path argFile = Files.createTempFile("algoverse-args", ".txt");
+        argFile.toFile().deleteOnExit();
+        StringBuilder lines = new StringBuilder(mainClass).append('\n');
+        for (String a : userArgs) lines.append(argFileQuote(a)).append('\n');
+        Files.write(argFile, lines.toString().getBytes(Charset.forName(System.getProperty("native.encoding", Charset.defaultCharset().name()))));
+        String at = "@" + argFile;
+        cargs.get("main").setValue(at.indexOf(' ') < 0 ? at : "\"" + at + "\"");
         String cpArg = classPath.contains(" ") ? "\"" + classPath + "\"" : classPath;
         cargs.get("options").setValue("-cp " + cpArg);
         cargs.get("suspend").setValue("true");
@@ -2082,9 +2087,10 @@ public class JavaTrace {
         try { return v.type().name(); } catch (Exception e) { return "array"; }
     }
 
-    private static String quote(String s) {
-        if (s.indexOf(' ') < 0 && s.indexOf('"') < 0) return s;
-        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    /** One argument as a java @argument file spells it: quoted, with its escapes. */
+    private static String argFileQuote(String s) {
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+            .replace("\t", "\\t").replace("\f", "\\f") + "\"";
     }
 
     private static String sha256(String text) throws Exception {
