@@ -1216,7 +1216,8 @@ class GdbSession:
             groups.append([])
         return groups
 
-    def cli(self, command: str, *, running: bool = False, timeout: float = 8.0) -> list[dict[str, Any]]:
+    def cli(self, command: str, *, running: bool = False, timeout: float = 8.0,
+            encoding: str = "utf-8") -> list[dict[str, Any]]:
         """Send a GDB CLI command (needed on GDB 7.6, which lacks some MI catch commands)."""
         if command == "run" or command.startswith("run "):
             self.launched = True
@@ -1225,7 +1226,7 @@ class GdbSession:
         assert self.proc is not None and self.proc.stdin is not None
         if "\n" in command or "\r" in command:  # a second line would be run as a second command
             raise ValueError("a debugger command cannot contain a line break")
-        self.proc.stdin.write((command + "\n").encode("utf-8"))
+        self.proc.stdin.write((command + "\n").encode(encoding, "replace"))
         self.proc.stdin.flush()
         blob = self._wait_prompt(timeout=timeout)
         recs, leftover = self._split(blob)
@@ -1673,7 +1674,8 @@ def trace_native(
         if argv:
             # Spaces in args are rare in our fixtures; quote each.
             quoted = " ".join(_mi_quote(a) for a in argv)
-            sess.cmd(f"-exec-arguments {quoted}")
+            # A Windows program reads argv in the system code page, as it does file names.
+            sess.cmd(f"-exec-arguments {quoted}", encoding=FILE_NAME_ENCODING)
         if exception_kind == "cpp":
             # GDB 16 accepts -catch-throw; MinGW GDB 7.6.1 does not
             # ("Undefined MI command") but the CLI form works.
@@ -1782,7 +1784,8 @@ def trace_native(
             sess.cli("set startup-with-shell on")
             sess.relayed = True
             # ``run`` replaces the argument list, so the arguments go with it.
-            recs = sess.cli(f"run {_run_arguments(argv)}{redirects}", running=True, timeout=run_timeout)
+            recs = sess.cli(f"run {_run_arguments(argv)}{redirects}", running=True, timeout=run_timeout,
+                            encoding=FILE_NAME_ENCODING)
         else:
             recs = sess.cmd("-exec-run", running=True, timeout=run_timeout)
         code = _exit_from(recs)
