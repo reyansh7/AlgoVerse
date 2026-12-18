@@ -82,3 +82,16 @@ Status words: **open**, **fixed (local)** (fix and regression test in the branch
 | Tree, graph (UX audit) | Trie nodes whose only text is empty are drawn blank, not `""`; tree edge letters sit beside their links; pointer labels sit beside round nodes instead of over their child links; graph nodes are inset from the lane border; two-way arrows are spaced for both heads; links are drawn at 3:1 contrast. Checked in real Chromium screenshots (desktop). |
 | Not changed, with reason | A third "changing list" band under the canvas (two layout tests deliberately keep read-only arrays compact: reverted). Mobile stage height (a taller stage pushed the play button out of the viewport and failed the m6 mobile check: reverted; mobile is deprioritised). Inspector drawer re-layout (needs the engine to be given the stage's real aspect ratio: open). `prefers-color-scheme` already honoured unless a stored or booted theme overrides it (audit finding not a defect). |
 | Performance | `reachableFrom` no longer allocates per object (unmeasured). C++ throughput unchanged (see D23 above). |
+
+## Independent code and security review (diff from b9bd106; reviewers are subagents of this session, not GrokBot)
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| Java: a thread started before the main breakpoint (static initializer) sends no ThreadStart event, so read skipping stayed on and missed its writes | Important | fixed: threads already running outside the JVM's own groups switch skipping off; the test fails without the fix (full reads recorded 11 values of the changing static, skipping 3) |
+| C++: `push_back(new T)`, `return new T`, `f(new T)` register no block and raised no gap; after a release their addresses can be reused and freed memory read as live, with `complete: true` | Important | fixed: an allocation not stored as `name = new T` is remembered and becomes a gap at the first release (a program that never releases memory cannot reuse an address) |
+| C++: `new T[0]` / `malloc(0)` raised a false gap; a vector store's index was read after the loop had moved it | Important / nit | fixed |
+| Tooltips spelled booleans the Python way in Java and C++; cursor cut dropped names after a keyword argument; a holder name could come from a far outer frame; failed Java snapshot treated as heap-clean | nit | fixed |
+| Recorded visit order uses whole-recording growth counts (`order += layer` can lose its numbering); every seen object is re-stamped after a gated Java stop; `int*` members are opaque with no gap | nit | open, recorded |
+| Security: any `v*` tag on any commit could publish | Medium | workflow now refuses a tag not on `main`. Owner must also confirm the `pypi` environment has required reviewers and a tag ruleset |
+| Security: newline in a `--stdin` file name reached GDB; `$_shell(...)`-style calls not refused; unbounded gzip; `javac` read a file name as an option; unbounded class-file method length | Low | fixed |
+| Security: legacy viewer `POST /api/load-trace` needs no token; hub has no connection timeout; SSE framing trusts producer lines; build actions are tag-pinned, not SHA-pinned; `quote()` in the Java launcher may split arguments containing tabs or quotes | Low / suspected | open, recorded |
