@@ -112,13 +112,19 @@ CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 
 
 def spawn_kwargs(*, breakaway: bool = True) -> dict:
-    """Popen options: no console, survives the traced process, still idle-reaped."""
+    """Popen options for the background hub.
+
+    CREATE_NO_WINDOW is ignored when combined with DETACHED_PROCESS, so a
+    console subsystem interpreter still flashes a window. The hub is not an
+    interactive program: no console, a new process group, and (when asked)
+    breakaway from the caller's job so the IDE does not reap it. Traced
+    programs and debuggers do not use this helper.
+    """
     kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL,
                 "close_fds": True}
     if sys.platform == "win32":
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-        flags |= getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
         if breakaway:
             flags |= CREATE_BREAKAWAY_FROM_JOB
         kw["creationflags"] = flags

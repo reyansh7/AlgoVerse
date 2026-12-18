@@ -62,6 +62,7 @@ User interfaces MUST make the distinction visible (e.g. a marker on inferred/ann
 
 ### Session and sources
 - `session` (header, `seq` 0): `schema` = `"algoverse.ir"`, `version` = `"1.0"`, `session` (UUID), `created` (RFC 3339 with offset), `producer` `{lang, runtime, adapter, adapter_version, backend, capabilities[]}`, `clock` `{unit:"ns", kind:"monotonic"}`, `requires[]` (feature names a reader MUST support, empty in 1.0), `options` (capture options), `limits` (`max_events`, `max_bytes`, value bounds), `entry` (display name).
+  - `capabilities` value `loc:statement`: each `var.set` / `var.del` `loc` names the line of the statement that did the store, not the next stop. Readers use it as observed (moving a continuation line to its statement's first line). Without it, readers may search back for the causal line.
 - `source`: `{fid, path, sha256, lang, text?}`. MUST precede the first `loc` that references `fid`. `text` MAY be omitted (e.g. redaction); readers then show "source unavailable".
 - `session.end`: `{outcome, complete, events, dropped}`. `events` = number of lines in the stream including the header and this line. `outcome` ∈ `return | exception | timeout | cancelled | tracer_error | detached`. `complete` is false if any `gap` occurred.
 

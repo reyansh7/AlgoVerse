@@ -10,6 +10,22 @@ import type { IrEvent } from "./types";
 
 export interface CursorSource { text?: string }
 
+/** `int `, `final var `, `const auto& `: what may precede a name a statement declares and assigns. */
+const DECLARED = "(?:(?:final|const|static|unsigned)[ \\t]+)*(?:[A-Za-z_][\\w:]*(?:<[^=;\\n]*>)?(?:\\[\\])*[ \\t]*[&*]?[ \\t]+)?";
+/** The right-hand side of an assignment, cut at a second declarator (`int v = e[0], nd = d + 1`) but never inside
+ *  brackets, so a keyword argument (`sorted(xs, key=lo)`) keeps what follows it. */
+function rhsOf(text: string): string {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") depth--;
+    else if (c === "," && depth === 0 && /^,[ \t]*[A-Za-z_]\w*[ \t]*=(?!=)/.test(text.slice(i))) return text.slice(0, i);
+  }
+  return text;
+}
+const assignment = () => new RegExp(`^[ \\t]*${DECLARED}([A-Za-z_]\\w*)[ \\t]*(?:[-+*\\/%]|\\/\\/)?=(?!=)[ \\t]*([^\\n#]+)`, "gm");
+
 export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSource>, extraSeqMax = 0): string[] {
   const stats = new Map<string, { n: number; min: number; max: number }>();
   let seqMax = extraSeqMax;
@@ -36,12 +52,14 @@ export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSourc
   for (const src of srcs) {
     if (!src.text) continue;
     for (const m of src.text.matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of ids(m[1])) subscripted.add(id[0]);
+    for (const m of src.text.matchAll(/\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of ids(m[1])) subscripted.add(id[0]);
+    for (const [bound, iter] of loopBounds(src.text)) if (subscripted.has(iter)) subscripted.add(bound);
   }
   // One-hop derivation: `mid = (lo + hi) // 2` makes lo and hi indices when mid indexes (two hops).
   const assigns: [string, string[]][] = [];
   for (const src of srcs) {
     if (!src.text) continue;
-    for (const m of src.text.matchAll(/^[ \t]*([A-Za-z_]\w*)[ \t]*(?:[-+*\/%]|\/\/)?=(?!=)[ \t]*([^\n#]+)/gm)) assigns.push([m[1], [...ids(m[2])].map((x) => x[0])]);
+    for (const m of src.text.matchAll(assignment())) assigns.push([m[1], [...ids(rhsOf(m[2]))].map((x) => x[0])]);
   }
   for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) if (subscripted.has(lhs)) for (const r of rhs) subscripted.add(r);
   // A bound that did not move on this run is still a cursor when the source can
@@ -85,8 +103,116 @@ export function cursorTargets(sources: Iterable<CursorSource>): Map<string, Set<
     for (const m of src.text.matchAll(/([A-Za-z_]\w*)((?:[ \t]*\[[^\[\]\n]+\])+)/g)) {
       for (const sub of m[2].matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of ids(sub[1])) add(id, m[1]);
     }
-    for (const m of src.text.matchAll(/^[ \t]*([A-Za-z_]\w*)[ \t]*(?:[-+*\/%]|\/\/)?=(?!=)[ \t]*([^\n#]+)/gm)) assigns.push([m[1], ids(m[2])]);
+    for (const m of src.text.matchAll(/([A-Za-z_]\w*)\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of ids(m[2])) add(id, m[1]);
+    for (const [bound, iter] of loopBounds(src.text)) { const t = out.get(iter); if (t) for (const b of t) add(bound, b); }
+    for (const m of src.text.matchAll(assignment())) assigns.push([m[1], ids(rhsOf(m[2]))]);
   }
   for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) { const t = out.get(lhs); if (t) for (const r of rhs) for (const b of t) add(r, b); }
+  return out;
+}
+
+/**
+ * Evidence-backed index windows: pairs that co-occur in a slice, substring,
+ * two-pointer while, or a for-loop whose bounds are both identifiers
+ * (`for (i = l; i <= r; i++)` → window l..r). Names are captions only — the
+ * pair must appear in the executed source. Lifetime is decided at draw time
+ * (both ints in bounds).
+ */
+export function discoverWindows(sources: Iterable<CursorSource>): [string, string][] {
+  const seen = new Set<string>();
+  const out: [string, string][] = [];
+  const add = (a: string, b: string) => {
+    if (!a || !b || a === b) return;
+    const key = a < b ? `${a}\0${b}` : `${b}\0${a}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push([a, b]);
+  };
+  const onlyId = (s: string) => {
+    const t = s.trim();
+    return /^[A-Za-z_]\w*$/.test(t) ? t : null;
+  };
+  for (const src of sources) {
+    if (!src.text) continue;
+    for (const m of src.text.matchAll(/\[[ \t]*([A-Za-z_]\w*)[ \t]*:[ \t]*([A-Za-z_]\w*)[ \t]*\]/g)) add(m[1], m[2]);
+    for (const m of src.text.matchAll(/\.(?:substring|slice|substr)\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)/g)) add(m[1], m[2]);
+    // Two-pointer scans: inclusive (<=) or exclusive (<) bounds.
+    for (const m of src.text.matchAll(/while\s*\(?\s*([A-Za-z_]\w*)\s*<=\s*([A-Za-z_]\w*)/g)) add(m[1], m[2]);
+    for (const m of src.text.matchAll(/while\s*\(?\s*([A-Za-z_]\w*)\s*<\s*([A-Za-z_]\w*)/g)) add(m[1], m[2]);
+    // C/Java for-loop window: both ends must be bare identifiers (not `n - 1`).
+    for (const m of src.text.matchAll(/for\s*\([^;]*?([A-Za-z_]\w*)\s*=\s*([^;]+);\s*\1\s*(?:<=|<)\s*([^;]+);/g)) {
+      const lo = onlyId(m[2]);
+      const hi = onlyId(m[3]);
+      if (lo && hi) add(lo, hi);
+    }
+    // Python: for i in range(lo, hi) — same window when both are identifiers.
+    for (const m of src.text.matchAll(/for\s+[A-Za-z_]\w*\s+in\s+range\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)/g)) {
+      add(m[1], m[2]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Pairs a `while a <= b` loop tests: both ends belong to the range, so `a > b`
+ * is an empty range and everything outside it is out of play.
+ */
+export function inclusiveWindows(sources: Iterable<CursorSource>): Set<string> {
+  const out = new Set<string>();
+  for (const src of sources) {
+    for (const m of (src.text ?? "").matchAll(/while\s*\(?\s*([A-Za-z_]\w*)\s*<=\s*([A-Za-z_]\w*)\s*[):&|]/g)) out.add(`${m[1]}\0${m[2]}`);
+  }
+  return out;
+}
+
+/**
+ * Whether the text shows `array` being compared at exactly the positions the
+ * bounds name: `a[mid]` with `mid` worked out from `lo` or `hi`. An offset
+ * (`a[mid - 1]`) means the bounds count differently from the slots.
+ */
+const indexed = new Map<string, boolean>();
+/** The answer depends on the text alone, and every frame of a scrub asks again. */
+export function boundsIndex(text: string, array: string, lo: string, hi: string): boolean {
+  const key = `${array}\0${lo}\0${hi}\0${text}`;
+  let hit = indexed.get(key);
+  if (hit === undefined) {
+    if (indexed.size >= 256) indexed.clear();
+    indexed.set(key, hit = comparesAtBounds(text, array, lo, hi));
+  }
+  return hit;
+}
+
+function comparesAtBounds(text: string, array: string, lo: string, hi: string): boolean {
+  if (![array, lo, hi].every((n) => /^[A-Za-z_]\w*$/.test(n))) return false;
+  const near = new Set([lo, hi]);
+  for (const m of text.matchAll(new RegExp(`\\b([A-Za-z_]\\w*)\\s*=(?!=)[^;\\n]*\\b(?:${lo}|${hi})\\b`, "g"))) near.add(m[1]);
+  const mentions = (s: string) => [...near].some((n) => new RegExp(`\\b${n}\\b`).test(s));
+  let direct = false;
+  for (const line of text.split("\n")) {
+    const compared = /^\s*(?:\}\s*)?(?:else\s+)?(?:if|elif|while)\b/.test(line);
+    for (const m of line.matchAll(new RegExp(`(?<![\\w.])${array}\\[([^\\[\\]]+)\\]`, "g"))) {
+      const index = m[1].trim();
+      if (!mentions(index)) continue;
+      if (!near.has(index)) return false;
+      if (compared) direct = true;
+    }
+  }
+  return direct;
+}
+
+/**
+ * Bounds of a loop whose variable is later used as an index.
+ * `for i in range(lo, hi)` and `for (i = lo; i <= hi; i++)`.
+ * The names are whatever the source writes, not a fixed vocabulary.
+ */
+function loopBounds(text: string): [string, string][] {
+  const out: [string, string][] = [];
+  const ids = (s: string) => [...s.replace(/[A-Za-z_]\w*\s*\(/g, " ").matchAll(/[A-Za-z_]\w*/g)].map((m) => m[0]);
+  for (const m of text.matchAll(/for\s+([A-Za-z_]\w*)\s+in\s+range\s*\(([^)]*)\)/g)) {
+    for (const id of ids(m[2])) if (id !== m[1]) out.push([id, m[1]]);
+  }
+  for (const m of text.matchAll(/for\s*\([^;]*?([A-Za-z_]\w*)\s*=\s*([^;]+);\s*\1\s*(?:<=|<|>=|>)\s*([^;]+);/g)) {
+    for (const id of [...ids(m[2]), ...ids(m[3])]) if (id !== m[1]) out.push([id, m[1]]);
+  }
   return out;
 }

@@ -74,7 +74,7 @@ _RESUME = dis.opmap.get("RESUME")
 
 
 class SettraceBackend(MonitoringBackend):
-    capabilities = ["frames", "lines", "branches", "var.set", "obj.mut:reconstructed", "exceptions",
+    capabilities = ["frames", "lines", "branches", "var.set", "obj.mut:reconstructed", "exceptions", "loc:statement",
                     "exc.reraise:reconstructed"]
     BACKEND_NAME = "settrace"
 
@@ -220,7 +220,8 @@ class SettraceBackend(MonitoringBackend):
 
     def stop(self, attach_frame=None) -> None:
         was_active = self.active
-        if attach_frame is not None and self._installed and not self.failed:
+        # A timeout detaches from another thread, which cannot uninstall: after any limit the frame has not returned.
+        if attach_frame is not None and self._installed and not self.failed and not self.stopped_for_limit:
             st = self.frames.pop(id(attach_frame), None)
             if st is not None:
                 try:
@@ -329,7 +330,9 @@ class SettraceBackend(MonitoringBackend):
                         backend._reraise_into_handler(st, frame)
                     if st.line is not None:
                         backend._mark(st)
+                        st.next_line = frame.f_lineno
                         backend._flush(st, frame)
+                        st.next_line = None
                     ln = frame.f_lineno
                     st.line = ln
                     if lines_on[0]:

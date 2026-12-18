@@ -10,3 +10,10 @@ export function framesForInspector<T extends { implicit?: boolean }>(
   if (prevHasUser || lostEverything) return { frames: previous, returned: true };
   return { frames: current, returned: false };
 }
+
+/** Which earlier event to take frames from. A run ends with events that follow
+ *  the last return, so one event back can already have no frame at all. */
+export function inspectorLookback(at: (seq: number) => { k: string } | undefined, seq: number, framed: boolean): number {
+  if (!framed) for (let q = seq; q > 1; q--) if (at(q)?.k === "frame.exit") return q - 1;
+  return seq - 1;
+}

@@ -1,0 +1,21 @@
+{"seq":0,"k":"session","t":0,"p":"observed","schema":"algoverse.ir","version":"1.0","session":"756e9a9e-aa06-4db4-996b-b20792fb6327","created":"2026-12-16T15:55:19.433+05:30","producer":{"lang":"python","runtime":"cpython 3.13.11","adapter":"algoverse-python","adapter_version":"0.2.0b1","backend":"sys.monitoring","capabilities":["frames","lines","branches","var.set","obj.mut:reconstructed","exceptions","loc:statement"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":2000000,"values":{"depth":3,"items":1000,"str_len":200},"max_bytes":200000000},"entry":"multi.py"}
+{"seq":1,"k":"checkpoint","t":36607300,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":2,"k":"lane.start","t":36645900,"p":"observed","lane":0,"kind":"main","name":"MainThread","native":32656}
+{"seq":3,"k":"source","t":41720100,"p":"observed","fid":1,"path":"/workspace/owner/multi.py","sha256":"42815fd11c7941a185289fcc06ba2baeed1b5c09cd63fa884fda77330b2113c6","lang":"python","text":"def f(a, b):\n    if (\n        a[0] > 0\n        and b[0] > 0\n    ):\n        return 1\n    return 0\n\nprint(f([1, 2], [3, 4]))\n"}
+{"seq":4,"k":"frame.enter","t":42186100,"p":"observed","lane":0,"fr":1,"fn":{"name":"<module>","qualname":"<module>","fid":1,"line":1,"implicit":true},"args":[]}
+{"seq":5,"k":"line","t":42192100,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":1}}
+{"seq":6,"k":"var.set","t":42213700,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":1},"scope":"global","name":"f","v":{"t":"opaque","type":"function"}}
+{"seq":7,"k":"line","t":42216800,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9}}
+{"seq":8,"k":"obj.new","t":42487000,"p":"observed","oid":1,"gen":1,"type":{"name":"list","module":"builtins","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":1},{"t":"int","v":2}],"len":2}}
+{"seq":9,"k":"obj.new","t":42497400,"p":"observed","oid":2,"gen":1,"type":{"name":"list","module":"builtins","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":3},{"t":"int","v":4}],"len":2}}
+{"seq":10,"k":"frame.enter","t":42499500,"p":"observed","lane":0,"fr":2,"fn":{"name":"f","qualname":"f","fid":1,"line":1},"args":[{"name":"a","v":{"t":"ref","oid":1}},{"name":"b","v":{"t":"ref","oid":2}}],"parent":1}
+{"seq":11,"k":"line","t":42503000,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3}}
+{"seq":12,"k":"branch","t":42507800,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3},"dir":"not_taken","x":{"py":{"jump_if":false}}}
+{"seq":13,"k":"line","t":42511300,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4}}
+{"seq":14,"k":"branch","t":42513200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"dir":"not_taken","x":{"py":{"jump_if":false}}}
+{"seq":15,"k":"line","t":42515200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":6}}
+{"seq":16,"k":"frame.exit","t":42518700,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":1}}
+{"seq":17,"k":"frame.exit","t":42565600,"p":"observed","lane":0,"fr":1,"how":"return","v":{"t":"none"}}
+{"seq":18,"k":"lane.end","t":42646100,"p":"observed","lane":0}
+{"seq":19,"k":"x-io","t":42659100,"p":"observed","stream":"stdout","text":"1\n","bytes":2}
+{"seq":20,"k":"session.end","t":42664600,"p":"observed","outcome":"return","complete":true,"events":21,"dropped":0}

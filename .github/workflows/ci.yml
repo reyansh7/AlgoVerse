@@ -93,7 +93,14 @@ jobs:
         run: Add-Content $env:GITHUB_ENV "ALGOVERSE_TOOLCHAIN_DIR=${{ steps.msys2.outputs.msys2-location }}"
       - name: Install g++ and gdb
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+        run: |
+          # ubuntu-latest (26.04) images can ship a Microsoft apt source that 403s
+          # and fails `apt-get update` before g++/gdb install.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+                     /etc/apt/sources.list.d/msprod.list \
+                     /etc/apt/sources.list.d/azure-cli.list 2>/dev/null || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ gdb
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -146,7 +153,12 @@ jobs:
           distribution: temurin
           java-version: "25"
       - name: Install g++ and gdb
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+                     /etc/apt/sources.list.d/msprod.list \
+                     /etc/apt/sources.list.d/azure-cli.list 2>/dev/null || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ gdb
       - name: Install SDK
         run: python -m pip install -e "./sdk/python[dev]"
       - name: Toolchain report
@@ -185,7 +197,12 @@ jobs:
           distribution: temurin
           java-version: "25"
       - name: Install g++ and gdb
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+                     /etc/apt/sources.list.d/msprod.list \
+                     /etc/apt/sources.list.d/azure-cli.list 2>/dev/null || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ gdb
       - name: Install SDK
         run: python -m pip install -e "./sdk/python[dev]"
       - name: Toolchain report
@@ -267,7 +284,12 @@ jobs:
           npm run build
       # Some specs record a C++ program, and some replay a recorded fixture.
       - name: Install g++ and gdb
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends g++ gdb
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list \
+                     /etc/apt/sources.list.d/msprod.list \
+                     /etc/apt/sources.list.d/azure-cli.list 2>/dev/null || true
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ gdb
       - name: Record the fixtures
         working-directory: studio
         run: npm run fixtures

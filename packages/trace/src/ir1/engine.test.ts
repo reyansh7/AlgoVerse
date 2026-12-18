@@ -155,8 +155,10 @@ test("Studio scene selection: each M5 layout family reaches the engine from a re
     assert.ok(eng, `${name}: engine not registered`);
     for (const s of a.steps) if (s.scene === "structures") assert.ok(s.es >= 0 && s.es < eng.steps.length);
   }
-  // queue-driven graph walks keep the M2 graph scene
-  assert.equal(analyse(load(join(FIX, "bfs-grid.avtrace"))).scene, "graph");
+  // queue-driven graph walks use the Engine planner (structures + graph panel)
+  const bfs = analyse(load(join(FIX, "bfs-grid.avtrace")));
+  assert.equal(bfs.scene, "structures");
+  assert.ok(bfs.engine?.panels.some((p) => p.kind === "graph"), JSON.stringify(bfs.engine?.panels));
 });
 
 test("a list of a shared list and a dict that points at it share one stage", () => {

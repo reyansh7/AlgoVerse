@@ -10,7 +10,10 @@ export type ToWorker =
   | { type: "v0"; json: string }
   | { type: "state"; id: number; seq: number; evidence?: number[] }
   | { type: "events"; id: number; from: number; to: number }
-  | { type: "scenes"; id: number; ver: number; steps: number[]; pinned?: string[] };
+  | { type: "scenes"; id: number; ver: number; steps: number[]; pinned?: string[] }
+  | { type: "grain"; grain: "semantic" | "detailed" | "raw" }
+  /** Plan another page of a recording with more steps than one plan holds. */
+  | { type: "page"; from: number | "end" };
 
 export interface DiagView {
   level: string;
@@ -37,7 +40,8 @@ export interface Snapshot {
   header: SessionHeader | null;
   sources: { fid: number; path: string; text?: string }[];
   received: number;
-  complete: boolean;
+  /** the stream is over; whether the recording covers the run is analysis.complete */
+  ended: boolean;
   corrupt: boolean;
   problems: string[];
   diags?: DiagView[];

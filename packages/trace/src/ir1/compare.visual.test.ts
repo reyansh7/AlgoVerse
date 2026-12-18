@@ -61,6 +61,74 @@ function compares(eng: Engine) {
   return eng.steps.filter((s) => s.primitive === "compare");
 }
 
+function grid(source: string, stops: number[], lang = "java") {
+  let seq = 1;
+  const ref = (oid: number) => ({ t: "ref", oid });
+  const int = (v: number) => ({ t: "int", v });
+  const list = (oid: number, items: unknown[]) => ev(seq++, { k: "obj.new", oid, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: items.length, items } });
+  const lines = [
+    ev(seq++, { k: "source", fid: 1, path: "scan", sha256: "0", lang, text: source }),
+    list(2, [int(0), int(1)]), list(3, [int(1), int(1)]), list(1, [ref(2), ref(3)]),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "scan", fid: 1, line: 1 }, args: [{ name: "board", v: ref(1) }] }),
+    ev(seq++, { k: "var.set", fr: 1, name: "board", scope: "local", v: ref(1) }),
+  ];
+  for (const row of stops) {
+    lines.push(ev(seq++, { k: "var.set", fr: 1, name: "row", scope: "local", v: int(row) }));
+    lines.push(ev(seq++, { k: "line", fr: 1, loc: { f: 1, l: 1 } }));
+  }
+  const s = stream(lines);
+  return new Engine(s, recognize(s));
+}
+
+test("one stop expands to reached predicates with exact locations, evidence and reversible cell movement", () => {
+  const eng = grid("if (board[row][0] == 0\n || (row > 0 && board[row - 1][1] == 1)) {\n continue;\n}", [0, 1]);
+  const steps = eng.steps.filter((s) => s.op?.decision);
+  assert.deepEqual(steps.map((s) => [s.line, s.op?.targets[0].path, s.op?.decision?.effect]), [
+    [1, [0, 0], "continue"], [1, [1, 0], "check next condition"], [2, [0, 1], "continue"],
+  ]);
+  assert.equal(steps[2].op?.decision?.confirmed, false);
+  assert.deepEqual(steps[1].evidence, steps[2].evidence);
+  const last = eng.sceneAt(steps[2].i);
+  assert.ok(last.marks.some((m) => m.id === "m:1:0,1" && m.role === "match"));
+  const prior = eng.sceneAt(steps[1].i);
+  assert.ok(prior.marks.some((m) => m.id === "m:1:1,0" && m.role === "differ"));
+  assert.notEqual(prior.marks.find((m) => m.id === "axis:1:col")?.x, last.marks.find((m) => m.id === "axis:1:col")?.x);
+  assert.deepEqual(eng.sceneAt(steps[2].i), last);
+});
+
+test("a deciding scalar guard does not attach continue to an earlier cell compare", () => {
+  // board[0][0] == 0 is false (cell holds 1); row > 0 decides continue but has no visual target.
+  let seq = 1;
+  const ref = (oid: number) => ({ t: "ref", oid });
+  const int = (v: number) => ({ t: "int", v });
+  const list = (oid: number, items: unknown[]) => ev(seq++, { k: "obj.new", oid, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: items.length, items } });
+  const source = "if (board[0][0] == 0 || row > 0) {\n continue;\n}";
+  const lines = [
+    ev(seq++, { k: "source", fid: 1, path: "scan", sha256: "0", lang: "java", text: source }),
+    list(2, [int(1), int(1)]), list(3, [int(1), int(1)]), list(1, [ref(2), ref(3)]),
+    ev(seq++, { k: "frame.enter", fr: 1, lane: 0, fn: { name: "scan", fid: 1, line: 1 }, args: [{ name: "board", v: ref(1) }] }),
+    ev(seq++, { k: "var.set", fr: 1, name: "board", scope: "local", v: ref(1) }),
+    ev(seq++, { k: "var.set", fr: 1, name: "row", scope: "local", v: int(1) }),
+    ev(seq++, { k: "line", fr: 1, loc: { f: 1, l: 1 } }),
+  ];
+  const s = stream(lines);
+  const eng = new Engine(s, recognize(s));
+  const steps = eng.steps.filter((st) => st.op?.decision);
+  assert.ok(steps.length >= 1, `decisions=${steps.length}`);
+  // Deciding predicate has no target: do not attach continue to the earlier cell compare.
+  assert.equal(steps[0].op?.decision?.effect, "check next condition");
+  assert.ok(steps.every((st) => st.op?.decision?.effect !== "continue"), steps.map((st) => st.op?.decision?.effect).join(","));
+});
+
+test("nested reads keep both indexes and unknown guards never claim the right operand", () => {
+  for (const lang of ["python", "cpp", "java"]) {
+    const eng = grid("value = board[row][1]", [1], lang);
+    assert.equal(eng.steps.find((s) => s.op?.op === "read")?.sentence, "Read cell [1][1] = 1");
+    const guarded = grid(lang === "python" ? "if unknown() and board[row][1] == 1:" : "if (unknown() && board[row][1] == 1) {", [1], lang);
+    assert.equal(guarded.steps.some((s) => s.op?.op === "compare" || s.op?.op === "read"), false);
+  }
+});
+
 test("a string-only comparison is the studio scene, not a generic cursor", () => {
   const s = scan("abba", [{ i: 0, n: 4, taken: true }], 0);
   const a = analyse(s);

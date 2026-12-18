@@ -119,11 +119,10 @@ const WORKLOADS: W[] = [
     },
   },
   {
-    name: "shift", script: "examples/m5/insertion_shift.py", title: /Sort unique/, panels: "",
-    middle: /^(Set |Write|Swap|Delete|Done)/,
-    arrayScene: true,
+    name: "shift", script: "examples/m5/insertion_shift.py", title: /Sort unique/, panels: "array",
+    middle: /^(Set |Write|Swap|Delete|Done|Finished)/,
     check: async (page) => {
-      await expect(page.locator("[data-bar-id]")).toHaveCount(5);
+      await expect(page.locator('.engine-stage [data-kind="rect"], .engine-stage [data-kind="bar"]')).toHaveCount(5);
     },
   },
   {
@@ -136,7 +135,8 @@ const WORKLOADS: W[] = [
   },
   {
     name: "map", script: "examples/m5/map_count.py", title: /Count/, panels: "map",
-    middle: /^(Insert a value|Set a value|Create the map)/,
+    // Narration names the key and value (`Insert a = 1`, `Set a from 1 to 2`).
+    middle: /^(Insert .+ = |Set .+ to |Create the map|Delete )/,
     record: true,
     check: async (page) => {
       await expect(page.locator('g.m-panel[data-kind="map"]')).toHaveCount(1);
@@ -176,7 +176,6 @@ for (const wl of WORKLOADS) {
       await expect(counter).toHaveText(/Step \d+ \/ \d+$/);
       const total = Number((await counter.textContent())!.match(/\/ (\d+)/)![1]);
       expect(total).toBeGreaterThan(3);
-      await page.getByTestId("play").click();
       await page.keyboard.press("End");
       await expect(page.getByTestId("sentence")).toHaveText(/^(Finished|Done|Return)/);
       if (wl.panels) {

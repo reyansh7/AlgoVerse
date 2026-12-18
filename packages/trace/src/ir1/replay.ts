@@ -36,6 +36,8 @@ export interface State {
   objects: Map<number, ObjState>;
   frames: FrameState[];
   done: boolean;
+  /** A negative index counts from the end: true of Python, of no other release language. */
+  wraps?: boolean;
 }
 
 export function emptyState(): State {
@@ -50,6 +52,7 @@ export function cloneState(s: State): State {
     objects,
     frames: s.frames.map((f) => ({ ...f, locals: Object.assign(newLocals(), f.locals) })),
     done: s.done,
+    wraps: s.wraps,
   };
 }
 
@@ -86,6 +89,15 @@ export function numeric(v: Value | undefined): number | null {
 /** Frame locals are keyed by program identifiers. No prototype, so `toString` or `constructor` is not already a "local". */
 export function newLocals(): Record<string, Value> {
   return Object.create(null) as Record<string, Value>;
+}
+
+/** The status the program left with, when a frame was abandoned by an exit call rather than a throw. */
+export function exitStatus(e: IrEvent): number | undefined {
+  for (const lang of Object.values(e.x ?? {})) {
+    const status = (lang as { exit?: unknown } | null)?.exit;
+    if (typeof status === "number") return status;
+  }
+  return undefined;
 }
 
 export function display(v: Value | undefined): string {
@@ -134,6 +146,7 @@ function objFromSnap(oid: number, type: TypeRef, snap: Snapshot): ObjState {
 
 /** Apply one event in place. Unknown kinds are ignored (spec section 11). */
 export function apply(s: State, e: IrEvent): void {
+  if (e.k === "source" && e.lang === "python") s.wraps = true;
   s.seq = e.seq;
   switch (e.k) {
     case "obj.new":

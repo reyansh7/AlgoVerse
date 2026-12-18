@@ -13,19 +13,41 @@
  * user code or delays it.
  */
 import type { IrStream } from "../stream";
-import { cursorTargets, discoverCursors } from "../cursors";
-import { apply, emptyState, numeric, Replay, valueKey, type State } from "../replay";
+import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex } from "../cursors";
+import { apply, emptyState, numeric, Replay, valueKey, type State, exitStatus } from "../replay";
 import type { IrEvent, Value } from "../types";
-import { STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
+import { evaluateIn, explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
+import { causalLoc, assignsName } from "../attribution";
+import { LoopTracker, loopHeader, type Iteration } from "./loops";
+
+function scalarShown(v: Value): string {
+  if (v.t === "str") return JSON.stringify(v.v);
+  if (v.t === "bool") return String(v.v);
+  if ((v.t === "int" || v.t === "float") && "v" in v) return String(v.v);
+  if (v.t === "int" || v.t === "float") return v.s;
+  return "";
+}
 import { choosePanels, describe, streamHasString } from "../structures";
 import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
-import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote } from "./note";
+import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote, type StepRead } from "./note";
 import {
-  adjacency, CAP_CELLS, CAP_FRAMES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
-  layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
+  adjacency, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
+  intValue, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
-export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number }
+export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean }
+
+const NOT_PROGRESS = new Set(["and", "or", "not", "in", "is", "if", "elif", "else", "while", "for", "len", "range", "True", "False", "None", "return", "max", "min", "Math", "std"]);
+const code = (line: string) => line.replace(/\/\/.*$/, "").replace(/#.*$/, "");
+/** Matches `n += 1`, `n++`, `n = n + x` for a name the recording reported. */
+function selfUpdate(name: string): RegExp | null {
+  if (!/^[A-Za-z_]\w*$/.test(name)) return null;
+  const id = `(?<![\\w.])${name}(?![\\w])`;
+  return new RegExp(`${id}\\s*(?:\\+\\+|--|[-+*/%&|^]=|//=|\\*\\*=|<<=|>>=)|(?:\\+\\+|--)\\s*${id}|${id}\\s*=(?!=)[^;]*${id}`);
+}
+function progressIdents(text: string): string[] {
+  return [...text.matchAll(/\b[A-Za-z_]\w*\b/g)].map((m) => m[0]).filter((n) => !NOT_PROGRESS.has(n));
+}
 
 type IdOp =
   | { oid: number; k: "swap"; i: number; j: number }
@@ -47,21 +69,45 @@ export interface EngineStep {
   line?: number;
   hl: [string, Role][];
   ids: IdOp[];
+  shift?: { oid: number; from: number; to: number };
   /** Values read and written, from the replayed frame. Absent when nothing was bound. */
   note?: StepNote;
+  /** `for` loops this step runs inside: the item each one is on. */
+  iters?: Iteration[];
 }
 
 export interface EngineOptions {
   width?: number;
   height?: number;
   graphOid?: number | null;
+  /** Force an array panel for a numeric list when choosePanels would omit it. */
+  arrayOid?: number | null;
   callStack?: boolean;
   maxSteps?: number;
+  /**
+   * The first step wanted, when the recording has more than one plan holds.
+   * "end" asks for the last ones. The plan still reads the recording from the
+   * start, so a page is the same steps as that part of a whole plan.
+   */
+  from?: number | "end";
   checkpointEvery?: number;
   /** add a final "Done" step (the program returned normally) */
   done?: boolean;
   /** How many structures to track. Unset means every recognised structure. */
   maxStructures?: number;
+  /**
+   * How finely the timeline stops.
+   * `semantic` (default) stops on recognised structure operations.
+   * `detailed` also stops on assignments, comparisons, branches and source lines.
+   * `raw` stops on every recorded event. The recording is not re-run.
+   */
+  grain?: "semantic" | "detailed" | "raw";
+  /**
+   * Generic presentation: same plan() pipeline (state apply, push, indexed
+   * causalLoc, grain), no structure panels. Narrates var.set / obj.mut / frames
+   * as generic steps instead of structure ops. Not a second planner.
+   */
+  presentation?: "structure" | "generic";
 }
 
 const OP_PRIMITIVE: Record<string, Primitive> = {
@@ -69,7 +115,7 @@ const OP_PRIMITIVE: Record<string, Primitive> = {
   insert: "insert", delete: "delete", link: "link", unlink: "unlink", visit: "visit", relax: "write", cell_update: "cell-update",
 };
 const OP_ROLE: Record<string, Role> = {
-  swap: "swap", compare: "compare", read: "compare", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
+  swap: "swap", compare: "compare", read: "focus", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
   insert: "write", pop: "focus", dequeue: "focus", delete: "focus", link: "link", unlink: "link", visit: "visit",
 };
 const TITLE: Record<PanelKind, string> = { array: "List", stack: "Stack", queue: "Queue", heap: "Heap", matrix: "Table", linked_list: "Linked list", tree: "Tree", graph: "Graph", callstack: "Call stack", calltree: "Call tree", string: "Text", set: "Set", map: "Map" };
@@ -102,29 +148,49 @@ function lightHolders(panels: { oids: number[] }[], state: State, targets: { oid
   }
 }
 
+/** A frame left without returning: an exit call ended the program, or an exception passed through. */
+function leftEarly(name: string, e: IrEvent): string {
+  const status = exitStatus(e);
+  return status === undefined ? `${name} unwinds (exception)` : `${name} ends: the program exited with status ${status}`;
+}
+
 export class Engine {
   readonly steps: EngineStep[] = [];
   readonly panels: PanelSpec[] = [];
   /** Panel ids the user pinned. They take a large cell ahead of automatic focus. */
   pinned: string[] = [];
   readonly omitted: number = 0;
+  /** Steps of the whole plan that come before `steps[0]`. */
+  first = 0;
+  /** Where the following page starts, when the plan was cut. */
+  next?: number;
   readonly width: number;
   readonly height: number;
+  /** Last progress var.set that earned its own semantic step (structured de-dupe). */
   private replay: Replay;
   private idCheckpoints: Map<number, string[]>[] = [];
   private K = 128;
-  private boxes = new Map<string, Box>();
-  private graph?: GraphLayout & { oid: number; containers: Set<number> };
+  private graphPositions?: GraphLayout["pos"];
+  private graphForm: GraphForm = "rows";
+  private graphEnd: 0 | 1 = 0;
+  private graphEndAssumed = false;
+  private frontStacks = new Set<number>();
   private maxAbs = new Map<number, number>();
   private matrixCells = new Map<number, number>();
+  private sourceLines = new Map<number, string[]>();
   private rowOf = new Map<number, [number, number]>();
   /** int variables that index a drawn sequence: used inside a subscript in the executed source AND in range (evidence, never names) */
   cursors: string[] = [];
+  /** Evidence-backed window pairs (slice / while lo<=hi); drawn only while both ends are live. */
+  windows: [string, string][] = [];
   /** matrix cell key -> seq of its first observed write, so computed cells stay distinct from the initial fill */
   private cellWritten = new Map<string, number>();
-  /** visit order of graph keys collected into a result list at the state being drawn */
-  private visitOrder = new Map<string, number>();
   private targets = new Map<string, Set<string>>();
+  private inclusive = new Set<string>();
+  private accumulated = new Set<string>();
+  private totals = new Map<string, string>();
+  /** Standard output, shown on the last step: its order against the code is not recorded for every language. */
+  private printed: string | null = null;
   /** observed calls (implicit scopes such as <genexpr> / <module> are folded away) */
   private calls = new Map<number, CallNode>();
   private callVis = new Map<number, number | undefined>();
@@ -146,27 +212,126 @@ export class Engine {
     this.choose(opts);
     this.omitted = this.plan(opts.maxSteps ?? 20000);
     this.addCallTree();
-    this.place();
+  }
+
+  /** Everything that was ever stored in these containers, rows and their records included. */
+  private everHeld(roots: number[]): Set<number> {
+    const held = new Set<number>();
+    const into = new Set(roots);
+    for (let depth = 0; depth < 2; depth++) {
+      for (const e of this.stream.events) {
+        const values = e.k === "obj.new" && into.has(e.oid) ? e.snap.items ?? [] : e.k === "obj.mut" && into.has(e.oid) ? [...(e.v ? [e.v] : []), ...(e.snap?.items ?? [])] : [];
+        for (const v of values) { const r = refOid(v); if (r !== undefined) held.add(r); }
+      }
+      for (const oid of held) into.add(oid);
+    }
+    return held;
+  }
+
+  /** A neighbour row is already drawn, as the edges of its graph. */
+  private graphRow(graph: number | undefined | null, list: number): boolean {
+    if (graph === undefined || graph === null) return false;
+    const o = this.replay.seek(this.stream.events.at(-1)?.seq ?? 0).objects.get(graph);
+    return [...(o?.items ?? []), ...(o?.entries.map(([, v]) => v) ?? [])].some((v) => refOid(v) === list);
+  }
+
+  /** The graph as it is drawn at the end: the one reading of it every consumer gets. */
+  graphMeta(): { oid: number; directed: boolean; nodes: { key: string; label: string }[]; edges: [string, string][] } | undefined {
+    const oid = this.panels.find((p) => p.kind === "graph")?.oids[0];
+    if (oid === undefined) return undefined;
+    const g = adjacency(this.replay.seek(this.stream.events.at(-1)?.seq ?? 0), oid, this.graphForm, this.graphEnd);
+    const arrows = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
+    const directed = g.edges.some(([a, b]) => a !== b && !arrows.has(`${b}>${a}`));
+    // An undirected graph lists each link once; a directed one lists every arrow.
+    const seen = new Set<string>();
+    const edges: [string, string][] = [];
+    for (const [a, b] of g.edges) {
+      if (a === b) continue; // a link to itself is not drawn, so the API does not claim it as an edge
+      const id = directed ? `${a}>${b}` : a < b ? `${a}|${b}` : `${b}|${a}`;
+      if (!seen.has(id)) { seen.add(id); edges.push([a, b]); }
+    }
+    return { oid, directed, nodes: g.keys.map((key) => ({ key, label: g.labels.get(key) ?? key })), edges };
   }
 
   // ---------------------------------------------------------------- panels
   private choose(opts: EngineOptions) {
+    // Generic presentation shares plan() but draws no structure panels.
+    if (opts.presentation === "generic") return;
     const rec = this.rec;
     const budget = opts.maxStructures && opts.maxStructures > 0 ? opts.maxStructures : Number.POSITIVE_INFINITY;
     const ps = choosePanels(rec, budget);
     // Every recognised structure is tracked. The stage draws four large and
     // lists the rest. maxStructures is the only ceiling, and it is optional.
+    this.frontStacks = new Set(rec.structures.filter((x) => x.kind === "stack" && x.why.endsWith("which is the top")).flatMap((x) => x.oids));
+    const graphWhy = rec.structures.find((x) => x.kind === "graph")?.why ?? "";
+    this.graphForm = graphWhy.startsWith("an edge list") ? "records" : graphWhy.startsWith("an adjacency matrix") ? "cells" : "rows";
     if (opts.graphOid !== undefined && opts.graphOid !== null) this.panels.push({ id: "graph", kind: "graph", oids: [opts.graphOid], title: TITLE.graph });
     for (const p of ps) {
       if (this.panels.length >= budget) break;
+      if (p.oids.some((oid) => this.panels.some((x) => x.oids.includes(oid)))) continue;
       this.panels.push({ id: `${p.kind}:${p.oids[0] ?? "main"}`, kind: p.kind, oids: p.oids, title: TITLE[p.kind] });
+    }
+    // Numeric list that findArray found but choosePanels omitted (no ops/reads yet).
+    // Do not override an existing heap/stack/queue/map panel for the same oid.
+    if (opts.arrayOid !== undefined && opts.arrayOid !== null && !this.panels.some((p) => p.oids.includes(opts.arrayOid!)) && !this.graphRow(opts.graphOid, opts.arrayOid)) {
+      this.panels.push({ id: `array:${opts.arrayOid}`, kind: "array", oids: [opts.arrayOid], title: TITLE.array });
     }
     // String structures often have no object id in Recognition; still draw a text panel
     // when the stream itself carries a string value (do not retune the recogniser).
     if (!this.panels.some((p) => p.kind === "string") && this.panels.length < budget && this.tracedString()) {
       this.panels.push({ id: "string:main", kind: "string", oids: [], title: TITLE.string });
     }
+    const inside = this.everHeld(this.panels.filter((p) => p.kind === "graph" || p.kind === "heap" || p.kind === "matrix").flatMap((p) => p.oids));
+    for (let i = this.panels.length - 1; i >= 0; i--) if (this.panels[i].kind === "array" && this.panels[i].oids.every((oid) => inside.has(oid))) this.panels.splice(i, 1);
+    for (const oid of this.referenceLists()) {
+      const p = this.panels.find((x) => x.kind === "array" && x.oids.length === 1 && x.oids[0] === oid);
+      if (p) { p.links = true; p.title = "References"; }
+    }
     if (opts.callStack ?? rec.structures.some((s) => s.kind === "call_tree")) this.panels.push({ id: "callstack", kind: "callstack", oids: [], title: TITLE.callstack });
+  }
+
+  /**
+   * Lists whose entries are positions in the same list, and which the program follows:
+   * a variable that is repeatedly set to the entry at its own previous value (x = a[x]),
+   * and at least one entry that names itself. This reads the recorded values, not the
+   * source. A list of positions that is only written, or never followed (the columns
+   * of a board), stays a list.
+   */
+  private referenceLists(): number[] {
+    const candidates = this.panels.filter((p) => p.kind === "array" && p.oids.length === 1).map((p) => p.oids[0]);
+    if (!candidates.length) return [];
+    const found: number[] = [];
+    for (const oid of candidates) {
+      const last = new Map<string, number>();
+      const per = new Map<string, { hops: number; sets: number }>();
+      let selfNamed = false, looked = 0, seen = 0;
+      for (const e of this.stream.events) {
+        // A parameter is a first value: the first step of a lookup may be its only one.
+        if (e.k === "frame.enter") { for (const arg of e.args ?? []) if (arg.v.t === "int") last.set(`${e.fr}:${arg.name}`, intValue(arg.v)); continue; }
+        if (e.k !== "var.set" || e.scope !== "local" || e.v.t !== "int") continue;
+        if (++seen > 6000 || looked > 800) break;
+        const key = `${e.fr}:${e.name}`;
+        const now = intValue(e.v);
+        const before = last.get(key);
+        last.set(key, now);
+        if (before === undefined) continue;
+        // Calls make fresh frames, so a name is judged over all of them; a step is counted within one.
+        const stat = per.get(e.name) ?? per.set(e.name, { hops: 0, sets: 0 }).get(e.name)!;
+        stat.sets++;
+        if (before === now || before < 0) continue;
+        const list = this.replay.seek(e.seq).objects.get(oid);
+        looked++;
+        if (!list || list.items.length < 3 || list.items.length > CAP_NODES) continue; // bound the work before reading items
+        const n = list.items.length;
+        const ints = list.items.map((x) => (x.t === "int" ? intValue(x) : NaN));
+        if (n < 3 || n > CAP_NODES || !ints.every((x) => Number.isInteger(x) && x >= -1 && x < n)) continue;
+        if (ints.some((x, k) => x === k)) selfNamed = true;
+        if (before < n && ints[before] === now) stat.hops++;
+      }
+      const follows = [...per.values()].some((s) => s.hops >= 2 && s.hops >= 0.6 * s.sets);
+      if (follows && selfNamed) found.push(oid);
+    }
+    return found;
   }
 
   private tracedString(): boolean {
@@ -181,21 +346,25 @@ export class Engine {
   private plan(maxSteps: number): number {
     const events = this.stream.events;
     const rec = this.rec;
+    const childMaps = new Set(rec.structures.flatMap((x) => x.parts ?? []));
     const listPanels = this.panels.filter((p) => p.kind === "array" || p.kind === "stack" || p.kind === "queue" || p.kind === "heap" || p.kind === "set");
     const listOids = new Set(listPanels.map((p) => p.oids[0]));
     const nodePanelOids = new Set(this.panels.filter((p) => p.kind === "linked_list" || p.kind === "tree").flatMap((p) => p.oids));
     const panelOids = new Set(this.panels.flatMap((p) => p.oids));
     const hasFrames = this.panels.some((p) => p.kind === "callstack");
+    const matrixInput = !hasFrames && this.panels[0]?.kind === "matrix";
     const graphPanel = this.panels.find((p) => p.kind === "graph");
-    const visitContainers = new Set<number>();
-    for (const o of rec.ops) if (o.op === "visit") for (const t of o.targets) visitContainers.add(t.oid);
 
     const hasString = this.panels.some((p) => p.kind === "string");
     const onPanel = (o: SemanticOpV1) => o.targets.some((t) => panelOids.has(t.oid) || this.rowParent(t.oid) !== undefined);
     // ops worth a step: anything on a drawn panel, every compare (they narrate decisions), visits (graph roles).
     // string panels have no object ids, so index/read/write/compare on a character still become steps.
-    const ops = rec.ops
-      .filter((o) => (o.op === "read" ? onPanel(o) || hasString : o.op === "compare" || o.op === "visit" || onPanel(o) || (hasString && o.op === "write") || panelOids.size === 0))
+    // Generic presentation: keep narration-bearing compares/selections (no panels/marks), drop the rest.
+    const narrationOp = (o: SemanticOpV1) =>
+      o.op === "compare" || o.why.startsWith("selection kept ") || o.why.startsWith("selection updated ");
+    const ops = (this.opts.presentation === "generic"
+      ? rec.ops.filter(narrationOp)
+      : rec.ops.filter((o) => (o.op === "read" ? onPanel(o) || hasString : o.op === "compare" || o.op === "visit" || onPanel(o) || (hasString && o.op === "write") || panelOids.size === 0)))
       .sort((a, b) => Math.max(...a.evidence) - Math.max(...b.evidence) || a.seq - b.seq);
     const opAt = new Map<number, SemanticOpV1[]>();
     for (const o of ops) {
@@ -220,6 +389,7 @@ export class Engine {
     const fresh = (oid: number) => `${oid}:${mint++}`;
     const heapVotes = new Map<number, [number, number]>();
     const slotSeen = new Map<string, string[]>();
+    const forwardVotes = new Map<string, Map<string, number>>();
     const created = new Set<number>();
     let sawLine = false;
     const linked = new Set<number>(); // nodes that have been part of the structure (a pointer in or out)
@@ -237,17 +407,45 @@ export class Engine {
     let usedOps = 0;
     let capped = false;
     let resultText = "";
+    let resultSeq: number | undefined;
     const liveBinds: Map<string, LiveBind> = new Map();
     const pending: Map<string, StepChange> = new Map();
 
+    const grain = this.opts.grain ?? "semantic";
+    const cursors = new Set(discoverCursors(events, this.stream.sources.values()));
+    const progress = this.progressNames(events, cursors);
+    const loopSeen = new Map<string, string>();
+    const anchored = new Set<number>();
+    const loops = new LoopTracker(
+      (f, l) => this.lineOf(f, l),
+      (f) => { this.lineOf(f, 1); return this.sourceLines.get(f) ?? []; },
+    );
+    const from = this.opts.from ?? 0;
+    let sawInput = false;
+    // Steps before the page are planned, for what later steps build on, and then
+    // let go of a whole identity checkpoint at a time.
+    const drop = () => {
+      const K = this.K;
+      while (this.steps.length > K && (from === "end" ? this.steps.length >= maxSteps : this.first + K <= from)) {
+        this.steps.splice(0, K);
+        this.stringAt.splice(0, K);
+        this.idCheckpoints.shift();
+        this.first += K;
+      }
+    };
     const push = (s: Omit<EngineStep, "i">) => {
       if (this.steps.length >= maxSteps) return false;
+      if (s.label === "Input") sawInput = true;
       if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
       const live = this.pickString(state);
       this.stringAt.push(live || this.stringAt[this.stringAt.length - 1] || "");
-      const note = finishNote(pending, state, this.lineOf(s.fid, s.line), s.sentence, resultText);
-      this.steps.push({ ...s, note, i: this.steps.length });
+      const running = loops.current(state);
+      const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, resultText,
+        this.standing(state, running, s.label === "Done"));
+      this.steps.push({ ...s, note, i: this.steps.length, ...(running.length ? { iters: running.slice() } : {}) });
+      anchored.add(s.seq);
       for (const op of s.ids) applyId(ids, op);
+      drop();
       return true;
     };
     const returnedIndex = (v: Value | undefined): [string, Role][] => {
@@ -273,6 +471,23 @@ export class Engine {
       }
     };
 
+    // CR-05: reads keyed by frame:line so transfer checks do not scan every op.
+    const lineStops = new Map<string, number[]>();
+    for (const ev of events) {
+      if (ev.k !== "line" || !ev.loc) continue;
+      const key = `${ev.fr}:${ev.loc.l}`;
+      const list = lineStops.get(key);
+      if (list) list.push(ev.seq); else lineStops.set(key, [ev.seq]);
+    }
+    const readsByLine = new Map<string, typeof ops>();
+    for (const r of ops) {
+      if (r.op !== "read" || r.fr === undefined || r.line === undefined) continue;
+      const key = `${r.fr}:${r.line}`;
+      const list = readsByLine.get(key) ?? [];
+      list.push(r);
+      readsByLine.set(key, list);
+    }
+
     // Start step: the scene at the first recorded event (structures appear through create steps)
     const firstSeq = events.length ? events[0].seq : 0;
     for (let q = 0; q < events.length; q++) {
@@ -281,7 +496,10 @@ export class Engine {
       apply(state, e);
       if (e.k === "frame.exit" && e.how === "return" && e.v && e.v.t !== "none") {
         const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "";
-        if (name && !name.startsWith("<")) resultText = `${name} returns ${short(state, e.v, 24)}`;
+        if (name && !name.startsWith("<")) {
+          resultText = `${name} returns ${short(state, e.v, 96)}`;
+          resultSeq = e.seq;
+        }
       }
       absorb(liveBinds, pending, snapLive(state));
       this.track(e, state, panelOids, maxLen);
@@ -289,15 +507,28 @@ export class Engine {
       // obj.* events carry no location: use the line the active frame is on
       const top = state.frames[state.frames.length - 1];
       const loc = e.loc ?? (top?.line !== undefined ? { f: top.fid ?? 0, l: top.line } : undefined);
+      if (e.k === "line" && e.fr !== undefined) {
+        const it = loops.step(e.fr, e.loc.f, e.loc.l, state);
+        const value = it && state.frames.find((f) => f.fr === e.fr)?.locals[it.item];
+        if (it && value) {
+          const out: IdOp[] = [];
+          reconcile(out);
+          push({
+            seq: e.seq, primitive: "pointer", label: "Next item",
+            sentence: `${it.item} = ${short(state, value, 24)} · item ${it.k + 1} of ${it.total} in ${it.source}`,
+            evidence: [e.seq], fid: e.loc.f, line: it.head, hl: [[`o:${it.oid}:${it.k}`, "current"]], ids: out,
+          });
+        }
+      }
       // A tree or linked structure that arrives as an argument is complete at the call,
       // not at the first object allocation. Starting there shows the input, not an empty frame.
       const deferInput = nodePanelOids.size > 0 && !hasFrames;
-      if (!deferInput && (e.seq === firstSeq || (q === 0 && firstSeq > events.length))) {
+      if (!matrixInput && !deferInput && (e.seq === firstSeq || (q === 0 && firstSeq > events.length))) {
         const out: IdOp[] = [];
         reconcile(out);
         push({ seq: e.seq, primitive: "none", label: "Start", sentence: "Start", evidence: [], fid: loc?.f, line: loc?.l, hl: [], ids: out });
       }
-      if (deferInput && !sawLine && e.k === "frame.enter" && !this.steps.some((s) => s.label === "Input")) {
+      if (deferInput && !sawLine && e.k === "frame.enter" && !sawInput) {
         const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
         const out: IdOp[] = [];
         reconcile(out);
@@ -306,14 +537,59 @@ export class Engine {
       // ---- creation of drawn objects (the panel object itself, or a node joining a node structure)
       if (e.k === "line") sawLine = true;
       // objects first seen while the call is being set up (arguments) existed before: part of Start
-      if (e.k === "obj.new" && panelOids.has(e.oid) && !created.has(e.oid) && e.seq > firstSeq && sawLine) {
+      if (e.k === "obj.new" && panelOids.has(e.oid) && !created.has(e.oid) && ((e.seq > firstSeq && sawLine) || (matrixInput && this.panelOf(e.oid)?.kind === "matrix"))) {
         created.add(e.oid);
         const out: IdOp[] = [];
         reconcile(out);
         const node = nodePanelOids.has(e.oid);
         const spec = this.panelOf(e.oid)!;
-        push({ seq: e.seq, primitive: node ? "allocate" : "create", label: node ? "Allocate" : "Create", sentence: node ? `Allocate a ${e.type.name}` : `Create the ${TITLE[spec.kind].toLowerCase()}`,
+        const items = state.objects.get(e.oid)?.items ?? [];
+        const shape = spec.kind === "matrix" ? ` with ${items.length} rows` : "";
+        const input = !sawLine && matrixInput;
+        let sentence = input ? `Input table${shape}` : node ? `Allocate a ${e.type.name}` : `Create the ${TITLE[spec.kind].toLowerCase()}${shape}`;
+        // A new outer list may reuse the exact row objects of a live local.
+        // Identity, order and length must all agree before describing sharing.
+        if (spec.kind === "array" && items.length && items.every((v) => v.t === "ref") && top) {
+          for (const [name, v] of Object.entries(top.locals)) {
+            if (v.t !== "ref" || v.oid === e.oid) continue;
+            const source = state.objects.get(v.oid);
+            if (source?.kind !== "list" || source.trunc || source.items.length !== items.length) continue;
+            if (!items.every((x, i) => refOid(x) === refOid(source.items[i]))) continue;
+            sentence = `Create a new list sharing ${items.length} ${items.length === 1 ? "item" : "items"} with ${name}`;
+            break;
+          }
+        }
+        push({ seq: e.seq, primitive: node ? "allocate" : "create", label: input ? "Input" : node ? "Allocate" : "Create", sentence,
           evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: node ? [[`n:${e.oid}`, "focus"]] : [], ids: out });
+      }
+      // A node put into another node's child map or list is a link being made.
+      if (e.k === "obj.mut" && childMaps.has(e.oid) && e.v && nodePanelOids.has(refOid(e.v) ?? -1)) {
+        const child = refOid(e.v)!;
+        for (const [owner, o] of state.objects) {
+          const field = nodePanelOids.has(owner) ? o.entries.find(([, v]) => refOid(v) === e.oid)?.[0] : undefined;
+          const at = e.path?.[0];
+          if (field?.t !== "str" || at === undefined) continue;
+          const key = typeof at === "number" ? String(at) : short(state, at, 6);
+          push({ seq: e.seq, primitive: "link", label: "Link", sentence: `Link ${o.type.name}.${field.v}[${key}] → ${state.objects.get(child)!.type.name}`,
+            evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: [[`e:${owner}>${child}`, "link"], [`n:${child}`, "focus"]], ids: [] });
+          break;
+        }
+      }
+      // A single-line loop can update an index before the next line stop.
+      // Require the actual binding change as well as the source increment.
+      if (e.k === "var.set" && e.scope === "local" && e.v.t === "int") {
+        const prev = this.steps.at(-1);
+        const op = prev?.op;
+        if (prev && op?.decision?.effect === "enter loop" && op.fr === e.fr && prev.seq === e.seq - 1) {
+          const line = this.lineOf(prev.fid, prev.line) ?? "";
+          const inc = /\)\s*(?:([a-zA-Z_]\w*)\s*(\+\+|--)|(\+\+|--)\s*([a-zA-Z_]\w*))\s*;\s*$/.exec(line);
+          const from = numeric(before.frames.find((f) => f.fr === e.fr)?.locals[e.name]);
+          const to = numeric(e.v);
+          if (inc && (inc[1] ?? inc[4]) === e.name && from !== null && to !== null && to - from === ((inc[2] ?? inc[3]) === "++" ? 1 : -1)) {
+            push({ seq: e.seq, primitive: "pointer", label: "Update", sentence: `${e.name} changes from ${from} to ${to}`,
+              evidence: [prev.seq, e.seq], fid: prev.fid, line: prev.line, hl: prev.hl.slice(), ids: [] });
+          }
+        }
       }
       // ---- pointer moves inside node structures (cur = cur.next): names are captions only
       if (e.k === "var.set" && nodePanelOids.has(refOid(e.v) ?? -1) && e.seq > firstSeq && !opAt.has(e.seq)) {
@@ -324,6 +600,7 @@ export class Engine {
         // a tuple assignment (prev, cur = cur, cur.next) binds several names on one line: one step
         if (prev && prev.primitive === "pointer" && prev.line === loc?.l && e.seq - prev.seq <= 4 && this.steps.length < maxSteps) {
           prev.seq = e.seq;
+          anchored.add(e.seq);
           prev.evidence.push(e.seq);
           prev.sentence += `, ${what}`;
           prev.hl.push([`n:${target}`, "current"]);
@@ -367,13 +644,13 @@ export class Engine {
         } else if (e.how !== "yield") {
           const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "frame";
           const expand = depth === CAP_FRAMES;
-          const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns ${e.v ? short(state, e.v, 12) : "None"}`;
+          const out = e.how === "unwind" ? leftEarly(name, e) : e.v ? `${name} returns ${short(state, e.v, 12)}` : `Return from ${name}`;
           push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
             evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
         }
       } else if (e.k === "frame.exit" && e.seq > firstSeq && e.how !== "yield" && (nodePanelOids.size > 0 || returnedIndex(e.v).length > 0 || holdsText(e.fr))) {
         const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "The function";
-        const out = e.how === "unwind" ? `${name} unwinds (exception)` : `${name} returns ${e.v ? short(state, e.v, 16) : "None"}`;
+        const out = e.how === "unwind" ? leftEarly(name, e) : e.v ? `${name} returns ${short(state, e.v, 16)}` : `Return from ${name}`;
         push({ seq: e.seq, primitive: "frame-exit", label: "Return", sentence: out, evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
       }
       // ---- semantic ops landing on this event
@@ -395,14 +672,43 @@ export class Engine {
         reconcile(out);
         const { sentence, label } = describe(o, state, before);
         let primitive: Primitive = OP_PRIMITIVE[o.op] ?? "highlight";
+        let shift: EngineStep["shift"];
         let sent = sentence, lab = label;
         if (o.op === "write" && t0 && i0(t0) !== undefined && this.rowParent(t0.oid) !== undefined) primitive = "cell-update";
-        // a write that copies the neighbour's old value is a shift: show it as a move
+        // A write that copies a neighbour is a shift only when a recorded read of
+        // that neighbour on the same statement names the source. Equal neighbours
+        // alone (e.g. a literal a[1] = 7 next to a 7) are not enough.
         if (o.op === "write" && t0 && listOids.has(t0.oid) && i0(t0) !== undefined) {
           const k = i0(t0)!;
           const pv = before.objects.get(t0.oid)?.items ?? [];
           const nv = state.objects.get(t0.oid)?.items[k];
-          for (const nb of [k - 1, k + 1]) if (nv && pv[nb] && pv[k] && valueKey(pv[nb]) === valueKey(nv) && valueKey(pv[k]) !== valueKey(nv)) { primitive = "move"; lab = "Shift"; sent = `Shift ${short(state, nv)} from slot ${nb} to slot ${k}`; break; }
+          const readSlots = new Set<number>();
+          for (const t of o.targets) {
+            if (t.oid === t0.oid && typeof t.path?.[0] === "number" && t.path[0] !== k) readSlots.add(t.path[0]);
+          }
+          // Only this execution's reads: an earlier run of the line read for an earlier write.
+          const stops = lineStops.get(`${o.fr}:${o.line}`) ?? [];
+          const began = stops[lastAtMost(stops, o.seq, (x) => x)] ?? 0;
+          const lineReads = readsByLine.get(`${o.fr}:${o.line}`) ?? [];
+          for (let q = lastAtMost(lineReads, o.seq, (x) => x.seq); q >= 0 && lineReads[q].seq >= began; q--) {
+            const r = lineReads[q];
+            for (const t of r.targets) {
+              if (t.oid === t0.oid && typeof t.path?.[0] === "number" && t.path[0] !== k) readSlots.add(t.path[0]);
+            }
+          }
+          const matches = [k - 1, k + 1].filter(
+            (nb) =>
+              readSlots.has(nb) &&
+              nv &&
+              pv[nb] &&
+              pv[k] &&
+              valueKey(pv[nb]) === valueKey(nv) &&
+              valueKey(pv[k]) !== valueKey(nv),
+          );
+          if (matches.length === 1) {
+            shift = { oid: t0.oid, from: matches[0], to: k };
+            primitive = "move"; lab = "Shift"; sent = `Slot ${k} now holds ${short(state, nv)}, matching slot ${matches[0]}`;
+          }
         }
         // a node with no pointer in or out has left the structure
         const gone = [t0, t1].find((t) => t && nodePanelOids.has(t.oid) && this.detached(state, t.oid, nodePanelOids));
@@ -418,9 +724,12 @@ export class Engine {
           const spec = this.panelOf(t.oid) ?? (parent ? this.panelOf(parent[0]) : undefined);
           if (spec) touched.add(spec);
         }
-        for (const spec of touched) spec.heat = (spec.heat ?? 0) + 1;
-        const role: Role = o.op === "compare" ? compareRole(o.why) : (OP_ROLE[o.op] ?? "focus");
-        const graphKeys = graphPanel ? new Set(adjacency(state, graphPanel.oids[0]).keys) : null;
+        for (const spec of touched) {
+          spec.heat = (spec.heat ?? 0) + 1;
+          if (o.op !== "read" && o.op !== "compare") spec.writes = (spec.writes ?? 0) + 1;
+        }
+        const role: Role = o.decision ? (o.decision.outcome ? "match" : "differ") : o.op === "compare" ? compareRole(o.why) : (OP_ROLE[o.op] ?? "focus");
+        const graphKeys = graphPanel ? new Set(adjacency(state, graphPanel.oids[0], this.graphForm, this.graphEnd).keys) : null;
         for (const t of o.targets) {
           const parent = this.rowParent(t.oid);
           if (parent && typeof t.path?.[0] === "number") {
@@ -466,7 +775,9 @@ export class Engine {
           for (const [oid, ix] of byOid) if (ix.length >= 2) hl.push([`arc:${oid}:${ix[0]}>${ix[1]}`, role]);
         }
         if (SHARE_OPS.has(o.op)) lightHolders(this.panels, state, o.targets, hl, role);
-        if (push({ seq: e.seq, primitive, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl, ids: out })) usedOps++;
+        // Generic has no panels — keep the sentence, drop marks that would target undrawn cells.
+        const marks = this.opts.presentation === "generic" ? [] : hl;
+        if (push({ seq: e.seq, primitive, shift, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl: marks, ids: out })) usedOps++;
       }
       // ---- run-wide facts for stable layout: heap root slot, slots, bar scale
       if (e.k === "obj.mut" || e.k === "obj.new") {
@@ -484,47 +795,97 @@ export class Engine {
         }
         if (spec && (spec.kind === "linked_list" || spec.kind === "tree")) {
           const nodes = new Set(spec.oids.filter((x) => state.objects.has(x)));
-          const s = nodeSlots(state, nodes);
+          const s = nodeSlots(state, spec.kind === "linked_list" ? liveNodes(state, nodes) : nodes);
+          if (spec.kind === "linked_list" && s.length === 1) {
+            // Settled states agree on the forward field; a half-rewired one offers both.
+            const votes = forwardVotes.get(spec.id) ?? forwardVotes.set(spec.id, new Map()).get(spec.id)!;
+            votes.set(s[0], (votes.get(s[0]) ?? 0) + 1);
+          }
           if (s.length >= (slotSeen.get(spec.id)?.length ?? 0)) slotSeen.set(spec.id, s);
+        }
+      }
+      if (!anchored.has(e.seq)) {
+        if (this.opts.presentation === "generic") {
+          this.genericPresent(e, before, state, loc, grain, push, q);
+        } else if (grain !== "semantic") {
+          this.extraStep(e, before, state, loc, cursors, grain, push, q);
+        } else {
+          this.promoteSemantic(e, before, state, loc, cursors, progress, loopSeen, events, opAt, push, q);
         }
       }
       // Early-exit: once the step cap is reached, do not apply the rest of a huge write-heavy stream.
       if (this.steps.length >= maxSteps) {
-        omitted += Math.max(0, ops.length - usedOps);
+        const unusedOps = Math.max(0, ops.length - usedOps);
+        // Include the current event and the unplanned tail (use loop index, not indexOf).
+        const remainingEvents = Math.max(0, events.length - q);
+        omitted += Math.max(unusedOps, remainingEvents);
         capped = true;
+        this.next = this.first + this.steps.length - 1;
         break;
       }
     }
     if (!this.steps.length) push({ seq: 0, primitive: "none", label: "Start", sentence: "Start", evidence: [], hl: [], ids: [] });
-    // Done: the final replayed state, no leftover highlights (the result is the layout itself)
+    // Done: the final replayed state. Sorted array slots get settled roles so the
+    // legend/colour match M2 array presentation (presentation adapter meta alone
+    // does not paint Engine marks).
     // A capped plan stops at maxSteps and does not pretend the program finished.
     if (this.opts.done && !capped) {
       const out: IdOp[] = [];
       reconcile(out);
-      const answer = this.finishedAnswer(state);
-      push({ seq: events.length, primitive: "highlight", label: "Done", sentence: answer.text ? `Finished · ${answer.text}` : "Finished", evidence: this.stream.end ? [this.stream.end.seq] : [], fid: answer.fid, line: answer.line, hl: [], ids: out });
+      const answer = this.finishedAnswer(resultText);
+      const evidence = [resultSeq, this.stream.end?.seq].filter((s): s is number => s !== undefined);
+      const doneSeq = this.stream.end?.seq ?? resultSeq ?? (events[events.length - 1]?.seq ?? 0);
+      const hl: [string, Role][] = [];
+      for (const p of this.panels) {
+        if (p.kind !== "array") continue;
+        const oid = p.oids[0];
+        if (oid === undefined) continue;
+        const items = state.objects.get(oid)?.items ?? [];
+        if (!items.length) continue;
+        const nums = items.map((v) => numeric(v));
+        if (nums.some((n) => n === null)) continue;
+        if (!nums.every((v, q) => q === 0 || (nums[q - 1] as number) <= (v as number))) continue;
+        for (let k = 0; k < items.length; k++) hl.push([`o:${oid}:${k}`, "settled"]);
+      }
+      push({ seq: doneSeq, primitive: "highlight", label: "Done", sentence: answer.text ? `Finished · ${answer.text}` : "Finished", evidence, fid: answer.fid, line: answer.line, hl, ids: out });
     }
 
-    if (this.panels.some((p) => p.kind === "array" || p.kind === "string")) { this.cursors = discoverCursors(events, this.stream.sources.values()); this.targets = cursorTargets(this.stream.sources.values()); }
+    if (this.panels.some((p) => p.kind === "array" || p.kind === "string")) {
+      this.cursors = discoverCursors(events, this.stream.sources.values());
+      this.targets = cursorTargets(this.stream.sources.values());
+      this.windows = discoverWindows(this.stream.sources.values());
+      this.inclusive = inclusiveWindows(this.stream.sources.values());
+    }
     for (const p of this.panels) {
       if (p.kind === "heap") { const [b0, b1] = heapVotes.get(p.oids[0]) ?? [0, 0]; p.base = b1 > b0 ? 1 : 0; }
       if (p.kind === "array") p.bars = (maxLen.get(p.oids[0]) ?? 0) > 24 && (this.maxAbs.get(p.oids[0]) ?? 0) > 0;
       if (p.kind === "linked_list" || p.kind === "tree") p.slots = slotSeen.get(p.id) ?? [];
+      const forward = [...(forwardVotes.get(p.id) ?? [])].sort((a, b) => b[1] - a[1])[0];
+      if (forward) p.slots = [forward[0]];
       p.caption = this.captionFor(p);
     }
     if (graphPanel) {
       const oid = graphPanel.oids[0];
-      const adj = adjacency(state, oid);
-      const pairs = new Set(adj.edges.map(([a, b]) => `${a}>${b}`));
-      const directed = adj.edges.some(([a, b]) => !pairs.has(`${b}>${a}`));
-      this.graph = { ...adj, oid, directed, pos: layoutGraphLayers(adj.keys, adj.edges), containers: visitContainers };
+      ({ at: this.graphEnd, assumed: this.graphEndAssumed } = endpointPosition(state, oid));
+      const adj = adjacency(state, oid, this.graphForm, this.graphEnd);
+      this.graphPositions = layoutGraphLayers(adj.keys, adj.edges);
     }
     for (const p of this.panels) {
-      if (p.kind === "graph") p.extent = Math.max(1, this.graph?.keys.length ?? 1);
+      if (p.kind === "graph") p.extent = Math.max(1, this.graphPositions?.size ?? 1);
       else if (p.kind === "matrix") p.extent = Math.max(1, this.matrixCells.get(p.oids[0]) ?? 1);
       else if (p.kind === "tree" || p.kind === "linked_list") p.extent = Math.max(1, p.oids.length);
+      else if (p.kind === "array") p.extent = Math.max(1, Math.min(CAP_CELLS, maxLen.get(p.oids[0]) ?? (p.oids.length || 1)));
       else p.extent = Math.max(1, maxLen.get(p.oids[0]) ?? (p.oids.length || 1));
     }
+    if (omitted && this.steps.length) {
+      // The plan stops here; what the program ended with does not. The summary
+      // takes the last slot of the budget and shows the last recorded state.
+      const cut = this.steps.length >= maxSteps ? this.steps.pop()! : this.steps.at(-1)!;
+      if (this.steps.at(-1) !== cut) omitted += 1;
+      this.steps.push({ ...cut, i: this.steps.length, seq: events.at(-1)?.seq ?? cut.seq, primitive: "none", label: "More", evidence: [], hl: [], ids: [], op: undefined, note: undefined,
+        sentence: `${omitted} further steps are not drawn (step cap). This is the last recorded state; the events and inspector have the rest` });
+    }
+    this.steps.forEach((s, i) => { s.i = i; });
     return omitted;
   }
 
@@ -538,7 +899,7 @@ export class Engine {
       this.calls.set(e.fr, { fr: e.fr, parent: vp, label: `${e.fn.name}(${args})`, enter: e.seq, col: 0, depth: 0 });
     } else if (e.k === "frame.exit" && e.how !== "yield") {
       const c = this.calls.get(e.fr);
-      if (c) { c.exit = e.seq; c.unwound = e.how === "unwind"; c.ret = e.v ? short(state, e.v, 8) : "None"; }
+      if (c) { c.exit = e.seq; const exited = exitStatus(e) !== undefined; c.unwound = e.how === "unwind" && !exited; c.ret = exited ? "exit" : e.v ? short(state, e.v, 8) : ""; }
     }
   }
 
@@ -567,7 +928,7 @@ export class Engine {
 
   /** Slide a labelled marker under the cell each cursor currently names (same id every step: it glides). */
   private cursorMarks(state: State, ids: Map<number, string[]>, marks: Mark[]) {
-    if (!this.cursors.length) return;
+    if (!this.cursors.length && !this.windows.length) return;
     const top = state.frames[state.frames.length - 1];
     if (!top) return;
     const taken = new Map<string, number>();
@@ -604,6 +965,55 @@ export class Engine {
         break;
       }
     }
+    // Evidence-backed windows (slice / while lo<=hi / lo<hi): span while both ends are live.
+    // Exclusive hi == length uses the last cell's right edge (no invented index cell).
+    for (const [wa, wb] of this.windows) {
+      const va = top.locals[wa], vb = top.locals[wb];
+      if (!va || va.t !== "int" || !vb || vb.t !== "int") continue;
+      const ia = Number((va as { v: unknown }).v), ib = Number((vb as { v: unknown }).v);
+      if (!Number.isInteger(ia) || !Number.isInteger(ib) || ia < 0 || ib < 0) continue;
+      const bounded = this.inclusive.has(`${wa}\0${wb}`);
+      if (bounded) this.dimOutside(state, ids, marks, wa, wb, ia, ib);
+      if (bounded ? ia > ib : ia === ib) continue;
+      const lo = Math.min(ia, ib), hi = Math.max(ia, ib);
+      const ordered = [...this.panels].sort((a, b) => Number(b.kind === "string") - Number(a.kind === "string"));
+      for (const p of ordered) {
+        if (p.kind !== "array" && p.kind !== "string") continue;
+        const txt = p.kind === "string" ? this.pickStringVar(state)?.[1] : undefined;
+        const len = p.kind === "string" ? (txt?.length ?? 0) : (state.objects.get(p.oids[0])?.items.length ?? 0);
+        const cell = (k: number) => {
+          if (p.kind === "string") return marks.find((m) => m.id === `s:${k}`);
+          return marks.find((m) => m.id === itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], len)[k]);
+        };
+        const aMark = cell(lo);
+        let bMark = cell(hi);
+        if (!bMark && hi === len && len > 0) bMark = cell(len - 1);
+        if (!aMark || !bMark) continue;
+        const x1 = Math.min(aMark.x, bMark.x);
+        const x2 = Math.max(aMark.x + aMark.w, bMark.x + bMark.w);
+        // Above the cells: index and cursor labels own the space underneath.
+        const y = Math.min(aMark.y, bMark.y) - 12;
+        marks.push({ id: `win:${wa}:${wb}`, kind: "rect", panel: p.id, x: x1, y, w: Math.max(4, x2 - x1), h: 6, role: "range", fs: 10 });
+        break; // one span per window pair
+      }
+    }
+  }
+
+  /** The slots a `while lo <= hi` range has ruled out. */
+  private dimOutside(state: State, ids: Map<number, string[]>, marks: Mark[], a: string, b: string, lo: number, hi: number) {
+    const frame = state.frames.at(-1);
+    const text = frame?.fid === undefined ? "" : (this.stream.sources.get(frame.fid)?.text ?? "");
+    for (const p of this.panels) {
+      if (p.kind !== "array") continue;
+      const searched = Object.entries(frame?.locals ?? {}).some(([name, v]) =>
+        v.t === "ref" && v.oid === p.oids[0] && boundsIndex(text, name, a, b));
+      if (!searched) continue;
+      const length = state.objects.get(p.oids[0])?.items.length ?? 0;
+      itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], length).forEach((id, k) => {
+        const cell = k < lo || k > hi ? marks.find((m) => m.id === id) : undefined;
+        if (cell && cell.role === "idle") cell.role = "muted";
+      });
+    }
   }
 
   /** caption per oid: the name bound in the shallowest frame (the caller's name, not a helper's parameter) */
@@ -630,6 +1040,7 @@ export class Engine {
   }
   private rowParent(oid: number) { return this.rowOf.get(oid); }
   private captionFor(p: PanelSpec): string | undefined {
+    if (p.kind === "graph" && this.graphEndAssumed) return "pairs read as (neighbour, weight)";
     // node structures: the pointer labels already name head/cur/...; a single caption would pick one arbitrarily
     if (p.kind === "callstack" || p.kind === "linked_list" || p.kind === "tree") return undefined;
     const got = p.oids.map((o) => this.names.get(o)).filter((x): x is [number, string] => !!x).sort((a, b) => a[0] - b[0]);
@@ -653,21 +1064,11 @@ export class Engine {
     if (!v || !this.panels.some((p) => p.kind === "graph")) return undefined;
     const tup = state.objects.get(refOid(v) ?? -1);
     if (tup && tup.kind === "tuple") {
-      const keys = new Set(adjacency(state, this.panels.find((p) => p.kind === "graph")!.oids[0]).keys);
+      const keys = new Set(adjacency(state, this.panels.find((p) => p.kind === "graph")!.oids[0], this.graphForm, this.graphEnd).keys);
       for (const x of tup.items) if (keys.has(valueKey(x))) return valueKey(x);
       return undefined;
     }
     return valueKey(v);
-  }
-
-  // ---------------------------------------------------------------- placement (once per run)
-  private weight(k: PanelKind): number {
-    if (k === "string") return 1.2;
-    if (k === "calltree") return 4;
-    if (k === "array" || k === "queue" || k === "set") return 1.4;
-    if (k === "map" || k === "linked_list") return 1.8;
-    if (k === "heap") return 3.6;
-    return 3;
   }
 
   /** Longest string local in the topmost frame that has one (string panels have no object id). */
@@ -692,123 +1093,35 @@ export class Engine {
     return undefined;
   }
 
-  private panelEmpty(p: PanelSpec, state: State, step?: number): boolean {
-    if (p.kind === "callstack") return state.frames.length === 0;
-    if (p.kind === "calltree") return false;
-    if (p.kind === "string") return !(this.pickString(state) || (step !== undefined && this.stringAt[step]));
-    if (p.kind === "graph") return !this.graph;
-    const o = p.oids[0] !== undefined ? state.objects.get(p.oids[0]) : undefined;
-    if (!o) return p.kind === "linked_list" || p.kind === "tree" ? p.oids.every((id) => !state.objects.has(id)) : true;
-    if (p.kind === "map") return o.entries.length === 0;
-    if (p.kind === "linked_list" || p.kind === "tree") return false;
-    return o.items.length === 0;
-  }
-
+  /** Allocate space only to live structures. Hidden metadata keeps panel ids stable on seek. */
   /**
-   * More than four structures. Space follows shape and how often each
-   * structure was touched, not a fixed combination. Two-dimensional
-   * structures share the tall region in proportion to that score. One
-   * linear structure takes a full-width band. Stacks and the call stack
-   * take a side rail. A pin is drawn even when its score is low, and the
-   * first pin of a class is placed first in that class. The rest stay in
-   * the pin row. Scores are run-wide, so the boxes do not move between steps.
+   * Panels whose cells only ever held two values (flag tables: visited, used, seen). They
+   * are bookkeeping for a structure with richer contents, so they rank below it.
    */
-  private layoutMany(): Map<string, Box> {
-    return packStage(this.panels.map((p) => ({
-      id: p.id,
-      kind: p.kind,
-      extent: p.kind === "graph" ? Math.max(1, this.graph?.keys.length ?? p.extent ?? 1) : Math.max(1, p.extent ?? 1),
-      heat: p.heat ?? 0,
+  private get flagPanels(): Set<string> {
+    if (this.flagSet) return this.flagSet;
+    const seen = new Map<string, Set<string>>();
+    const take = (oid: number, v: Value | undefined) => {
+      if (!v || v.t === "ref") return;
+      const spec = this.panelOf(oid) ?? (this.rowParent(oid) ? this.panelOf(this.rowParent(oid)![0]) : undefined);
+      if (!spec || (spec.kind !== "matrix" && spec.kind !== "array")) return;
+      const set = seen.get(spec.id) ?? seen.set(spec.id, new Set()).get(spec.id)!;
+      if (set.size < 3) set.add(valueKey(v));
+    };
+    for (const e of this.stream.events) {
+      if (e.k === "obj.new") for (const v of e.snap.items ?? []) take(e.oid, v);
+      else if (e.k === "obj.mut" && e.v) take(e.oid, e.v);
+    }
+    return this.flagSet = new Set([...seen].filter(([, set]) => set.size === 2).map(([id]) => id));
+  }
+  private flagSet?: Set<string>;
+
+  private layoutBoxes(live: PanelSpec[]): Map<string, Box> {
+    return packStage(live.map((p) => ({
+      flags: this.flagPanels.has(p.id) && (p.writes ?? 0) > 0,
+      // A list drawn as the forest its entries make needs the room of a two-dimensional structure.
+      id: p.id, kind: p.links ? "heap" : p.kind, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0, writes: p.writes ?? 0,
     })), this.pinned, this.width, this.height);
-  }
-
-  private layoutBoxes(state: State, step?: number): Map<string, Box> {
-    const pool = this.panels.filter((p) => p.kind !== "callstack" && p.kind !== "calltree");
-    if (pool.length > 4) return this.layoutMany();
-    const W = this.width, H = this.height, pad = 18, top = 30, COLLAPSED = 28;
-    const side = this.panels.filter((p) => p.kind === "callstack" || p.kind === "stack");
-    const main = this.panels.filter((p) => !side.includes(p));
-    const primary = main[0]?.id;
-    const empty = (p: PanelSpec) => p.id !== primary && this.panelEmpty(p, state, step);
-    const boxes = new Map<string, Box>();
-    let right = W - pad;
-    for (const p of side.slice().reverse()) {
-      const collapsed = empty(p);
-      const w = collapsed ? COLLAPSED : (main.length ? (p.kind === "callstack" ? 230 : 200) : Math.floor((W - 2 * pad - 24 * (side.length - 1)) / side.length));
-      const x = Math.max(pad, right - w);
-      boxes.set(p.id, { x, y: top, w: right - x, h: H - top - pad });
-      right = x - (collapsed ? 10 : 24);
-    }
-    const width = Math.max(40, right - pad);
-    // Three or more structures share the stage as a grid, so a graph and the
-    // collections it updates stay visible together. Two or fewer stay stacked.
-    if (main.length >= 3) {
-      const show = [...main].sort((a, b) => this.gridRank(a.kind) - this.gridRank(b.kind));
-      const live = show.filter((p) => !empty(p));
-      const dead = show.filter((p) => empty(p));
-      // Rows need room for the lower panel's title, which sits above its box.
-      const gap = 16, rowGap = 32;
-      const deadH = dead.length ? dead.length * COLLAPSED + (dead.length - 1) * 8 + rowGap : 0;
-      const gridH = Math.max(COLLAPSED, H - top - pad - deadH);
-      const cols = 2;
-      const rows = Math.max(1, Math.ceil(live.length / cols));
-      const cw = (width - gap * (cols - 1)) / cols;
-      const ch = (gridH - rowGap * (rows - 1)) / rows;
-      live.forEach((p, i) => {
-        const c = i % cols;
-        const r = Math.floor(i / cols);
-        boxes.set(p.id, { x: pad + c * (cw + gap), y: top + r * (ch + rowGap), w: cw, h: ch });
-      });
-      let y = top + gridH + (dead.length ? rowGap : 0);
-      for (const p of dead) {
-        boxes.set(p.id, { x: pad, y, w: width, h: COLLAPSED });
-        y += COLLAPSED + 8;
-      }
-      return boxes;
-    }
-    const live: boolean[] = main.map((p) => !empty(p));
-    const total = main.reduce((s, p, i) => s + (live[i] ? this.weight(p.kind) : 0), 0) || 1;
-    const gaps = Math.max(0, main.length - 1) * (top + 6);
-    let collapsedH = 0; for (let i = 0; i < main.length; i++) if (!live[i]) collapsedH += COLLAPSED;
-    const avail = Math.max(COLLAPSED, H - top - pad - gaps - collapsedH);
-    let y = top;
-    for (let i = 0; i < main.length; i++) {
-      const p = main[i];
-      const h = live[i] ? (avail * this.weight(p.kind)) / total : COLLAPSED;
-      boxes.set(p.id, { x: pad, y, w: width, h });
-      y += h + top + 6;
-    }
-    return boxes;
-  }
-
-  /** Reading order for a shared stage: the structure, then what drives it, then tables. */
-  private gridRank(k: PanelKind): number {
-    if (k === "graph" || k === "tree" || k === "linked_list" || k === "calltree") return 0;
-    if (k === "heap" || k === "stack" || k === "queue") return 1;
-    if (k === "array" || k === "matrix" || k === "string") return 2;
-    return 3;
-  }
-
-  private place() {
-    // Default packing (all panels treated as occupied); sceneAt uses layoutBoxes per step.
-    const W = this.width, H = this.height, pad = 18, top = 30;
-    const side = this.panels.filter((p) => p.kind === "callstack" || p.kind === "stack");
-    const main = this.panels.filter((p) => !side.includes(p));
-    let right = W - pad;
-    for (const p of side.slice().reverse()) {
-      const w = main.length ? (p.kind === "callstack" ? 230 : 200) : Math.floor((W - 2 * pad - 24 * (side.length - 1)) / side.length);
-      const x = Math.max(pad, right - w);
-      this.boxes.set(p.id, { x, y: top, w: right - x, h: H - top - pad });
-      right = x - 24;
-    }
-    const total = main.reduce((s, p) => s + this.weight(p.kind), 0) || 1;
-    let y = top;
-    const avail = H - top - pad - (main.length - 1) * (top + 6);
-    for (const p of main) {
-      const h = (avail * this.weight(p.kind)) / total;
-      this.boxes.set(p.id, { x: pad, y, w: right - pad, h });
-      y += h + top + 6;
-    }
   }
 
   // ---------------------------------------------------------------- seek
@@ -820,11 +1133,423 @@ export class Engine {
     return ids;
   }
 
+  /**
+   * Names whose assignments are the algorithm's progression: indexes, loop bounds,
+   * values copied from those, and the scalar that was returned. Built from executed
+   * lines and recorded values, not from what the names happen to be.
+   */
+  /**
+   * Values a reader needs on every step, read from the replayed frame: running
+   * totals, and elements a loop keeps testing against (`a[k - 1]`, an index the
+   * loop item does not take part in). The last step repeats the final totals.
+   */
+  private standing(state: State, running: Iteration[], done: boolean): StepRead[] {
+    const frame = state.frames.at(-1);
+    const out: StepRead[] = [];
+    if (done && this.printed === null) {
+      const text = this.stream.events.map((ev) => (ev.k === "x-io" && ev.stream === "stdout" ? String(ev.text ?? "") : "")).join("").trimEnd();
+      this.printed = text.length > 60 ? `${text.slice(0, 59)}…` : text;
+    }
+    if (done && this.printed) out.push({ name: "printed", value: this.printed.replace(/\n/g, " ⏎ ") });
+    for (const name of this.accumulated) {
+      // Only what this frame holds now; a name declared but not yet given a value shows nothing.
+      const v = frame?.locals[name];
+      const now = v && (v.t === "int" || v.t === "float" || v.t === "bool" || v.t === "str") ? short(state, v, 18) : undefined;
+      if (now !== undefined) this.totals.set(name, now);
+      const value = now ?? (done ? this.totals.get(name) : undefined);
+      if (value !== undefined) out.push({ name, value });
+    }
+    for (const it of done ? [] : running) {
+      for (let l = it.head + 1; frame && l <= it.end; l++) {
+        for (const [expr, index] of code(this.lineOf(frame.fid, l) ?? "").matchAll(/\b[A-Za-z_]\w*\[([^[\]]+)\]/g)) {
+          if (new RegExp(`(?<![\\w.])${it.item}(?!\\w)`).test(index) || out.some((r) => r.name === expr)) continue;
+          const value = evaluateIn(expr, state, frame.fr);
+          if (value !== null) out.push({ name: expr, value });
+        }
+      }
+    }
+    return out.slice(0, 4);
+  }
+
+  private progressNames(events: IrEvent[], cursors: Set<string>): Set<string> {
+    const seeds = new Set<string>(cursors);
+    const last = new Map<number, Map<string, string>>();
+    const assign: [string, string[]][] = [];
+    // A name an executed statement updates from its own value holds a running
+    // result: every change to it is a step, whether or not it indexes anything.
+    const accumulated = this.accumulated;
+    const patterns = new Map<string, RegExp | null>();
+    for (let at = 0; at < events.length; at++) {
+      const e = events[at];
+      if ((e.k === "line" || e.k === "branch") && e.loc) {
+        const text = (this.lineOf(e.loc.f, e.loc.l) ?? "").trim();
+        if (/^\s*(while|for)\b/.test(text)) for (const n of progressIdents(text)) seeds.add(n);
+        const m = /^([A-Za-z_]\w*)\s*(?:\+=|-=|\*=|\/\/=|=)(?!=)\s*([^\n#]+)/.exec(text);
+        if (m) assign.push([m[1], progressIdents(m[2])]);
+      }
+      if (e.k === "var.set" && e.loc) {
+        const loc = causalLoc(events, e, (l) => this.lineOf(l?.f, l?.l) ?? "", at, this.exactLocs) ?? e.loc;
+        let own = patterns.get(e.name);
+        if (own === undefined) patterns.set(e.name, own = selfUpdate(e.name));
+        if (own?.test(code(this.lineOf(loc.f, loc.l) ?? ""))) accumulated.add(e.name);
+      }
+      if (e.k === "var.set" && e.fr !== undefined && (e.v.t === "int" || e.v.t === "str" || e.v.t === "bool")) {
+        const frame = last.get(e.fr) ?? new Map<string, string>();
+        last.set(e.fr, frame);
+        frame.set(e.name, scalarShown(e.v));
+      }
+      if (e.k === "frame.exit" && e.how === "return" && e.v && (e.v.t === "int" || e.v.t === "str" || e.v.t === "bool")) {
+        const want = scalarShown(e.v);
+        const frame = last.get(e.fr);
+        if (frame) for (const [name, v] of frame) if (v === want) seeds.add(name);
+      }
+    }
+    const out = new Set(seeds);
+    for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assign) {
+      if (out.has(lhs)) for (const r of rhs) out.add(r);
+      if (rhs.some((r) => out.has(r))) out.add(lhs);
+    }
+    for (const n of NOT_PROGRESS) out.delete(n);
+    for (const n of accumulated) out.add(n);
+    return out;
+  }
+
+  /** Branch events keyed by frame:file:line for O(1) lineBranched checks. */
+  private branchLines: Set<string> | null = null;
+
+  private branchKey(fr: number | undefined, f: number | undefined, l: number | undefined): string {
+    return `${fr ?? ""}:${f ?? ""}:${l ?? ""}`;
+  }
+
+  private ensureBranchIndex(events: IrEvent[]): Set<string> {
+    if (this.branchLines) return this.branchLines;
+    const set = new Set<string>();
+    for (const n of events) {
+      if (n.k === "branch" && n.loc) set.add(this.branchKey(n.fr, n.loc.f, n.loc.l));
+    }
+    this.branchLines = set;
+    return set;
+  }
+
+  /** Python records a branch for this line, so the line itself is not a second loop step. */
+  private lineBranched(events: IrEvent[], e: IrEvent): boolean {
+    if (e.k !== "line" || e.loc === undefined) return false;
+    return this.ensureBranchIndex(events).has(this.branchKey(e.fr, e.loc.f, e.loc.l));
+  }
+
+  /** A later structure operation on this statement already explains the store. */
+  private sameStatementOp(events: IrEvent[], e: IrEvent, opAt: Map<number, SemanticOpV1[]>, atIndex?: number): boolean {
+    if (e.k !== "var.set" || e.loc === undefined) return false;
+    let i = atIndex ?? -1;
+    if (i < 0 || events[i] !== e) {
+      i = events.findIndex((n) => n.seq === e.seq);
+      if (i < 0) return false;
+    }
+    for (let j = i + 1; j < events.length; j++) {
+      const n = events[j];
+      if (n.k === "line" && n.fr === e.fr) return false;
+      if (n.k === "frame.exit" && n.fr === e.fr) return false;
+      if (opAt.has(n.seq)) return true;
+    }
+    return false;
+  }
+
+  private progressSig(state: State, fr: number | undefined, progress: Set<string>): string {
+    const frame = state.frames.find((f) => f.fr === fr);
+    if (!frame) return "";
+    const parts: string[] = [];
+    for (const name of [...progress].sort()) {
+      const v = frame.locals[name];
+      if (!v) continue;
+      if (v.t === "int" || v.t === "bool" || v.t === "str") parts.push(`${name}=${scalarShown(v)}`);
+    }
+    return parts.join(",");
+  }
+
+  /**
+   * Semantic mode keeps one step for each change of an index, bound, or returned
+   * scalar, and for a loop check that starts the loop, follows such a change, or
+   * ends it. A step the recogniser already narrated (the same name and value) is
+   * not repeated.
+   */
+  private promoteSemantic(
+    e: IrEvent,
+    before: State,
+    state: State,
+    loc: { f: number; l: number } | undefined,
+    cursors: Set<string>,
+    progress: Set<string>,
+    loopSeen: Map<string, string>,
+    events: IrEvent[],
+    opAt: Map<number, SemanticOpV1[]>,
+    push: (s: Omit<EngineStep, "i">) => boolean,
+    atIndex?: number,
+  ): void {
+    if (e.k === "line" && !this.lineBranched(events, e)) {
+      const text = (this.lineOf(e.loc?.f, e.loc?.l) ?? "").trim();
+      const said = explainLoopLine(text, state, e.fr);
+      if (!said) return;
+      const key = `${e.fr ?? 0}:${e.loc?.f ?? 0}:${e.loc?.l ?? 0}`;
+      const now = this.progressSig(state, e.fr, progress);
+      const prev = loopSeen.get(key);
+      if (!said.includes("the loop ends") && prev !== undefined && prev === now) return;
+      loopSeen.set(key, now);
+      push({ seq: e.seq, primitive: "compare", label: "Branch", sentence: said, evidence: [e.seq], fid: e.loc?.f ?? loc?.f, line: e.loc?.l ?? loc?.l, hl: [], ids: [] });
+      return;
+    }
+    if (e.k === "branch") {
+      const text = (this.lineOf(e.loc?.f, e.loc?.l) ?? "").trim();
+      if (!/^\s*(while|for)\b/.test(text)) return;
+      const jumpIf = (e as { x?: { py?: { jump_if?: boolean } } }).x?.py?.jump_if;
+      const jumped = e.dir === "taken" || e.dir === "left";
+      const held = typeof jumpIf === "boolean" ? (jumped ? jumpIf : !jumpIf) : jumped;
+      const said = explainBranch(text, held, state, e.fr) ?? "";
+      const key = `${e.fr ?? 0}:${e.loc?.f ?? 0}:${e.loc?.l ?? 0}`;
+      const now = this.progressSig(state, e.fr, progress);
+      const prev = loopSeen.get(key);
+      const exit = said.includes("the loop ends");
+      if (!exit && prev !== undefined && prev === now) return;
+      loopSeen.set(key, now);
+      this.extraStep(e, before, state, loc, cursors, "detailed", push, atIndex);
+      return;
+    }
+    if (e.k !== "var.set" || this.sameStatementOp(events, e, opAt, atIndex)) return;
+    const bound = e.name;
+    const header = e.loc ? loopHeader(this.lineOf(e.loc.f, e.loc.l) ?? "") : null;
+    if (header?.item === bound && state.frames.some((f) => f.locals[header.source]?.t === "ref")) return;
+    if (!progress.has(bound)) return;
+    if (e.v.t !== "int" && e.v.t !== "str" && e.v.t !== "bool") return;
+    // A store of the value already held is not progress.
+    const held = before.frames.find((f) => f.fr === e.fr)?.locals[bound];
+    if (held && valueKey(held) === valueKey(e.v)) return;
+    this.extraStep(e, before, state, loc, cursors, "detailed", push, atIndex);
+  }
+
+  /**
+   * Generic presentation narration over the shared plan() pipeline.
+   * Same events as the former independent genericSteps loop; causalLoc is
+   * indexed. Respects grain: semantic = var/obj/frame; detailed/raw add extraStep.
+   */
+  private genericPresent(
+    e: IrEvent,
+    before: State,
+    state: State,
+    loc: { f: number; l: number } | undefined,
+    grain: "semantic" | "detailed" | "raw",
+    push: (s: Omit<EngineStep, "i">) => boolean,
+    atIndex: number,
+  ): void {
+    const exiting = e.k === "frame.exit" ? before.frames.find((f) => f.fr === e.fr)?.locals : undefined;
+    const leavingAt = e.k === "frame.exit"
+      ? (() => {
+          const f = before.frames.find((x) => x.fr === e.fr) ?? before.frames[before.frames.length - 1];
+          return f && f.fid !== undefined && f.line !== undefined ? { f: f.fid, l: f.line } : undefined;
+        })()
+      : undefined;
+    let sentence: string | null = null;
+    let label = "Step";
+    let at = e.loc ? { f: e.loc.f, l: e.loc.l } : undefined;
+    let primitive: Primitive = "none";
+    if (e.k === "var.set") {
+      if (e.v?.t === "none") return;
+      const cause = causalLoc(this.stream.events, e, (here) => this.lineOf(here?.f, here?.l) ?? "", atIndex, this.exactLocs);
+      const causeText = cause ? this.lineOf(cause.f, cause.l) : undefined;
+      const sel = causeText ? explainAssignment(causeText, before, e.fr) : null;
+      const shown = short(state, e.v, 48);
+      const agreed = sel !== null && sel.name === e.name && numeric(e.v) === sel.result;
+      const statement = causeText && assignsName(causeText, e.name) ? causeText.trim().replace(/;\s*$/, "") : "";
+      sentence = agreed ? sel!.sentence : statement ? `${statement} → ${shown}` : `${e.name} = ${shown}`;
+      label = agreed ? (sel!.kept ? "Keep" : "Update") : "Assign";
+      if (cause) at = { f: cause.f, l: cause.l };
+      primitive = "write";
+    } else if (e.k === "obj.mut") {
+      const who = this.genericNameOf(state, e.fr, e.oid) ?? "an object";
+      const val = e.v ? short(state, e.v, 48) : "";
+      const p0 = e.path?.[0];
+      const sub = p0 === undefined ? "" : typeof p0 === "number" ? String(p0) : short(state, p0 as Value, 24);
+      sentence =
+        e.op === "append" ? `Append ${val} to ${who}` :
+        e.op === "set" && sub ? `Set ${who}[${sub}] = ${val}` :
+        e.op === "attr.set" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Set ${who}.${(p0 as { v: string }).v} = ${val}` :
+        e.op === "attr.del" && p0 && typeof p0 !== "number" && (p0 as Value).t === "str" ? `Delete ${who}.${(p0 as { v: string }).v}` :
+        e.op === "insert" ? `Insert ${val} into ${who}` :
+        e.op === "delete" || e.op === "pop" ? `Remove from ${who}` :
+        `${who}: ${e.op}${val ? " " + val : ""}`;
+      label = ({ append: "Append", set: "Update item", "attr.set": "Set attribute", "attr.del": "Delete attribute", insert: "Insert",
+        delete: "Remove", pop: "Remove", extend: "Extend", add: "Add to set", discard: "Remove from set", clear: "Clear",
+        reorder: "Reorder", replace: "Replace contents" } as Record<string, string>)[e.op] ?? "Mutate";
+      primitive = "write";
+    } else if (e.k === "frame.enter") {
+      label = "Call";
+      const args = (e.args ?? []).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 24)}`).join(", ");
+      sentence = `Call ${e.fn.name}(${args})`;
+      primitive = "frame-enter";
+    } else if (e.k === "frame.exit" && e.how === "return") {
+      sentence = `Return ${e.v ? this.genericDescribeReturn(state, e.v, exiting) : ""}`.trim();
+      label = "Return";
+      primitive = "frame-exit";
+      if (!at && leavingAt) at = leavingAt;
+    }
+    if (sentence) {
+      push({
+        seq: e.seq, primitive, label, sentence, evidence: [e.seq],
+        fid: at?.f ?? loc?.f, line: at?.l ?? loc?.l, hl: [], ids: [],
+      });
+      return;
+    }
+    if (grain === "detailed" || grain === "raw") {
+      this.extraStep(e, before, state, loc, new Set(), grain, push, atIndex);
+    }
+  }
+
+  /** Local / attribute name for an oid (generic captions only). */
+  private genericNameOf(state: State, fr: number | undefined, oid: number): string | undefined {
+    const frames = fr ? state.frames.filter((f) => f.fr === fr) : state.frames.slice().reverse();
+    const order = frames.concat(state.frames.slice().reverse());
+    for (const f of order) {
+      for (const [k, v] of Object.entries(f.locals)) if (v.t === "ref" && v.oid === oid) return k;
+    }
+    for (const f of order) {
+      for (const [k, v] of Object.entries(f.locals)) {
+        if (v.t !== "ref") continue;
+        const o = state.objects.get(v.oid);
+        if (!o || (o.kind !== "object" && o.kind !== "dict")) continue;
+        for (const [ek, ev] of o.entries)
+          if (ev.t === "ref" && ev.oid === oid && ek.t === "str")
+            return o.kind === "object" ? `${k}.${ek.v}` : `${k}[${JSON.stringify(ek.v)}]`;
+      }
+    }
+    return undefined;
+  }
+
+  private genericDescribeReturn(state: State, v: Value, locals: Record<string, Value> | undefined): string {
+    const byOid = new Map<number, string>();
+    for (const [k, x] of Object.entries(locals ?? {})) if (x.t === "ref" && !byOid.has(x.oid)) byOid.set(x.oid, k);
+    const one = (x: Value): string => {
+      if (x.t === "ref" && byOid.has(x.oid)) {
+        const o = state.objects.get(x.oid);
+        if (o?.kind === "object") return `${byOid.get(x.oid)} (${o.type?.name ?? "object"} object)`;
+        const n = o ? (o.kind === "dict" ? o.entries.length : o.items.length) : 0;
+        return `${byOid.get(x.oid)} (${o?.type?.name ?? o?.kind ?? "object"} of ${n})`;
+      }
+      return short(state, x, 48);
+    };
+    if (v.t === "ref") {
+      const o = state.objects.get(v.oid);
+      if (o && o.type?.name === "tuple" && !byOid.has(v.oid) && o.items.length <= 4) return o.items.map(one).join(" and ");
+    }
+    return one(v);
+  }
+
+  /**
+   * A stop the semantic plan did not already make.
+   * Detailed mode keeps source-level operations. Raw mode keeps every event.
+   * Neither one invents an event: the sentence is the recorded kind and values.
+   */
+  private extraStep(
+    e: IrEvent,
+    before: State,
+    state: State,
+    loc: { f: number; l: number } | undefined,
+    cursors: Set<string>,
+    grain: "detailed" | "raw",
+    push: (s: Omit<EngineStep, "i">) => boolean,
+    atIndex?: number,
+  ): void {
+    let sentence = "";
+    let label: string = e.k;
+    let primitive: Primitive = "none";
+    const hl: [string, Role][] = [];
+    let cause: { f: number; l: number } | undefined;
+    if (e.k === "var.set") {
+      if (e.v.t === "none") return; // unread / unbound placeholder — never narrate as "None"
+      const prev = before.frames.find((f) => f.fr === e.fr)?.locals[e.name];
+      const now = short(state, e.v, 32);
+      // Opaque/none previous values are not a real prior — first binding reads as "is", not "changes from None".
+      const was = prev && prev.t !== "none" ? short(before, prev, 32) : undefined;
+      const bound = e.name;
+      cause = causalLoc(this.stream.events, e, (at) => this.lineOf(at?.f, at?.l) ?? "", atIndex, this.exactLocs);
+      const sel = explainAssignment(cause ? this.lineOf(cause.f, cause.l) ?? "" : "", before, e.fr);
+      const agreed = sel !== null && sel.name === bound && e.v.t === "int" && "v" in e.v && e.v.v === sel.result;
+      sentence = agreed ? sel.sentence : was && was !== now ? `${bound} changes from ${was} to ${now}` : `${bound} is ${now}`;
+      label = agreed ? (sel.kept ? "Keep" : "Update") : "Assign";
+      if (cause) { loc = { f: cause.f, l: cause.l }; }
+      primitive = e.v.t === "int" && cursors.has(bound) ? "pointer" : "write";
+      if (primitive === "pointer" && e.v.t === "int" && "v" in e.v && Number.isInteger(e.v.v) && e.v.v >= 0) {
+        if (this.panels.some((p) => p.kind === "string")) hl.push([`s:${e.v.v}`, "current"]);
+        const lists = this.panels.filter((p) => p.kind === "array");
+        if (lists.length === 1 && lists[0].oids[0] !== undefined) hl.push([`o:${lists[0].oids[0]}:${e.v.v}`, "current"]);
+      }
+    } else if (e.k === "branch") {
+      const jumpIf = (e as { x?: { py?: { jump_if?: boolean } } }).x?.py?.jump_if;
+      const jumped = e.dir === "taken" || e.dir === "left";
+      const held = typeof jumpIf === "boolean" ? (jumped ? jumpIf : !jumpIf) : jumped;
+      const text = (this.lineOf(e.loc?.f, e.loc?.l) ?? "").trim();
+      sentence = explainBranch(text, held, state, e.fr) ?? (held ? "The branch is taken" : "The branch is not taken");
+      label = "Branch";
+      primitive = "compare";
+    } else if (e.k === "compare") {
+      sentence = `Compare ${short(state, e.l, 16)} ${e.op} ${short(state, e.r, 16)}, which is ${e.result ? "true" : "false"}`;
+      label = "Compare";
+      primitive = "compare";
+    } else if (e.k === "line") {
+      const text = (this.lineOf(e.loc.f, e.loc.l) ?? "").trim();
+      sentence = text ? text.slice(0, 160) : `Line ${e.loc.l}`;
+      label = "Line";
+      primitive = "read";
+    } else if (e.k === "exc.raise") {
+      sentence = `Raises ${e.exc.type}`;
+      label = "Exception";
+      primitive = "highlight";
+    } else if (e.k === "frame.enter") {
+      sentence = `Call ${e.fn.name}`;
+      label = "Call";
+      primitive = "frame-enter";
+    } else if (e.k === "frame.exit") {
+      sentence = e.how === "unwind" ? (exitStatus(e) === undefined ? "The call unwinds" : leftEarly("The call", e)) : `Returns ${e.v ? short(state, e.v, 24) : ""}`.trim();
+      label = "Return";
+      primitive = "frame-exit";
+    } else if (grain === "raw" && e.k === "obj.mut") {
+      const slot = (e.path ?? []).filter((p): p is number => typeof p === "number").join(",");
+      sentence = slot ? `${e.op} slot ${slot}` : e.op;
+      label = "Update";
+      primitive = "write";
+    } else if (grain === "raw" && e.k === "obj.new") {
+      sentence = `Create ${e.type.name}`;
+      label = "Create";
+      primitive = "create";
+    } else if (grain === "raw" && e.k === "gap") {
+      sentence = e.detail ? `Gap: ${e.detail}` : `Gap: ${e.reason.replace(/_/g, " ")}`;
+      label = "Gap";
+      primitive = "highlight";
+    } else if (grain === "raw" && e.k === "diag") {
+      sentence = e.message;
+      label = "Diagnostic";
+      primitive = "highlight";
+    } else if (grain === "raw") {
+      sentence = e.k.startsWith("x-") ? "Recorded output" : e.k;
+    } else {
+      return;
+    }
+    const here = cause ?? e.loc ?? loc;
+    push({
+      seq: e.seq, primitive, label, sentence, evidence: [e.seq],
+      fid: here?.f, line: here?.l, hl, ids: [],
+    });
+  }
+
+  private get exactLocs(): boolean {
+    return !!this.stream.header?.producer.capabilities?.includes("loc:statement");
+  }
+
   private lineOf(fid: number | undefined, line: number | undefined): string | undefined {
     if (fid === undefined || line === undefined || line < 1) return undefined;
-    const text = this.stream.sources.get(fid)?.text;
-    if (!text) return undefined;
-    return text.split("\n")[line - 1];
+    if (!this.sourceLines.has(fid)) {
+      const text = this.stream.sources.get(fid)?.text;
+      if (!text) return undefined;
+      this.sourceLines.set(fid, text.split(/\r\n?|\n/));
+    }
+    return this.sourceLines.get(fid)?.[line - 1];
   }
 
   /**
@@ -837,7 +1562,7 @@ export class Engine {
    * returned), that value is only the last call's return, and the text says so instead of passing
    * it off as the result.
    */
-  private finishedAnswer(state: State): { text: string; fid?: number; line?: number } {
+  private finishedAnswer(resultText: string): { text: string; fid?: number; line?: number } {
     const names = new Map<number, { name: string; fid?: number; line?: number }>();
     const at = new Map<number, { f: number; l: number }>();
     let end: { fr: number; seq: number; loc: { f: number; l: number } } | undefined;
@@ -852,7 +1577,8 @@ export class Engine {
       const label = fn?.name;
       if (!fn || !label || label.startsWith("<")) continue;
       const loc = at.get(e.fr);
-      hit = { text: `${fn.name} returns ${short(state, e.v, 24)}`, fr: e.fr, fid: loc?.f ?? fn.fid, line: loc?.l ?? fn.line };
+      // Freeze the value at return. The caller can mutate the same object later.
+      hit = { text: resultText, fr: e.fr, fid: loc?.f ?? fn.fid, line: loc?.l ?? fn.line };
     }
     // Where execution ended: the later of the last step already shown and the last located event.
     const shown = this.steps[this.steps.length - 1];
@@ -861,6 +1587,9 @@ export class Engine {
     const line = stepLater ? shown.line : end?.loc.l ?? hit.line;
     const endFr = end?.fr;
     if (hit.text && endFr !== undefined && hit.fr !== endFr) hit.text = `last call ${hit.text.replace(" returns ", " returned ")}`;
+    // An exit call ends the program under its open frames: that is how it ended.
+    const status = this.stream.events.flatMap((e) => (e.k === "frame.exit" ? [exitStatus(e) ?? []].flat() : []))[0];
+    if (status !== undefined) return { text: `the program exited with status ${status}`, fid, line };
     return { text: hit.text, fid, line };
   }
 
@@ -870,35 +1599,141 @@ export class Engine {
 
   sceneAt(i: number): Scene {
     const k = Math.max(0, Math.min(this.steps.length - 1, i));
-    const step = this.steps[k];
+    return this.draw(this.steps[k], k);
+  }
+
+  /** Seek exact event state. Earlier semantic steps supply identity, never stale highlights. */
+  sceneAtEvent(seq: number): Scene {
+    const target = Math.max(0, Math.min(this.stream.events.length, Math.trunc(seq)));
+    let lo = 0, hi = this.steps.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.steps[mid].seq <= target) lo = mid + 1;
+      else hi = mid;
+    }
+    const k = lo - 1;
+    const event = this.stream.events[target - 1];
+    let step: EngineStep = { i: target, seq: target, primitive: "none", label: "", sentence: "", evidence: [], hl: [], ids: [] };
+    const candidate = this.steps[k];
+    if (candidate?.seq === target && candidate.evidence.every((s) => s <= target)) {
+      step = { ...candidate, i: target };
+    } else if (event?.k === "obj.mut") {
+      step.primitive = OP_PRIMITIVE[event.op] ?? "write";
+      const i = keyPart(event.path?.[0]);
+      if (i !== undefined) step.hl.push([`o:${event.oid}:${i}`, "write"]);
+    } else if (event?.k === "frame.enter" || event?.k === "frame.exit") {
+      step.primitive = event.k === "frame.enter" ? "frame-enter" : "frame-exit";
+    }
+    return this.draw(step, k, true);
+  }
+
+  /**
+   * For each object a variable of a repeatedly called function has held: true when no
+   * other kind of holder (a one-off function, the module) ever did. These are the
+   * per-call locals of a recursive or looping helper.
+   */
+  private get perCall(): Set<number> {
+    if (this.perCallSet) return this.perCallSet;
+    const calls = new Map<string, number>(), fnOf = new Map<number, string>();
+    for (const e of this.stream.events) {
+      if (e.k !== "frame.enter") continue;
+      const name = `${e.fn.name}@${(e as { loc?: { f?: number } }).loc?.f ?? ""}`;
+      fnOf.set(e.fr, name);
+      calls.set(name, (calls.get(name) ?? 0) + 1);
+    }
+    const repeated = new Set<number>(), other = new Set<number>();
+    for (const e of this.stream.events) {
+      if (e.k !== "var.set") continue;
+      const r = e.v ? refOid(e.v) : undefined;
+      if (r === undefined) continue;
+      const fn = fnOf.get(e.fr ?? -1);
+      ((fn && (calls.get(fn) ?? 0) > 1) ? repeated : other).add(r);
+    }
+    return this.perCallSet = new Set([...repeated].filter((o) => !other.has(o)));
+  }
+  private perCallSet?: Set<number>;
+
+  /**
+   * Whether every object of a panel is a per-call local of a helper that has since
+   * returned. The calls of a recursive function each make their own locals; once a
+   * call returns they are not part of the picture, at the end as well.
+   */
+  private gone(oids: number[], state: State): boolean {
+    if (!oids.length || !oids.every((o) => this.perCall.has(o))) return false; // text and call panels hold no objects
+    return !oids.some((o) => this.reachableFrom(state).has(o));
+  }
+  private reach = new Map<number, Set<number>>();
+  private reachableFrom(state: State): Set<number> {
+    const hit = this.reach.get(state.seq);
+    if (hit) return hit;
+    const seen = new Set<number>();
+    const todo: number[] = [];
+    const take = (v: Value) => { const r = refOid(v); if (r !== undefined && !seen.has(r)) { seen.add(r); todo.push(r); } };
+    for (const f of state.frames) for (const v of Object.values(f.locals)) take(v);
+    // Whatever is not a per-call local holds what it points at, however it was reached.
+    // No per-object arrays: this runs over the whole heap for each state drawn, and a long recording draws many.
+    for (const [oid, o] of state.objects) {
+      if (this.perCall.has(oid)) continue;
+      for (const v of o.items) take(v);
+      for (const e of o.entries) { take(e[0]); take(e[1]); }
+    }
+    while (todo.length) {
+      const o = state.objects.get(todo.pop()!);
+      if (!o) continue;
+      for (const v of o.items) take(v);
+      for (const [a, b] of o.entries) { take(a); take(b); }
+    }
+    if (this.reach.size > 64) this.reach.clear();
+    this.reach.set(state.seq, seen);
+    return seen;
+  }
+
+  private draw(step: EngineStep, k: number, raw = false): Scene {
     const state = this.replay.seek(step.seq);
-    const ids = this.idsAt(k);
+    const ids = k < 0 ? new Map<number, string[]>() : this.idsAt(k);
     const hl = new Map(step.hl);
     for (const [cell, seq] of this.cellWritten) if (seq <= step.seq && !hl.has(cell)) hl.set(cell, "visited");
     const marks: Mark[] = [];
     const panels: PanelBox[] = [];
-    const boxes = this.layoutBoxes(state, k);
+    const text = this.pickString(state) || (raw ? "" : this.stringAt[k]) || "";
+    const present = this.panels.filter((p) => {
+      if (p.kind === "string") return !!text;
+      // Empty after the last return is still the call stack; only the first step precedes it.
+      if (p.kind === "callstack") return state.frames.length > 0 || k > 0;
+      if (p.kind === "calltree") return this.tree?.nodes.some((n) => n.enter <= step.seq);
+      return p.oids.some((id) => state.objects.has(id));
+    });
+    // Per-call locals that have returned are retired, but never the last structure drawn:
+    // a helper called once per test case keeps what its latest call built.
+    const kept = present.filter((p) => !this.gone(p.oids, state));
+    const live = kept.some((p) => p.kind !== "callstack" && p.kind !== "calltree") ? kept : present;
+    const boxes = this.layoutBoxes(live);
     for (const p of this.panels) {
+      const oid = p.oids[0];
+      // A list becomes a heap at the first heap call, including while the panel is hidden or only a chip.
+      const heapLive = p.kind !== "heap" || this.heapFrom.get(oid) === undefined || step.seq > (this.heapFrom.get(oid) ?? 0);
+      const drawnKind = p.kind === "heap" && !heapLive ? "array" : p.kind;
       const box = boxes.get(p.id);
-      if (!box) continue;
+      if (!box) {
+        panels.push({ id: p.id, kind: drawnKind, title: drawnKind === "array" && p.kind === "heap" ? "List" : p.title, x: 0, y: 0, w: 0, h: 0, hidden: true });
+        continue;
+      }
+      const caption = raw ? Object.entries(state.frames.at(-1)?.locals ?? {}).find(([, v]) => refOid(v) === p.oids[0] && v.t === "ref")?.[0] : p.caption;
+      const title = caption ? `${p.title} · ${caption}` : p.title;
+      const drawnTitle = drawnKind === "array" && p.kind === "heap" ? "List" : title;
       if (box.h <= 40) {
-        const o = p.oids[0] !== undefined ? state.objects.get(p.oids[0]) : undefined;
+        const o = oid !== undefined ? state.objects.get(oid) : undefined;
         const n = o ? (p.kind === "map" ? o.entries.length : o.items.length) : 0;
-        const title = p.caption ? `${p.title} · ${p.caption}` : p.title;
-        marks.push({ id: `chip:${p.id}`, kind: "rect", panel: p.id, x: box.x, y: box.y, w: box.w, h: box.h, label: `${title} · ${n}`, role: "muted", fs: 13, anchor: "start" });
-        panels.push({ id: p.id, kind: p.kind, title, ...box });
+        marks.push({ id: `chip:${p.id}`, kind: "rect", panel: p.id, x: box.x, y: box.y, w: box.w, h: box.h, label: `${drawnTitle} · ${n}`, role: "muted", fs: 13, anchor: "start" });
+        panels.push({ id: p.id, kind: drawnKind, title: drawnTitle, ...box });
         continue;
       }
       const ctx: Ctx = { state, ids, hl, panel: p.id };
       let note: string | undefined;
-      const oid = p.oids[0];
-      const heapLive = p.kind !== "heap" || this.heapFrom.get(oid) === undefined || step.seq > (this.heapFrom.get(oid) ?? 0);
-      const drawnKind = p.kind === "heap" && !heapLive ? "array" : p.kind;
-      const drawnTitle = drawnKind === "array" && p.kind === "heap" ? "List" : (p.caption ? `${p.title} · ${p.caption}` : p.title);
       switch (p.kind) {
-        case "array": marks.push(...(p.bars ? layoutBars(ctx, oid, box, this.maxAbs.get(oid) ?? 1) : layoutRow(ctx, oid, box))); break;
+        case "array": marks.push(...(p.links ? layoutForest(ctx, oid, box) : p.bars ? layoutBars(ctx, oid, box, this.maxAbs.get(oid) ?? 1) : layoutRow(ctx, oid, box))); break;
         case "queue": marks.push(...layoutRow(ctx, oid, box, { ends: ["front", "back"] })); break;
-        case "stack": marks.push(...layoutStack(ctx, oid, box)); break;
+        case "stack": marks.push(...layoutStack(ctx, oid, box, this.frontStacks.has(oid))); break;
         case "heap": {
           if (heapLive) { marks.push(...layoutHeap(ctx, oid, box, p.base ?? 0)); if (p.base === 1) note = "slot 0 unused"; }
           else marks.push(...layoutRow(ctx, oid, box));
@@ -908,14 +1743,19 @@ export class Engine {
         case "linked_list": marks.push(...layoutList(ctx, p.oids, box, p.slots ?? [])); break;
         case "tree": marks.push(...layoutTree(ctx, p.oids, box, p.slots ?? [])); break;
         case "graph": {
-          const roles = this.graphRoles(state, step);
-          marks.push(...layoutGraph(ctx, oid, this.graph!, roles, box, this.visitOrder));
+          // Keep a stable coordinate system but only draw edges that exist at this seq.
+          const adj = adjacency(state, oid, this.graphForm, this.graphEnd);
+          const pos = this.graphPositions && adj.keys.every((key) => this.graphPositions!.has(key))
+            ? this.graphPositions : layoutGraphLayers(adj.keys, adj.edges);
+          // Arrows run the way the data is written: row to neighbour, first field to second.
+          const graph = { ...adj, oid, pos, directed: true };
+          const { roles, order } = this.graphRoles(state, step, graph);
+          marks.push(...layoutGraph(ctx, oid, graph, roles, box, order));
           break;
         }
         case "callstack": marks.push(...layoutCallStack(ctx, box)); break;
         case "calltree": if (this.tree) marks.push(...layoutCallTree(ctx, this.tree.nodes, this.tree.leaves, this.tree.depth, step.seq, box)); break;
         case "string": {
-          const text = this.pickString(state) || this.stringAt[k] || "";
           marks.push(...layoutString(ctx, text, box, this.stringFocus(hl)));
           if (text.length > CAP_CELLS) note = `${text.length} characters, first ${CAP_CELLS} drawn`;
           break;
@@ -930,7 +1770,27 @@ export class Engine {
     }
     this.pointers(state, marks);
     this.cursorMarks(state, ids, marks);
-    return { step: k, primitive: step.primitive, width: this.width, height: this.height, panels, marks };
+    this.iterationMarks(step, state, ids, marks);
+    const scene: Scene = { step: step.i, primitive: step.primitive, width: this.width, height: this.height, panels, marks, available: live.map((p) => p.id) };
+    if (step.shift) {
+      const { oid, from, to } = step.shift;
+      const items = ids.get(oid);
+      if (items?.[from] && items[to]) scene.transfer = { from: items[from], to: items[to] };
+    }
+    return scene;
+  }
+
+  /** The loop variable, under the item its loop is on, for the whole iteration. */
+  private iterationMarks(step: EngineStep, state: State, ids: Map<number, string[]>, marks: Mark[]) {
+    for (const it of step.iters ?? []) {
+      const length = state.objects.get(it.oid)?.items.length ?? 0;
+      const id = itemIds({ state, ids, hl: new Map(), panel: "" }, it.oid, length)[it.k];
+      const cell = marks.find((m) => m.id === id);
+      if (!cell) continue;
+      const taken = marks.filter((m) => m.role === "current" && m.kind === "text" && Math.abs(m.x - (cell.x + cell.w / 2)) < 1).length;
+      marks.push({ id: `iter:${it.item}`, kind: "text", panel: cell.panel, x: cell.x + cell.w / 2, y: cell.y + cell.h + 34 + taken * 14, w: 0, h: 0, label: `↑ ${it.item}`, role: "current", fs: 12, anchor: "middle" });
+      if (cell.role === "idle") cell.role = "current";
+    }
   }
 
   /** Local variables (top frame) that point at drawn nodes: small labels under the node. */
@@ -946,23 +1806,95 @@ export class Engine {
     }
     for (const [oid, names] of byNode) {
       const m = marks.find((x) => x.id === `n:${oid}`)!;
-      names.sort().forEach((name, q) => marks.push({ id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w / 2, y: m.y + m.h + 16 + q * 14, w: 0, h: 0, label: `↑ ${name}`, role: "current", fs: 12, anchor: "middle" }));
+      // Under a rectangular node (a list cell); beside a round one, where the links to its children run below it.
+      const round = m.kind === "circle";
+      names.sort().forEach((name, q) => marks.push(round
+        ? { id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w + 3, y: m.y + m.h / 2 - 2 + q * 14, w: 0, h: 0, label: `◂ ${name}`, role: "current", fs: 12, anchor: "start" }
+        : { id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w / 2, y: m.y + m.h + 16 + q * 14, w: 0, h: 0, label: `↑ ${name}`, role: "current", fs: 12, anchor: "middle" }));
     }
   }
 
-  private graphRoles(state: State, step: EngineStep): Map<string, Role> {
+  /** Each container as it was first seen, which ever held something other than
+   *  a flag, which had a key written twice, and which sit inside another. */
+  private get containerHistory() {
+    if (this.history) return this.history;
+    const first = new Map<number, { items: Value[]; entries: [Value, Value][] }>();
+    const other = new Set<number>(), nested = new Set<number>(), rewritten = new Set<number>();
+    const flag = (v: Value) => v.t === "bool" || (v.t === "int" && "v" in v && (v.v === 0 || v.v === 1));
+    for (const e of this.stream.events) {
+      if (e.k === "obj.new") {
+        const items = e.snap.items ?? [], entries = e.snap.entries ?? [];
+        first.set(e.oid, { items, entries });
+        if (!items.every(flag) || !entries.every(([, v]) => flag(v))) other.add(e.oid);
+        if (e.snap.kind === "list" || e.snap.kind === "tuple") for (const v of items) { const r = refOid(v); if (r !== undefined) nested.add(r); }
+      } else if (e.k === "obj.mut") {
+        if (e.op === "set" && e.old) rewritten.add(e.oid);
+        if (e.v && !flag(e.v)) other.add(e.oid);
+        if (e.snap && (!(e.snap.items ?? []).every(flag) || !(e.snap.entries ?? []).every(([, v]) => flag(v)))) other.add(e.oid);
+        const r = e.v ? refOid(e.v) : undefined;
+        if (r !== undefined) nested.add(r);
+      }
+    }
+    return this.history = { first, other, nested, rewritten };
+  }
+  private history?: { first: Map<number, { items: Value[]; entries: [Value, Value][] }>; other: Set<number>; nested: Set<number>; rewritten: Set<number> };
+
+  /** lists the program added to while it ran */
+  private get grown(): Set<number> {
+    return this.grownLists ??= new Set(this.stream.events.flatMap((e) => (e.k === "obj.mut" && (e.op === "append" || e.op === "insert" || e.op === "replace" || e.op === "set") ? [e.oid] : [])));
+  }
+  private grownLists?: Set<number>;
+
+  /** For each object: the seq of its first growth and of its last mutation of any kind. */
+  private get touched(): { firstGrow: Map<number, number>; grows: Map<number, number[]> } {
+    if (this.touchedAt) return this.touchedAt;
+    const firstGrow = new Map<number, number>(), grows = new Map<number, number[]>();
+    for (const e of this.stream.events) {
+      if (e.k !== "obj.mut") continue;
+      if (e.op === "append" || e.op === "insert" || e.op === "replace" || e.op === "set") {
+        if (!firstGrow.has(e.oid)) firstGrow.set(e.oid, e.seq);
+        (grows.get(e.oid) ?? grows.set(e.oid, []).get(e.oid)!).push(e.seq);
+      }
+    }
+    return this.touchedAt = { firstGrow, grows };
+  }
+  private touchedAt?: { firstGrow: Map<number, number>; grows: Map<number, number[]> };
+
+  private graphRoles(state: State, step: EngineStep, g: GraphLayout & { oid: number }) {
     const roles = new Map<string, Role>();
-    const g = this.graph!;
     const keys = new Set(g.keys);
-    const markVisited = (o: { kind: string; items: Value[]; entries: [Value, Value][] }) => {
-      if (o.kind === "set" || o.kind === "frozenset") for (const v of o.items) { const k = valueKey(v); if (keys.has(k)) roles.set(k, "visited"); }
-      if (o.kind === "dict") for (const [k, v] of o.entries) if (keys.has(valueKey(k)) && truthy(v)) roles.set(valueKey(k), "visited");
-      if (o.kind === "list") o.items.forEach((v, q) => { const k = valueKey({ t: "int", v: q } as Value); if (keys.has(k) && truthy(v)) roles.set(k, "visited"); });
+    // A node is visited when the program itself marked it while running: it grew
+    // a set, raised a flag, or entered the key in a map it writes once per key
+    // (parents, final distances). What an input already held says nothing.
+    const facts = this.containerHistory;
+    const unreached = (v: Value) => v.t === "ref" || v.t === "none" || (v.t === "bool" && !v.v) || ((v.t === "int" || v.t === "float") && !(Number(numeric(v)) >= 0 && Number.isFinite(Number(numeric(v)))));
+    const markVisited = (oid: number, o: { kind: string; items: Value[]; entries: [Value, Value][] }) => {
+      const first = facts.first.get(oid);
+      if (!first) return;
+      const flags = !facts.other.has(oid);
+      if (o.kind === "set" || o.kind === "frozenset") {
+        const had = new Set(first.items.map(valueKey));
+        if (o.items.every((v) => had.has(valueKey(v)))) return;
+        for (const v of o.items) if (keys.has(valueKey(v))) roles.set(valueKey(v), "visited");
+      } else if (o.kind === "dict") {
+        const was = new Map(first.entries.map(([k, v]) => [valueKey(k), v]));
+        for (const [k, v] of o.entries) {
+          const key = valueKey(k), before = was.get(key);
+          if (!keys.has(key)) continue;
+          if (flags ? truthy(v) && !(before && truthy(before)) : !before && !facts.rewritten.has(oid) && !unreached(v)) roles.set(key, "visited");
+        }
+      } else if (o.kind === "list" && flags && !facts.nested.has(oid)) {
+        o.items.forEach((v, q) => {
+          const k = valueKey({ t: "int", v: q } as Value);
+          if (keys.has(k) && q < first.items.length && truthy(v) && !truthy(first.items[q])) roles.set(k, "visited");
+        });
+      }
     };
     // visit-op targets, plus any live set/dict that currently holds graph node keys
     // (a seen-set's adds may be recognised as insert, not visit)
-    const considered = new Set<number>([...g.containers, ...state.objects.keys()]);
-    for (const oid of considered) { const o = state.objects.get(oid); if (o && o.oid !== g.oid) markVisited(o); }
+    const container = state.objects.get(g.oid);
+    const adjacencyRows = new Set([...(container?.items ?? []), ...(container?.entries.map(([, v]) => v) ?? [])].map(refOid));
+    for (const [oid, o] of state.objects) if (oid !== g.oid && !adjacencyRows.has(oid)) markVisited(oid, o);
     for (const p of this.panels) if (p.kind === "stack" || p.kind === "queue" || p.kind === "heap") {
       for (const v of state.objects.get(p.oids[0])?.items ?? []) { const k = this.graphKey(state, v); if (k && keys.has(k) && !roles.has(k)) roles.set(k, "frontier"); }
     }
@@ -974,17 +1906,92 @@ export class Engine {
     // consecutive entries are real edges; a visit order is not a path.
     const frontierOids = new Set(this.panels.filter((p) => p.kind === "stack" || p.kind === "queue" || p.kind === "heap").map((p) => p.oids[0]));
     let best: string[] = [];
+    // A list is an order of something only once the graph is built: a list that was
+    // filled while the adjacency was still being written is how it was built, not
+    // how it was walked.
+    // Growth up to this step only: removals (an Euler walk popping edges) are not building.
+    const { firstGrow, grows } = this.touched;
+    const lastGrowth = (oid: number | undefined) => {
+      const list = oid === undefined ? undefined : grows.get(oid);
+      if (!list) return -1;
+      let lo = 0, hi = list.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (list[mid] <= state.seq) lo = mid + 1; else hi = mid; }
+      return lo ? list[lo - 1] : -1;
+    };
+    const built = Math.max(lastGrowth(g.oid), ...[...adjacencyRows].map(lastGrowth));
     for (const [oid, o] of state.objects) {
-      if (o.kind !== "list" || oid === g.oid || frontierOids.has(oid)) continue;
+      // Only a list the program built up is a result: an input record that happens
+      // to hold node ids is not an order of anything.
+      if (o.kind !== "list" || oid === g.oid || adjacencyRows.has(oid) || frontierOids.has(oid) || !this.grown.has(oid) || (firstGrow.get(oid) ?? -1) < built) continue;
       const seq = o.items.map((v) => this.graphKey(state, v)).filter((k): k is string => !!k && keys.has(k));
-      if (seq.length >= 2 && seq.length === o.items.length && seq.length > best.length) best = seq;
+      // A trail accumulates: about one growth event per element. A pair assigned in one
+      // go (a candidate edge, a (u, v) result) is a value, not the order something was visited.
+      const growth = grows.get(oid)?.length ?? 0;
+      const accumulated = growth >= seq.length - 1 && (seq.length >= 3 || growth >= seq.length);
+      if (accumulated && seq.length >= 2 && seq.length === o.items.length && new Set(seq).size === seq.length && seq.length > best.length) best = seq;
     }
     const touch = new Set(g.edges.flatMap(([a, b]) => [`${a}>${b}`, `${b}>${a}`]));
     const isPath = best.length > 1 && best.every((k, i) => i === 0 || touch.has(`${best[i - 1]}>${k}`));
-    if (isPath) for (let i = 1; i < best.length; i++) if (!roles.has(`e:${best[i - 1]}>${best[i]}`)) roles.set(`e:${best[i - 1]}>${best[i]}`, "link");
-    this.visitOrder = new Map(best.map((k, i) => [k, i + 1]));
-    return roles;
+    if (isPath) {
+      // Same user-visible path paint as M2: path-role nodes + link-role edges along the trail.
+      for (const k of best) roles.set(k, "path");
+      for (let i = 1; i < best.length; i++) if (!roles.has(`e:${best[i - 1]}>${best[i]}`)) roles.set(`e:${best[i - 1]}>${best[i]}`, "link");
+    }
+    return { roles, order: new Map(best.map((k, i) => [k, i + 1])) };
   }
+
+  /**
+   * Generic-scene steps: thin adapter over plan({ presentation: "generic" }).
+   * Same state reconstruction, push, grain, and indexed causalLoc as structure plans.
+   */
+  static genericSteps(
+    stream: IrStream,
+    opts: { grain?: EngineOptions["grain"]; maxSteps?: number; from?: EngineOptions["from"] } = {},
+    page: { first: number; next?: number } = { first: 0 },
+  ): {
+    i: number; scene: "generic"; tone: "start" | "note"; label?: string; p: "inferred";
+    confidence: number; evidence: number[]; seq: number; fr?: number; fid?: number; line?: number; sentence: string;
+  }[] {
+    const eng = new Engine(stream, recognize(stream), {
+      presentation: "generic",
+      done: false,
+      maxSteps: opts.maxSteps ?? 50_000,
+      grain: opts.grain ?? "semantic",
+      from: opts.from,
+    });
+    page.first = eng.first;
+    page.next = eng.next;
+    const bySeq = new Map(stream.events.map((ev) => [ev.seq, ev]));
+    const drawn: ReturnType<typeof Engine.genericSteps> = eng.steps.map((s) => {
+      const ev = bySeq.get(s.seq);
+      const fr = ev && "fr" in ev ? (ev as { fr?: number }).fr : undefined;
+      return {
+        i: s.i,
+        scene: "generic" as const,
+        tone: (eng.first + s.i === 0 ? "start" : "note") as "start" | "note",
+        label: s.label,
+        p: "inferred" as const,
+        confidence: 1,
+        evidence: s.evidence,
+        seq: s.seq,
+        fr,
+        fid: s.fid,
+        line: s.line,
+        sentence: s.sentence,
+      };
+    });
+    return drawn;
+  }
+}
+
+/** Index of the last element of an ascending list whose key is at most `limit`, or -1. */
+function lastAtMost<T>(list: T[], limit: number, key: (x: T) => number): number {
+  let lo = 0, hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (key(list[mid]) <= limit) lo = mid + 1; else hi = mid;
+  }
+  return lo - 1;
 }
 
 const truthy = (v: Value) => !(v.t === "none" || (v.t === "bool" && !(v as { v: boolean }).v) || ((v.t === "int" || v.t === "float") && Number((v as { v: unknown }).v) === 0));

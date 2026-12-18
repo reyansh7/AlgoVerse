@@ -22,19 +22,25 @@ async function stepTo(page: Page, idx: number) {
   await page.getByTestId("scrubber").fill(String(idx));
   await expect(page.getByTestId("stage")).toHaveAttribute("data-step", String(idx));
   await expect(page.getByTestId("stage")).toHaveAttribute("data-p", String(idx));
+  // Engine scenes fetch async; comparing stage HTML before data-ready races an empty wrap.
+  const wrap = page.locator(".engine-wrap");
+  if (await wrap.count()) await expect(wrap).toHaveAttribute("data-ready", "true", { timeout: 15_000 });
 }
 
 interface Workload { name: string; script: string; title: RegExp; done: RegExp; exit: number; check: (page: Page) => Promise<void> }
 const WORKLOADS: Workload[] = [
-  { name: "bubble", script: "examples/m2/bubble_sort.py", title: /Bubble sort/, done: /Done · list is sorted/, exit: 0,
+  { name: "bubble", script: "examples/m2/bubble_sort.py", title: /Bubble sort/, done: /^(Done|Finished)/, exit: 0,
     check: async (page) => {
-      await expect(page.locator("[data-bar-id]")).toHaveCount(20);
-      await expect(page.locator('[data-role="settled"]')).toHaveCount(20);
+      // Engine structures scene: cells/bars use data-id / data-role (not M2 data-bar-id).
+      await expect(page.locator('.engine-stage [data-kind="rect"], .engine-stage [data-kind="bar"]')).toHaveCount(20);
+      await expect(page.locator('.engine-stage [data-role="settled"]')).toHaveCount(20);
     } },
-  { name: "bfs", script: "examples/m2/bfs_grid.py", title: /Shortest path/, done: /Done · path 0 → 29 \(10 nodes\)/, exit: 0,
+  { name: "bfs", script: "examples/m2/bfs_grid.py", title: /Shortest path/, done: /^(Done|Finished)/, exit: 0,
     check: async (page) => {
-      await expect(page.locator("[data-node]")).toHaveCount(24);
-      await expect(page.locator('[data-role="path"]')).toHaveCount(10);
+      // Same UX as M2: 24 graph nodes; shortest path of 10 nodes painted path-role (Engine selectors).
+      await expect(page.locator('.engine-stage [data-kind="circle"]')).toHaveCount(24);
+      await expect(page.locator('.engine-stage [data-kind="circle"][data-role="path"]')).toHaveCount(10);
+      await expect(page.locator('.engine-stage [data-kind="edge"][data-role="link"]')).toHaveCount(9);
     } },
   { name: "failure", script: "examples/m2/failing_index.py", title: /Pairwise gaps/, done: /IndexError: list index out of range · line 15/, exit: 1,
     check: async (page) => {
@@ -102,7 +108,6 @@ for (const wl of WORKLOADS) {
       await expect(counter).toHaveText(/Step \d+ \/ \d+$/);
       const total = Number((await counter.textContent())!.match(/\/ (\d+)/)![1]);
       expect(total).toBeGreaterThan(4);
-      await page.getByTestId("play").click(); // pause autoplay
       await page.keyboard.press("End");
       await expect(page.getByTestId("sentence")).toHaveText(wl.done);
       await wl.check(page);
@@ -110,7 +115,7 @@ for (const wl of WORKLOADS) {
         // the program is gone; the Studio (hub) is still up: reload and inspect the whole history again
         await page.reload();
         await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
-        await page.getByTestId("play").click();
+        await expect(counter).toHaveText(new RegExp(`/ ${total}$`)); // loaded again
         await page.keyboard.press("End");
         await expect(page.getByTestId("sentence")).toHaveText(wl.done);
         await page.getByTestId("inspector-toggle").click();

@@ -1,9 +1,26 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { framesForInspector } from "./inspectorFrames";
+import { framesForInspector, inspectorLookback } from "./inspectorFrames";
 
 const mod = { implicit: true, name: "<module>" };
 const fn = { implicit: false, name: "solve" };
+
+describe("inspectorLookback", () => {
+  const run = ["frame.enter", "line", "var.set", "frame.exit", "lane.end", "x-io", "session.end"].map((k) => ({ k }));
+  const at = (seq: number) => run[seq - 1];
+
+  it("looks just before the last frame exit when no frame is left", () => {
+    assert.equal(inspectorLookback(at, 7, false), 3);
+  });
+
+  it("looks one event back while a frame is still there", () => {
+    assert.equal(inspectorLookback(at, 3, true), 2);
+  });
+
+  it("looks one event back when nothing has returned", () => {
+    assert.equal(inspectorLookback(at, 1, false), 0);
+  });
+});
 
 describe("framesForInspector", () => {
   it("keeps an implicit module while it is still running", () => {

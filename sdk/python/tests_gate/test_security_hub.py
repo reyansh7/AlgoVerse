@@ -117,6 +117,8 @@ def test_hub_spawn_is_loopback_and_owned(monkeypatch, tmp_path):
         flags = kwargs.get("creationflags", 0)
         assert flags & hub_client.CREATE_BREAKAWAY_FROM_JOB
         assert flags & getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        # DETACHED_PROCESS makes Windows ignore CREATE_NO_WINDOW.
+        assert not (flags & getattr(subprocess, "DETACHED_PROCESS", 0x00000008))
     else:
         assert kwargs.get("start_new_session") is True
 

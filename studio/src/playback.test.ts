@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { advancePlay, advanceSeek, frameStats } from "./playback";
+import { stepIndexAt } from "../../packages/trace/src/ir1/scene";
+
+test("a pause or breakpoint early in a transition lands on the narrated step", () => {
+  const { p } = advancePlay(2, 0, 16, 1100, 4);
+  assert.ok(p > 2 && p < 2.5);
+  assert.equal(stepIndexAt({ length: 5 }, p), 3);
+  assert.equal(stepIndexAt({ length: 5 }, 3), 3);
+  assert.equal(stepIndexAt({ length: 5 }, 5), 4);
+});
 
 test("frame stats report the median and the slow tail", () => {
   const samples = [...Array(18).fill(16), 40, 40];
