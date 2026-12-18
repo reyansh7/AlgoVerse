@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from .cxx_callables import find_callables, lambda_name
-from .cxx_loops import backward_jumps, inner_names, line_ranges, loop_lines, through_loop
+from .cxx_loops import _QUOTED_OR_COMMENT, backward_jumps, inner_names, line_ranges, loop_lines, through_loop
 from .cxx_objects import ObjectGraph, Places
 from .cxx_values import TypeBook, array_type, array_values, bare_type, is_handle, scalar_value, template_parts, typed_items
 from .processes import kill_tree, spawn
@@ -89,6 +89,7 @@ _WRITTEN = re.compile(
 
 
 _ALLOCATES = re.compile(r"\bnew\b|\b(?:m|c|re)alloc\s*\(")
+_STARTS_THREADS = re.compile(r"\bstd::(?:j?thread|async)\b|\b(?:pthread_create|CreateThread|_beginthread(?:ex)?)\b|execution::par")
 # ``p = new T``, ``p = new T[n]``, ``p = (T*)malloc(size)``: where the block's
 # address lands, and what says how large it is.
 _NEW_BLOCK = re.compile(
@@ -3010,6 +3011,22 @@ def trace_native(
         budget = os.environ.get("ALGOVERSE_RUN_TIMEOUT")
         deadline = time.monotonic() + float(budget) if budget else None
         timed_out = False
+        main_thread: str | None = None  # the thread of the first stop: the only one recorded
+        lanes_reported = False
+
+        def other_threads_gap(detail: str) -> None:
+            nonlocal lanes_reported
+            if not lanes_reported:
+                lanes_reported = True
+                log.add("gap", "observed", {"lane": 0, "reason": "unsupported", "scope": "lanes", "detail": detail})
+
+        def finish_program() -> list[dict[str, Any]]:
+            """Run to the end with no stops. A thread that ended while selected cannot be resumed from."""
+            drop_all_stops()
+            if main_thread:
+                sess.cmd(f"-thread-select {main_thread}")
+            return sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+
         while steps < MAX_STEPS and not gdb_failed and not exited_immediately:
             if deadline is not None and time.monotonic() > deadline:
                 timed_out = True
@@ -3036,6 +3053,14 @@ def trace_native(
                     uncaught = True
                     exit_code = _fatal_status(last_signal, last_fault, exit_code)
                 break
+            on_thread = str(results.get("thread-id") or "")
+            main_thread = main_thread or on_thread or None
+            if on_thread and on_thread != main_thread and not cut_short:
+                other_threads_gap("another thread ran; recording stopped there and the program ran to its end")
+                cut_short = True
+                current = finish_program()
+                steps += 1
+                continue
             if last_error(current) and not stop:
                 # finish in the outermost frame. Recover once; a second error
                 # means stepping cannot proceed, and looping here never returns.
@@ -3698,8 +3723,7 @@ def trace_native(
                     "detail": f"stopped after {MAX_STEPS} debugger steps",
                 })
                 cut_short = True
-                drop_all_stops()
-                maybe = _exit_from(sess.cmd("-exec-continue", running=True, timeout=run_timeout))
+                maybe = _exit_from(finish_program())
                 if maybe is not None:
                     exit_code = maybe
         if gdb_failed:
@@ -3709,11 +3733,13 @@ def trace_native(
                 "lane": 0, "reason": "tracer_error", "scope": "events",
                 "detail": "the debugger could not go on stepping",
             })
-            drop_all_stops()
-            tail = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
-            maybe = _exit_from(tail)
+            maybe = _exit_from(finish_program())
             if maybe is not None:
                 exit_code = maybe
+
+        # A worker can run from start to end without one stop inside it.
+        if lang in {"c", "cpp"} and _STARTS_THREADS.search(_QUOTED_OR_COMMENT.sub(" ", src_text)):
+            other_threads_gap("the program starts threads; only the first thread is recorded")
 
         graph.finish()
         unreturned: set[str] = set()

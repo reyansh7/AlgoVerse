@@ -267,3 +267,32 @@ def test_an_allocation_stored_nowhere_is_a_gap_only_once_memory_is_released(tmp_
     end = next(e for e in reversed(events) if e["k"] == "session.end")
     if name != "empty_blocks":  # its bare int* and void* locals are a gap of their own
         assert bool(end.get("complete")) is not gaps, end
+
+
+THREADED = """#include <cstdio>
+#include <thread>
+void work(int* data) {
+    for (int i = 0; i < 4; i++) data[i] = i + 10;
+}
+int main() {
+    int data[4] = {0, 0, 0, 0};
+    int before = data[0];
+    std::thread t(work, data);
+    t.join();
+    int total = 0;
+    for (int i = 0; i < 4; i++) total += data[i];
+    printf("%d %d\\n", before, total);
+    return 2;
+}
+"""
+
+
+@needs_cxx
+def test_a_second_thread_does_not_change_the_output_and_is_a_declared_gap(tmp_path):
+    out, _, status, events = _traced(tmp_path, THREADED)
+    assert (out.strip(), status) == ("0 46", 2)
+    assert any(e["k"] == "gap" and e["scope"] == "lanes" for e in events), [e for e in events if e["k"] == "gap"]
+    # The worker's function is not shown as a call made by main.
+    assert [e["fn"]["name"] for e in events if e["k"] == "frame.enter"] == ["main"]
+    end = next(e for e in reversed(events) if e["k"] == "session.end")
+    assert end["exit_code"] == 2 and not end.get("complete")
