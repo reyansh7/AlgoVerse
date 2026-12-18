@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from .cxx_callables import find_callables, lambda_name
-from .cxx_loops import backward_jumps, line_ranges, loop_lines, through_loop
+from .cxx_loops import backward_jumps, inner_names, line_ranges, loop_lines, through_loop
 from .cxx_objects import ObjectGraph, Places
 from .cxx_values import TypeBook, array_type, array_values, bare_type, is_handle, scalar_value, template_parts, typed_items
 from .processes import kill_tree, spawn
@@ -2765,10 +2765,11 @@ def trace_native(
             passed = line_idents(re.sub(r"&\s*\w+", " ", text[call.end():]))
             if not passed:
                 return
+            hidden = inner_loop_names.get(int(loc_of(caller).get("l") or 0), set())
             for item in variables_at(caller.get("level")):
                 name = str(item["name"])
                 value = parse_gdb_value(deref_value(str(item.get("value") or "").strip(), str(item.get("type") or "")))
-                if name not in passed:
+                if name not in passed or name in hidden:
                     continue
                 if lang in {"c", "cpp"} and book.kind(str(item.get("type") or "")) not in (None, "int"):
                     written.setdefault(fr_id, set()).add(name)  # the callee's stop records it
@@ -2906,6 +2907,11 @@ def trace_native(
         loop_turns: dict[int, int] = {}
         loop_queries: dict[int, int] = {}  # line -> debugger queries spent at its turns
         loop_exits: dict[int, int] = {}  # line -> where its code ends
+        # Line of a one-line loop -> what its body declares, which no turn stop can read.
+        inner_loop_names: dict[int, set[str]] = {
+            number: names for number, text in enumerate(src_lines, 1) if (names := inner_names(text))
+        } if lang in {"c", "cpp"} else {}
+        inner_reported: set[int] = set()
         capped: set[int] = set()  # lines whose turns are no longer recorded
         queries = [0]  # asked of the debugger about values, so far
 
@@ -3352,6 +3358,18 @@ def trace_native(
                 if lang in {"c", "cpp"}:
                     sess.prefetch([listing, *list(history.get(scope[0], {}))[:400]])
                 variables = list_vars(focus_line[0], reread)
+                line_here = int(loc.get("l") or 0)
+                if line_here in inner_loop_names:
+                    # What the body of a one-line loop declares is out of scope, or not yet written,
+                    # where its turns are read: a value shown here would be a leftover or stale.
+                    variables = [v for v in variables if str(v.get("name")) not in inner_loop_names[line_here]]
+                    if line_here not in inner_reported:
+                        inner_reported.add(line_here)
+                        log.add("gap", "observed", {
+                            "lane": 0, "reason": "unsupported", "scope": "values",
+                            "detail": f"a variable declared inside a loop written on one line (line {line_here}) "
+                                      "is not recorded",
+                        })
                 if lang == "rust":
                     line_now = int(loc.get("l") or 0)
                     variables = [

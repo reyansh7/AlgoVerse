@@ -8,7 +8,7 @@ Re-assessed 2026-12-16 against the code, not against earlier reports; rows for i
 | --- | --- | --- |
 | No algorithm-specific handlers | pass | `scripts/check-no-algorithm-branching.mjs` clean |
 | No invented values or decisions | partial | Fixed and tested: wrapped negative index outside Python, stale totals, borrowed caller locals, offset-bound dimming (`loop-evidence.test.ts`, `review-findings.test.ts`). The `int t = f(3)` early `t = 0` did not reproduce on 2026-12-18. Known: C++ shows an uninitialised local as none (IR has no such state); an opaque `int*` member raises no gap |
-| Every iteration recorded | pass | One-line loops record each turn in Python, Java and C/C++ (`tests/test_one_line_loops.py`); a loop that cannot be followed or is over its cap is a declared gap |
+| Every iteration recorded | fail | One-line counter loops record each turn in Python, Java and C/C++. **A C/C++ one-line range-for records no value of its loop variable and still says `complete: true`** (strict xfail in `tests/test_one_line_loops.py`). A variable declared in a one-line loop body is not recorded and is a declared gap |
 | Causal source attribution | partial | Python, Java, C/C++ report the statement that stored (`loc:statement`). Not covered: split statements rely on a text rule |
 | Cross-language semantic parity | fail | Re-measured 2026-12-18 with the current engine on the committed recordings (`crosslang` mode): 3 of 12 program sets agree (binsearch, maxscan, heldout-twosum). The rest differ in relationships, operation sequence, causal lines, operand values or checkpoints. The two operand-value cases inspected (alias, negative_scalar) come from step granularity and unnamed operands; the other seven sets were not inspected. The committed test checks maxscan only |
 | One planner | pass | generic and structure scenes share `Engine.plan` |
@@ -22,7 +22,7 @@ Re-assessed 2026-12-16 against the code, not against earlier reports; rows for i
 | Performance | partial | `packages/trace/scripts/bench-engine.mts`: see below. Trace capture, memory and frame time were not re-measured. Seeking at the 20,000-step cap costs over 100 ms per step (also true before this work) |
 | Security review | partial | Independent subagent review of the diff from b9bd106: no Critical or High; open Low items are in the defect ledger |
 | Clean install | pass | `scripts/verify_wheel.py` (offline install outside the checkout) on Windows and in CI; `twine check --strict` passes |
-| Full CI matrix incl. Windows | pass | CI green on c277068 (Ubuntu, Windows, macOS; Python 3.11 to 3.14); later commits change documents only |
+| Full CI matrix incl. Windows | pass | CI runs Ubuntu, Windows and macOS with Python 3.11 to 3.14; read the result on the candidate commit |
 | C# | deferred | owner: out of scope |
 
 ## Decisions log

@@ -410,3 +410,10 @@ test("a second declarator is not part of the first one's right-hand side", () =>
   const java = discoverCursors([...stats("v", 1, 2, 3), ...stats("d", 1, 2, 3)] as never, src("int v = e[0], d = z + 1;\nx[v] = 1;"));
   assert.ok(!java.includes("d"), java.join(","));
 });
+
+test("a cut word keeps its full text in the tooltip; a word shown whole has none", () => {
+  const state = {} as never;
+  const word = { t: "str" as const, v: "internationalisation" };
+  assert.equal(exactTip(state, word, "internati…"), "internationalisation");
+  assert.equal(exactTip(state, word, "internationalisation"), undefined);
+});

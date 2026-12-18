@@ -68,7 +68,8 @@ export function short(state: State, v: Value | undefined, max = 10, seen?: Set<n
 }
 /** The exact value, when the cell's label shows a shortened form of it. */
 export function exactTip(_state: State, v: Value | undefined, label: string | undefined): string | undefined {
-  // Only a number can be shortened into something else; a word, a flag or a null reads the same in full.
+  // A long word is cut in its cell; a number can be spelled as a limit. A flag or a null says all it has.
+  if (v?.t === "str") return label !== undefined && v.v.trim() !== "" && label !== v.v && v.v.length <= 80 ? v.v : undefined;
   if (!v || (v.t !== "int" && v.t !== "float")) return undefined;
   const full = display(v);
   return label !== undefined && full !== label && full.length <= 80 ? full : undefined;

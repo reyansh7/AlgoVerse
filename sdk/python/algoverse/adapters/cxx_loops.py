@@ -28,6 +28,51 @@ def loop_lines(src_lines: list[str]) -> list[int]:
             if any(_statement_end(_code(line), head) for head in _HEAD.finditer(_code(line)))]
 
 
+# ``int y =``, ``Node* next;``, ``std::vector<int> row{``: a declaration where a statement starts.
+_DECLARATION = re.compile(
+    r"(?:^|[{};)])\s*(?!(?:return|delete|goto|throw|new|else|case|co_return|co_yield|using|typedef)\b)"
+    r"(?:(?:const|static|constexpr|volatile|unsigned|signed|long|short|struct)\s+)*"
+    r"[A-Za-z_][\w:]*(?:\s*<[^;{}()]*>)?(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)\s*(?=[=;\[{(,])")
+
+
+def _more_declarators(code: str, index: int) -> set[str]:
+    """``b`` in ``int a = 1, b = 2;``: the names after top-level commas of one declaration."""
+    names: set[str] = set()
+    depth = 0
+    while index < len(code) and (depth or code[index] != ";"):
+        depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(code[index], 0)
+        if depth < 0:
+            break
+        if not depth and code[index] == ",":
+            found = re.match(r",\s*[*&]*\s*([A-Za-z_]\w*)", code[index:])
+            if found:
+                names.add(found[1])
+        index += 1
+    return names
+
+
+def inner_names(line: str) -> set[str]:
+    """Names declared in the body of a loop written on this line. They are out of scope, or
+    not yet written, where a turn is read. (A range-for's own variable is not listed.)"""
+    code = _code(line)
+    names: set[str] = set()
+    for head in _HEAD.finditer(code):
+        end = _statement_end(code, head)
+        if end is None:
+            continue
+        depth, index = 0, head.end() - 1
+        while index < end:  # past the header's parentheses
+            depth += {"(": 1, ")": -1}.get(code[index], 0)
+            index += 1
+            if not depth:
+                break
+        body = code[index:end]
+        for found in _DECLARATION.finditer(body):
+            names.add(found[1])
+            names.update(_more_declarators(body, found.end()))
+    return names
+
+
 def _statement_end(code: str, head: re.Match[str]) -> int | None:
     """Where the loop whose header ``head`` begins ends on this line, if it does."""
     depth = 0
