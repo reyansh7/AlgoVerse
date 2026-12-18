@@ -2,15 +2,15 @@
 
 Statuses: `unverified` | `partial` | `pass` | `fail` | `blocked` | `deferred`
 
-Re-assessed 2026-12-16 against the code, not against earlier reports.
+Re-assessed 2026-12-16 against the code, not against earlier reports; rows for invented values, iterations, parity, security, install and CI updated 2026-12-18.
 
 | Gate | Status | Evidence / what is missing |
 | --- | --- | --- |
 | No algorithm-specific handlers | pass | `scripts/check-no-algorithm-branching.mjs` clean |
-| No invented values or decisions | partial | Fixed and tested: wrapped negative index outside Python, stale totals, borrowed caller locals, offset-bound dimming (`loop-evidence.test.ts`, `review-findings.test.ts`). Known: C++ shows an uninitialised local as none (IR has no such state); C++ can record `t = 0` for `int t = f(3)` before `f` runs |
-| Every iteration recorded | partial | Loops written on one line: Python and Java record each iteration (`tests/test_one_line_loops.py`; Java declares a gap past 30,000 instruction steps). **C/C++ does not, and still says `complete: true`** (strict xfail). GDB needs breakpoints inside inlined library code; not yet done |
+| No invented values or decisions | partial | Fixed and tested: wrapped negative index outside Python, stale totals, borrowed caller locals, offset-bound dimming (`loop-evidence.test.ts`, `review-findings.test.ts`). The `int t = f(3)` early `t = 0` did not reproduce on 2026-12-18. Known: C++ shows an uninitialised local as none (IR has no such state); an opaque `int*` member raises no gap |
+| Every iteration recorded | pass | One-line loops record each turn in Python, Java and C/C++ (`tests/test_one_line_loops.py`); a loop that cannot be followed or is over its cap is a declared gap |
 | Causal source attribution | partial | Python, Java, C/C++ report the statement that stored (`loc:statement`). Not covered: split statements rely on a text rule |
-| Cross-language semantic parity | fail | In `crosslang` mode only binsearch, maxscan and heldout-twosum of 12 committed program sets agree. Differences: relationships, operation sequence, operand values, checkpoints. The committed test checks maxscan only. jump fixtures are old (no source in the repo) |
+| Cross-language semantic parity | fail | Re-measured 2026-12-18 with the current engine on the committed recordings (`crosslang` mode): 3 of 12 program sets agree (binsearch, maxscan, heldout-twosum). The rest differ in relationships, operation sequence, causal lines, operand values or checkpoints. The two operand-value cases inspected (alias, negative_scalar) come from step granularity and unnamed operands; the other seven sets were not inspected. The committed test checks maxscan only |
 | One planner | pass | generic and structure scenes share `Engine.plan` |
 | Relationships, iterators, ranges | partial | Loop position with repeated values, `lo/mid/hi`, range dimming and running totals are tested on the owner programs; general relationship lifetimes are not |
 | Step honesty (caps, omissions) | pass | `grain.test.ts`, generic cap step (`review-findings.test.ts`) |
@@ -20,9 +20,9 @@ Re-assessed 2026-12-16 against the code, not against earlier reports.
 | Animation quality | partial | Owner programs checked by eye. Still weak: large empty card around a one-row array, long Java lines wrap, `List.of()` shows as an opaque Java type |
 | Reverse / seek determinism | pass | playback and m5 browser specs |
 | Performance | partial | `packages/trace/scripts/bench-engine.mts`: see below. Trace capture, memory and frame time were not re-measured. Seeking at the 20,000-step cap costs over 100 ms per step (also true before this work) |
-| Security review | unverified | no dedicated review of this branch |
-| Clean install | unverified | see the release row below |
-| Full CI matrix incl. Windows | unverified | pending at the latest commit |
+| Security review | partial | Independent subagent review of the diff from b9bd106: no Critical or High; open Low items are in the defect ledger |
+| Clean install | pass | `scripts/verify_wheel.py` (offline install outside the checkout) on Windows and in CI; `twine check --strict` passes |
+| Full CI matrix incl. Windows | pass | CI green on c277068 (Ubuntu, Windows, macOS; Python 3.11 to 3.14); later commits change documents only |
 | C# | deferred | owner: out of scope |
 
 ## Decisions log
