@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from .cxx_callables import find_callables, lambda_name
-from .cxx_loops import _QUOTED_OR_COMMENT, backward_jumps, inner_names, line_ranges, loop_lines, through_loop
+from .cxx_loops import _QUOTED_OR_COMMENT, _code, backward_jumps, inner_names, line_ranges, loop_lines, through_loop
 from .cxx_objects import ObjectGraph, Places
 from .cxx_values import TypeBook, array_type, array_values, bare_type, is_handle, scalar_value, template_parts, typed_items
 from .processes import kill_tree, spawn
@@ -2913,6 +2913,10 @@ def trace_native(
             number: names for number, text in enumerate(src_lines, 1) if (names := inner_names(text))
         } if lang in {"c", "cpp"} else {}
         inner_reported: set[int] = set()
+        # A range-for on one line binds its variable inside the body, so it is read at the
+        # jump back, before the jump is decided: after the last test it is out of scope.
+        range_hits: dict[int, int] = {}  # line -> jump-back stops since the loop was entered
+        range_stepi = [False]  # this stop is one, and the next step moves past the jump
         capped: set[int] = set()  # lines whose turns are no longer recorded
         queries = [0]  # asked of the debugger about values, so far
 
@@ -3113,7 +3117,13 @@ def trace_native(
                 continue
 
             number = str(results.get("bkptno") or "")
-            if number in loop_stops:
+            range_stepi[0] = False
+            if number in loop_stops and lang in {"c", "cpp"} and _RANGE_FOR.search(
+                    _code(src_lines[loop_stops[number][0] - 1])):
+                # Every stop here is one body done, including the last, and the variable
+                # is readable now but not once the jump has been taken or not.
+                range_stepi[0] = True
+            elif number in loop_stops:
                 # The stop is on the jump back, before it is decided. Only a
                 # jump taken is another turn: the last test ends the loop.
                 stepped = go("-exec-step-instruction")
@@ -3370,6 +3380,9 @@ def trace_native(
                         if turn and prev == line_no:
                             executed = through_loop(executed)
                         written.setdefault(fr_id, set()).update(names_written(executed))
+                        if range_stepi[0] and turn and not range_hits.get(int(line_no), 0):
+                            # The first stop is before the body has run: the variable holds nothing yet.
+                            written[fr_id].difference_update(_RANGE_FOR.findall(_code(executed)))
                         reread = line_idents(executed)
                         ran.setdefault(fr_id, set()).update(reread)
                     if lang in {"c", "cpp"} and not turn:  # a turn declares nothing anew
@@ -3377,6 +3390,8 @@ def trace_native(
                             unset_on_arrival(source_line(top_user), prev is None or prev < line_no))
                     last_line_at[fr_id] = line_no
                     pending_line[0] = loc
+                    if not turn:
+                        range_hits.pop(int(line_no), None)
                 else:
                     pending_line[0] = None
                 focus_line[0] = source_line(top_user)
@@ -3395,6 +3410,8 @@ def trace_native(
                             "detail": f"a variable declared inside a loop written on one line (line {line_here}) "
                                       "is not recorded",
                         })
+                if range_stepi[0] and turn:
+                    range_hits[line_here] = range_hits.get(line_here, 0) + 1
                 if lang == "rust":
                     line_now = int(loc.get("l") or 0)
                     variables = [
@@ -3695,7 +3712,9 @@ def trace_native(
                 user_finish[0] = is_return and len(users) > 1
                 here_line = int(loc_of(top_user).get("l") or 0)
                 leave_loop = loop_exits.get(here_line) if here_line in capped else None
-                if leave_loop is not None:
+                if range_stepi[0]:
+                    current = go("-exec-step-instruction")
+                elif leave_loop is not None:
                     # A line step would walk every remaining turn, instruction by
                     # instruction. This also stops if the function returns first.
                     current = go(f"-exec-until *{leave_loop:#x}")

@@ -110,7 +110,7 @@ int main() {
 
 
 @pytest.mark.parametrize("line,names", [
-    ("for (int x : v) t += x;", set()),  # the range-for variable itself: see the xfail below
+    ("for (int x : v) t += x;", set()),  # the range-for variable itself is read at the jump back
     ("for (int x : v) { int twice = x * 2; t += twice; }", {"twice"}),
     ("for (int i = 0; i < 4; i++) { int y = i * 10 + 1; t += y; }", {"y"}),
     ("while (p) { Node* next = p->next; delete p; p = next; }", {"next"}),
@@ -135,10 +135,32 @@ def test_cpp_says_what_it_cannot_follow_inside_a_one_line_loop(tmp_path: Path) -
     assert events[-1]["complete"] is False
 
 
+RANGE_FOR = """#include <iostream>
+#include <vector>
+int main() {
+  std::vector<int> v{5, 6, 7};
+  std::vector<int> none;
+  int a[] = {1, 2, 3, 4};
+  int t = 0;
+  for (int x : a) t += x;
+  for (auto& y : v) y *= 2;
+  for (const int z : none) t += z;
+  for (int w : v) { t += w; }
+  std::cout << t << std::endl;
+}
+"""
+
+
 @pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="g++ and gdb not found")
-@pytest.mark.xfail(strict=True, reason="open defect: a one-line range-for records no value of its own variable, "
-                                       "and no gap, so the recording still says complete")
-def test_cpp_records_or_declares_the_variable_of_a_one_line_range_for(tmp_path: Path) -> None:
-    source = CPP.replace("for (int i = 1; i <= 4; i++) t += i;", "int v[] = {1, 2, 3, 4}; for (int x : v) t += x;")
-    events = record(tmp_path, "main.cpp", source)
-    assert stored(events, "x") == [1, 2, 3, 4] or events[-1]["complete"] is False
+def test_cpp_records_every_value_of_the_variable_of_a_one_line_range_for(tmp_path: Path) -> None:
+    """The variable is bound inside the body: the first stop precedes it and the last test follows it."""
+    events = record(tmp_path, "main.cpp", RANGE_FOR)
+
+    def ints(name: str) -> list:
+        return [e["v"]["v"] for e in events if e["k"] == "var.set" and e["name"] == name and e["v"]["t"] == "int"]
+
+    assert ints("x") == [1, 2, 3, 4]
+    assert ints("w") == [10, 12, 14]
+    assert ints("z") == []  # an empty range binds nothing
+    assert ints("y") == [10, 12, 14]  # read at the end of each turn, after the body doubled it
+    assert events[-1]["complete"] is True
