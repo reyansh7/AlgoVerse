@@ -188,6 +188,9 @@ def names_written(line: str) -> set[str]:
 _TYPED_NAME = (r"(?:(?:const|unsigned|signed|long|short|struct)\s+)*"
                r"[A-Za-z_][\w:]*(?:\s*<[^;()]*>)?(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)\s*")
 _FOR_DECLARES = re.compile(r"\bfor\s*\(\s*" + _TYPED_NAME + r"[=:{]")
+# A loop variable that is a reference or a pointer names an element of the range: it keeps the
+# stepping that was used before, since reading it at the jump back would bind it to a copy.
+_REFERENCE_RANGE = re.compile(r"\bfor\s*\(\s*[^:;()]*[&*][^:;()]*:(?!:)")
 _RANGE_FOR = re.compile(r"\bfor\s*\(\s*" + _TYPED_NAME + r":(?!:)")
 _LINE_DECLARES = re.compile(
     r"^\s*(?!(?:return|delete|else|case|goto|throw|static)\b)" + _TYPED_NAME + r"(?:;|=(?!=)|,|\{|\()")
@@ -3120,7 +3123,7 @@ def trace_native(
             number = str(results.get("bkptno") or "")
             range_stepi[0] = False
             loop_text = _code(src_lines[loop_stops[number][0] - 1]) if number in loop_stops and lang in {"c", "cpp"} else ""
-            if loop_text and _RANGE_FOR.search(loop_text):
+            if loop_text and _RANGE_FOR.search(loop_text) and not _REFERENCE_RANGE.search(loop_text):
                 shared = sum(1 for at, _ in loop_stops.values() if at == loop_stops[number][0]) > 1
                 leaves = re.search(r"\b(?:break|return|goto|throw)\b", loop_text)
                 if (shared or leaves) and loop_stops[number][0] not in range_gapped:

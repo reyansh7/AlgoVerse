@@ -108,6 +108,8 @@ Status words: **open**, **fixed (local)** (fix and regression test in the branch
 
 | Python: a program that starts a child process (`subprocess`, `os.system`, ...) that writes to the shared terminal had that output missing from the recording's Output tab, with `complete: true` | Important | fixed 2026-12-21: an audit hook notes the child and the recording carries a `gap` (`unsupported`, `events`) and is incomplete. Terminal output and exit status were already identical to the untraced run in Python, Java and C++ (probe: a child printing and exiting 3). Java and C++ children are not flagged: their output reaches the recording through the terminal stream (probe), but a child that bypasses it is unchecked |
 
+| C++: a one-line range-for whose variable is a reference or pointer (`for (auto& e : rows) ...`), two loops on one line, or a body with `break`/`return` | Important | partly open. By-value variables on a line with one loop are recorded (see above). Two loops, or a body that can leave early, now declare a gap (`unsupported`, `values`) instead of silently losing a turn. A reference or pointer variable keeps the earlier stepping, which does not record it and does not declare it: reading it at the jump back bound it to a copy of the element and broke identity (`test_native_value_capture`) |
+
 ## Cross-language parity, the nine sets that differed (2026-12-21)
 
 Re-recorded with the current tracers (Python, Java, C++), then compared in `crosslang` mode. Five of the nine were explained with evidence; four were not.

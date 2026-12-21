@@ -143,7 +143,7 @@ int main() {
   int a[] = {1, 2, 3, 4};
   int t = 0;
   for (int x : a) t += x;
-  for (auto& y : v) y *= 2;
+  for (int y : v) y *= 2;
   for (const int z : none) t += z;
   for (int w : v) { t += w; }
   std::cout << t << std::endl;
@@ -160,7 +160,7 @@ def test_cpp_records_every_value_of_the_variable_of_a_one_line_range_for(tmp_pat
         return [e["v"]["v"] for e in events if e["k"] == "var.set" and e["name"] == name and e["v"]["t"] == "int"]
 
     assert ints("x") == [1, 2, 3, 4]
-    assert ints("w") == [10, 12, 14]
+    assert ints("w") == [5, 6, 7]
     assert ints("z") == []  # an empty range binds nothing
     assert ints("y") == [10, 12, 14]  # read at the end of each turn, after the body doubled it
     assert events[-1]["complete"] is True
