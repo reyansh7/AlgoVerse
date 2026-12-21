@@ -50,3 +50,17 @@ test("a snapshot that changes several entries at once stays a whole-dict replace
   const fp = semanticFingerprint(dictRun([[entry(1, 1), entry(2, 1)]], "m.putAll(other);\n"));
   assert.ok(!fp.ops.some((o) => o.startsWith("insert:[")), fp.ops.join(","));
 });
+
+test("an overwritten key keeps the value it replaced, so a lowered estimate still reads as one", () => {
+  const fp = semanticFingerprint(dictRun([
+    [entry(1, 9)],
+    [entry(1, 4)],
+  ], "m.put(1, 9);\nm.put(1, 4);\n"));
+  assert.ok(!fp.ops.some((o) => o.startsWith("visit:")), fp.ops.join(","));
+  assert.ok(fp.ops.some((o) => o === "insert:[1]") && fp.ops.some((o) => o === "write:[1]"), fp.ops.join(","));
+});
+
+test("emptying a one-entry map is not read as removing that key", () => {
+  const fp = semanticFingerprint(dictRun([[entry(1, 1)], []], "m.put(1, 1);\nm.clear();\n"));
+  assert.ok(!fp.ops.includes("delete:[1]"), fp.ops.join(","));
+});

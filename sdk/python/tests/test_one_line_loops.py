@@ -164,3 +164,22 @@ def test_cpp_records_every_value_of_the_variable_of_a_one_line_range_for(tmp_pat
     assert ints("z") == []  # an empty range binds nothing
     assert ints("y") == [10, 12, 14]  # read at the end of each turn, after the body doubled it
     assert events[-1]["complete"] is True
+
+
+RANGE_FOR_SHAPES = {
+    "two": "for (int a : v) s += a; for (int b : w) s += b;",
+    "nested": "for (int i = 0; i < 2; i++) for (int a : v) s += a;",
+    "break": "for (int a : v) { if (a == 7) break; s += a; }",
+}
+
+
+@pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="g++ and gdb not found")
+@pytest.mark.parametrize("shape", sorted(RANGE_FOR_SHAPES))
+def test_a_range_for_whose_variable_cannot_be_read_for_every_turn_is_a_declared_gap(tmp_path: Path, shape: str) -> None:
+    source = (
+        "#include <iostream>\n#include <vector>\nint main() {\n  std::vector<int> v{5, 6, 7};\n"
+        "  std::vector<int> w{8, 9};\n  int s = 0;\n  " + RANGE_FOR_SHAPES[shape] + "\n  std::cout << s << std::endl;\n}\n"
+    )
+    events = record(tmp_path, "main.cpp", source)
+    assert any(e["k"] == "gap" and "range-for" in e.get("detail", "") for e in events)
+    assert events[-1]["complete"] is False

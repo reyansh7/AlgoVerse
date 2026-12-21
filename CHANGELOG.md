@@ -22,6 +22,8 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
   redirected; that is reported, not altered.
 - C++: an allocation the tracer cannot follow is a gap once memory is released, never a silent drop;
   the debugger is never asked to store into the program.
+- Python: a program that starts a child process is a declared gap in the recording's output (what the
+  child writes straight to the terminal is not in the Output tab), and the recording is incomplete.
 - A recording that is a gzip bomb is refused (512 MiB of decompressed text at most).
 - The engine reads a whole-map snapshot that differs by one entry (what Java records for a
   `HashMap`) as an insert, a write or a delete on that key.

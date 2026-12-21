@@ -820,7 +820,15 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   const drawn = new Set<string>();
   // The same link written twice is two edges: one line carries the count rather than hiding the second.
   const times = new Map<string, number>();
-  for (const [a, b] of g.edges) times.set(`${a}>${b}`, (times.get(`${a}>${b}`) ?? 0) + 1);
+  const weights = new Map<string, string[]>();
+  for (const [a, b, w] of g.edges) {
+    times.set(`${a}>${b}`, (times.get(`${a}>${b}`) ?? 0) + 1);
+    if (w !== undefined) weights.set(`${a}>${b}`, [...(weights.get(`${a}>${b}`) ?? []), w]);
+  }
+  const repeated = (key: string, w: string | undefined): string | undefined => {
+    const n = times.get(key) ?? 1;
+    return n > 1 ? `×${n}${weights.has(key) ? ` (${weights.get(key)!.join(", ")})` : ""}` : w;
+  };
   for (const [a, b, w] of g.edges) {
     if (!g.pos.has(a) || !g.pos.has(b)) continue;
     if (a === b) {
@@ -833,7 +841,7 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
       out.push({ id: `ge:${oid}:${key}:a`, kind: "edge", panel: ctx.panel, x: x1, y: top, x2: x1, y2: lift, w: 0, h: 0, role });
       out.push({ id: `ge:${oid}:${key}:b`, kind: "edge", panel: ctx.panel, x: x1, y: lift, x2: x2, y2: lift, w: 0, h: 0, role });
       out.push({ id: `ge:${oid}:${key}:c`, kind: "edge", panel: ctx.panel, x: x2, y: lift, x2: x2, y2: top, w: 0, h: 0, role, arrow: g.directed });
-      const label = (times.get(key) ?? 1) > 1 ? `×${times.get(key)}${w !== undefined ? ` ${w}` : ""}` : w;
+      const label = repeated(key, w);
       if (label !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: c.x, y: lift - 6, w: 0, h: 0, label, role: "index", fs: 12, anchor: "middle" });
       continue;
     }
@@ -852,8 +860,7 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     }
     const role = roles.get(`e:${a}>${b}`) ?? roles.get(`e:${b}>${a}`) ?? "muted";
     out.push({ id: `ge:${oid}:${key}`, kind: "edge", panel: ctx.panel, x: p.x + ux * r, y: p.y + uy * r, x2: q.x - ux * (r + (und ? 0 : 3)), y2: q.y - uy * (r + (und ? 0 : 3)), w: 0, h: 0, role, arrow: g.directed && !und });
-    const count = times.get(`${a}>${b}`) ?? 1;
-    const text = count > 1 ? `×${count}${w !== undefined ? ` ${w}` : ""}` : w;
+    const text = repeated(`${a}>${b}`, w);
     if (text !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 - uy * 12, y: (p.y + q.y) / 2 + ux * 12, w: 0, h: 0, label: text, role: "index", fs: 13, anchor: "middle" });
   }
   for (const k of g.keys.slice(0, 200)) {

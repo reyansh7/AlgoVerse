@@ -2915,7 +2915,8 @@ def trace_native(
         inner_reported: set[int] = set()
         # A range-for on one line binds its variable inside the body, so it is read at the
         # jump back, before the jump is decided: after the last test it is out of scope.
-        range_hits: dict[int, int] = {}  # line -> jump-back stops since the loop was entered
+        range_hits: dict[tuple[int, int], int] = {}  # (frame, line) -> jump-back stops since the loop was entered
+        range_gapped: set[int] = set()
         range_stepi = [False]  # this stop is one, and the next step moves past the jump
         capped: set[int] = set()  # lines whose turns are no longer recorded
         queries = [0]  # asked of the debugger about values, so far
@@ -3118,11 +3119,22 @@ def trace_native(
 
             number = str(results.get("bkptno") or "")
             range_stepi[0] = False
-            if number in loop_stops and lang in {"c", "cpp"} and _RANGE_FOR.search(
-                    _code(src_lines[loop_stops[number][0] - 1])):
-                # Every stop here is one body done, including the last, and the variable
-                # is readable now but not once the jump has been taken or not.
-                range_stepi[0] = True
+            loop_text = _code(src_lines[loop_stops[number][0] - 1]) if number in loop_stops and lang in {"c", "cpp"} else ""
+            if loop_text and _RANGE_FOR.search(loop_text):
+                shared = sum(1 for at, _ in loop_stops.values() if at == loop_stops[number][0]) > 1
+                leaves = re.search(r"\b(?:break|return|goto|throw)\b", loop_text)
+                if (shared or leaves) and loop_stops[number][0] not in range_gapped:
+                    range_gapped.add(loop_stops[number][0])
+                    log.add("gap", "observed", {
+                        "lane": 0, "reason": "unsupported", "scope": "values",
+                        "detail": f"the variable of a range-for on line {loop_stops[number][0]} is not recorded for every "
+                                  "turn: the line holds another loop, or its body can leave the loop early",
+                    })
+                # Only one loop on the line has a variable read at its jump back, and the others
+                # are followed as before. Every stop of that one is a body done, the last included.
+                range_stepi[0] = not shared and _RANGE_FOR.search(loop_text) is not None
+            if range_stepi[0]:
+                pass
             elif number in loop_stops:
                 # The stop is on the jump back, before it is decided. Only a
                 # jump taken is another turn: the last test ends the loop.
@@ -3380,7 +3392,7 @@ def trace_native(
                         if turn and prev == line_no:
                             executed = through_loop(executed)
                         written.setdefault(fr_id, set()).update(names_written(executed))
-                        if range_stepi[0] and turn and not range_hits.get(int(line_no), 0):
+                        if range_stepi[0] and turn and not range_hits.get((fr_id, int(line_no)), 0):
                             # The first stop is before the body has run: the variable holds nothing yet.
                             written[fr_id].difference_update(_RANGE_FOR.findall(_code(executed)))
                         reread = line_idents(executed)
@@ -3391,7 +3403,7 @@ def trace_native(
                     last_line_at[fr_id] = line_no
                     pending_line[0] = loc
                     if not turn:
-                        range_hits.pop(int(line_no), None)
+                        range_hits.pop((fr_id, int(line_no)), None)
                 else:
                     pending_line[0] = None
                 focus_line[0] = source_line(top_user)
@@ -3411,7 +3423,7 @@ def trace_native(
                                       "is not recorded",
                         })
                 if range_stepi[0] and turn:
-                    range_hits[line_here] = range_hits.get(line_here, 0) + 1
+                    range_hits[fr_id, line_here] = range_hits.get((fr_id, line_here), 0) + 1
                 if lang == "rust":
                     line_now = int(loc.get("l") or 0)
                     variables = [

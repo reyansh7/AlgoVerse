@@ -155,3 +155,14 @@ test("every vertex is drawn once, isolated ones included", () => {
   const marks = drawn([[1], [0], []]);
   assert.equal(marks.filter((m) => m.kind === "circle").length, 3);
 });
+
+test("parallel edges with different weights list each weight, not the first one's", () => {
+  seq = 0;
+  const lines = [list(10, [{ t: "str", v: "1,3", len: 3 }, { t: "str", v: "1,7", len: 3 }]), list(11, []), list(1, [ref(10), ref(11)])];
+  const g = adjacency(stateOf(lines), 1);
+  seq = 0;
+  const ctx = { state: stateOf([list(99, [])]), ids: new Map(), hl: new Map(), panel: "p" };
+  const marks = layoutGraph(ctx, 1, { keys: g.keys, labels: g.labels, edges: g.edges, directed: true, pos: layoutGraphLayers(g.keys, g.edges) }, new Map(), { x: 0, y: 0, w: 600, h: 400 });
+  const label = marks.find((m) => m.kind === "text" && (m.label ?? "").startsWith("×"))?.label ?? "";
+  assert.ok(label.includes("3") && label.includes("7") && label.startsWith("×2"), label);
+});

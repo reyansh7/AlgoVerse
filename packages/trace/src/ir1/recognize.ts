@@ -607,8 +607,9 @@ export function recognize(stream: IrStream): Recognition {
           const gone = o.entries.filter(([k]) => !now.some(([k2]) => valueKey(k2) === valueKey(k)));
           if (changed.length === 1 && gone.length === 0) {
             [k0, mutValue] = changed[0];
+            mutOld = was.get(valueKey(k0 as Value));
             mutOp = "set";
-          } else if (changed.length === 0 && gone.length === 1 && now.length === o.entries.length - 1) {
+          } else if (changed.length === 0 && gone.length === 1 && now.length > 0 && now.length === o.entries.length - 1) {
             [k0, mutOld] = gone[0];
             mutOp = "delete";
           }
