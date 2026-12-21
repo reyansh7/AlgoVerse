@@ -122,8 +122,15 @@ export interface ArrayMeta {
 export interface GraphMeta {
   oid: number;
   nodes: { key: string; label: string }[];
+  /** Links between two vertices, once each (a loop is in `logical`, not here). */
   edges: [string, string][];
   directed: boolean;
+  /** False when the data cannot say (an edge list): then `directed` is false and nothing is drawn with arrowheads. */
+  directionKnown?: boolean;
+  /** Every logical edge, loops included, with the id that its drawn pieces carry (`Mark.logical`). */
+  logical?: { id: string; a: string; b: string; times: number; weights: string[] }[];
+  /** What the recording does not settle about the graph. */
+  uncertain?: string[];
   frontierOid?: number;
   visitedOid?: number;
   name?: string;

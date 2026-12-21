@@ -12,6 +12,8 @@
  * captions. Playback is independent of the traced program: nothing here runs
  * user code or delays it.
  */
+import { interpretGraph } from "./graphModel";
+import type { GraphMeta } from "../semantics";
 import type { IrStream } from "../stream";
 import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex } from "../cursors";
 import { apply, emptyState, numeric, Replay, valueKey, type State, exitStatus } from "../replay";
@@ -235,22 +237,24 @@ export class Engine {
     return [...(o?.items ?? []), ...(o?.entries.map(([, v]) => v) ?? [])].some((v) => refOid(v) === list);
   }
 
+  /** Rows, matrix or edge list as a graph at a state, with slot 0 judged on the whole run. */
+  private adj(state: State, oid: number) {
+    this.graphZero ??= (() => {
+      const last = adjacency(this.replay.seek(this.stream.events.at(-1)?.seq ?? 0), oid, this.graphForm, this.graphEnd, false);
+      return last.edges.some(([a, b]) => a === "i:0" || b === "i:0");
+    })();
+    return adjacency(state, oid, this.graphForm, this.graphEnd, this.graphZero);
+  }
+  private graphZero?: boolean;
+
   /** The graph as it is drawn at the end: the one reading of it every consumer gets. */
-  graphMeta(): { oid: number; directed: boolean; nodes: { key: string; label: string }[]; edges: [string, string][] } | undefined {
+  graphMeta(): GraphMeta | undefined {
     const oid = this.panels.find((p) => p.kind === "graph")?.oids[0];
     if (oid === undefined) return undefined;
-    const g = adjacency(this.replay.seek(this.stream.events.at(-1)?.seq ?? 0), oid, this.graphForm, this.graphEnd);
-    const arrows = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
-    const directed = g.edges.some(([a, b]) => a !== b && !arrows.has(`${b}>${a}`));
-    // An undirected graph lists each link once; a directed one lists every arrow.
-    const seen = new Set<string>();
-    const edges: [string, string][] = [];
-    for (const [a, b] of g.edges) {
-      if (a === b) continue; // a link to itself is not drawn, so the API does not claim it as an edge
-      const id = directed ? `${a}>${b}` : a < b ? `${a}|${b}` : `${b}|${a}`;
-      if (!seen.has(id)) { seen.add(id); edges.push([a, b]); }
-    }
-    return { oid, directed, nodes: g.keys.map((key) => ({ key, label: g.labels.get(key) ?? key })), edges };
+    const model = interpretGraph(this.adj(this.replay.seek(this.stream.events.at(-1)?.seq ?? 0), oid), this.graphForm);
+    // `edges` are the links between two vertices; a vertex linking to itself is in `logical`.
+    const edges: [string, string][] = model.edges.filter((e) => e.a !== e.b).map((e) => [e.a, e.b]);
+    return { oid, directed: model.directed, directionKnown: model.directionKnown, nodes: model.keys.map((key) => ({ key, label: model.labels.get(key) ?? key })), edges, logical: model.edges, uncertain: model.uncertain };
   }
 
   // ---------------------------------------------------------------- panels
@@ -729,7 +733,7 @@ export class Engine {
           if (o.op !== "read" && o.op !== "compare") spec.writes = (spec.writes ?? 0) + 1;
         }
         const role: Role = o.decision ? (o.decision.outcome ? "match" : "differ") : o.op === "compare" ? compareRole(o.why) : (OP_ROLE[o.op] ?? "focus");
-        const graphKeys = graphPanel ? new Set(adjacency(state, graphPanel.oids[0], this.graphForm, this.graphEnd).keys) : null;
+        const graphKeys = graphPanel ? new Set(this.adj(state, graphPanel.oids[0]).keys) : null;
         for (const t of o.targets) {
           const parent = this.rowParent(t.oid);
           if (parent && typeof t.path?.[0] === "number") {
@@ -867,7 +871,7 @@ export class Engine {
     if (graphPanel) {
       const oid = graphPanel.oids[0];
       ({ at: this.graphEnd, assumed: this.graphEndAssumed } = endpointPosition(state, oid));
-      const adj = adjacency(state, oid, this.graphForm, this.graphEnd);
+      const adj = this.adj(state, oid);
       this.graphPositions = layoutGraphLayers(adj.keys, adj.edges);
     }
     for (const p of this.panels) {
@@ -1069,7 +1073,7 @@ export class Engine {
     if (!v || !this.panels.some((p) => p.kind === "graph")) return undefined;
     const tup = state.objects.get(refOid(v) ?? -1);
     if (tup && tup.kind === "tuple") {
-      const keys = new Set(adjacency(state, this.panels.find((p) => p.kind === "graph")!.oids[0], this.graphForm, this.graphEnd).keys);
+      const keys = new Set(this.adj(state, this.panels.find((p) => p.kind === "graph")!.oids[0]).keys);
       for (const x of tup.items) if (keys.has(valueKey(x))) return valueKey(x);
       return undefined;
     }
@@ -1749,11 +1753,13 @@ export class Engine {
         case "tree": marks.push(...layoutTree(ctx, p.oids, box, p.slots ?? [])); break;
         case "graph": {
           // Keep a stable coordinate system but only draw edges that exist at this seq.
-          const adj = adjacency(state, oid, this.graphForm, this.graphEnd);
+          const adj = this.adj(state, oid);
           const pos = this.graphPositions && adj.keys.every((key) => this.graphPositions!.has(key))
             ? this.graphPositions : layoutGraphLayers(adj.keys, adj.edges);
-          // Arrows run the way the data is written: row to neighbour, first field to second.
-          const graph = { ...adj, oid, pos, directed: true };
+          // Whether there are arrows is the graph model's call, the same one the API reports.
+          const model = interpretGraph(adj, this.graphForm);
+          const graph = { ...adj, oid, pos, directed: model.directed };
+          if (model.uncertain.length) note = model.uncertain[0];
           const { roles, order } = this.graphRoles(state, step, graph);
           marks.push(...layoutGraph(ctx, oid, graph, roles, box, order));
           break;
@@ -1826,9 +1832,42 @@ export class Engine {
     const first = new Map<number, { items: Value[]; entries: [Value, Value][] }>();
     const other = new Set<number>(), nested = new Set<number>(), rewritten = new Set<number>();
     const flag = (v: Value) => v.t === "bool" || (v.t === "int" && "v" in v && (v.v === 0 || v.v === 1));
+    // When the program first wrote each key, and first made it truthy: a flag counts as a mark
+    // only if it was raised after the graph was built, never while the graph was being filled in.
+    const wrote = new Map<number, Map<string, number>>(), raised = new Map<number, Map<string, number>>();
+    const first1 = (m: Map<number, Map<string, number>>, oid: number, key: string, at: number) => {
+      let per = m.get(oid);
+      if (!per) m.set(oid, per = new Map());
+      if (!per.has(key)) per.set(key, at);
+    };
+    const write = (oid: number, key: string, v: Value | undefined, at: number) => {
+      first1(wrote, oid, key, at);
+      if (v && truthy(v)) first1(raised, oid, key, at);
+    };
     for (const e of this.stream.events) {
+      if (e.k === "obj.mut") {
+        const k0 = e.path?.[0];
+        if (e.op === "set" && k0 !== undefined) write(e.oid, typeof k0 === "number" ? valueKey({ t: "int", v: k0 } as Value) : valueKey(k0), e.v, e.seq);
+        else if ((e.op === "insert" || e.op === "append") && e.v) write(e.oid, valueKey(e.v), { t: "bool", v: true } as Value, e.seq);
+        else if (e.op === "replace" && e.snap) {
+          const was = first.get(e.oid);
+          (e.snap.items ?? []).forEach((v, i) => {
+            const kind = e.snap!.kind;
+            const key = kind === "set" || kind === "frozenset" ? valueKey(v) : valueKey({ t: "int", v: i } as Value);
+            const before = was?.items[i];
+            if (kind === "set" || kind === "frozenset" ? !was?.items.some((x) => valueKey(x) === key) : !(before && truthy(before)) ) write(e.oid, key, kind === "set" || kind === "frozenset" ? ({ t: "bool", v: true } as Value) : v, e.seq);
+          });
+          for (const [k, v] of e.snap.entries ?? []) {
+            const before = was?.entries.find(([bk]) => valueKey(bk) === valueKey(k))?.[1];
+            if (!(before && truthy(before))) write(e.oid, valueKey(k), v, e.seq);
+          }
+        }
+      }
       if (e.k === "obj.new") {
         const items = e.snap.items ?? [], entries = e.snap.entries ?? [];
+        // Born with members (a seen-set seeded with the start vertex): written when it was made.
+        if (e.snap.kind === "set" || e.snap.kind === "frozenset") for (const v of items) write(e.oid, valueKey(v), { t: "bool", v: true } as Value, e.seq);
+        for (const [k, v] of entries) write(e.oid, valueKey(k), v, e.seq);
         first.set(e.oid, { items, entries });
         if (!items.every(flag) || !entries.every(([, v]) => flag(v))) other.add(e.oid);
         if (e.snap.kind === "list" || e.snap.kind === "tuple") for (const v of items) { const r = refOid(v); if (r !== undefined) nested.add(r); }
@@ -1840,9 +1879,9 @@ export class Engine {
         if (r !== undefined) nested.add(r);
       }
     }
-    return this.history = { first, other, nested, rewritten };
+    return this.history = { first, other, nested, rewritten, wrote, raised };
   }
-  private history?: { first: Map<number, { items: Value[]; entries: [Value, Value][] }>; other: Set<number>; nested: Set<number>; rewritten: Set<number> };
+  private history?: { first: Map<number, { items: Value[]; entries: [Value, Value][] }>; other: Set<number>; nested: Set<number>; rewritten: Set<number>; wrote: Map<number, Map<string, number>>; raised: Map<number, Map<string, number>> };
 
   /** lists the program added to while it ran */
   private get grown(): Set<number> {
@@ -1872,6 +1911,23 @@ export class Engine {
     // a set, raised a flag, or entered the key in a map it writes once per key
     // (parents, final distances). What an input already held says nothing.
     const facts = this.containerHistory;
+    // The adjacency is still being written until its last growth up to this step; a key
+    // marked before then belongs to the building (a data array indexed by vertex), not a walk.
+    const { firstGrow, grows } = this.touched;
+    const lastGrow = (oid: number | undefined) => {
+      const list = oid === undefined ? undefined : grows.get(oid);
+      if (!list) return -1;
+      let lo = 0, hi = list.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (list[mid] <= state.seq) lo = mid + 1; else hi = mid; }
+      return lo ? list[lo - 1] : -1;
+    };
+    const graphObj = state.objects.get(g.oid);
+    const rowOids = new Set([...(graphObj?.items ?? []), ...(graphObj?.entries.map(([, v]) => v) ?? [])].map(refOid));
+    // The whole run's last growth, not this step's: a flag raised while rows are still being
+    // appended is part of the building even though more rows are yet to come.
+    const lastEver = (oid: number | undefined) => (oid === undefined ? -1 : grows.get(oid)?.at(-1) ?? -1);
+    const builtAt = Math.max(lastEver(g.oid), ...[...rowOids].map(lastEver));
+    const after = (m: Map<number, Map<string, number>>, oid: number, key: string) => (m.get(oid)?.get(key) ?? -1) > builtAt;
     const unreached = (v: Value) => v.t === "ref" || v.t === "none" || (v.t === "bool" && !v.v) || ((v.t === "int" || v.t === "float") && !(Number(numeric(v)) >= 0 && Number.isFinite(Number(numeric(v)))));
     const markVisited = (oid: number, o: { kind: string; items: Value[]; entries: [Value, Value][] }) => {
       const first = facts.first.get(oid);
@@ -1880,18 +1936,18 @@ export class Engine {
       if (o.kind === "set" || o.kind === "frozenset") {
         const had = new Set(first.items.map(valueKey));
         if (o.items.every((v) => had.has(valueKey(v)))) return;
-        for (const v of o.items) if (keys.has(valueKey(v))) roles.set(valueKey(v), "visited");
+        for (const v of o.items) if (keys.has(valueKey(v)) && after(facts.wrote, oid, valueKey(v))) roles.set(valueKey(v), "visited");
       } else if (o.kind === "dict") {
         const was = new Map(first.entries.map(([k, v]) => [valueKey(k), v]));
         for (const [k, v] of o.entries) {
           const key = valueKey(k), before = was.get(key);
           if (!keys.has(key)) continue;
-          if (flags ? truthy(v) && !(before && truthy(before)) : !before && !facts.rewritten.has(oid) && !unreached(v)) roles.set(key, "visited");
+          if (flags ? truthy(v) && !(before && truthy(before)) && after(facts.raised, oid, key) : !before && !facts.rewritten.has(oid) && !unreached(v) && after(facts.wrote, oid, key)) roles.set(key, "visited");
         }
       } else if (o.kind === "list" && flags && !facts.nested.has(oid)) {
         o.items.forEach((v, q) => {
           const k = valueKey({ t: "int", v: q } as Value);
-          if (keys.has(k) && q < first.items.length && truthy(v) && !truthy(first.items[q])) roles.set(k, "visited");
+          if (keys.has(k) && q < first.items.length && truthy(v) && !truthy(first.items[q]) && after(facts.raised, oid, k)) roles.set(k, "visited");
         });
       }
     };
@@ -1915,15 +1971,7 @@ export class Engine {
     // filled while the adjacency was still being written is how it was built, not
     // how it was walked.
     // Growth up to this step only: removals (an Euler walk popping edges) are not building.
-    const { firstGrow, grows } = this.touched;
-    const lastGrowth = (oid: number | undefined) => {
-      const list = oid === undefined ? undefined : grows.get(oid);
-      if (!list) return -1;
-      let lo = 0, hi = list.length;
-      while (lo < hi) { const mid = (lo + hi) >>> 1; if (list[mid] <= state.seq) lo = mid + 1; else hi = mid; }
-      return lo ? list[lo - 1] : -1;
-    };
-    const built = Math.max(lastGrowth(g.oid), ...[...adjacencyRows].map(lastGrowth));
+    const built = Math.max(lastGrow(g.oid), ...[...adjacencyRows].map(lastGrow));
     for (const [oid, o] of state.objects) {
       // Only a list the program built up is a result: an input record that happens
       // to hold node ids is not an order of anything.

@@ -27,6 +27,8 @@ export interface Mark {
   x2?: number;
   y2?: number;
   label?: string;
+  /** A graph edge: the id of the logical edge this piece belongs to (a self-loop is three pieces). */
+  logical?: string;
   /** The exact value when the label is a shortened form of it; shown as a tooltip. */
   tip?: string;
   sub?: string;

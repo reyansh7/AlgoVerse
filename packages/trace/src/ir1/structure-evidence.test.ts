@@ -40,8 +40,13 @@ test("a removal from the back of a deque is not narrated as a removal from the f
   assert.deepEqual(removals, ["Dequeue 1 from the back", "Dequeue 2 from the back", "Dequeue 3 from the back", "Dequeue 5 from the front"], removals.join(" | "));
 });
 
-test("an edge list draws its own edges and no other node, from first field to second", () => {
-  assert.deepEqual(graph("edge-list"), { nodes: ["1", "2", "3"], edges: ["1>2", "1>3", "2>3"] });
+test("an edge list draws its own edges and no other node, without claiming a direction", () => {
+  // A record `[u, v]` says two vertices are linked; nothing in it says v cannot reach u.
+  assert.deepEqual(graph("edge-list"), { nodes: ["1", "2", "3"], edges: ["1-2", "1-3", "2-3"] });
+  const meta = engineOf(analysed("edge-list"))!.graphMeta()!;
+  assert.equal(meta.directed, false);
+  assert.equal(meta.directionKnown, false);
+  assert.ok(meta.uncertain!.some((u) => /edge list does not say/.test(u)), String(meta.uncertain));
 });
 
 test("an adjacency matrix draws an edge per non-zero cell, not the cell values as nodes", () => {
@@ -61,8 +66,8 @@ test("the adjacency a program builds is drawn, not the pair list it was built fr
   assert.deepEqual(graph("built-beats-input"), { nodes: ["0", "1", "2", "3"], edges: ["0-1", "0-2", "1-2", "1-3"] });
 });
 
-test("an edge list points from its first field to its second, as recorded", () => {
-  assert.deepEqual(graph("edge-list-directed"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1>2", "1>5", "2>3", "3>4", "4>1"] });
+test("an edge list that closes a cycle is still drawn without arrowheads: the records do not say which way a link runs", () => {
+  assert.deepEqual(graph("edge-list-directed"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1-2", "1-4", "1-5", "2-3", "3-4"] });
 });
 
 test("a weighted tuple names its neighbour in one position, the same for every edge", () => {
@@ -350,7 +355,7 @@ test("a board of real values is drawn full size beside the flag tables that serv
 
 test("an edge list is a graph when the program records the parents it finds with whole-vector writes (C++ parent array)", () => {
   // D19: `parent[e[1]] = e[0]` arrives as a `replace` of the whole vector, not an element `set`.
-  assert.deepEqual(graph("cpp-parent-edges"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1>2", "1>3", "2>3", "3>4", "4>5"] });
+  assert.deepEqual(graph("cpp-parent-edges"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1-2", "1-3", "2-3", "3-4", "4-5"] });
 });
 
 test("a pair of node ids assigned in one go is a candidate, not the order the graph was visited in", () => {
@@ -416,4 +421,17 @@ test("a cut word keeps its full text in the tooltip; a word shown whole has none
   const word = { t: "str" as const, v: "internationalisation" };
   assert.equal(exactTip(state, word, "internati…"), "internationalisation");
   assert.equal(exactTip(state, word, "internationalisation"), undefined);
+});
+
+test("a data array filled while the graph is built is not a record of which vertices were visited", () => {
+  // `cats[u] = 1` for every edge read, between the adjacency appends: 0/1 flags indexed by vertex.
+  const engine = engineOf(analysed("flags-while-building"))!;
+  const firstWalk = engine.steps.findIndex((s) => /^Call dfs/.test(s.sentence));
+  assert.ok(firstWalk > 10, "the walk starts after the graph is built");
+  for (let i = 0; i < firstWalk; i++) {
+    const painted = engine.sceneAt(i).marks.filter((m) => m.kind === "circle" && m.id.startsWith("g:") && m.role === "visited");
+    assert.equal(painted.length, 0, `step ${i} (${engine.steps[i].sentence}) paints ${painted.map((m) => m.label)} as visited`);
+  }
+  const end = engine.sceneAt(engine.steps.length - 1).marks.filter((m) => m.kind === "circle" && m.id.startsWith("g:") && m.role === "visited");
+  assert.equal(end.length, 5, "the walk itself still marks what it visited");
 });

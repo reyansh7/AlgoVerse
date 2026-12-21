@@ -3,6 +3,7 @@
  * same coordinates. No randomness, no physics, no names (variable names are
  * only captions). Each layout draws one panel into a box.
  */
+import { undirectedId } from "./graphModel";
 import { display, numeric, valueKey, type ObjState, type State } from "../replay";
 import type { Value } from "../types";
 import type { Mark, Role } from "./marks";
@@ -676,7 +677,7 @@ export function endpointPosition(state: State, oid: number): { at: 0 | 1; assume
   return { at: hits[1] > hits[0] ? 1 : 0, assumed: hits[0] === hits[1] && hits[0] > 0 };
 }
 
-export function adjacency(state: State, oid: number, form: GraphForm = "rows", end: 0 | 1 = 0): { keys: string[]; labels: Map<string, string>; edges: [string, string, string?][] } {
+export function adjacency(state: State, oid: number, form: GraphForm = "rows", end: 0 | 1 = 0, zeroUsed?: boolean): { keys: string[]; labels: Map<string, string>; edges: [string, string, string?][]; omitted?: string[] } {
   const o = state.objects.get(oid);
   const keys: string[] = [];
   const labels = new Map<string, string>();
@@ -732,12 +733,16 @@ export function adjacency(state: State, oid: number, form: GraphForm = "rows", e
     }
     // Keep row-index vertices even before the first edge so seeking early does
     // not draw an empty panel for a known list-backed graph. Slot 0 of a table that
-    // is filled from 1 is padding, not a vertex: it has no edge in or out while every
-    // other vertex has one.
+    // is filled from 1 is probably padding, but nothing proves it, so the call is made
+    // on evidence and said out loud: it is left out only when no edge ever named it
+    // (``zeroUsed`` is the run's whole history; without it, this state's edges) while
+    // some other vertex has one, and the omission is reported, never silent.
     const touched = new Set(edges.flatMap(([a, b]) => [a, b]));
-    if (n > 2 && !touched.has("i:0") && keys.slice(1).every((k) => touched.has(k))) {
+    const named = zeroUsed ?? touched.has("i:0");
+    if (n > 2 && !named && keys.slice(1).some((k) => touched.has(k))) {
       keys.shift();
       labels.delete("i:0");
+      return { keys, labels, edges, omitted: ["slot 0 has no edge and is not drawn: an unused slot, or an isolated vertex 0"] };
     }
     return { keys, labels, edges };
   }
@@ -814,9 +819,9 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     return { x: box.x + r + m + u * Math.max(0, box.w - 2 * r - 2 * m), y: box.y + r + m + v * Math.max(0, box.h - 2 * r - 2 * m) };
   };
   const pair = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
-  // Every link answered both ways is an undirected graph: one line, no heads. When
-  // only some are, the graph is directed and a pair is two arrows, never one line.
-  const symmetric = g.edges.every(([a, b]) => a === b || pair.has(`${b}>${a}`));
+  // Direction is decided once, by the graph model, and only read here: an undirected graph
+  // is one line and no heads whatever the shape of its loops; a directed one is arrows, and
+  // a pair of opposite links is two arrows side by side.
   const drawn = new Set<string>();
   // The same link written twice is two edges: one line carries the count rather than hiding the second.
   const times = new Map<string, number>();
@@ -838,28 +843,30 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
       drawn.add(key);
       const c = xy(a), x1 = c.x - r * 0.45, x2 = c.x + r * 0.45, top = c.y - r * 0.9, lift = c.y - r * 1.9;
       const role = roles.get(`e:${a}>${a}`) ?? "muted";
-      out.push({ id: `ge:${oid}:${key}:a`, kind: "edge", panel: ctx.panel, x: x1, y: top, x2: x1, y2: lift, w: 0, h: 0, role });
-      out.push({ id: `ge:${oid}:${key}:b`, kind: "edge", panel: ctx.panel, x: x1, y: lift, x2: x2, y2: lift, w: 0, h: 0, role });
-      out.push({ id: `ge:${oid}:${key}:c`, kind: "edge", panel: ctx.panel, x: x2, y: lift, x2: x2, y2: top, w: 0, h: 0, role, arrow: g.directed });
+      const logical = `${a}>${a}`;
+      out.push({ id: `ge:${oid}:${key}:a`, kind: "edge", panel: ctx.panel, x: x1, y: top, x2: x1, y2: lift, w: 0, h: 0, role, logical });
+      out.push({ id: `ge:${oid}:${key}:b`, kind: "edge", panel: ctx.panel, x: x1, y: lift, x2: x2, y2: lift, w: 0, h: 0, role, logical });
+      out.push({ id: `ge:${oid}:${key}:c`, kind: "edge", panel: ctx.panel, x: x2, y: lift, x2: x2, y2: top, w: 0, h: 0, role, arrow: g.directed, logical });
       const label = repeated(key, w);
       if (label !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: c.x, y: lift - 6, w: 0, h: 0, label, role: "index", fs: 12, anchor: "middle" });
       continue;
     }
     const both = pair.has(`${b}>${a}`);
-    const und = both && symmetric;
+    const und = !g.directed;
     const key = und ? [a, b].sort().join("~") : `${a}>${b}`;
+    const logical = und ? undirectedId(a, b) : `${a}>${b}`;
     if (drawn.has(key)) continue;
     drawn.add(key);
     let p = xy(a), q = xy(b);
     const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     const ux = (q.x - p.x) / d, uy = (q.y - p.y) / d;
-    if (both && !und) {
+    if (both && g.directed) {
       const side = a < b ? 8 : -8; // the two arrows of a pair run side by side, far enough apart for both heads
       p = { x: p.x - uy * side, y: p.y + ux * side };
       q = { x: q.x - uy * side, y: q.y + ux * side };
     }
     const role = roles.get(`e:${a}>${b}`) ?? roles.get(`e:${b}>${a}`) ?? "muted";
-    out.push({ id: `ge:${oid}:${key}`, kind: "edge", panel: ctx.panel, x: p.x + ux * r, y: p.y + uy * r, x2: q.x - ux * (r + (und ? 0 : 3)), y2: q.y - uy * (r + (und ? 0 : 3)), w: 0, h: 0, role, arrow: g.directed && !und });
+    out.push({ id: `ge:${oid}:${key}`, kind: "edge", panel: ctx.panel, x: p.x + ux * r, y: p.y + uy * r, x2: q.x - ux * (r + (und ? 0 : 3)), y2: q.y - uy * (r + (und ? 0 : 3)), w: 0, h: 0, role, arrow: g.directed, logical });
     const text = repeated(`${a}>${b}`, w);
     if (text !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 - uy * 12, y: (p.y + q.y) / 2 + ux * 12, w: 0, h: 0, label: text, role: "index", fs: 13, anchor: "middle" });
   }
