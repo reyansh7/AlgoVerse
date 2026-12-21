@@ -42,6 +42,9 @@ def _budget(name: str, default: int, low: int, high: int) -> int:
     return n if low <= n <= high else default
 
 
+# A reference loop variable of these types is read like a copy: the debugger prints a string whole.
+_TEXT_TYPES = {"std::string", "std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >"}
+
 # Debugger steps recorded before recording stops (with a declared gap); the program runs on untraced.
 MAX_STEPS = _budget("ALGOVERSE_MAX_STEPS", 20000, 100, 1_000_000)
 MAX_LOOP_TURNS = 1000  # stops made inside one loop written on one line
@@ -3163,7 +3166,9 @@ def trace_native(
                     shown = "".join(str(r.get("text") or "") for r in sess.cli(f"whatis {loop_head[1]}")
                                     if r.get("kind") == "~") if loop_head else ""
                     held = shown.partition("type = ")[2].strip()
-                    range_by_value[line_no_of_loop] = bool(held.endswith("&") and not held.endswith("*&") and book.kind(held.rstrip("& ")))
+                    bare = re.sub(r"\bconst\b", "", held.rstrip("& ")).strip()
+                    range_by_value[line_no_of_loop] = bool(held.endswith("&") and not held.endswith("*&")
+                                                           and (book.kind(held.rstrip("& ")) or bare in _TEXT_TYPES))
                 if not range_by_value[line_no_of_loop]:
                     if line_no_of_loop not in range_gapped:
                         range_gapped.add(line_no_of_loop)

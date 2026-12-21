@@ -18,6 +18,9 @@ Re-assessed 2026-12-16 against the code, not against earlier reports; rows for i
 | Held-out / unseen programs | partial | 150-program ground truth checks output and trace shape, not semantics or narration |
 | Studio: paused start, layout, phone | pass | `paused-start.spec.ts`, visual baselines, screenshots under `evidence/` |
 | Animation quality | partial | Owner programs checked by eye. Still weak: large empty card around a one-row array, long Java lines wrap, `List.of()` shows as an opaque Java type |
+| One canonical relationship model | partial | `interpretGraph` (graphModel.ts) is the one reading of rows, matrices and edge lists; drawing, narration and the API use it; edges have logical ids that the drawn marks carry (`graph-model.test.ts`). Open: LC0685 cpp, LC0743 java and ADV12 graphs not recognised (originals not available here) |
+| Visualization stays inside its panel | pass (substitutes) | `layout-bounds.test.ts` over every regression recording; screenshots in a real browser of 100-string, 108-item, 255-vertex recordings. Not checked: the original CF786B, LC0037 and LC0212 recordings |
+| Workload tiers and budgets | pass (documented) | `WORKLOAD_TIERS.md`; C++ `ALGOVERSE_MAX_STEPS` tested (`test_cpp_step_budget.py`). Python and Java budgets are not configurable per run beyond `max_events`/`max_bytes`/`--timeout` and `ALGOVERSE_TRACE_BUDGET_S` |
 | Reverse / seek determinism | pass | playback and m5 browser specs |
 | Performance | partial | `packages/trace/scripts/bench-engine.mts`: scrub of a 20,000-step recording over a 10,000-element array 2,121 ms to 146 ms (every 40th step), worst seek 98 ms to 2.7 ms (2026-12-21). Trace capture, memory and frame time were not re-measured |
 | Security review | partial | Independent subagent review of the diff from b9bd106: no Critical or High; open Low items are in the defect ledger |
