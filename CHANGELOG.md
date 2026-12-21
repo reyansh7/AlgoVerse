@@ -33,6 +33,19 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
   operation. Scrubbing every 40th step of a 20,000-step scan over a 10,000-element array took 2,121 ms
   and now takes 146 ms; the slowest seek went from 98 ms to 2.7 ms.
 
+- C++: a typedef of a pair or tuple, a `shared_ptr` or `unique_ptr` element, a map or vector held by value
+  and a `std::string` parameter are recorded with their values and identities; a released owner ends its
+  object. An object the debugger prints and the reader cannot decode is an `opaque` value with a declared
+  `unsupported` gap (the recording is incomplete), never a missing line.
+- C++: a vector the program writes one slot at a time is read as slot writes, as in Python and Java.
+- Graphs: one model decides the vertices, the direction and the edge ids for the drawing and for the API;
+  ids come from the whole run, so every scene uses the same ones. A vertex is marked visited only when the
+  program's traversal caused it (a work list or an argument), not because some 0/1 array was written after
+  the graph was built. Edge-list, two-slot `(neighbour, weight)` and no-edge graphs are recognised.
+- Studio: a panel whose structures are empty and were never filled gives its room to the others; a row of
+  list cells and its `+k` markers fit the panel (a marker sat over the last cell); a long string is a
+  window on it; labels stay inside their panel.
+
 ### Changed
 
 - Java: fewer JDWP round trips per stop with an identical recording (full reads are still available
@@ -48,8 +61,11 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
 - No language records what other threads do; this is declared in the recording, not hidden.
 - C++: `return new T`, `f(new T)` or `push_back(new T)` followed by a free makes the recording
   incomplete (binary search tree inserts).
-- Cross-language parity of the animation is partial: three of twelve paired programs agree on every
-  checked dimension; five of the nine differing sets are explained in the ledger and four are not.
+- Cross-language parity of the animation is partial: every difference among the twelve paired programs is
+  explained in the ledger (two were defects and are fixed). One limitation remains: statements that share a
+  source line are one C++ debugger stop, so intermediate values on that line are not recorded.
+- Seek in Studio is as fast as in the previous candidate; its wall-clock test (500 ms for 300 seeks) now
+  runs as its own step, apart from the other tests.
 
 ## 0.2.0b1 (2026-12-15; the first beta, on PyPI)
 

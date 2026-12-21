@@ -159,3 +159,11 @@ GrokBot's bundle (`AlgoVerse-QA-rc-208e02e-bundle.tar.gz`, sha256 `565719da...3d
 - `structure-evidence.test.ts`, "only a flag the program raised marks a graph node visited": the program in the test now supplies the traversal evidence it did not have; the assertion is the same.
 - `test_native_value_capture.py::test_pointer_arrays_struct_arrays_and_reused_loop_names`: the original assertions are restored (no gap).
 - `scripts/check-no-algorithm-branching.mjs` is unchanged and exits 0; recursion is keyed by `fid:line:qualname`.
+
+### Browser playback of the original recordings (`studio/e2e/recorded-playback.spec.ts`, 2026-12-22)
+
+Ten recordings from the bundle (Python, Java, C++) were played forward 24 steps, back to the start and by seeking, in the built Studio with reduced motion and with full motion. Reduced motion: no page errors, no mark outside the stage, no blank stage after the first step, and reverse and seek reproduce the forward scene for nine of ten recordings. Open items, not fixed:
+
+- LC0037 (reduced motion) reverse differs from forward on steps 1 to 8, and the drawing's height on the page changes from step to step (seven different stage heights between 442 and 547 px) because the rows above and below the stage wrap differently. The engine itself is deterministic (`sceneAt` repeated in any order gives the same marks); the difference is the page layout. A stage that resizes as you step is a usability defect.
+- CF786B still reports 10 label overlaps in the graph panel (`gw:` edge-weight labels over each other); the list `+k` overlap is fixed.
+- Full motion: forward and reverse disagree on a mark's role (`focus` against `idle`, `write` against `visited`) on 9 of 10 recordings. This is probably the capture landing inside an animation, but it was not shown to be; treat as open.
