@@ -33,7 +33,17 @@ from .cxx_values import TypeBook, array_type, array_values, bare_type, is_handle
 from .processes import kill_tree, spawn
 from ..ir.output import OutputCapture
 
-MAX_STEPS = 20000
+def _budget(name: str, default: int, low: int, high: int) -> int:
+    """A recording budget the user may raise or lower; a value out of range or not a number is ignored."""
+    try:
+        n = int(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+    return n if low <= n <= high else default
+
+
+# Debugger steps recorded before recording stops (with a declared gap); the program runs on untraced.
+MAX_STEPS = _budget("ALGOVERSE_MAX_STEPS", 20000, 100, 1_000_000)
 MAX_LOOP_TURNS = 1000  # stops made inside one loop written on one line
 # Each turn reads again everything the loop holds, so a container it fills makes
 # the cost quadratic. This bounds the debugger queries spent on one loop's turns.
@@ -188,8 +198,9 @@ def names_written(line: str) -> set[str]:
 _TYPED_NAME = (r"(?:(?:const|unsigned|signed|long|short|struct)\s+)*"
                r"[A-Za-z_][\w:]*(?:\s*<[^;()]*>)?(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)\s*")
 _FOR_DECLARES = re.compile(r"\bfor\s*\(\s*" + _TYPED_NAME + r"[=:{]")
-# A loop variable that is a reference or a pointer names an element of the range: it keeps the
-# stepping that was used before, since reading it at the jump back would bind it to a copy.
+# A loop variable that is a reference or a pointer names an element of the range. A reference to a
+# number is read at the jump back like a copy; one to an object keeps the stepping used before, since
+# reading it there would bind it to a copy, and says so with a gap.
 _REFERENCE_RANGE = re.compile(r"\bfor\s*\(\s*[^:;()]*[&*][^:;()]*:(?!:)")
 _RANGE_FOR = re.compile(r"\bfor\s*\(\s*" + _TYPED_NAME + r":(?!:)")
 _LINE_DECLARES = re.compile(
@@ -898,6 +909,10 @@ def libstd_string(raw: str) -> str | None:
     return text[:n]
 
 
+# Kinds of value the reader could not decode and showed as opaque: said as a gap at the end of the run.
+_UNRENDERED: set[str] = set()
+
+
 def enc_value(v: Any) -> dict[str, Any]:
     if isinstance(v, dict) and v.get("t") in {"ref", "none", "opaque", "str"}:
         return v  # already a reference made by the object graph
@@ -919,9 +934,20 @@ def enc_value(v: Any) -> dict[str, Any]:
         return {"t": "ref", "oid": -1, "snap": snap}  # oid filled by caller if needed
     if isinstance(v, str) and _HEX.match(v):
         return {"t": "opaque", "type": "pointer"}
+    if isinstance(v, str) and v.startswith("<std::") and "_M_" in v:
+        # The debugger's dump of a library object (a smart pointer), not a value of the program.
+        _UNRENDERED.add("library object")
+        return {"t": "opaque", "type": "library object"}
     if isinstance(v, str):
         return {"t": "str", "v": v} if len(v) <= 200 else {"t": "str", "v": v[:200], "len": len(v), "trunc": True}
-    return {"t": "str", "v": str(v)[:200]}
+    if isinstance(v, dict):
+        text = _struct_text(v)
+        if text is not None:
+            return {"t": "str", "v": text[:200]}
+    # A composite the reader could not decode (a map held inside a map, a library internal):
+    # its printed form is not the program's value, so it is not recorded as one.
+    _UNRENDERED.add(type(v).__name__)
+    return {"t": "opaque", "type": "composite"}
 
 
 # Listing a deep stack costs the debugger and this parser one entry per frame, on
@@ -2920,6 +2946,13 @@ def trace_native(
         # jump back, before the jump is decided: after the last test it is out of scope.
         range_hits: dict[tuple[int, int], int] = {}  # (frame, line) -> jump-back stops since the loop was entered
         range_gapped: set[int] = set()
+        range_by_value: dict[int, bool] = {}  # line -> its reference loop variable names a number (read like a copy)
+        # The variables of range-for loops on one line that name elements: before the body binds them
+        # they read memory that is not the element, so none is read on the loop's line.
+        element_vars: dict[int, set[str]] = {
+            number: set(_RANGE_FOR.findall(_code(src_lines[number - 1])))
+            for number in loop_lines(src_lines) if _REFERENCE_RANGE.search(_code(src_lines[number - 1]))
+        } if lang in {"c", "cpp"} else {}
         range_stepi = [False]  # this stop is one, and the next step moves past the jump
         capped: set[int] = set()  # lines whose turns are no longer recorded
         queries = [0]  # asked of the debugger about values, so far
@@ -3123,7 +3156,23 @@ def trace_native(
             number = str(results.get("bkptno") or "")
             range_stepi[0] = False
             loop_text = _code(src_lines[loop_stops[number][0] - 1]) if number in loop_stops and lang in {"c", "cpp"} else ""
-            if loop_text and _RANGE_FOR.search(loop_text) and not _REFERENCE_RANGE.search(loop_text):
+            if loop_text and _REFERENCE_RANGE.search(loop_text):
+                line_no_of_loop = loop_stops[number][0]
+                if line_no_of_loop not in range_by_value:
+                    loop_head = _RANGE_FOR.search(loop_text)
+                    shown = "".join(str(r.get("text") or "") for r in sess.cli(f"whatis {loop_head[1]}")
+                                    if r.get("kind") == "~") if loop_head else ""
+                    held = shown.partition("type = ")[2].strip()
+                    range_by_value[line_no_of_loop] = bool(held.endswith("&") and not held.endswith("*&") and book.kind(held.rstrip("& ")))
+                if not range_by_value[line_no_of_loop]:
+                    if line_no_of_loop not in range_gapped:
+                        range_gapped.add(line_no_of_loop)
+                        log.add("gap", "observed", {
+                            "lane": 0, "reason": "unsupported", "scope": "values",
+                            "detail": f"the variable of a range-for on line {line_no_of_loop} names an element of the range and is not "
+                                      "recorded for every turn",
+                        })
+            if loop_text and _RANGE_FOR.search(loop_text) and (not _REFERENCE_RANGE.search(loop_text) or range_by_value.get(loop_stops[number][0])):
                 shared = sum(1 for at, _ in loop_stops.values() if at == loop_stops[number][0]) > 1
                 leaves = re.search(r"\b(?:break|return|goto|throw)\b", loop_text)
                 if (shared or leaves) and loop_stops[number][0] not in range_gapped:
@@ -3395,6 +3444,10 @@ def trace_native(
                         if turn and prev == line_no:
                             executed = through_loop(executed)
                         written.setdefault(fr_id, set()).update(names_written(executed))
+                        if range_by_value.get(prev) is False:
+                            # Its variable names an element and was not read for every turn (a gap says so):
+                            # read mid-turn it would show memory that is not the element.
+                            written[fr_id].difference_update(_RANGE_FOR.findall(_code(src_lines[prev - 1])))
                         if range_stepi[0] and turn and not range_hits.get((fr_id, int(line_no)), 0):
                             # The first stop is before the body has run: the variable holds nothing yet.
                             written[fr_id].difference_update(_RANGE_FOR.findall(_code(executed)))
@@ -3466,6 +3519,9 @@ def trace_native(
                                 and f"{fr_id}:{v.get('name')}" not in objects
                                 and not graph.bound(fr_id, str(v.get("name"))))
                     ]
+                hidden = element_vars.get(int(loc.get("l") or 0), set()) if range_by_value.get(int(loc.get("l") or 0)) is not True else set()
+                if hidden:
+                    variables = [v for v in variables if v.get("name") not in hidden]
                 # var.set for scalar ints
                 for item in variables:
                     name = str(item.get("name") or "")
@@ -3816,6 +3872,12 @@ def trace_native(
                     "lane": 0, "reason": "unsupported", "scope": "objects",
                     "detail": f"the global {name} ({type_text}) is not recorded",
                 })
+        if _UNRENDERED:
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "unsupported", "scope": "values",
+                "detail": "a value the debugger printed as a composite (for example a map held inside a map) could not be decoded and is shown as opaque",
+            })
+            _UNRENDERED.clear()
         if never_read:
             names = ", ".join(sorted({name for _, name in never_read}))
             log.add("gap", "observed", {

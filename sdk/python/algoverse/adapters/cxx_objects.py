@@ -116,6 +116,25 @@ def split_fields(printed: str) -> dict[str, str]:
     return fields
 
 
+_ALIASABLE = re.compile(r"std::(pair|tuple|(__cxx11::)?(unique_ptr|shared_ptr))<")
+
+
+def library_name(described: str) -> str | None:
+    """The ``std::`` class a ``ptype`` heading names, with its template arguments, or None.
+
+    ``type = struct std::pair<int, int> [with ...] : public ...`` gives ``std::pair<int, int>``.
+    """
+    head = re.search(r"type = (?:const )?(?:struct |class )?(std::\w+(?:::\w+)*<)", described)
+    if head is None:
+        return None
+    depth, at = 1, head.end()
+    while at < len(described) and depth:
+        depth += {"<": 1, ">": -1}.get(described[at], 0)
+        at += 1
+    name = described[head.start(1):at] if depth == 0 else None
+    return name if name and _ALIASABLE.match(name) else None
+
+
 def held_by_value(type_text: str) -> tuple[str, int | None] | None:
     """(class name, array length) when a variable holds its object itself, not a pointer to it.
 
@@ -234,6 +253,7 @@ class ObjectGraph:
         self._queue: list[tuple[str, int]] = []  # objects to expand at this stop
         self._seen: set[tuple[str, int]] = set()
         self._containers: dict[tuple, tuple[int, dict[str, Any]]] = {}
+        self._aliases: dict[str, str | None] = {}
 
     def members(self, type_name: str) -> list[tuple[str, str, int, tuple[int, ...]]] | None:
         """Data members, inherited ones included."""
@@ -253,6 +273,22 @@ class ObjectGraph:
                     found = list(self.members(base) or []) + found
             self._members[type_name] = found or None
         return self._members[type_name]
+
+    def unalias(self, type_text: str) -> str:
+        """``PII`` for ``typedef std::pair<int, int> PII``: the library type a program's own name stands for.
+
+        Pairs, tuples and smart pointers are read by their library type; under the program's
+        name they were taken for a class of its own with no members, and the value was lost.
+        """
+        text = type_text.strip()
+        suffix = "&" if text.endswith("&") else ""
+        base = text.rstrip("&").strip().removeprefix("const ").removesuffix(" const").strip()
+        if not re.fullmatch(r"[A-Za-z_]\w*", base):
+            return type_text
+        if base not in self._aliases:
+            self._aliases[base] = library_name(self._describe(base))
+        found = self._aliases[base]
+        return (found + suffix) if found else type_text
 
     def nested(self, type_text: str) -> bool:
         """A container whose elements do not print as values: read element by element."""
@@ -460,6 +496,7 @@ class ObjectGraph:
             *((n, t, r, "local", n) for n, t, r in roots),
             *((n, t, self._evaluate(e) or "", "global", e) for n, t, e in global_roots),
         ]:
+            type_text = self.unalias(type_text)
             base = pointee(type_text)
             owner = 0 if scope == "global" else fr
             key = ("fr", owner, name)

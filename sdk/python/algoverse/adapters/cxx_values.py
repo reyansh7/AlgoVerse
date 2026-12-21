@@ -179,6 +179,18 @@ def _as_kind(value: Any, kind: str) -> Any:
 
 Pointer = Callable[[str, str], "dict[str, Any] | None"]
 
+_SMART = {"shared_ptr", "unique_ptr", "weak_ptr"}
+_SMART_ADDRESS = re.compile(r"(?:_M_ptr|_M_head_impl)['\"]?\s*[:=]\s*['\"]?(0x[0-9a-fA-F]+)")
+
+
+def smart_pointee(value: Any, type_text: str) -> tuple[str, str] | None:
+    """(element class, address) of a smart pointer element, read from its printed layout."""
+    head, args = template_parts(type_text)
+    if head not in _SMART or not args:
+        return None
+    found = _SMART_ADDRESS.search(value if isinstance(value, str) else repr(value))
+    return (args[0].removeprefix("struct ").removeprefix("class "), found[1]) if found else None
+
 
 def typed_value(value: Any, type_text: str, book: TypeBook, pointer: Pointer | None = None) -> Any:
     """A decoded element, key or value given the type the program declared for it.
@@ -189,6 +201,11 @@ def typed_value(value: Any, type_text: str, book: TypeBook, pointer: Pointer | N
     if pointer and declared.endswith("*") and isinstance(value, str) and value.startswith("0x"):
         found = pointer(declared[:-1].strip().removeprefix("struct "), value)
         return value if found is None else found
+    held = smart_pointee(value, type_text)
+    if held is not None and pointer:
+        made = pointer(held[0], held[1])
+        if made is not None:
+            return made
     kind = book.kind(type_text)
     if kind:
         return _as_kind(value, kind)
