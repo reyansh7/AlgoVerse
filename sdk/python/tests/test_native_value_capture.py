@@ -302,11 +302,7 @@ def test_pointer_arrays_struct_arrays_and_reused_loop_names(tmp_path):
     values = [e["v"]["v"] for e in events if e["k"] == "var.set" and e["name"] == "i" and e["v"]["t"] == "int"]
     assert values[-1] == 7 and {1, 2} <= set(values)
     assert _typed(last["j"]) == ("int", 8)
-    # ``for (auto& e : edges)`` on one line names a row of the array, and its turns are not recorded:
-    # that is the one gap, and the recording says it is incomplete.
-    gaps = [e["detail"] for e in events if e["k"] == "gap"]
-    assert len(gaps) == 1 and "range-for on line" in gaps[0] and "names an element of the range" in gaps[0], gaps
-    assert events[-1]["complete"] is False
+    assert events[-1]["complete"] is True, _gaps(events)
 
 
 RETURNS = """int scale(int v) {

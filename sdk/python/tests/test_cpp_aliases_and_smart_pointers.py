@@ -178,13 +178,11 @@ def test_a_one_line_range_for_over_numbers_by_reference_records_each_turn(tmp_pa
 
 
 @needs_cxx
-def test_a_one_line_range_for_over_objects_by_reference_is_a_gap_not_a_guess(tmp_path):
+def test_a_one_line_range_for_over_objects_by_reference_names_each_element(tmp_path):
     events = _record(tmp_path, REFERENCE_LOOPS)
-    gaps = [e["detail"] for e in events if e["k"] == "gap"]
-    assert any("range-for on line 9" in g for g in gaps), gaps
-    assert events[-1]["complete"] is False
-    # Read before its body binds it, the variable showed memory that is not an element: it is not read at all.
-    shown = [e for e in events if e["k"] in {"var.set", "obj.mut", "obj.new"} and e.get("name", "") == "q"]
-    assert all(e["v"].get("t") != "int" for e in shown if "v" in e), shown
+    assert not [e for e in events if e["k"] == "gap"], [e for e in events if e["k"] == "gap"]
+    assert events[-1]["complete"] is True
+    named = [e["v"]["oid"] for e in events if e["k"] == "var.set" and e["name"] == "q" and e["v"]["t"] == "ref"]
+    assert len(named) == 2 and len(set(named)) == 2, named
     garbage = [e["v"]["v"] for e in events if e["k"] == "obj.mut" and e["v"].get("t") == "int" and abs(e["v"]["v"]) > 1000]
     assert not garbage, garbage

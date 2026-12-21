@@ -42,9 +42,6 @@ def _budget(name: str, default: int, low: int, high: int) -> int:
     return n if low <= n <= high else default
 
 
-# A reference loop variable of these types is read like a copy: the debugger prints a string whole.
-_TEXT_TYPES = {"std::string", "std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >"}
-
 # Debugger steps recorded before recording stops (with a declared gap); the program runs on untraced.
 MAX_STEPS = _budget("ALGOVERSE_MAX_STEPS", 20000, 100, 1_000_000)
 MAX_LOOP_TURNS = 1000  # stops made inside one loop written on one line
@@ -201,11 +198,32 @@ def names_written(line: str) -> set[str]:
 _TYPED_NAME = (r"(?:(?:const|unsigned|signed|long|short|struct)\s+)*"
                r"[A-Za-z_][\w:]*(?:\s*<[^;()]*>)?(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)\s*")
 _FOR_DECLARES = re.compile(r"\bfor\s*\(\s*" + _TYPED_NAME + r"[=:{]")
-# A loop variable that is a reference or a pointer names an element of the range. A reference to a
-# number is read at the jump back like a copy; one to an object keeps the stepping used before, since
-# reading it there would bind it to a copy, and says so with a gap.
+# A loop variable that is a reference or a pointer names an element of the range. On one line it is read
+# at the jump back, where the turn's body has run and the variable still names its element, as a copy
+# would be. A variable whose type the debugger cannot name is not read, and is a gap.
 _REFERENCE_RANGE = re.compile(r"\bfor\s*\(\s*[^:;()]*[&*][^:;()]*:(?!:)")
-_RANGE_FOR = re.compile(r"\bfor\s*\(\s*" + _TYPED_NAME + r":(?!:)")
+_RANGE_FOR_NAMED = re.compile(r"\bfor\s*\(\s*" + _TYPED_NAME + r":(?!:)")
+_RANGE_FOR_BOUND = re.compile(r"\bfor\s*\(\s*[^:;()]*?\[\s*([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*\]\s*:(?!:)")
+
+
+class _RangeFor:
+    """The variables a range-for line declares: one name, or the names of a structured binding."""
+
+    @staticmethod
+    def findall(code: str) -> list[str]:
+        named = _RANGE_FOR_NAMED.findall(code)
+        if named:
+            return named
+        bound = _RANGE_FOR_BOUND.search(code)
+        return [n.strip() for n in bound[1].split(",")] if bound else []
+
+    @classmethod
+    def search(cls, code: str):
+        names = cls.findall(code)
+        return (None, *names) if names else None
+
+
+_RANGE_FOR = _RangeFor()
 _LINE_DECLARES = re.compile(
     r"^\s*(?!(?:return|delete|else|case|goto|throw|static)\b)" + _TYPED_NAME + r"(?:;|=(?!=)|,|\{|\()")
 
@@ -2609,6 +2627,12 @@ def trace_native(
                     return
                 addressed[key] = canonical(type_of(expr))
                 places.add(address, addressed[key], key)
+            element, dims = array_type(addressed[key])
+            if len(dims) > 1:
+                # Rows of a C array of arrays are reached by address, as the rows of a vector of vectors are.
+                address = _ptr_int(address_of(expr))
+                stride = _eval_int(evaluate, f"sizeof(({expr})[0])")
+                places.rows(key, address or 0, stride or 0, dims[0], element + "".join(f"[{n}]" for n in dims[1:]))
             head, args = template_parts(addressed[key])
             if head == "vector" and args and args[0].startswith("std::"):
                 start = f"({expr})._M_impl._M_start"
@@ -3166,9 +3190,7 @@ def trace_native(
                     shown = "".join(str(r.get("text") or "") for r in sess.cli(f"whatis {loop_head[1]}")
                                     if r.get("kind") == "~") if loop_head else ""
                     held = shown.partition("type = ")[2].strip()
-                    bare = re.sub(r"\bconst\b", "", held.rstrip("& ")).strip()
-                    range_by_value[line_no_of_loop] = bool(held.endswith("&") and not held.endswith("*&")
-                                                           and (book.kind(held.rstrip("& ")) or bare in _TEXT_TYPES))
+                    range_by_value[line_no_of_loop] = bool(held)
                 if not range_by_value[line_no_of_loop]:
                     if line_no_of_loop not in range_gapped:
                         range_gapped.add(line_no_of_loop)
@@ -3517,7 +3539,7 @@ def trace_native(
                 if turn:
                     # An array the loop is still filling for the first time holds
                     # whatever was on the stack: it is read once the line is done.
-                    filling = line_idents(executed)
+                    filling = line_idents(executed) - set(_RANGE_FOR.findall(_code(executed))) if range_stepi[0] else line_idents(executed)
                     variables = [
                         v for v in variables
                         if not (array_type(str(v.get("type") or ""))[1] and v.get("name") in filling
@@ -3525,6 +3547,10 @@ def trace_native(
                                 and not graph.bound(fr_id, str(v.get("name"))))
                     ]
                 hidden = element_vars.get(int(loc.get("l") or 0), set()) if range_by_value.get(int(loc.get("l") or 0)) is not True else set()
+                here = int(loc.get("l") or 0)
+                if lang in {"c", "cpp"} and range_hits.get((fr_id, here), 0) <= 1 and any(at == here for at, _ in loop_stops.values()):
+                    # The first two stops of a loop written on one line (arriving, and the first jump) are before its variable is bound.
+                    hidden = hidden | set(_RANGE_FOR.findall(_code(src_lines[here - 1] if 0 < here <= len(src_lines) else "")))
                 if hidden:
                     variables = [v for v in variables if v.get("name") not in hidden]
                 # var.set for scalar ints

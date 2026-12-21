@@ -192,7 +192,7 @@ class Places:
         if key is not None:
             return key
         for (at, held), owner in self._at.items():
-            if at == address and held.startswith(f"{type_name}["):
+            if at == address and "[" not in type_name and held.startswith(f"{type_name}["):
                 return owner  # a pointer to the first element of a C array
         for owner, (start, stride, count, held) in self._rows.items():
             index, rest = divmod(address - start, stride)
