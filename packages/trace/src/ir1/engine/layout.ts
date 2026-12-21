@@ -155,7 +155,18 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
   // that is active, with the count of what is out of view at either end. Never cells over a neighbour.
   const upTo = Math.min(items.length, CAP_CELLS);
   // The narrowest cell that still shows its value: about eight pixels a character of the longest label.
-  const widest = Math.max(1, ...items.slice(0, upTo).map((v) => cellText(ctx.state, v, 5).length));
+  // One pass, and one spelling per distinct integer: a scrub redraws a long list at every step.
+  let widest = 1;
+  const intWidth = new Map<number, number>();
+  for (let k = 0; k < upTo; k++) {
+    const v = items[k];
+    let len: number | undefined = v.t === "int" ? intWidth.get(v.v) : undefined;
+    if (len === undefined) {
+      len = cellText(ctx.state, v, 5).length;
+      if (v.t === "int") intWidth.set(v.v, len);
+    }
+    if (len > widest) widest = len;
+  }
   const MIN_CELL = Math.max(14, Math.min(48, widest * 8 + 6));
   const gapFor = (count: number) => (count > 24 ? 4 : 10);
   const room = box.w - 28 - 2 * 34; // the two "+k" markers
@@ -164,7 +175,15 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
   let start = 0;
   if (n < upTo) {
     let focus = 0;
-    for (let k = 0; k < upTo; k++) if (ctx.hl.has(`o:${oid}:${k}`) && ctx.hl.get(`o:${oid}:${k}`) !== "idle") { focus = k; break; }
+    // The first active cell: the highlight map is small, the list may not be.
+    const prefix = `o:${oid}:`;
+    focus = upTo;
+    for (const [key, role] of ctx.hl) {
+      if (role === "idle" || !key.startsWith(prefix)) continue;
+      const k = Number(key.slice(prefix.length));
+      if (Number.isInteger(k) && k >= 0 && k < focus) focus = k;
+    }
+    if (focus === upTo) focus = 0;
     start = Math.max(0, Math.min(upTo - n, focus - Math.floor(n / 2)));
   }
   const gap = gapFor(n);
