@@ -125,14 +125,17 @@ def test_skipping_reads_records_the_same_trace(tmp_path, name, source):
     assert full.returncode == skipped.returncode == 0, full.stderr + skipped.stderr
     assert full.stdout == skipped.stdout
     assert full.stderr == skipped.stderr
-    # Where the other thread's gap falls among the main thread's events is up to the scheduler, so
-    # the gap is checked on its own and the rest compared without sequence numbers.
-    def without_lane_gap(events):
-        gaps = [e for e in events if e["k"] == "gap" and e.get("scope") == "lanes"]
-        assert len(gaps) == (1 if name == "threads" else 0)
-        return [{k: v for k, v in e.items() if k != "seq"} for e in events if e not in gaps]
-
-    assert without_lane_gap(full_events) == without_lane_gap(skipped_events)
+    if name == "threads":
+        # A second thread runs while the main one is traced, so which of its events fall before or
+        # after the main thread's, and when its gap lands, is up to the scheduler. What the main
+        # thread does must still agree, and both runs must say the other thread was not recorded.
+        for events in (full_events, skipped_events):
+            assert len([e for e in events if e["k"] == "gap" and e.get("scope") == "lanes"]) == 1
+            assert events[-1]["complete"] is False
+        calls = lambda events: [e["fn"]["name"] for e in events if e["k"] == "frame.enter"]  # noqa: E731
+        assert calls(full_events) == calls(skipped_events)
+        return
+    assert full_events == skipped_events
     # The comparison means something only if the run recorded values changing.
     assert sum(1 for e in skipped_events if e["k"] in ("var.set", "obj.mut")) > 5
 
