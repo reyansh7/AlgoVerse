@@ -578,6 +578,10 @@ export function recognize(stream: IrStream): Recognition {
         if (cur && `${cur.fr ?? ""}|${cur.fid ?? ""}|${cur.line ?? ""}` !== key) flush();
         if (!cur) cur = { seq: e.seq, fr: e.fr, fid: e.loc?.f, line, muts: [] };
         const o = state.objects.get(e.oid);
+        // A whole-list snapshot of what the list already holds (a C++ vector published again after a line ran)
+        // changed nothing: it is not a write, and must not make an untouched table look mutated.
+        if (e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" && !e.snap.trunc && e.snap.items?.length === o.items.length
+            && o.items.every((v, i) => valueKey(v) === valueKey(e.snap!.items![i]))) break;
         let k0 = e.path?.[0];
         // Whole-list replace that is really an append (JDI / some adapters).
         if (e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" &&
@@ -1370,7 +1374,7 @@ function classify(
       else if (c.kind === "list" || c.kind === "tuple" || c.kind === "set") {
         nbrs.push(c.items.map((x) => {
           if (isScalar(x)) return valueKey(x);
-          if (isRef(x)) { const t = objs.get(x.oid); if (t && t.kind === "tuple" && t.items.length >= 2 && isScalar(t.items[0])) return valueKey(t.items[0]); }
+          if (isRef(x)) { const t = objs.get(x.oid); if (t && (t.kind === "tuple" ? t.items.length >= 2 : t.kind === "list" && t.items.length === 2 && t.items.every(isScalar)) && isScalar(t.items[0])) return valueKey(t.items[0]); }
           return "\u0000";
         }));
       } else { ok = false; break; }
@@ -1462,6 +1466,33 @@ function classify(
     for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
   }
   adjacencyRows(false);
+  // Rows that never hold a link name no vertex, so the graph is read from how the program uses them:
+  // n empty rows, a table of the same size that the program writes, and a work list that has vertex
+  // numbers removed from it. That is a traversal of a graph with vertices and no edges.
+  if (!graphOids.length) {
+    for (const o of objs.values()) {
+      if (o.kind !== "list" || o.items.length < 2 || !o.items.every(isRef) || childLists.has(o.oid) || rowOf.has(o.oid)) continue;
+      const n = o.items.length;
+      const rows = o.items.map((v) => objs.get((v as { oid: number }).oid));
+      if (!rows.every((r) => r && r.kind === "list" && r.items.length === 0 && !(mutsBy.get(r.oid) ?? []).length)) continue;
+      if (!writtenLists.some((w) => w.oid !== o.oid && w.items.length === n && !w.items.some(isRef))) continue;
+      const worklist = [...mutsBy].some(([id, ms]) => {
+        const f = objs.get(id);
+        if (!f || f.kind !== "list" || id === o.oid || f.items.some(isRef)) return false;
+        const removed = ms.filter((m) => (m.lenAfter ?? Infinity) < m.lenBefore || m.op === "pop" || m.op === "delete");
+        if (!removed.length) return false;
+        // What it ever held: a whole-list replacement records the list after it, not the element it moved.
+        const snapped = events.flatMap((e) => ((e.k === "obj.new" || e.k === "obj.mut") && e.oid === id ? e.snap?.items ?? [] : []));
+        const held = [...f.items, ...snapped, ...ms.flatMap((m) => [m.v, m.old])].filter((x): x is Value => !!x && typeof x === "object" && "t" in x).map((x) => num(x));
+        return held.length > 0 && held.every((x) => x !== null && Number.isInteger(x) && x >= 0 && x < n);
+      });
+      if (!worklist) continue;
+      graphOids.push(o.oid);
+      for (const id of o.items) childLists.add((id as { oid: number }).oid);
+      for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
+      break;
+    }
+  }
   const hasGraph = graphOids.length > 0;
   // The wording is read back by the layout: the three forms are drawn differently.
   if (hasGraph) label("graph", graphOids, 0.8, [], "reconstructed",

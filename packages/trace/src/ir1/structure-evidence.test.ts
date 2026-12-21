@@ -225,9 +225,13 @@ const listNew = (oid: number, items: object[]) => ({ k: "obj.new", oid, type: { 
 test("only a flag the program raised marks a graph node visited", () => {
   // graph {0:[1], 1:[0]}; an input pair [0, 1], a distance list [1, 0], a flag list the run raises at 1
   const dict = { k: "obj.new", oid: 1, type: { name: "dict", kind: "dict" }, snap: { kind: "dict", len: 2, entries: [[int(0), to(2)], [int(1), to(3)]] } };
+  // The run takes vertex 1 off a work list (pop) and raises the flag in that same call: evidence of a walk.
   const stream = run(listNew(2, [int(1)]), listNew(3, [int(0)]), dict, listNew(4, [int(0), int(1)]), listNew(5, [int(7), int(0)]), listNew(6, [int(0), int(0)]),
-    { k: "obj.mut", oid: 6, op: "set", path: [1], v: int(1), old: int(0) });
-  assert.deepEqual([stream.problems, stream.events.length], [[], 7]);
+    listNew(7, [int(1)]),
+    { k: "frame.enter", fr: 1, fn: { name: "walk", qualname: "walk", fid: 1, line: 1 }, args: [] },
+    { k: "obj.mut", fr: 1, oid: 7, op: "pop", path: [0], old: int(1) },
+    { k: "obj.mut", fr: 1, oid: 6, op: "set", path: [1], v: int(1), old: int(0) });
+  assert.deepEqual([stream.problems, stream.events.length], [[], 10]);
   const state = new Replay(stream.events).seek(stream.events.length);
   const engine = new Engine(stream, recognize(stream), { done: true, graphOid: 1 });
   const { roles } = (engine as unknown as { graphRoles(s: unknown, step: unknown, g: unknown): { roles: Map<string, string> } })

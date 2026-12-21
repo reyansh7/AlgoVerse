@@ -246,12 +246,17 @@ export class Engine {
     return adjacency(state, oid, this.graphForm, this.graphEnd, this.graphZero);
   }
   private graphZero?: boolean;
+  private graphWhole?: ReturnType<typeof interpretGraph>;
+  /** The graph as the whole run leaves it; its direction is the one every step is drawn with. */
+  private finalGraph(oid: number) {
+    return (this.graphWhole ??= interpretGraph(this.adj(this.replay.seek(this.stream.events.at(-1)?.seq ?? 0), oid), this.graphForm));
+  }
 
   /** The graph as it is drawn at the end: the one reading of it every consumer gets. */
   graphMeta(): GraphMeta | undefined {
     const oid = this.panels.find((p) => p.kind === "graph")?.oids[0];
     if (oid === undefined) return undefined;
-    const model = interpretGraph(this.adj(this.replay.seek(this.stream.events.at(-1)?.seq ?? 0), oid), this.graphForm);
+    const model = this.finalGraph(oid);
     // `edges` are the links between two vertices; a vertex linking to itself is in `logical`.
     const edges: [string, string][] = model.edges.filter((e) => e.a !== e.b).map((e) => [e.a, e.b]);
     return { oid, directed: model.directed, directionKnown: model.directionKnown, nodes: model.keys.map((key) => ({ key, label: model.labels.get(key) ?? key })), edges, logical: model.edges, uncertain: model.uncertain };
@@ -1758,7 +1763,7 @@ export class Engine {
           // Keep a stable coordinate system but only draw edges that exist at this seq.
           const adj = this.adj(state, oid);
           // Whether there are arrows is the graph model's call, the same one the API reports.
-          const model = interpretGraph(adj, this.graphForm);
+          const model = interpretGraph(adj, this.graphForm, this.finalGraph(oid));
           // A panel holds as many vertices as stay readable; a bigger graph is the neighbourhood of what the
           // algorithm is working on, and says so.
           const capacity = Math.max(6, Math.min(50, Math.floor((box.w * box.h) / 4200)));
@@ -1878,11 +1883,88 @@ export class Engine {
       if (!per) m.set(oid, per = new Map());
       if (!per.has(key)) per.set(key, at);
     };
+    // Who did what, for the walk: the vertices a frame took (received as an argument, or removed from a
+    // work list) and every write that could mark one, with the frame that made it.
+    const taken = new Map<number, { at: number; key: string }[]>();
+    const marks = new Map<number, Map<string, { at: number; fr: number; raised: boolean; added?: boolean }[]>>();
+    const recent: { oid: number; key: string; at: number; fr: number }[] = [];
+    // The vertices a value names: itself, or the numbers and names a record (a queued pair) holds.
+    const held = new Map<number, Value[]>();
+    const vertices = (v: Value | undefined): Value[] => {
+      if (!v) return [];
+      // A pair shown as text, "3, 1" (a C++ std::pair), is the numbers it holds.
+      if (v.t === "str" && /^-?\d+(\s*,\s*-?\d+){1,2}$/.test(v.v.trim())) return v.v.split(",").map((n) => ({ t: "int", v: Number(n) }) as Value);
+      if (v.t === "int" || v.t === "str") return [v];
+      // A queued record (a vertex and its distance), not a table: only a few fields.
+      const inner = v.t === "ref" ? held.get(v.oid) : undefined;
+      return inner && inner.length <= 3 ? inner.filter((x) => x.t === "int" || x.t === "str") : [];
+    };
+    // A call's arguments name the vertex it walks only where the function calls itself: any other function
+    // is handed numbers (a start, a size) that say nothing about what it has taken.
+    const recursive = new Set<string>();
+    {
+      const names: string[] = [], by = new Map<number, string>();
+      for (const e of this.stream.events) {
+        if (e.k === "frame.enter") { const at = `${e.fn.fid}:${e.fn.line}:${e.fn.qualname}`; if (names.includes(at)) recursive.add(at); names.push(at); by.set(e.fr, at); }
+        else if (e.k === "frame.exit") { const at = names.lastIndexOf(by.get(e.fr) ?? ""); if (at >= 0) names.splice(at, 1); }
+      }
+    }
+    const takeBy = (fr: number, v: Value | undefined, at: number) => {
+      for (const x of vertices(v)) {
+        const list = taken.get(fr) ?? [];
+        list.push({ at, key: valueKey(x) });
+        taken.set(fr, list);
+      }
+    };
+    // A vertex added to a work list, or called with, soon after a flag was set for it, was marked as it was queued.
+    const queued = (fr: number | undefined, v: Value | undefined, at: number) => {
+      if (fr === undefined) return;
+      for (const x of vertices(v)) {
+        const key = valueKey(x);
+        for (const r of recent) if (r.fr === fr && r.key === key && at - r.at <= 16) { const m = marks.get(r.oid)?.get(r.key)?.find((w) => w.at === r.at); if (m) m.added = true; }
+      }
+    };
+    let atFr: number | undefined;
     const write = (oid: number, key: string, v: Value | undefined, at: number) => {
       first1(wrote, oid, key, at);
       if (v && truthy(v)) first1(raised, oid, key, at);
+      if (atFr === undefined) return;
+      let per = marks.get(oid);
+      if (!per) marks.set(oid, per = new Map());
+      const list = per.get(key) ?? [];
+      list.push({ at, fr: atFr, raised: !!v && truthy(v) });
+      per.set(key, list);
+      recent.push({ oid, key, at, fr: atFr });
+      if (recent.length > 64) recent.shift();
     };
+    // Each list as the program left it so far, to see which element a whole-list replacement removed.
+    const sameItems = (a: Value[], b: Value[]) => a.length === b.length && a.every((x, i) => valueKey(x) === valueKey(b[i]));
+    const open: number[] = [];
     for (const e of this.stream.events) {
+      // An object made without a frame was made by the innermost call still running.
+      atFr = e.k === "obj.mut" || e.k === "obj.new" ? (e as { fr?: number }).fr ?? open.at(-1) : undefined;
+      if (e.k === "frame.exit") { const at = open.lastIndexOf(e.fr); if (at >= 0) open.splice(at, 1); }
+      if (e.k === "frame.enter") {
+        open.push(e.fr);
+        if (recursive.has(`${e.fn.fid}:${e.fn.line}:${e.fn.qualname}`)) for (const arg of e.args ?? []) if (arg.v.t === "int" || arg.v.t === "str") takeBy(e.fr, arg.v, e.seq);
+      }
+      if (e.k === "obj.new" && e.snap.kind !== "dict") held.set(e.oid, [...(e.snap.items ?? [])]);
+      else if (e.k === "obj.mut" && !(e.snap?.kind === "dict")) {
+        const before = held.get(e.oid);
+        if (e.op === "replace" && e.snap) {
+          const now = e.snap.items ?? [];
+          if (before && now.length < before.length) {
+            if (sameItems(now, before.slice(1))) takeBy(e.fr ?? -1, before[0], e.seq);
+            else if (sameItems(now, before.slice(0, -1))) takeBy(e.fr ?? -1, before.at(-1), e.seq);
+          } else if (before && now.length > before.length && !nested.has(e.oid)) queued(e.fr, now.at(-1), e.seq);
+          held.set(e.oid, [...now]);
+        } else if ((e.op === "pop" || e.op === "delete") && before) {
+          const i = typeof e.path?.[0] === "number" ? e.path[0] : before.length - 1;
+          takeBy(e.fr ?? -1, e.old ?? before[i < 0 ? before.length + i : i], e.seq);
+          before.splice(i < 0 ? Math.max(0, before.length + i) : i, 1);
+        } else if ((e.op === "append" || e.op === "insert") && before) { if (e.v && !nested.has(e.oid)) queued(e.fr, e.v, e.seq); before.push(...(e.v ? [e.v] : [])); }
+        else if (e.op === "set" && before && typeof e.path?.[0] === "number" && e.v) before[e.path[0]] = e.v;
+      }
       if (e.k === "obj.mut") {
         const k0 = e.path?.[0];
         if (e.op === "set" && k0 !== undefined) write(e.oid, typeof k0 === "number" ? valueKey({ t: "int", v: k0 } as Value) : valueKey(k0), e.v, e.seq);
@@ -1903,6 +1985,8 @@ export class Engine {
       }
       if (e.k === "obj.new") {
         const items = e.snap.items ?? [], entries = e.snap.entries ?? [];
+        // A work list born holding the start vertex ("queue = [start]", "deque([(start, 0)])"): that vertex was queued as it was marked.
+        if (e.snap.kind === "list" && !nested.has(e.oid) && items.length <= 2) for (const v of items) queued(atFr, v, e.seq);
         // Born with members (a seen-set seeded with the start vertex): written when it was made.
         if (e.snap.kind === "set" || e.snap.kind === "frozenset") for (const v of items) write(e.oid, valueKey(v), { t: "bool", v: true } as Value, e.seq);
         for (const [k, v] of entries) write(e.oid, valueKey(k), v, e.seq);
@@ -1917,9 +2001,9 @@ export class Engine {
         if (r !== undefined) nested.add(r);
       }
     }
-    return this.history = { first, other, nested, rewritten, wrote, raised };
+    return this.history = { first, other, nested, rewritten, wrote, raised, taken, marks };
   }
-  private history?: { first: Map<number, { items: Value[]; entries: [Value, Value][] }>; other: Set<number>; nested: Set<number>; rewritten: Set<number>; wrote: Map<number, Map<string, number>>; raised: Map<number, Map<string, number>> };
+  private history?: { first: Map<number, { items: Value[]; entries: [Value, Value][] }>; other: Set<number>; nested: Set<number>; rewritten: Set<number>; wrote: Map<number, Map<string, number>>; raised: Map<number, Map<string, number>>; taken: Map<number, { at: number; key: string }[]>; marks: Map<number, Map<string, { at: number; fr: number; raised: boolean; added?: boolean }[]>> };
 
   /** lists the program added to while it ran */
   private get grown(): Set<number> {
@@ -1965,7 +2049,19 @@ export class Engine {
     // appended is part of the building even though more rows are yet to come.
     const lastEver = (oid: number | undefined) => (oid === undefined ? -1 : grows.get(oid)?.at(-1) ?? -1);
     const builtAt = Math.max(lastEver(g.oid), ...[...rowOids].map(lastEver));
-    const after = (m: Map<number, Map<string, number>>, oid: number, key: string) => (m.get(oid)?.get(key) ?? -1) > builtAt;
+    // A mark is the walk's own when a frame that had taken a vertex (been called with it, or removed it from a
+    // work list) wrote it or a neighbour of it, or when it was queued as it was marked. Where in the run it
+    // happened says nothing: a table of data written after the graph was built, or while it was being built,
+    // is not a walk unless a vertex was being taken.
+    const near = new Map<string, Set<string>>();
+    for (const [a, b] of g.edges) {
+      (near.get(a) ?? near.set(a, new Set()).get(a)!).add(b);
+      (near.get(b) ?? near.set(b, new Set()).get(b)!).add(a);
+    }
+    const caused = (oid: number, key: string, flagsOnly: boolean): boolean =>
+      (facts.marks.get(oid)?.get(key) ?? []).some((w) => (!flagsOnly || w.raised) && w.at <= state.seq && (w.added
+        || (facts.taken.get(w.fr) ?? []).some((t) => t.at <= w.at && (t.key === key || near.get(t.key)?.has(key)))));
+    void builtAt;
     const unreached = (v: Value) => v.t === "ref" || v.t === "none" || (v.t === "bool" && !v.v) || ((v.t === "int" || v.t === "float") && !(Number(numeric(v)) >= 0 && Number.isFinite(Number(numeric(v)))));
     const markVisited = (oid: number, o: { kind: string; items: Value[]; entries: [Value, Value][] }) => {
       const first = facts.first.get(oid);
@@ -1974,18 +2070,18 @@ export class Engine {
       if (o.kind === "set" || o.kind === "frozenset") {
         const had = new Set(first.items.map(valueKey));
         if (o.items.every((v) => had.has(valueKey(v)))) return;
-        for (const v of o.items) if (keys.has(valueKey(v)) && after(facts.wrote, oid, valueKey(v))) roles.set(valueKey(v), "visited");
+        for (const v of o.items) if (keys.has(valueKey(v)) && caused(oid, valueKey(v), false)) roles.set(valueKey(v), "visited");
       } else if (o.kind === "dict") {
         const was = new Map(first.entries.map(([k, v]) => [valueKey(k), v]));
         for (const [k, v] of o.entries) {
           const key = valueKey(k), before = was.get(key);
           if (!keys.has(key)) continue;
-          if (flags ? truthy(v) && !(before && truthy(before)) && after(facts.raised, oid, key) : !before && !facts.rewritten.has(oid) && !unreached(v) && after(facts.wrote, oid, key)) roles.set(key, "visited");
+          if (flags ? truthy(v) && !(before && truthy(before)) && caused(oid, key, true) : !facts.rewritten.has(oid) && !unreached(v) && caused(oid, key, false)) roles.set(key, "visited");
         }
       } else if (o.kind === "list" && flags && !facts.nested.has(oid)) {
         o.items.forEach((v, q) => {
           const k = valueKey({ t: "int", v: q } as Value);
-          if (keys.has(k) && q < first.items.length && truthy(v) && !truthy(first.items[q]) && after(facts.raised, oid, k)) roles.set(k, "visited");
+          if (keys.has(k) && q < first.items.length && truthy(v) && !truthy(first.items[q]) && caused(oid, k, true)) roles.set(k, "visited");
         });
       }
     };

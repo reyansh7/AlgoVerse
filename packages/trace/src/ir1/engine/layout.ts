@@ -841,7 +841,8 @@ export function adjacency(state: State, oid: number, form: GraphForm = "rows", e
       let target: Value | undefined = item[0];
       let weight: string | undefined = item[1] ? short(state, item[1], 5) : undefined;
       const tup = state.objects.get(refOid(target) ?? -1);
-      if (tup && tup.kind === "tuple" && tup.items.length >= 2) {
+      // A (neighbour, weight) pair: a tuple, or a two-slot array written the same way (Java's int[]{v, w}).
+      if (tup && (tup.kind === "tuple" ? tup.items.length >= 2 : tup.kind === "list" && tup.items.length === 2 && tup.items.every((x) => numeric(x) !== null))) {
         target = tup.items[end];
         weight = short(state, tup.items[1 - end], 5);
       }

@@ -46,7 +46,14 @@ export function undirectedId(a: string, b: string): string {
   return a === b ? `${a}>${a}` : [a, b].sort().join("|");
 }
 
-export function interpretGraph(adj: AdjacencyReading, form: GraphForm): GraphModel {
+/**
+ * `known` is what the whole run shows about the graph. A graph is directed or not for the whole run:
+ * rows still being filled (one end of a link written, the other not yet) must not make an undirected
+ * graph look directed for a moment, nor a directed graph undirected where both ends were written.
+ */
+export interface KnownDirection { directed: boolean; directionKnown: boolean }
+
+export function interpretGraph(adj: AdjacencyReading, form: GraphForm, known?: KnownDirection): GraphModel {
   const count = new Map<string, number>();
   const weight = new Map<string, string[]>();
   for (const [a, b, w] of adj.edges) {
@@ -63,8 +70,9 @@ export function interpretGraph(adj: AdjacencyReading, form: GraphForm): GraphMod
   });
   const loops = [...count.keys()].filter((k) => k.split(">")[0] === k.split(">")[1]);
   const links = [...count.keys()].some((k) => k.split(">")[0] !== k.split(">")[1]);
-  const directed = !listed && oneWay;
-  const directionKnown = !listed && links;
+  const final = known && known.directionKnown ? known : undefined;
+  const directed = !listed && (final ? final.directed : oneWay);
+  const directionKnown = !listed && (final ? true : links);
   if (listed && links) uncertain.push("an edge list does not say whether its links have a direction: drawn without arrowheads");
   if (!listed && !links && loops.length) uncertain.push("only self-loops: nothing says whether the graph is directed");
 
@@ -92,5 +100,6 @@ export function interpretGraph(adj: AdjacencyReading, form: GraphForm): GraphMod
     if (!listed && other && n !== other) uncertain.push(`the link ${a}|${b} is written ${n} and ${other} times in its two rows`);
     edges.push({ id, a: a < b ? a : b, b: a < b ? b : a, times, weights: [...(weight.get(k) ?? []), ...(listed ? weight.get(back) ?? [] : [])].slice(0, times) });
   }
+  if (!edges.length && adj.keys.length) uncertain.push(`${adj.keys.length} vertices and no edge: nothing is written between them`);
   return { keys: adj.keys, labels: adj.labels, directed, directionKnown, edges, uncertain };
 }
