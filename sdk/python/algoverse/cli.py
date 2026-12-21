@@ -537,7 +537,7 @@ def cmd_call(script: str, cases: str, *, timeout: float, open_browser: bool) -> 
     for i, case in enumerate(loaded, start=1):
         try:
             proc = subprocess.run(
-                [sys.executable, "-c", runner, str(path), json.dumps(case)],
+                [sys.executable, "-P", "-c", runner, str(path), json.dumps(case)],
                 capture_output=True, text=True, timeout=timeout, check=False,
             )
         except subprocess.TimeoutExpired:

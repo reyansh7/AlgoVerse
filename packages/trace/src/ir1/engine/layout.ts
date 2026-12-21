@@ -184,7 +184,7 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
     const prefix = `o:${oid}:`;
     focus = upTo;
     for (const [key, role] of ctx.hl) {
-      if (role === "idle" || !key.startsWith(prefix)) continue;
+      if (!isActiveRole(role) || !key.startsWith(prefix)) continue;
       const k = Number(key.slice(prefix.length));
       if (Number.isInteger(k) && k >= 0 && k < focus) focus = k;
     }
@@ -947,6 +947,28 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     const n = times.get(key) ?? 1;
     return n > 1 ? `×${n}${weights.has(key) ? ` (${weights.get(key)!.join(", ")})` : ""}` : w;
   };
+  // Weight labels never sit over a vertex or over each other: each takes the first spot along its edge,
+  // then on the other side of it, that is free; a graph too dense for any spot keeps the least crowded one.
+  type Spot = { x0: number; y0: number; x1: number; y1: number; wt?: number };
+  const taken: Spot[] = g.keys.slice(0, 200).filter((k) => g.pos.has(k)).map((k) => {
+    const c = xy(k);
+    return { x0: c.x - r, y0: c.y - r, x1: c.x + r, y1: c.y + r + (order?.get(k) ? 18 : 0), wt: 8 }; // a vertex is worse to cover than a label
+  });
+  const crowd = (q: Spot) => taken.reduce((sum, t) => sum + (t.wt ?? 1) * Math.max(0, Math.min(q.x1, t.x1) - Math.max(q.x0, t.x0)) * Math.max(0, Math.min(q.y1, t.y1) - Math.max(q.y0, t.y0)), 0);
+  const settle = (spots: { x: number; y: number }[], text: string, fs: number): { x: number; y: number } => {
+    // A graph with this many marks is too dense for a search that grows with them: first spot, no scan.
+    if (taken.length > 160) return spots[0];
+    const hw = (text.length * fs * 0.6 + 4) / 2;
+    let best = spots[0], least = Infinity, box: Spot = { x0: 0, y0: 0, x1: 0, y1: 0 };
+    for (const s of spots) {
+      const q = { x0: s.x - hw, y0: s.y - fs, x1: s.x + hw, y1: s.y + 3 };
+      const c = crowd(q);
+      if (c < least) { least = c; best = s; box = q; }
+      if (c === 0) break;
+    }
+    taken.push(box);
+    return best;
+  };
   for (const [a, b, w] of g.edges) {
     if (!g.pos.has(a) || !g.pos.has(b)) continue;
     if (a === b) {
@@ -961,7 +983,10 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
       out.push({ id: `ge:${oid}:${key}:b`, kind: "edge", panel: ctx.panel, x: x1, y: lift, x2: x2, y2: lift, w: 0, h: 0, role, logical });
       out.push({ id: `ge:${oid}:${key}:c`, kind: "edge", panel: ctx.panel, x: x2, y: lift, x2: x2, y2: top, w: 0, h: 0, role, arrow: g.directed, logical });
       const label = repeated(key, w);
-      if (label !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: c.x, y: lift - 6, w: 0, h: 0, label, role: "index", fs: 12, anchor: "middle" });
+      if (label !== undefined) {
+        const at = settle([0, 1, 2, 3].flatMap((up) => [0, 1, -1, 2, -2].map((side) => ({ x: c.x + side * 2 * r, y: lift - 6 - up * 15 }))), label, 12);
+        out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: at.x, y: at.y, w: 0, h: 0, label, role: "index", fs: 12, anchor: "middle" });
+      }
       continue;
     }
     const both = pair.has(`${b}>${a}`);
@@ -981,7 +1006,12 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     const role = roles.get(`e:${a}>${b}`) ?? roles.get(`e:${b}>${a}`) ?? "muted";
     out.push({ id: `ge:${oid}:${key}`, kind: "edge", panel: ctx.panel, x: p.x + ux * r, y: p.y + uy * r, x2: q.x - ux * (r + (und ? 0 : 3)), y2: q.y - uy * (r + (und ? 0 : 3)), w: 0, h: 0, role, arrow: g.directed, logical });
     const text = repeated(`${a}>${b}`, w);
-    if (text !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 - uy * 12, y: (p.y + q.y) / 2 + ux * 12, w: 0, h: 0, label: text, role: "index", fs: 13, anchor: "middle" });
+    if (text !== undefined) {
+      const spots: { x: number; y: number }[] = [];
+      for (const off of [12, 24, 36, 48]) for (const t of [0.5, 0.36, 0.64, 0.25, 0.75, 0.15, 0.85]) for (const side of [1, -1]) spots.push({ x: p.x + (q.x - p.x) * t - uy * off * side, y: p.y + (q.y - p.y) * t + ux * off * side });
+      const at = settle(spots, text, 13);
+      out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: at.x, y: at.y, w: 0, h: 0, label: text, role: "index", fs: 13, anchor: "middle" });
+    }
   }
   for (const k of g.keys.slice(0, 200)) {
     const c = xy(k);
@@ -1036,7 +1066,7 @@ export function layoutString(ctx: Ctx, text: string, box: Box, focus?: number): 
     let first = focus ?? 0;
     let active = Infinity;
     for (const [key, role] of ctx.hl) {
-      if (role === "idle" || !key.startsWith("s:")) continue;
+      if (!isActiveRole(role) || !key.startsWith("s:")) continue;
       const k = Number(key.slice(2));
       if (Number.isInteger(k) && k >= 0 && k < active) active = k;
     }

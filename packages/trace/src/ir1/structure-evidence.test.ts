@@ -212,12 +212,13 @@ test("graph metadata names the nodes and edges that are drawn", () => {
   }
 });
 
-const run = (...events: object[]) => {
+const runAs = (lang: string, ...events: object[]) => {
   const stream = new IrStream();
-  const header = { seq: 0, k: "session", p: "observed", schema: "algoverse.ir", version: "1.0", session: "s", clock: { unit: "ns", kind: "monotonic" }, producer: { lang: "python", runtime: "x", adapter: "t", adapter_version: "0", backend: "x", capabilities: [] }, requires: [], options: {}, limits: {}, entry: "m.py" };
+  const header = { seq: 0, k: "session", p: "observed", schema: "algoverse.ir", version: "1.0", session: "s", clock: { unit: "ns", kind: "monotonic" }, producer: { lang, runtime: "x", adapter: "t", adapter_version: "0", backend: "x", capabilities: [] }, requires: [], options: {}, limits: {}, entry: "m.py" };
   stream.pushText([header, ...events].map((e, i) => JSON.stringify({ p: "observed", t: i, lane: 0, ...e, seq: i })).join("\n") + "\n");
   return stream;
 };
+const run = (...events: object[]) => runAs("python", ...events);
 const int = (v: number) => ({ t: "int", v });
 const to = (oid: number) => ({ t: "ref", oid });
 const listNew = (oid: number, items: object[]) => ({ k: "obj.new", oid, type: { name: "list", kind: "list" }, snap: { kind: "list", len: items.length, items } });
@@ -442,7 +443,7 @@ test("a data array filled while the graph is built is not a record of which vert
 
 test("a whole-list replace that changes one slot is that slot being written, as it is in the other languages", () => {
   // A C++ vector is published whole after each line: [0,0,0] then [1,0,0] is `v[0] = 1`.
-  const stream = run(
+  const stream = runAs("cpp",
     listNew(1, [int(0), int(0), int(0)]),
     { k: "frame.enter", fr: 1, fn: { name: "f", qualname: "f", fid: 1, line: 1 }, args: [] },
     { k: "obj.mut", fr: 1, oid: 1, op: "replace", snap: { kind: "list", len: 3, items: [int(1), int(0), int(0)] } },
@@ -452,4 +453,16 @@ test("a whole-list replace that changes one slot is that slot being written, as 
   assert.deepEqual(stream.problems, []);
   const writes = recognize(stream).ops.filter((o) => o.op === "write" || o.op === "cell_update");
   assert.deepEqual(writes.map((o) => o.targets?.[0]?.path?.map((p) => (p as { v?: number }).v ?? p)), [[0], [1]], "two writes: slot 0 then slot 1; the unchanged republish is nothing");
+});
+
+test("a Python list that is replaced whole is not read as a one-slot write, and an identical replace is still an operation", () => {
+  const events = [
+    listNew(1, [int(0), int(0), int(0)]),
+    { k: "frame.enter", fr: 1, fn: { name: "f", qualname: "f", fid: 1, line: 1 }, args: [] },
+    { k: "obj.mut", fr: 1, oid: 1, op: "replace", snap: { kind: "list", len: 3, items: [int(0), int(0), int(0)] } },
+    { k: "obj.mut", fr: 1, oid: 1, op: "replace", snap: { kind: "list", len: 3, items: [int(0), int(5), int(0)] } },
+  ];
+  const ops = recognize(runAs("python", ...events)).ops;
+  assert.equal(ops.filter((o) => o.op === "cell_update").length, 0, "only a C or C++ recording publishes vectors whole; Python's replace is its own operation");
+  assert.ok(ops.length >= 2, "both replaces stay visible as operations");
 });

@@ -99,3 +99,24 @@ test("a deep recursion shows as many frames as fit and says how many are deeper"
   assert.ok(frames.length >= 2 && frames.length * 32 <= stack.h, `${frames.length} frames in ${stack.h}px`);
   assert.ok(scene.marks.some((m) => m.panel === stack.id && /deeper frames/.test(m.label ?? "")));
 });
+
+test("edge-weight labels of a weighted graph do not sit over each other or over a vertex", () => {
+  const stream = new IrStream();
+  stream.pushText(readFileSync(new URL("weighted-graph.avtrace", dir), "utf8"));
+  const engine = engineOf(analyse(stream))!;
+  const found: string[] = [];
+  for (let i = 0; i < engine.steps.length; i++) {
+    const { marks } = engine.sceneAt(i);
+    const labels = marks.filter((m) => m.kind === "text" && m.id.startsWith("gw:")).map((m) => ({ id: m.id, x0: m.x - (m.label ?? "").length * 3.9, x1: m.x + (m.label ?? "").length * 3.9, y0: m.y - 12, y1: m.y + 2 }));
+    const vertices = marks.filter((m) => m.kind === "circle");
+    for (const l of labels) for (const v of vertices) {
+      if (l.x0 < v.x + v.w - 1 && v.x + 1 < l.x1 && l.y0 < v.y + v.h - 1 && v.y + 1 < l.y1) found.push(`step ${i}: ${l.id} over vertex ${v.id}`);
+    }
+    for (let a = 0; a < labels.length; a++) for (let b = a + 1; b < labels.length; b++) {
+      const w = Math.min(labels[a].x1, labels[b].x1) - Math.max(labels[a].x0, labels[b].x0);
+      const h = Math.min(labels[a].y1, labels[b].y1) - Math.max(labels[a].y0, labels[b].y0);
+      if (w > 1 && h > 1) found.push(`step ${i}: ${labels[a].id} over ${labels[b].id}`);
+    }
+  }
+  assert.deepEqual(found.slice(0, 4), [], `${found.length} overlapping weight labels`);
+});

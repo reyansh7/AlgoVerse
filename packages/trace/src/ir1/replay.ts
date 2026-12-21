@@ -187,7 +187,8 @@ export function apply(s: State, e: IrEvent): void {
         const i = typeof key === "number" ? key : -1;
         switch (e.op) {
           case "set":
-            if (i >= 0) o.items[i] = e.v as Value;
+            // An index far beyond the list is a malformed recording, not a list of billions of holes.
+            if (Number.isInteger(i) && i >= 0 && i <= Math.max(o.items.length, 1_000_000)) o.items[i] = e.v as Value;
             break;
           case "insert":
           case "append":

@@ -245,6 +245,7 @@ def ensure_viewer(port: int = DEFAULT_PORT) -> str:
     subprocess.Popen(
         [
             sys.executable,
+            "-P",
             "-m",
             "algoverse.viewer",
             "--port",
@@ -445,6 +446,9 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length") or "0")
         except ValueError:
+            self._send_json(400, {"ok": False, "error": "invalid Content-Length"})
+            return
+        if length < 0:
             self._send_json(400, {"ok": False, "error": "invalid Content-Length"})
             return
         if length > MAX_BODY_BYTES:

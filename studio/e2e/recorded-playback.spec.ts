@@ -31,16 +31,21 @@ interface Scene {
   panels: Record<string, number>;
   /** size of the drawing on the page: it may change with the window, not with the step */
   size: string;
+  /** the playback position has reached the step: an animation between two steps is over */
+  rest: boolean;
 }
 
 async function scene(page: Page): Promise<Scene> {
   return page.evaluate(() => {
     const stage = document.querySelector<HTMLElement>('[data-testid="stage"]');
     const svg = stage?.querySelector("svg");
-    const out: Scene = { step: stage?.getAttribute("data-step") ?? null, blank: true, overlaps: [], outside: [], hash: "", panels: {}, size: "" };
+    const out: Scene = { step: stage?.getAttribute("data-step") ?? null, blank: true, overlaps: [], outside: [], hash: "", panels: {}, size: "", rest: false };
     if (!stage || !svg) return out;
     const box = svg.getBoundingClientRect();
-    out.size = `${box.width.toFixed(0)}x${box.height.toFixed(0)}`;
+    out.rest = Number(stage?.getAttribute("data-p")) === Number(stage?.getAttribute("data-step"));
+    // The height of every row of the panel beside the drawing: which row moved, when the drawing changed size.
+    const rows = [...(document.querySelector("#visualization")?.children ?? [])].map((c) => `${c.className.split(" ")[0]}=${Math.round(c.getBoundingClientRect().height)}`).join(" ");
+    out.size = `${box.width.toFixed(0)}x${box.height.toFixed(0)} [${rows}]`;
     // Positions in the drawing's own units, so a page that is a few pixels taller does not read as a different scene.
     const k = box.width / (svg.viewBox.baseVal.width || box.width);
     const marks = [...svg.querySelectorAll<SVGElement>("[data-id]")];
@@ -79,7 +84,8 @@ async function settled(page: Page): Promise<Scene> {
   for (let i = 0; i < 40; i++) {
     await page.waitForTimeout(60);
     const now = await scene(page);
-    if (now.hash === last.hash && now.step === last.step) return now;
+    // A mark that keeps its place while its role changes looks settled before the animation has ended: wait for the position too.
+    if (now.hash === last.hash && now.step === last.step && now.rest) return now;
     last = now;
   }
   return last;
@@ -113,6 +119,8 @@ test.describe("recorded programs in the browser", () => {
           await page.getByTestId("file").setInputFiles(join(DIR!, f));
           await expect(page.getByTestId("stage")).toBeVisible({ timeout: 60_000 });
           await page.getByTestId("stage").click();
+          // A long recording gets its pager row once its first page has loaded; that is a one-time change at load, not a change per step.
+          await page.waitForTimeout(2000);
           const wait = motion === "reduce" ? 40 : 160;
 
           const seen: Scene[] = [await settled(page)];

@@ -580,7 +580,10 @@ export function recognize(stream: IrStream): Recognition {
         const o = state.objects.get(e.oid);
         // A whole-list snapshot of what the list already holds (a C++ vector published again after a line ran)
         // changed nothing: it is not a write, and must not make an untouched table look mutated.
-        if (e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" && !e.snap.trunc && e.snap.items?.length === o.items.length
+        // Only a C or C++ recording publishes a vector whole after each line, so only there is an identical or
+        // one-slot-different snapshot a statement that ran elsewhere rather than the operation itself.
+        const wholeVectors = ["c", "cpp", "c++"].includes((stream.sources.get(e.loc?.f ?? -1)?.lang ?? stream.header?.producer?.lang ?? "").toLowerCase());
+        if (wholeVectors && e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" && !e.snap.trunc && e.snap.items?.length === o.items.length
             && o.items.every((v, i) => valueKey(v) === valueKey(e.snap!.items![i]))) break;
         let k0 = e.path?.[0];
         // Whole-list replace that is really an append (JDI / some adapters).
@@ -599,7 +602,7 @@ export function recognize(stream: IrStream): Recognition {
         // A whole-list replace (a C++ vector is published whole) that differs from the list as replayed in exactly one
         // slot, of the same length, is that slot being written: the same operation Python and Java record as a set.
         let wholeSet: { v: Value; old: Value } | undefined;
-        if (k0 === undefined && e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" && !e.snap.trunc && e.snap.items?.length === o.items.length) {
+        if (wholeVectors && k0 === undefined && e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" && !e.snap.trunc && e.snap.items?.length === o.items.length) {
           let at = -1, changed = 0;
           for (let i = 0; i < o.items.length && changed < 2; i++) if (valueKey(o.items[i]) !== valueKey(e.snap.items[i])) { at = i; changed++; }
           if (changed === 1) { k0 = at; wholeSet = { v: e.snap.items[at], old: o.items[at] }; }

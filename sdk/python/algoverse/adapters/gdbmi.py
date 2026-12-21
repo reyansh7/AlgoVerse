@@ -1616,6 +1616,7 @@ def trace_native(
     stdin_path: Path | None = None,
 ) -> int:
     """Trace ``binary`` compiled from ``source``. Returns the program exit status."""
+    _UNRENDERED.clear()  # what an earlier run could not decode is not this run's gap
     src_text = source.read_text(encoding="utf-8", errors="replace")
     user_files = {_norm_path(str(source.resolve()))}
     log = EventLog()

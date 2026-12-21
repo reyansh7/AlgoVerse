@@ -178,12 +178,14 @@ button { font: inherit; color: inherit; }
 .pin-find { width: 160px; border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; }
 .pin { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .pin.on { color: var(--text); border-color: var(--active); background: var(--hl); }
-.call-stack { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 2px 0; flex: none; }
+/* One line of fixed height, present for every step of a recording: the stage must not change size as the call stack grows or the sentence wraps. */
+.call-stack { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; padding: 8px 2px 0; flex: none; height: 38px; box-sizing: border-box; overflow-x: auto; overflow-y: hidden; }
+.call-frame { flex: none; white-space: nowrap; }
 .call-frame { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .call-frame.on { color: var(--text); border-color: var(--active); background: var(--hl); }
 .index-span { fill: var(--active); opacity: 0.35; }
 .narration { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 10px 2px 8px; flex: none; position: relative; z-index: 1; }
-.narration-main { min-width: 0; flex: 1; }
+.narration-main { min-width: 0; flex: 1; height: 112px; overflow-y: auto; }
 .sentence { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.015em; min-height: 30px; }
 .story { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
 .stdout-preview { display: block; max-width: 100%; margin-top: 6px; padding: 4px 0; border: none; background: none; color: var(--active); font: 13px ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
@@ -457,7 +459,9 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 /* ---- M4 structure scene ---- */
 /* M5 engine stage (one mark list, SVG or Canvas) */
 .engine-wrap { width: 100%; height: 100%; display: flex; flex-direction: column; min-height: 0; }
-.zoom-tools { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 8px; }
+/* One line of fixed height that scrolls sideways: a row that wrapped as panels appeared resized the drawing under it. */
+.zoom-tools { flex: none; display: flex; flex-wrap: nowrap; gap: 6px; padding: 0 0 8px; height: 38px; box-sizing: border-box; overflow-x: auto; overflow-y: hidden; }
+.zoom-tools .chip { flex: none; white-space: nowrap; }
 .zoom-tools .chip.on { color: var(--text); border-color: var(--active); background: var(--hl); }
 .engine-zoom { flex: 1; min-height: 0; width: 100%; transform-origin: 50% 40%; }
 .engine-zoom > svg, .engine-wrap > canvas { width: 100%; height: 100%; display: block; }

@@ -179,7 +179,8 @@ def _as_kind(value: Any, kind: str) -> Any:
 
 Pointer = Callable[[str, str], "dict[str, Any] | None"]
 
-_SMART = {"shared_ptr", "unique_ptr", "weak_ptr"}
+# A weak_ptr may have expired: its raw pointer then names freed memory, so it is never followed.
+_SMART = {"shared_ptr", "unique_ptr"}
 _SMART_ADDRESS = re.compile(r"(?:_M_ptr|_M_head_impl)['\"]?\s*[:=]\s*['\"]?(0x[0-9a-fA-F]+)")
 
 

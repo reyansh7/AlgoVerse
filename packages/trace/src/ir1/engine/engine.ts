@@ -1847,7 +1847,7 @@ export class Engine {
           if (m.kind === "rect" && !m.id.includes("#row")) inView++;
           else if (m.id.startsWith("more:") || m.id.startsWith("before:")) clipped = true;
         }
-        if (len > CAP_CELLS) note = `${len} items, ${Math.min(inView, CAP_CELLS)} in view around the active one`;
+        if (len > CAP_CELLS) note = `${len} items, ${Math.min(inView, CAP_CELLS)} in view; only the first ${CAP_CELLS} are windowed`;
         else if ((p.kind === "array" || p.kind === "queue") && inView < len && clipped) note = `${len} items, ${inView} in view around the active one`;
       }
       panels.push({ id: p.id, kind: drawnKind, title: drawnTitle, ...box, note });

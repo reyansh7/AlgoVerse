@@ -160,10 +160,44 @@ GrokBot's bundle (`AlgoVerse-QA-rc-208e02e-bundle.tar.gz`, sha256 `565719da...3d
 - `test_native_value_capture.py::test_pointer_arrays_struct_arrays_and_reused_loop_names`: the original assertions are restored (no gap).
 - `scripts/check-no-algorithm-branching.mjs` is unchanged and exits 0; recursion is keyed by `fid:line:qualname`.
 
-### Browser playback of the original recordings (`studio/e2e/recorded-playback.spec.ts`, 2026-12-22)
+### Browser playback of the original recordings (`studio/e2e/recorded-playback.spec.ts`)
 
-Ten recordings from the bundle (Python, Java, C++) were played forward 24 steps, back to the start and by seeking, in the built Studio with reduced motion and with full motion. Reduced motion: no page errors, no mark outside the stage, no blank stage after the first step, and reverse and seek reproduce the forward scene for nine of ten recordings. Open items, not fixed:
+Ten recordings from the bundle (Python, Java, C++) are played forward 24 steps, back to the start and by seeking, in the built Studio, with reduced motion and with full motion. The spec reports blank stages, overlapping labels, marks outside the stage, forward/back mismatches and the size of the drawing on the page.
 
-- LC0037 (reduced motion) reverse differs from forward on steps 1 to 8, and the drawing's height on the page changes from step to step (seven different stage heights between 442 and 547 px) because the rows above and below the stage wrap differently. The engine itself is deterministic (`sceneAt` repeated in any order gives the same marks); the difference is the page layout. A stage that resizes as you step is a usability defect.
-- CF786B still reports 10 label overlaps in the graph panel (`gw:` edge-weight labels over each other); the list `+k` overlap is fixed.
-- Full motion: forward and reverse disagree on a mark's role (`focus` against `idle`, `write` against `visited`) on 9 of 10 recordings. This is probably the capture landing inside an animation, but it was not shown to be; treat as open.
+| Finding (first run, 2026-12-22) | Root cause | Fix | Test |
+|---|---|---|---|
+| LC0037: seven different stage heights (442 to 547 px) while stepping | the stage is the flexible row between rows whose height depended on the step: the call-stack row appeared with the first frame and wrapped to two lines, and a two-line sentence or a second row of operand chips grew the narration | the call-stack row and the panel-chip row inside the stage (`zoom-tools`, which wrapped as panels appeared; the cause of the last 31 px steps) are one line of fixed height that scrolls sideways; the narration has a fixed height and scrolls inside. One change per recording remains, at load: a long recording gets its pager row (30 px) once its first page arrives | `recorded-playback.spec.ts` reports `sizes`; one size per recording is expected |
+| CF786B: 10 label overlaps in the graph panel (`gw:` edge weights) | every weight sat at the midpoint of its edge, offset 12 px, whatever else was there | each weight takes the first free spot along its edge (either side, five positions, four distances), never over a vertex (a vertex counts eight times a label); a self-loop label tries positions above and beside it; beyond 160 marks the first spot is used (no scan) | `layout-bounds.test.ts` "edge-weight labels ..." on `fixtures/regress/weighted-graph.avtrace` (22 edges, loops, parallel links): 0 overlaps over every step; 267 with the old placement. A denser graph (38 edges) still overlaps in places: 868 labels over labels against 4,889 before. In the browser CF786B still shows 2 overlaps in 24 steps (`0` against `×2 (17, 16)`: a parallel-link label is wider than the estimate) |
+| Full motion: forward and reverse disagree on a mark's role (`focus`/`idle`, `write`/`visited`) | the spec, not the Studio. A mark that keeps its place while its role changes looks settled before the animation has ended (`interpolate` flips the role at t = 0.5, positions unchanged). The spec took the hash after the position stopped moving | `settled()` waits for `data-p` to equal `data-step` | the spec |
+| LC0037 reverse differs from forward (reduced motion) | the same stage resize: marks are compared in the drawing's units, but the height changed | see the stage-height row | the spec |
+
+### Independent reviews of PR #6 (subagents of this session, read-only)
+
+Code review (changes required, 12 findings) and security review (no critical or high; 1 medium, 7 low, 2 suspected). Dispositions:
+
+| Finding | Disposition |
+|---|---|
+| `App.tsx` TS error (`step` possibly undefined) | fixed (`step?.fr`) |
+| `weighted-graph.avtrace` fixture untracked; test claimed vertices but checked labels only | fixed: the fixture is added and the test checks labels over vertices |
+| Weight-label placement cost grows with edges | fixed: beyond 160 marks the first spot is used without a scan |
+| `layoutRow`/`layoutString` anchored on any non-idle role | fixed: `isActiveRole`, as the other layouts |
+| The row note said "around the active one" for cells past the first 64 | fixed: the note says only the first 64 are windowed |
+| `_UNRENDERED` module state could leak a gap into the next trace | fixed: cleared at the start of `trace_native` |
+| `weak_ptr` followed to freed memory | fixed: only `shared_ptr` and `unique_ptr` are followed |
+| The identical-replace and one-slot-replace rules applied to every adapter | fixed: C and C++ recordings only; a Python test shows a Python replace stays an operation |
+| `algoverse call` and the legacy viewer started `python` with the working directory on `sys.path` | fixed: `-P` |
+| Legacy viewer: negative `Content-Length` bypassed the body cap | fixed: 400 |
+| A recording could set a list index of billions | fixed: an index beyond `max(len, 1,000,000)` is ignored |
+| Graph larger than the panel recomputes positions from the active neighbourhood every step | **open**: vertices jump between steps in a graph of more than about 50 vertices |
+| `layoutTree` past 64 nodes: note counts only placed nodes; an active node on the right is not found | **open** |
+| C++ `priority_queue` pops are whole-vector replaces, so Dijkstra over one paints nothing visited; a 0/1 table written in a vertex-taking frame still reads as visited | **open** (heuristic; recorded as a limitation) |
+| `caused` costs keys x pops per scene on very large graphs | **open** |
+| Edge-list multiplicity in the API (both directions) and in the drawing (one) differ | **open** |
+| ReDoS in `cursors.ts` loop-header regexes on a hostile source text | **open** |
+| Studio import has no decompression limit (Python has 512 MiB) | **open** |
+| `algoverse inspect` prints recording strings raw (terminal escapes) | **open** |
+| Hub URL with token printed to stderr/stdout when redirected | **open** |
+| Home path and OS username inside committed fixtures and docs | **open** |
+| Non-object NDJSON line or non-string version throws in `stream.ts` | **open** (suspected) |
+| C compilers receive a script name as typed (`-x.c`, `@x.c`) | **open** (hardening) |
+| Narration area scrolls on narrow viewports; empty call-stack landmark; matrix column total capped; `for (... ? a[k] : 0 ...)` range-for regex | **open** (nits) |

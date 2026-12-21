@@ -699,10 +699,10 @@ export function App() {
                 })}
               </div>
             )}
-            {step?.frames && step.frames.length > 0 && (
+            {(a.scene === "structures" || (step?.frames && step.frames.length > 0)) && (
               <div className="call-stack" role="navigation" aria-label="Call stack" data-testid="call-stack">
-                {step.frames.map((f) => (
-                  <button key={f.fr} type="button" className={`call-frame${f.fr === step.fr ? " on" : ""}`} onClick={() => { pb.pause(); pb.seek(f.at); }}>
+                {(step?.frames ?? []).map((f) => (
+                  <button key={f.fr} type="button" className={`call-frame${f.fr === step?.fr ? " on" : ""}`} onClick={() => { pb.pause(); pb.seek(f.at); }}>
                     <span>{f.name}</span>
                     {f.line ? <span className="muted">:{f.line}</span> : null}
                   </button>
