@@ -30,7 +30,7 @@ function scalarShown(v: Value): string {
   return "";
 }
 import { choosePanels, describe, streamHasString } from "../structures";
-import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
+import { isActiveRole, type Mark, type PanelBox, type Primitive, type Role, type Scene } from "./marks";
 import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote, type StepRead } from "./note";
 import {
   adjacency, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
@@ -942,7 +942,7 @@ export class Engine {
       const k = Number((v as { v: unknown }).v);
       if (!Number.isInteger(k) || k < 0) continue;
       for (const p of this.panels) {
-        let ax: number | undefined, ay: number | undefined;
+        let ax: number | undefined, ay: number | undefined, aboveY: number | undefined;
         const tg = this.targets.get(name);
         // names the panel's sequence is bound to in any live frame (a helper's parameter is not the caller's variable)
         const bound = new Set<string>();
@@ -960,13 +960,16 @@ export class Engine {
           if (!o || k >= o.items.length || k >= CAP_CELLS * (p.bars ? 40 : 1)) continue;
           const cellId = itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], o.items.length)[k];
           const c = marks.find((m) => m.id === cellId);
-          if (c) { ax = c.x + c.w / 2; ay = c.kind === "bar" ? c.y + c.h + 26 : c.y + c.h + 32; }
+          if (c) { ax = c.x + c.w / 2; ay = c.kind === "bar" ? c.y + c.h + 26 : c.y + c.h + 32; aboveY = c.kind === "bar" ? undefined : c.y - 6; }
         }
         if (ax === undefined || ay === undefined) continue;
+        // The first cursor on a cell points up at it from below. A second points down at it from above, so
+        // two never stack out of the panel; a third and later stack below the first.
         const slot = `${p.id}:${k}`;
         const q = taken.get(slot) ?? 0;
         taken.set(slot, q + 1);
-        marks.push({ id: `cur:${name}`, kind: "text", panel: p.id, x: ax, y: ay + q * 14, w: 0, h: 0, label: `▲ ${name}`, role: "current", fs: 12, anchor: "middle" });
+        const above = q === 1 && aboveY !== undefined;
+        marks.push({ id: `cur:${name}`, kind: "text", panel: p.id, x: ax, y: above ? aboveY! : ay + (q > 1 || aboveY === undefined ? q - (aboveY === undefined ? 0 : 1) : 0) * 14, w: 0, h: 0, label: `${above ? "▼" : "▲"} ${name}`, role: "current", fs: 12, anchor: "middle" });
         break;
       }
     }
@@ -1754,14 +1757,37 @@ export class Engine {
         case "graph": {
           // Keep a stable coordinate system but only draw edges that exist at this seq.
           const adj = this.adj(state, oid);
-          const pos = this.graphPositions && adj.keys.every((key) => this.graphPositions!.has(key))
-            ? this.graphPositions : layoutGraphLayers(adj.keys, adj.edges);
           // Whether there are arrows is the graph model's call, the same one the API reports.
           const model = interpretGraph(adj, this.graphForm);
-          const graph = { ...adj, oid, pos, directed: model.directed };
-          if (model.uncertain.length) note = model.uncertain[0];
-          const { roles, order } = this.graphRoles(state, step, graph);
-          marks.push(...layoutGraph(ctx, oid, graph, roles, box, order));
+          // A panel holds as many vertices as stay readable; a bigger graph is the neighbourhood of what the
+          // algorithm is working on, and says so.
+          const capacity = Math.max(6, Math.min(50, Math.floor((box.w * box.h) / 4200)));
+          let shown = adj;
+          let all = this.graphRoles(state, step, { ...adj, oid, pos: new Map(), directed: model.directed });
+          if (adj.keys.length > capacity) {
+            const near = new Map<string, Set<string>>(adj.keys.map((k) => [k, new Set<string>()]));
+            for (const [a, b] of adj.edges) { near.get(a)?.add(b); near.get(b)?.add(a); }
+            const seeds = adj.keys.filter((k) => isActiveRole(all.roles.get(k) ?? "idle"));
+            const picked = new Set<string>();
+            for (let frontier = seeds.length ? seeds : [adj.keys[0]]; frontier.length && picked.size < capacity;) {
+              const next: string[] = [];
+              for (const k of frontier) {
+                if (picked.size >= capacity) break;
+                if (picked.has(k)) continue;
+                picked.add(k);
+                for (const m of near.get(k) ?? []) if (!picked.has(m)) next.push(m);
+              }
+              frontier = next;
+            }
+            const keys = adj.keys.filter((k) => picked.has(k));
+            shown = { ...adj, keys, edges: adj.edges.filter(([a, b]) => picked.has(a) && picked.has(b)) };
+            note = `${keys.length} of ${adj.keys.length} vertices, around the active one`;
+          } else if (model.uncertain.length) note = model.uncertain[0];
+          const pos = shown === adj && this.graphPositions && adj.keys.every((key) => this.graphPositions!.has(key))
+            ? this.graphPositions : layoutGraphLayers(shown.keys, shown.edges);
+          const graph = { ...shown, oid, pos, directed: model.directed };
+          if (shown !== adj) all = this.graphRoles(state, step, graph);
+          marks.push(...layoutGraph(ctx, oid, graph, all.roles, box, all.order));
           break;
         }
         case "callstack": marks.push(...layoutCallStack(ctx, box)); break;
@@ -1776,12 +1802,24 @@ export class Engine {
       }
       const obj = oid !== undefined ? state.objects.get(oid) : undefined;
       const len = p.kind === "map" ? obj?.entries.length : obj?.items.length;
-      if (p.kind !== "callstack" && p.kind !== "calltree" && p.kind !== "graph" && p.kind !== "string" && len !== undefined && len > CAP_CELLS && !p.bars) note = `${len} items, first ${CAP_CELLS} drawn`;
+      if (p.kind !== "callstack" && p.kind !== "calltree" && p.kind !== "graph" && p.kind !== "string" && len !== undefined && !p.bars) {
+        const inView = marks.filter((m) => m.panel === p.id && m.kind === "rect" && !m.id.includes("#row")).length;
+        if (len > CAP_CELLS) note = `${len} items, ${Math.min(inView, CAP_CELLS)} in view around the active one`;
+        else if ((p.kind === "array" || p.kind === "queue") && inView < len && marks.some((m) => m.panel === p.id && (m.id.startsWith("more:") || m.id.startsWith("before:")))) note = `${len} items, ${inView} in view around the active one`;
+      }
       panels.push({ id: p.id, kind: drawnKind, title: drawnTitle, ...box, note });
     }
     this.pointers(state, marks);
     this.cursorMarks(state, ids, marks);
     this.iterationMarks(step, state, ids, marks);
+    // A label anchored below or beside its structure stays inside the panel that owns it.
+    const stay = new Map(panels.map((q) => [q.id, q]));
+    for (const m of marks) {
+      const q = m.kind === "text" ? stay.get(m.panel) : undefined;
+      if (!q) continue;
+      m.y = Math.min(m.y, q.y + q.h - 4);
+      m.x = Math.max(q.x + 4, Math.min(m.x, q.x + q.w - 4));
+    }
     const scene: Scene = { step: step.i, primitive: step.primitive, width: this.width, height: this.height, panels, marks, available: live.map((p) => p.id) };
     if (step.shift) {
       const { oid, from, to } = step.shift;

@@ -6,7 +6,7 @@
 import { undirectedId } from "./graphModel";
 import { display, numeric, valueKey, type ObjState, type State } from "../replay";
 import type { Value } from "../types";
-import type { Mark, Role } from "./marks";
+import { isActiveRole, type Mark, type Role } from "./marks";
 
 export type PanelKind = "array" | "stack" | "queue" | "heap" | "matrix" | "linked_list" | "tree" | "graph" | "callstack" | "calltree" | "string" | "set" | "map";
 export interface Box { x: number; y: number; w: number; h: number }
@@ -145,30 +145,47 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
   const ends = opt.ends;
   const o = ctx.state.objects.get(oid);
   const items = o?.items ?? [];
-  const n = Math.min(items.length, CAP_CELLS);
   const ids = itemIds(ctx, oid, items.length);
   const out: Mark[] = [];
-  if (!n) {
+  if (!Math.min(items.length, CAP_CELLS)) {
     out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" });
     return out;
   }
-  const gap = n > 24 ? 4 : 10;
-  const fit = (box.w - 28 - gap * Math.max(0, n - 1)) / Math.max(1, n);
-  const nested = items.slice(0, n).some((v) => v.t === "ref" && ctx.state.objects.get(v.oid)?.kind === "list");
-  const w = Math.min(nested ? 196 : 86, Math.max(14, fit));
+  // A row is a window on the list: as many cells as stay readable in this panel, around the first one
+  // that is active, with the count of what is out of view at either end. Never cells over a neighbour.
+  const upTo = Math.min(items.length, CAP_CELLS);
+  // The narrowest cell that still shows its value: about eight pixels a character of the longest label.
+  const widest = Math.max(1, ...items.slice(0, upTo).map((v) => cellText(ctx.state, v, 5).length));
+  const MIN_CELL = Math.max(14, Math.min(48, widest * 8 + 6));
+  const gapFor = (count: number) => (count > 24 ? 4 : 10);
+  const room = box.w - 28 - 2 * 34; // the two "+k" markers
+  const capacity = Math.max(3, Math.floor((room + gapFor(upTo)) / (MIN_CELL + gapFor(upTo))));
+  const n = Math.min(upTo, capacity);
+  let start = 0;
+  if (n < upTo) {
+    let focus = 0;
+    for (let k = 0; k < upTo; k++) if (ctx.hl.has(`o:${oid}:${k}`) && ctx.hl.get(`o:${oid}:${k}`) !== "idle") { focus = k; break; }
+    start = Math.max(0, Math.min(upTo - n, focus - Math.floor(n / 2)));
+  }
+  const gap = gapFor(n);
+  const fit = (box.w - 28 - (n < upTo || items.length > upTo ? 2 * 34 : 0) - gap * Math.max(0, n - 1)) / Math.max(1, n);
+  const nested = items.slice(start, start + n).some((v) => v.t === "ref" && ctx.state.objects.get(v.oid)?.kind === "list");
+  const w = Math.min(nested ? 196 : 86, Math.max(MIN_CELL, fit));
   const h = Math.min(72, Math.max(32, Math.min(box.h - 36, w * 0.9)));
   const total = n * w + (n - 1) * gap;
   const x0 = box.x + (box.w - total) / 2;
   const y = box.y + (box.h - h) / 2 - 8;
   const fs = Math.max(10, Math.min(22, Math.min(w * 0.36, h * 0.42)));
-  for (let k = 0; k < n; k++) {
-    out.push({ id: ids[k], kind: "rect", panel: ctx.panel, x: x0 + k * (w + gap), y, w, h, label: cellText(ctx.state, items[k], w > 40 ? 10 : 5), tip: exactTip(ctx.state, items[k], cellText(ctx.state, items[k], w > 40 ? 10 : 5)), role: roleOf(ctx, `o:${oid}:${k}`), fs });
-    if (w >= 18) out.push({ id: `ix:${oid}:${k}`, kind: "text", panel: ctx.panel, x: x0 + k * (w + gap) + w / 2, y: y + h + 16, w: 0, h: 0, label: String(k), role: "index", fs: 11, anchor: "middle" });
+  for (let q = 0; q < n; q++) {
+    const k = start + q;
+    out.push({ id: ids[k], kind: "rect", panel: ctx.panel, x: x0 + q * (w + gap), y, w, h, label: cellText(ctx.state, items[k], w > 40 ? 10 : 5), tip: exactTip(ctx.state, items[k], cellText(ctx.state, items[k], w > 40 ? 10 : 5)), role: roleOf(ctx, `o:${oid}:${k}`), fs });
+    if (w >= 18) out.push({ id: `ix:${oid}:${k}`, kind: "text", panel: ctx.panel, x: x0 + q * (w + gap) + w / 2, y: y + h + 16, w: 0, h: 0, label: String(k), role: "index", fs: 11, anchor: "middle" });
   }
-  if (items.length > n) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: x0 + total + 10, y: y + h / 2, w: 0, h: 0, label: `+${items.length - n}`, role: "muted", fs: 12, anchor: "start" });
+  if (start > 0) out.push({ id: `before:${oid}`, kind: "text", panel: ctx.panel, x: x0 - 8, y: y + h / 2, w: 0, h: 0, label: `+${start}`, role: "muted", fs: 12, anchor: "end" });
+  if (items.length > start + n) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: x0 + total + 10, y: y + h / 2, w: 0, h: 0, label: `+${items.length - start - n}`, role: "muted", fs: 12, anchor: "start" });
   if (ends) {
-    out.push({ id: `end0:${oid}`, kind: "text", panel: ctx.panel, x: x0 - 12, y: y + h / 2, w: 0, h: 0, label: ends[0], role: "muted", fs: 12, anchor: "end" });
-    out.push({ id: `end1:${oid}`, kind: "text", panel: ctx.panel, x: x0 + total + (items.length > n ? 40 : 12), y: y + h / 2, w: 0, h: 0, label: ends[1], role: "muted", fs: 12, anchor: "start" });
+    out.push({ id: `end0:${oid}`, kind: "text", panel: ctx.panel, x: x0 - (start > 0 ? 40 : 12), y: y + h / 2, w: 0, h: 0, label: ends[0], role: "muted", fs: 12, anchor: "end" });
+    out.push({ id: `end1:${oid}`, kind: "text", panel: ctx.panel, x: x0 + total + (items.length > start + n ? 40 : 12), y: y + h / 2, w: 0, h: 0, label: ends[1], role: "muted", fs: 12, anchor: "start" });
   }
   out.push(...linkCompared(ctx, out.filter((m) => m.kind === "rect"), `arc:${oid}:`, box.y + 8));
   return out;
@@ -246,7 +263,10 @@ export function layoutHeap(ctx: Ctx, oid: number, box: Box, base: 0 | 1): Mark[]
   const o = ctx.state.objects.get(oid);
   const all = o?.items ?? [];
   const ids = itemIds(ctx, oid, all.length);
-  const items = all.slice(base, base + 63);
+  // The tree is as deep as its widest level can hold readable nodes; the rest of the heap is in the list under it.
+  const levels = Math.max(2, Math.min(6, Math.floor(Math.log2(Math.max(1, box.w / 26))) + 1));
+  const items = all.slice(base, base + Math.min(63, 2 ** levels - 1));
+  const deeper = Math.max(0, all.length - base - items.length);
   const out: Mark[] = [];
   if (!items.length) {
     out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + 24, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" });
@@ -267,6 +287,7 @@ export function layoutHeap(ctx: Ctx, oid: number, box: Box, base: 0 | 1): Mark[]
   items.forEach((v, k) => {
     out.push({ id: ids[k + base], kind: "circle", panel: ctx.panel, x: pos[k].x - r, y: pos[k].y - r, w: 2 * r, h: 2 * r, label: cellText(ctx.state, v, 6), tip: exactTip(ctx.state, v, cellText(ctx.state, v, 6)), role: roleOf(ctx, `o:${oid}:${k + base}`), fs: Math.max(10, Math.min(18, r * 0.8)) });
   });
+  if (deeper) out.push({ id: `deeper:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 6, y: box.y + box.h - 4, w: 0, h: 0, label: `+${deeper} deeper, in the list`, role: "muted", fs: 11, anchor: "end" });
   // the backing list sits right under the tree: the heap IS this list
   const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + (depth - 1) * rowH + 24);
   const row = layoutRow({ ...ctx, ids: new Map([[oid, ids.map((id) => `${id}#row`)]]) }, oid, { x: box.x, y: rowY, w: box.w, h: 60 }, {});
@@ -331,10 +352,25 @@ export function layoutForest(ctx: Ctx, oid: number, box: Box): Mark[] {
 // ------------------------------------------------------------------ table
 export function layoutMatrix(ctx: Ctx, oid: number, box: Box): Mark[] {
   const o = ctx.state.objects.get(oid);
-  const rows = (o?.items ?? []).slice(0, CAP_GRID).map((r) => ctx.state.objects.get(refOid(r) ?? -1));
-  const nr = Math.max(1, rows.length);
-  const nc = Math.max(1, ...rows.map((r) => Math.min(CAP_GRID, r?.items.length ?? 0)));
-  const s = Math.max(10, Math.min(100, (box.w - 56) / nc - 4, (box.h - 40) / nr - 4));
+  const allRows = (o?.items ?? []).slice(0, CAP_GRID).map((r) => ctx.state.objects.get(refOid(r) ?? -1));
+  const totalC = Math.max(1, ...allRows.map((r) => Math.min(CAP_GRID, r?.items.length ?? 0)));
+  // A grid is a window on the table: as many rows and columns as stay readable in this panel, around the
+  // first active cell, and a note of which part is shown. Cells never spill over a neighbouring panel.
+  const SMIN = 10;
+  const fitC = Math.max(1, Math.floor((box.w - 56) / (SMIN + 4))), fitR = Math.max(1, Math.floor((box.h - 40) / (SMIN + 4)));
+  const nr = Math.max(1, Math.min(allRows.length, fitR)), nc = Math.min(totalC, fitC);
+  let r0 = 0, c0 = 0;
+  if (nr < allRows.length || nc < totalC) {
+    for (const [key, role] of ctx.hl) {
+      const at = key.startsWith(`o:${oid}:`) ? /^(\d+),(\d+)$/.exec(key.slice(`o:${oid}:`.length)) : null;
+      if (!at || !isActiveRole(role)) continue;
+      r0 = Math.max(0, Math.min(allRows.length - nr, Number(at[1]) - Math.floor(nr / 2)));
+      c0 = Math.max(0, Math.min(totalC - nc, Number(at[2]) - Math.floor(nc / 2)));
+      break;
+    }
+  }
+  const rows = allRows.slice(r0, r0 + nr);
+  const s = Math.max(SMIN, Math.min(100, (box.w - 56) / nc - 4, (box.h - 40) / nr - 4));
   const x0 = box.x + (box.w - nc * (s + 4)) / 2 + 10;
   const y0 = box.y + (box.h - nr * (s + 4)) / 2 + 10;
   const out: Mark[] = [];
@@ -343,13 +379,15 @@ export function layoutMatrix(ctx: Ctx, oid: number, box: Box): Mark[] {
       role: active ? "current" : "index", fs: active ? 16 : 13, anchor: "middle" });
   };
   if (s >= 20 && rows.length) {
-    for (let ci = 0; ci < nc; ci++) axis(`col:${ci}`, x0 + ci * (s + 4) + s / 2, y0 - 13, String(ci));
-    for (let ri = 0; ri < rows.length; ri++) axis(`row:${ri}`, x0 - 16, y0 + ri * (s + 4) + s / 2, String(ri));
+    for (let ci = 0; ci < nc; ci++) axis(`col:${c0 + ci}`, x0 + ci * (s + 4) + s / 2, y0 - 13, String(c0 + ci));
+    for (let ri = 0; ri < rows.length; ri++) axis(`row:${r0 + ri}`, x0 - 16, y0 + ri * (s + 4) + s / 2, String(r0 + ri));
   }
   let pointed = false;
-  rows.forEach((row, ri) => {
+  rows.forEach((row, rq) => {
+    const ri = r0 + rq;
     (row?.items ?? []).slice(0, CAP_GRID).forEach((v, ci) => {
-      const x = x0 + ci * (s + 4), y = y0 + ri * (s + 4);
+      if (ci < c0 || ci >= c0 + nc) return;
+      const x = x0 + (ci - c0) * (s + 4), y = y0 + rq * (s + 4);
       const role = roleOf(ctx, `o:${oid}:${ri},${ci}`, roleOf(ctx, `o:${oid}:${ri}`));
       out.push({ id: `m:${oid}:${ri},${ci}`, kind: "rect", panel: ctx.panel, x, y, w: s, h: s, label: s >= 16 ? cellText(ctx.state, v, 4) : undefined, tip: exactTip(ctx.state, v, s >= 16 ? cellText(ctx.state, v, 4) : undefined), role, fs: Math.max(9, Math.min(30, s * 0.4)) });
       if (!pointed && s >= 20 && role !== "idle" && role !== "visited" && ctx.hl.has(`o:${oid}:${ri},${ci}`)) {
@@ -361,7 +399,9 @@ export function layoutMatrix(ctx: Ctx, oid: number, box: Box): Mark[] {
     });
   });
   const hidden = Math.max(0, (o?.items.length ?? 0) - CAP_GRID);
-  if (hidden) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h - 4, w: 0, h: 0, label: `+${hidden} rows not drawn`, role: "muted", fs: 12, anchor: "middle" });
+  const total = o?.items.length ?? 0;
+  if (nr < allRows.length || nc < totalC) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h - 4, w: 0, h: 0, label: `rows ${r0}–${r0 + nr - 1} and columns ${c0}–${c0 + nc - 1} of ${total} × ${totalC}`, role: "muted", fs: 12, anchor: "middle" });
+  else if (hidden) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h - 4, w: 0, h: 0, label: `+${hidden} rows not drawn`, role: "muted", fs: 12, anchor: "middle" });
   return out;
 }
 
@@ -492,7 +532,7 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   const placed = new Set(best);
   const held = (id: number) => state.frames.some((f) => Object.values(f.locals).some((v) => refOid(v) === id))
     || [...state.objects].some(([oid, o]) => oid !== id && (o.items.some((v) => refOid(v) === id) || o.entries.some(([, v]) => refOid(v) === id)));
-  const rest: number[][] = [];
+  let rest: number[][] = [];
   const left = () => [...nodes].filter((n) => !placed.has(n)).sort((a, b) => a - b);
   for (let open = left(); open.length && placed.size < CAP_NODES; open = left()) {
     const linked = new Set(open.flatMap((n) => childList(state, n, slots, nodes)));
@@ -507,8 +547,26 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
       && ![...nodes].some((n) => childList(state, n, slots, nodes).includes(chain[0]));
     if (!gone) rest.push(chain);
   }
-  const per = Math.min(Math.max(best.length, ...rest.map((c) => c.length), 1), 9);
-  const mainRows = Math.ceil(best.length / per) || 1;
+  const foot = 16;
+  const usable = Math.max(40, box.h - foot);
+  // As many nodes as stay readable in this panel: a long chain is a window around the active node, and
+  // chains below it only while rows are left.
+  const per = Math.max(1, Math.min(Math.max(best.length, ...rest.map((c) => c.length), 1), 9, Math.floor((box.w - 40) / 44)));
+  const rowsCap = Math.max(1, Math.floor(usable / 44));
+  let shown = best, before = 0, dropped = 0;
+  if (best.length > per * rowsCap) {
+    const at0 = Math.max(0, best.findIndex((id) => isActiveRole(nodeRole(ctx, id))));
+    before = Math.max(0, Math.min(best.length - per * rowsCap, at0 - Math.floor((per * rowsCap) / 2)));
+    shown = best.slice(before, before + per * rowsCap);
+    dropped = rest.reduce((a, c) => a + c.length, 0);
+    rest = [];
+  } else {
+    let used = Math.ceil(best.length / per) || 1;
+    const all = rest;
+    rest = rest.filter((chain) => (used += Math.ceil(chain.length / per) || 1) <= rowsCap);
+    dropped = all.filter((c) => !rest.includes(c)).reduce((a, c) => a + c.length, 0);
+  }
+  const mainRows = Math.ceil(shown.length / per) || 1;
   const cells = new Map<number, [row: number, col: number]>();
   let row = mainRows, col = 0;
   for (const chain of rest) {
@@ -520,9 +578,7 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     col++; // a gap, so two chains do not read as one
   }
   const rowsN = rest.length ? row + 1 : mainRows;
-  const foot = 16;
-  const usable = Math.max(40, box.h - foot);
-  const w = Math.min(64, (box.w - 40) / per - 26), h = Math.min(46, usable / rowsN - 26);
+  const w = Math.max(14, Math.min(64, (box.w - 40) / per - 26)), h = Math.max(14, Math.min(46, usable / rowsN - 26));
   const sx = per > 1 ? (box.w - w - 40) / (per - 1) : 0;
   const at = (q: number) => {
     const row = Math.floor(q / per), col = row % 2 === 0 ? q % per : per - 1 - (q % per); // wrap like a snake: arrows stay short
@@ -539,21 +595,22 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
       out.push({ id: `ne:${id}>${next}`, kind: "edge", panel: ctx.panel, x: p.x + w, y: p.y + h / 2, x2: b.x - 4, y2: b.y + h / 2, w: 0, h: 0, role: roleOf(ctx, `e:${id}>${next}`, "muted"), arrow: true });
     });
   }
-  best.forEach((id, q) => {
+  shown.forEach((id, q) => {
     const p = at(q);
     out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeCaption(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
   });
-  for (let q = 0; q + 1 < best.length; q++) {
+  for (let q = 0; q + 1 < shown.length; q++) {
     const a = at(q), b = at(q + 1);
     const sameRow = Math.abs(a.y - b.y) < 1;
     const dir = Math.sign(b.x - a.x) || 1;
     const e: Mark = sameRow
-      ? { id: `ne:${best[q]}>${best[q + 1]}`, kind: "edge", panel: ctx.panel, x: dir > 0 ? a.x + w : a.x, y: a.y + h / 2, x2: dir > 0 ? b.x - 4 : b.x + w + 4, y2: b.y + h / 2, w: 0, h: 0, role: roleOf(ctx, `e:${best[q]}>${best[q + 1]}`, "muted"), arrow: true }
-      : { id: `ne:${best[q]}>${best[q + 1]}`, kind: "edge", panel: ctx.panel, x: a.x + w / 2, y: a.y + h, x2: b.x + w / 2, y2: b.y - 4, w: 0, h: 0, role: roleOf(ctx, `e:${best[q]}>${best[q + 1]}`, "muted"), arrow: true };
+      ? { id: `ne:${shown[q]}>${shown[q + 1]}`, kind: "edge", panel: ctx.panel, x: dir > 0 ? a.x + w : a.x, y: a.y + h / 2, x2: dir > 0 ? b.x - 4 : b.x + w + 4, y2: b.y + h / 2, w: 0, h: 0, role: roleOf(ctx, `e:${shown[q]}>${shown[q + 1]}`, "muted"), arrow: true }
+      : { id: `ne:${shown[q]}>${shown[q + 1]}`, kind: "edge", panel: ctx.panel, x: a.x + w / 2, y: a.y + h, x2: b.x + w / 2, y2: b.y - 4, w: 0, h: 0, role: roleOf(ctx, `e:${shown[q]}>${shown[q + 1]}`, "muted"), arrow: true };
     out.push(e);
   }
   if (best.length) out.push({ id: `head:${ctx.panel}`, kind: "text", panel: ctx.panel, x: at(0).x + w / 2, y: at(0).y - 10, w: 0, h: 0, label: "start", role: "muted", fs: 11, anchor: "middle" });
-  const hidden = nodes.size - placed.size;
+  const hidden = nodes.size - placed.size + dropped;
+  if (best.length > shown.length) out.push({ id: `view:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 4, w: 0, h: 0, label: `${shown.length} of ${best.length} nodes, around the active one`, role: "muted", fs: 11, anchor: "start" });
   // Bottom-right inside the card (baseline needs ~12px clearance).
   if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - 14, w: 0, h: 0, label: `${hidden} more node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
@@ -565,13 +622,14 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   const out: Mark[] = [];
   if (!nodes.size) return out;
   const slots = slotsHint.length ? slotsHint : nodeSlots(state, nodes);
-  const pos = new Map<number, { x: number; y: number }>();
-  const edges: [number, number, string][] = [];
+  let pos = new Map<number, { x: number; y: number }>();
+  let edges: [number, number, string][] = [];
   let next = 0;
   const binary = slots.length === 2;
-  const seen = new Set<number>();
+  let seen = new Set<number>();
+  let limitD = Infinity;
   const place = (n: number, d: number): number => {
-    if (seen.has(n) || seen.size >= CAP_NODES) return next;
+    if (seen.has(n) || seen.size >= CAP_NODES || d > limitD) return next;
     seen.add(n);
     const found = links(state, n, slots, nodes);
     const kids = found.map((c) => c.to);
@@ -590,7 +648,33 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     pos.set(n, { x: me, y: d });
     return me;
   };
-  for (const r of roots(state, nodes, slots)) place(r, 0);
+  const build = (starts: number[], depth: number) => {
+    pos = new Map(); edges = []; next = 0; seen = new Set(); limitD = depth;
+    for (const r of starts) place(r, 0);
+    edges = edges.filter(([a, b]) => pos.has(a) && pos.has(b));
+  };
+  const extent = () => ({ cols: Math.max(0, ...[...pos.values()].map((p) => p.x)) + 1, rows: Math.max(0, ...[...pos.values()].map((p) => p.y)) + 1 });
+  build(roots(state, nodes, slots), Infinity);
+  const reachable = pos.size;
+  // A tree is drawn whole when it fits the panel at a readable size. Otherwise it is the largest subtree
+  // that fits around the active node (as deep as the panel allows), and the rest is counted.
+  const maxCols = Math.max(3, Math.floor(box.w / 28)), maxRows = Math.max(2, Math.floor((box.h - 38) / 36));
+  if (extent().cols > maxCols || extent().rows > maxRows) {
+    const parent = new Map<number, number>();
+    for (const [a, b] of edges) if (!parent.has(b)) parent.set(b, a);
+    const active = [...pos.keys()].find((id) => isActiveRole(nodeRole(ctx, id))) ?? [...pos.keys()][0];
+    const chain: number[] = [];
+    for (let cur: number | undefined = active; cur !== undefined && !chain.includes(cur); cur = parent.get(cur)) chain.unshift(cur);
+    let fitted = false;
+    for (const top of chain) {
+      for (let depth = maxRows - 1; depth >= 1 && !fitted; depth--) {
+        build([top], depth);
+        fitted = extent().cols <= maxCols;
+      }
+      if (fitted) break;
+    }
+    if (!fitted) build([chain[0] ?? active], 1);
+  }
   const maxX = Math.max(0, ...[...pos.values()].map((p) => p.x));
   const maxY = Math.max(0, ...[...pos.values()].map((p) => p.y));
   const r = Math.max(12, Math.min(25, box.w / ((maxX + 1) * 2.5), box.h / ((maxY + 1) * 2.6)));
@@ -626,7 +710,9 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     const on = (state.objects.get(id)?.entries ?? []).flatMap(([k, v]) => (k.t === "str" && v.t === "bool" && v.v ? [k.v] : []));
     if (on.length) out.push({ id: `nf:${id}`, kind: "text", panel: ctx.panel, x: c.x, y: c.y + r + 11, w: 0, h: 0, label: on.join(" "), role: "muted", fs: 10, anchor: "middle" });
   }
-  const hidden = nodes.size - pos.size;
+  const outOfView = reachable - pos.size;
+  if (outOfView > 0) out.push({ id: `view:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 4, w: 0, h: 0, label: `${pos.size} of ${reachable} nodes, around the active one`, role: "muted", fs: 11, anchor: "start" });
+  const hidden = nodes.size - reachable;
   if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
 }
@@ -816,7 +902,9 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     const [u, v] = sideways ? [p.y, p.x] : [p.x, p.y];
     // Inset from the lane border: a node flush against it reads as clipped.
     const m = 10;
-    return { x: box.x + r + m + u * Math.max(0, box.w - 2 * r - 2 * m), y: box.y + r + m + v * Math.max(0, box.h - 2 * r - 2 * m) };
+    // The visit-order number sits under its vertex: leave it room above the panel's lower edge.
+    const below = order && order.size ? 20 : m;
+    return { x: box.x + r + m + u * Math.max(0, box.w - 2 * r - 2 * m), y: box.y + r + m + v * Math.max(0, box.h - 2 * r - m - below) };
   };
   const pair = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
   // Direction is decided once, by the graph model, and only read here: an undirected graph
@@ -886,8 +974,11 @@ export function layoutCallStack(ctx: Ctx, box: Box): Mark[] {
   const all = ctx.state.frames;
   const frames = all.some((f) => !f.implicit) ? all.filter((f) => !f.implicit) : all;
   const out: Mark[] = [];
-  const show = frames.slice(-CAP_FRAMES);
-  const h = Math.max(26, Math.min(44, (box.h - 20) / Math.max(1, show.length) - 6));
+  // As many frames as the panel holds at a readable height, newest first; the rest are counted.
+  const fits = Math.max(2, Math.floor((box.h - 28) / 32));
+  const show = frames.slice(-Math.min(CAP_FRAMES, fits));
+  const foot = frames.length > show.length ? 16 : 0;
+  const h = Math.max(26, Math.min(44, (box.h - 20 - foot) / Math.max(1, show.length) - 6));
   show.slice().reverse().forEach((f, q) => {
     // newest frame on top; arguments are the first scalar locals, shown as recorded
     const args = Object.entries(f.locals).filter(([, v]) => v.t !== "ref").slice(0, 2).map(([k, v]) => `${k}=${short(ctx.state, v, 6)}`).join(" ");
@@ -944,16 +1035,32 @@ export function layoutSet(ctx: Ctx, oid: number, box: Box): Mark[] {
   }
   const show = items.slice(0, CAP_CELLS);
   const gap = 8, h = 32, maxW = Math.max(48, Math.min(120, box.w / 4));
-  let x = box.x + 8, y = box.y + 8, rowH = h;
-  show.forEach((v, k) => {
-    const key = valueKey(v);
-    const label = short(ctx.state, v, 10);
-    const w = Math.max(36, Math.min(maxW, 16 + label.length * 8));
-    if (x + w > box.x + box.w - 8 && x > box.x + 8) { x = box.x + 8; y += rowH + gap; }
-    out.push({ id: `o:${oid}:${key}`, kind: "rect", panel: ctx.panel, x, y, w, h, label, role: ctx.hl.get(`o:${oid}:${key}`) ?? ctx.hl.get(`o:${oid}:${k}`) ?? "idle", fs: 13 });
-    x += w + gap;
-  });
-  if (items.length > show.length) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: y + rowH + 16, w: 0, h: 0, label: `+${items.length - show.length} more`, role: "muted", fs: 12, anchor: "start" });
+  // Chips flow in rows. Only as many rows as the panel holds are drawn, starting at the row of the first
+  // active chip; what is out of view is counted rather than drawn over the next panel.
+  const placed = show.map((v, k) => ({ v, k, label: short(ctx.state, v, 10), key: valueKey(v), x: 0, w: 0, row: 0 }));
+  let cx = box.x + 8, row = 0;
+  for (const c of placed) {
+    c.w = Math.max(36, Math.min(maxW, 16 + c.label.length * 8));
+    if (cx + c.w > box.x + box.w - 8 && cx > box.x + 8) { cx = box.x + 8; row++; }
+    c.x = cx; c.row = row;
+    cx += c.w + gap;
+  }
+  const totalRows = row + 1;
+  const holds = Math.max(1, Math.floor((box.h - 16 + gap) / (h + gap)));
+  const roomRows = totalRows > holds ? Math.max(1, Math.floor((box.h - 16 - 18 + gap) / (h + gap))) : holds;
+  let first = 0;
+  if (totalRows > roomRows) {
+    const active = placed.find((c) => { const r = ctx.hl.get(`o:${oid}:${c.key}`) ?? ctx.hl.get(`o:${oid}:${c.k}`); return r !== undefined && r !== "idle"; });
+    first = Math.max(0, Math.min(totalRows - roomRows, (active?.row ?? 0) - Math.floor(roomRows / 2)));
+  }
+  let drawn = 0;
+  for (const c of placed) {
+    if (c.row < first || c.row >= first + roomRows) continue;
+    drawn++;
+    out.push({ id: `o:${oid}:${c.key}`, kind: "rect", panel: ctx.panel, x: c.x, y: box.y + 8 + (c.row - first) * (h + gap), w: c.w, h, label: c.label, role: ctx.hl.get(`o:${oid}:${c.key}`) ?? ctx.hl.get(`o:${oid}:${c.k}`) ?? "idle", fs: 13 });
+  }
+  const out_of_view = items.length - drawn;
+  if (out_of_view > 0) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 6, w: 0, h: 0, label: `+${out_of_view} more`, role: "muted", fs: 12, anchor: "start" });
   return out;
 }
 
@@ -972,17 +1079,26 @@ export function layoutMap(ctx: Ctx, oid: number, box: Box): Mark[] {
     });
     return out;
   }
-  const show = entries.slice(0, CAP_GRID * 2);
+  const capped = entries.slice(0, CAP_GRID * 2);
+  // As many rows as the panel holds at a readable height, from the first active entry's neighbourhood.
+  const holds = Math.max(1, Math.floor((box.h - 8 - (entries.length > capped.length || (box.h - 8) / 28 < capped.length ? 16 : 0)) / 28));
+  let from = 0;
+  if (capped.length > holds) {
+    const active = capped.findIndex(([k], i) => { const r = ctx.hl.get(`o:${oid}:${valueKey(k)}`) ?? ctx.hl.get(`o:${oid}:${i}`); return r !== undefined && r !== "idle"; });
+    from = Math.max(0, Math.min(capped.length - holds, (active < 0 ? 0 : active) - Math.floor(holds / 2)));
+  }
+  const show = capped.slice(from, from + holds);
   const rowH = Math.max(24, Math.min(32, (box.h - 8) / Math.max(1, show.length) - 4));
   const kw = Math.min(box.w * 0.4, 220);
-  show.forEach(([k, v], i) => {
+  show.forEach(([k, v], q) => {
+    const i = from + q;
     const key = valueKey(k);
-    const y = box.y + 6 + i * (rowH + 4);
+    const y = box.y + 6 + q * (rowH + 4);
     const role = ctx.hl.get(`o:${oid}:${key}`) ?? ctx.hl.get(`o:${oid}:${i}`) ?? "idle";
     out.push({ id: `mk:${oid}:${key}`, kind: "rect", panel: ctx.panel, x: box.x + 6, y, w: kw, h: rowH, label: short(ctx.state, k, 14), role, fs: 13, anchor: "start" });
     out.push({ id: `mv:${oid}:${key}`, kind: "rect", panel: ctx.panel, x: box.x + 14 + kw, y, w: box.w - 20 - kw, h: rowH, label: short(ctx.state, v, 16), role, fs: 13, anchor: "start" });
   });
-  if (entries.length > show.length) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 8, w: 0, h: 0, label: `+${entries.length - show.length} more`, role: "muted", fs: 12, anchor: "start" });
+  if (entries.length > show.length) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 6, w: 0, h: 0, label: `+${entries.length - show.length} more`, role: "muted", fs: 12, anchor: "start" });
   return out;
 }
 
@@ -997,24 +1113,31 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
   const live = new Set(ctx.state.frames.map((f) => f.fr));
   const topVisible = [...ctx.state.frames].reverse().find((f) => !f.implicit)?.fr;
   const top = topVisible;
-  const slot = Math.max(8, (box.w - 24) / Math.max(1, leaves));
-  const rowH = Math.max(34, Math.min(74, (box.h - 12) / (maxDepth + 1)));
+  // The tree is as deep and as wide as the panel holds at a readable size; past that it is a window that
+  // follows the running call, with a count of what is out of view.
+  const rows = Math.max(1, Math.floor((box.h - 12 - 16) / 34)), cols = Math.max(1, Math.floor((box.w - 24) / 8));
+  const current = nodes.find((n) => n.fr === topVisible);
+  const d0 = maxDepth + 1 > rows ? Math.max(0, Math.min(maxDepth + 1 - rows, (current?.depth ?? 0) - rows + 2)) : 0;
+  const c0 = leaves > cols ? Math.max(0, Math.min(leaves - cols, Math.round(current?.col ?? 0) - Math.floor(cols / 2))) : 0;
+  const slot = Math.max(8, (box.w - 24) / Math.max(1, Math.min(leaves, cols)));
+  const rowH = Math.max(34, Math.min(74, (box.h - 12 - (maxDepth + 1 > rows ? 16 : 0)) / Math.min(maxDepth + 1, rows)));
+  const visible = (n: CallNode) => n.depth >= d0 && n.depth < d0 + rows && n.col >= c0 - 0.5 && n.col < c0 + cols - 0.5;
   const w = Math.max(6, Math.min(96, slot - 6));
   const h = Math.max(14, Math.min(32, rowH * 0.56));
   const wide = w >= 52;
-  const pos = (n: CallNode) => ({ x: box.x + 12 + (n.col + 0.5) * slot - w / 2, y: box.y + 6 + n.depth * rowH });
+  const pos = (n: CallNode) => ({ x: box.x + 12 + (n.col - c0 + 0.5) * slot - w / 2, y: box.y + 6 + (n.depth - d0) * rowH });
   const by = new Map(nodes.map((n) => [n.fr, n]));
   for (const n of nodes) {
-    if (n.enter > seq) continue;
+    if (n.enter > seq || !visible(n)) continue;
     const p = pos(n);
     const par = n.parent !== undefined ? by.get(n.parent) : undefined;
-    if (par) {
+    if (par && visible(par)) {
       const q = pos(par);
       out.push({ id: `cte:${n.fr}`, kind: "edge", panel: ctx.panel, x: q.x + w / 2, y: q.y + h, x2: p.x + w / 2, y2: p.y, w: 0, h: 0, role: n.fr === top ? "current" : "muted" });
     }
   }
   for (const n of nodes) {
-    if (n.enter > seq) continue;
+    if (n.enter > seq || !visible(n)) continue;
     const p = pos(n);
     const done = n.exit !== undefined && n.exit <= seq;
     const role: Role = n.fr === topVisible ? "current" : done ? "visited" : live.has(n.fr) ? "frontier" : "idle"; // NodeRole vocabulary: written, never matched
@@ -1028,6 +1151,9 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
       out.push({ id: `ctr:${n.fr}`, kind: "text", panel: ctx.panel, x: nx + nodeW + 6, y: p.y + nodeH / 2 + 14, w: 0, h: 0, label: n.unwound ? "raised" : n.ret ? `→ ${n.ret}` : "done", role: "muted", fs: 11, anchor: "start" });
     }
   }
+  const seen = nodes.filter((n) => n.enter <= seq);
+  const hidden = seen.filter((n) => !visible(n)).length;
+  if (hidden) out.push({ id: `ctmore:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h - 5, w: 0, h: 0, label: `${hidden} more calls out of view`, role: "muted", fs: 11, anchor: "middle" });
   return out;
 }
 
@@ -1036,6 +1162,8 @@ export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: 
 
 const CANVAS_KIND = new Set<PanelKind>(["graph", "tree", "linked_list", "matrix", "heap", "calltree"]);
 const BAND_KIND = new Set<PanelKind>(["array", "string", "queue", "map", "set"]);
+/** The narrowest a collapsed structure's chip may be and still show what it is. */
+const MIN_CHIP = 72;
 
 /** Larger, busier, two-dimensional structures score higher. The log keeps one hot array from drowning a graph or a tree. */
 export function structureScore(slot: StageSlot): number {
@@ -1088,8 +1216,11 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
   const placeRest = () => {
     if (!rest.length) return;
     const y = height - pad - chipH;
-    const cw = (innerW - gap * (rest.length - 1)) / rest.length;
-    rest.forEach((s, i) => boxes.set(s.id, { x: pad + i * (cw + gap), y, w: Math.max(36, cw), h: chipH }));
+    // As many chips as stay readable in one row, the most informative first; the others stay pinnable.
+    const shown = [...rest].sort((a, b) => structureScore(b) - structureScore(a) || (a.id < b.id ? -1 : 1))
+      .slice(0, Math.max(1, Math.floor((innerW + gap) / (MIN_CHIP + gap))));
+    const cw = (innerW - gap * (shown.length - 1)) / shown.length;
+    shown.forEach((s, i) => boxes.set(s.id, { x: pad + i * (cw + gap), y, w: cw, h: chipH }));
   };
   const railW = rails.length ? Math.min(220, Math.round(innerW * 0.22)) : 0;
   const mainW = Math.max(80, innerW - (railW ? railW + gap : 0));

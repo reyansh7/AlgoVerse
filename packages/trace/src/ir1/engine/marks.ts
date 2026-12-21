@@ -39,6 +39,10 @@ export interface Mark {
   anchor?: "start" | "middle" | "end";
 }
 
+/** Roles of marks something is happening to: a view that follows the action centres on the first of these. */
+const ACTIVE: readonly Role[] = ["focus", "swap", "write", "compare", "match", "differ", "error", "link", "visit", "current", "frontier"];
+export const isActiveRole = (role: Role): boolean => ACTIVE.includes(role);
+
 export interface PanelBox { id: string; kind: string; title: string; x: number; y: number; w: number; h: number; note?: string; hidden?: boolean }
 
 export interface Scene {
