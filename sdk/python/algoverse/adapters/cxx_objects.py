@@ -15,7 +15,7 @@ MAX_NODES = 200  # objects expanded at one stop
 MAX_ELEMENTS = 64  # elements of a pointer array field
 
 _MEMBER = re.compile(
-    r"^\s*(?P<type>[A-Za-z_][\w:, ]*?(?:<.*>)?[\w:, ]*?)\s*(?P<stars>\*{0,2})\s*(?P<name>[A-Za-z_]\w*)\s*"
+    r"^\s*(?P<type>[A-Za-z_][\w:, ]*?(?:<.*>)?[\w:, ]*?)\s*(?P<stars>\*{0,2}|&)\s*(?P<name>[A-Za-z_]\w*)\s*"
     r"(?P<array>(?:\[\d+\])*)(?:\s*:\s*\d+)?;\s*$"
 )
 _METHOD = re.compile(r"\)\s*(?:(?:const|noexcept|override|final|&&?|=\s*(?:0|default|delete))\s*)*;\s*$")
@@ -55,7 +55,10 @@ def parse_members(ptype_text: str) -> list[tuple[str, str, int, tuple[int, ...]]
             hit = None if "(" in text else _MEMBER.match(line)
             if hit:
                 dims = tuple(int(n) for n in re.findall(r"\d+", hit["array"]))
-                members.append((hit["name"], hit["type"].strip(), len(hit["stars"]), dims))
+                kind, stars = hit["type"].strip(), hit["stars"]
+                if stars == "&":  # a reference is spelled in the type, not counted as a pointer
+                    kind, stars = f"{kind} &", ""
+                members.append((hit["name"], kind, len(stars), dims))
             elif pointer:
                 members.append((pointer[1], "function pointer", -1, ()))
             elif not _METHOD.search(text) or re.search(r">\s*(?!const\b|noexcept\b)[A-Za-z_]\w*;$", text):
@@ -135,6 +138,62 @@ def c_string(raw: str) -> str | None:
     return None if hit is None else hit[1].split("\\000", 1)[0].replace('\\"', '"').replace("\\\\", "\\")
 
 
+class Places:
+    """Where each recorded container lives, so every route to it finds the same one.
+
+    Keyed by address and type together: an object and its first member share an
+    address. A key is whatever the owner uses to update the container.
+    """
+
+    def __init__(self) -> None:
+        self._at: dict[tuple[int, str], Any] = {}
+        self._rows: dict[Any, tuple[int, int, int, str]] = {}  # key -> (start, stride, count, type)
+
+    def add(self, address: int, type_name: str, key: Any) -> None:
+        self._at.setdefault((address, type_name), key)
+
+    def rows(self, key: Any, start: int, stride: int, count: int, type_name: str) -> None:
+        """The buffer of a container of containers: its rows are reached by address.
+
+        Said again every time the container is read, so that rows it no longer
+        has are forgotten, and live buffers cannot overlap.
+        """
+        self._rows.pop(key, None)
+        if not (start and stride and count):
+            return
+        end = start + stride * count
+        self._rows = {
+            other: held for other, held in self._rows.items()
+            if held[0] >= end or held[0] + held[1] * held[2] <= start
+        }
+        self._rows[key] = (start, stride, count, type_name)
+
+    def find(self, address: int, type_name: str) -> Any:
+        key = self._at.get((address, type_name))
+        if key is not None:
+            return key
+        for (at, held), owner in self._at.items():
+            if at == address and held.startswith(f"{type_name}["):
+                return owner  # a pointer to the first element of a C array
+        for owner, (start, stride, count, held) in self._rows.items():
+            index, rest = divmod(address - start, stride)
+            if held == type_name and not rest and 0 <= index < count:
+                return f"{owner}[{index}]" if isinstance(owner, str) else (*owner, index)
+        return None
+
+    def forget_range(self, low: int, high: int) -> set:
+        """Forget what lived in ``[low, high)``, and say which keys those were."""
+        gone = {key for (address, _), key in self._at.items() if low <= address < high}
+        gone |= {key for key, held in self._rows.items() if low <= held[0] < high}
+        self._at = {place: key for place, key in self._at.items() if not low <= place[0] < high}
+        self._rows = {key: held for key, held in self._rows.items() if not low <= held[0] < high}
+        return gone
+
+    def forget(self, gone: Callable[[Any], bool]) -> None:
+        self._at = {place: key for place, key in self._at.items() if not gone(key)}
+        self._rows = {key: rows for key, rows in self._rows.items() if not gone(key)}
+
+
 class ObjectGraph:
     def __init__(
         self,
@@ -146,13 +205,24 @@ class ObjectGraph:
         new_oid: Callable[[], int],
         book: TypeBook,
         string_of: Callable[[str], str | None],
+        located: Callable[[Any, str], None],
+        alias: Callable[..., "dict[str, Any] | None"],
+        forget_places: Callable[[int], None],
+        forget_range: Callable[[int, int], None],
     ) -> None:
         self._log, self._evaluate, self._describe = log, evaluate, describe
         self._container, self._encode, self._new_oid = container, encode, new_oid
         self._book, self._string_of = book, string_of
+        self._located, self._alias = located, alias
+        self._forget_places, self._forget_range = forget_places, forget_range
+        # Objects a frame holds by value: (type, address) -> size. They end with it.
+        self._held: dict[int, dict[tuple[str, int], int]] = {}
         self._members: dict[str, list[tuple[str, str, int, bool]] | None] = {}
         self._objects: dict[tuple[str, int], tuple[int, dict[str, Any]]] = {}
         self._bound: dict[tuple[int, str], dict[str, Any]] = {}
+        # Where each pointer variable pointed when it was last bound: an unchanged
+        # address that now names another object is a dangling pointer over reused memory.
+        self._pointed: dict[tuple[int, str], int] = {}
         self._reported: set[str] = set()
         # Members whose latest read failed. An object read while its constructor
         # runs is not lost, so these become gaps only if they are never read.
@@ -160,6 +230,7 @@ class ObjectGraph:
         self.handles_skipped = False
         self._tags: set[str] = set()  # C structs without a typedef: ``struct X``
         self._freed: set[int] = set()  # released addresses: their memory is no longer the object
+        self._blocks: dict[int, int] = {}  # allocated address -> size, where the program said
         self._queue: list[tuple[str, int]] = []  # objects to expand at this stop
         self._seen: set[tuple[str, int]] = set()
         self._containers: dict[tuple, tuple[int, dict[str, Any]]] = {}
@@ -199,16 +270,48 @@ class ObjectGraph:
                 stars or dims or not (self._book.kind(kind) or template_parts(kind)[0] in {"basic_string", "string"})
                 for _, kind, stars, dims in self.members(element) or []
             )
-        return head == "map" and len(args) >= 2 and template_parts(args[1])[0] == "vector"
+        return head in {"map", "unordered_map"} and len(args) >= 2 and template_parts(args[1])[0] == "vector"
 
     def _spelled(self, type_name: str) -> str:
         return f"struct {type_name}" if type_name in self._tags else type_name
 
-    def release(self, address: int) -> None:
+    def block(self, address: int, size: int) -> None:
+        """A block was allocated here: what was seen inside it before is gone."""
+        end = address + size
+        for start in [s for s, n in self._blocks.items() if s < end and s + n > address]:
+            del self._blocks[start]
+        self._blocks[address] = size
+        for key in [k for k in self._objects if address <= k[1] < end]:
+            self._drop(key)
+        self._forget_range(address, end)
+        self._freed = {a for a in self._freed if not address <= a < end}
+
+    def holds_objects(self) -> bool:
+        return bool(self._objects)
+
+    def release(self, address: int) -> bool:
+        """The program is about to free the block at ``address``, and all inside it.
+
+        Says whether it is known how far the block reaches.
+        """
         self._freed.add(address)
+        size_seen = self._blocks.pop(address, 0)
+        end = address + max(size_seen, 1)
+        for type_name, at in list(self._objects):
+            if at == address:
+                size = self._evaluate(f"sizeof({self._spelled(type_name)})")
+                if size and size.isdigit():
+                    end = max(end, address + int(size))
+        for key in [k for k in self._objects if address <= k[1] < end]:
+            self._freed.add(key[1])
+            self._forget_places(self._objects[key][0])
+        self._forget_range(address, end)
+        return bool(size_seen)
 
     def allocating(self) -> None:
-        """A new allocation may reuse any released address."""
+        """A new allocation may reuse any released address, for a different object."""
+        for key in [k for k in self._objects if k[1] in self._freed]:
+            self._drop(key)
         self._freed.clear()
 
     def _materialize(self, key: tuple, value: dict[str, Any], where: dict[str, Any]) -> dict[str, Any]:
@@ -221,6 +324,12 @@ class ObjectGraph:
         if "entries" in snap:
             snap = {**snap, "entries": [[k, self._materialize((*key, "entry", i), v, where)] for i, (k, v) in enumerate(snap["entries"])]}
         kind = snap["kind"]
+        # Members past the new length are gone: the next one there is another.
+        count, depth = len(snap.get("items", snap.get("entries", []))), len(key)
+        for held in [k for k in self._containers if len(k) > depth and k[:depth] == key]:
+            place = held[depth + 1] if held[depth] == "entry" and len(held) > depth + 1 else held[depth]
+            if isinstance(place, int) and place >= count:
+                del self._containers[held]
         known = self._containers.get(key)
         if known is None:
             oid = self._new_oid()
@@ -237,6 +346,7 @@ class ObjectGraph:
     def snapshot(
         self, fr: int, roots: list[tuple[str, str, str]], loc: dict[str, int],
         global_roots: list[tuple[str, str, str]] = (),
+        assigned: frozenset[str] = frozenset(),
     ) -> None:
         """Report the objects reachable from ``roots`` (name, type, address)."""
         where = {"lane": 0, "fr": fr, "loc": loc}
@@ -288,7 +398,10 @@ class ObjectGraph:
             if elem.endswith("*"):
                 target = elem.rstrip("* ").strip()
                 if elem.count("*") > 1 or target.startswith("std::") or not self.members(target):
-                    return None
+                    # A pointer to a plain value or a library type has no object to name. It is
+                    # still one value of its container: kept as a typed opaque, so the pair or
+                    # element around it is read, never a made-up target.
+                    return {"t": "opaque", "type": elem}
                 raw = self._evaluate(lvalue) if raw is None else raw
                 found = _ADDRESS.search(raw or "")
                 return ref(target, found[0]) if found else None
@@ -314,7 +427,7 @@ class ObjectGraph:
                     return None
                 items = [read(f"({lvalue})._M_impl._M_start[{i}]", args[0]) for i in range(min(int(size), MAX_ELEMENTS))]
                 return None if any(item is None for item in items) else sequence("list", items, int(size))
-            if elem.startswith("std::") and head == "map":
+            if elem.startswith("std::") and head in {"map", "unordered_map"}:
                 pairs = map_entries(self._evaluate, lvalue, elem, MAX_ELEMENTS)
                 if pairs is None:
                     return None
@@ -338,15 +451,31 @@ class ObjectGraph:
                 return None
             return at(elem, lvalue)
 
+        def aliased(lvalue: str, type_text: str) -> dict[str, Any] | None:
+            """The container ``lvalue`` refers to, when it is one already recorded."""
+            found = _ADDRESS.search(self._evaluate(f"&({lvalue})") or "")
+            return self._alias(int(found[0], 16), type_text, lvalue, where["fr"], where["loc"]) if found else None
+
         for name, type_text, raw, scope, lvalue in [
             *((n, t, r, "local", n) for n, t, r in roots),
             *((n, t, self._evaluate(e) or "", "global", e) for n, t, e in global_roots),
         ]:
             base = pointee(type_text)
+            owner = 0 if scope == "global" else fr
+            key = ("fr", owner, name)
             if base is not None:
                 if self.members(base) is None:
                     continue
                 value = ref(base, raw)
+                hit = _ADDRESS.match(raw.strip().removeprefix("(" + self._spelled(base) + " *) "))
+                address = int(hit[0], 16) if hit else 0
+                before = self._bound.get((owner, name))
+                if (address and name not in assigned and self._pointed.get((owner, name)) == address and before is not None
+                        and before.get("t") == "ref" and value.get("t") == "ref" and before != value):
+                    # No line assigned it and it did not move; the memory under it was freed and reused.
+                    # It still denotes what it was bound to, not the newer object.
+                    continue
+                self._pointed[owner, name] = address
             else:
                 held = held_by_value(type_text)
                 if held is None:
@@ -358,15 +487,21 @@ class ObjectGraph:
                         continue
                 elif not self.members(held[0]):
                     continue
-                found = read(lvalue, type_text.strip().rstrip("&").strip())
-                key = (0 if scope == "global" else fr, name)
+                reference = type_text.rstrip().endswith("&")
+                # A reference to a container recorded elsewhere names that one.
+                referred = aliased(lvalue, type_text) if reference and held is None else None
+                found = referred or read(lvalue, type_text.strip().rstrip("&").strip())
                 if found is None:
                     if key in self._bound:  # what is recorded may be stale now
                         self._unread[key] = f"the contents of {name} could not be read"
                     continue  # otherwise reported at the end if the name is never bound
                 self._unread.pop(key, None)
-                value = self._materialize((0 if scope == "global" else fr, name), found, where)
-            owner = 0 if scope == "global" else fr
+                value = referred or self._materialize(key, found, where)
+                if held is None:
+                    if referred is None:
+                        self._located(key, lvalue)
+                elif scope == "local" and not reference:
+                    self._hold(fr, held[0], lvalue)
             if self._bound.get((owner, name)) != value:
                 self._bound[(owner, name)] = value
                 self._log.add("var.set", "observed", {**where, "scope": scope, "name": name, "v": value})
@@ -398,7 +533,25 @@ class ObjectGraph:
                 if raw is None or stars < 0:
                     self._unread[oid, name] = missing
                     continue
-                if stars == 1 and not base.startswith("std::") and self.members(base) is not None:
+                lvalue = f"{expr}->{name}"
+                reference = base.endswith("&")
+                base = base.rstrip(" &")
+                if base.startswith("std::") and not dims and (reference or stars == 1):
+                    # A member pointing or referring to a container names that
+                    # container; it never gets a copy of its own.
+                    if reference:
+                        value = aliased(lvalue, base)
+                    else:
+                        hit = _ADDRESS.match(raw)
+                        address = int(hit[0], 16) if hit else 0
+                        value = {"t": "none"} if hit and not address else (
+                            self._alias(address, base, f"*({lvalue})", fr, loc) if address else None)
+                    if value is None:
+                        self._unread[oid, name] = missing
+                        continue
+                elif reference and self.members(base) is not None:
+                    value = at(base, lvalue)
+                elif stars == 1 and not base.startswith("std::") and self.members(base) is not None:
                     if dims:
                         parts = _ADDRESS.findall(raw)[:MAX_ELEMENTS]
                         value = {"t": "list", "items": [ref(base, p) for p in parts], "len": len(parts)}
@@ -410,8 +563,10 @@ class ObjectGraph:
                         continue
                     value = {"t": "none"}
                 else:
+                    if reference:
+                        self._unread[oid, name] = missing
+                        continue
                     text = base + "".join(f" [{n}]" for n in dims)
-                    lvalue = f"{expr}->{name}"
                     found = read(lvalue, text, raw if self._book.kind(base) else None)
                     if found is None and base.startswith("std::") and not dims:
                         got = self._container(lvalue, f"type = {base}", fr, loc)
@@ -419,7 +574,9 @@ class ObjectGraph:
                     if found is None:
                         self._unread[oid, name] = missing
                         continue
-                    value = self._materialize((oid, name), found, where)
+                    value = self._materialize(("obj", oid, name), found, where)
+                    if base.startswith("std::"):
+                        self._located(("obj", oid, name), lvalue)
                 self._unread.pop((oid, name), None)
                 old = known.get(name)
                 if old == value:
@@ -431,6 +588,61 @@ class ObjectGraph:
                 })
         self._queue.clear()
         self._seen.clear()
+
+    def refresh(self, key: tuple, lvalue: str, type_text: str, fr: int, loc: dict[str, int]) -> dict[str, Any] | None:
+        """Update a container recorded here from another route to it, and name it."""
+        known = self._containers.get(key)
+        if known is None:
+            return None
+        got = self._container(lvalue, f"type = {type_text}", fr, loc)
+        if got is None:
+            return {"t": "ref", "oid": known[0]}
+        where = {"lane": 0, "fr": fr, "loc": loc}
+        value = self._materialize(key, self._nest(self._container_value(*got)), where)
+        self._located(key, lvalue)
+        return value
+
+    def _nest(self, value: dict[str, Any]) -> dict[str, Any]:
+        """Rows that ``encode`` returned as lists become snapshots of their own."""
+        snap = value.get("snap")
+        if snap is None or "items" not in snap:
+            return value
+        return {"snap": {**snap, "items": [self._nest(v) for v in snap["items"]]}}
+
+    def _hold(self, fr: int, type_name: str, lvalue: str) -> None:
+        found = _ADDRESS.search(self._evaluate(f"&({lvalue})") or "")
+        size = self._evaluate(f"sizeof({lvalue})")
+        if found and size and size.isdigit():
+            self._held.setdefault(fr, {})[type_name, int(found[0], 16)] = int(size)
+
+    def retire(self, fr: int) -> None:
+        """A frame has ended: what it held by value is gone, and its address is free."""
+        for (_, start), size in self._held.pop(fr, {}).items():
+            for key in [k for k in self._objects if start <= k[1] < start + size]:
+                self._drop(key)
+        for key in [k for k in self._containers if k[:2] == ("fr", fr)]:
+            del self._containers[key]
+        for key in [k for k in self._bound if k[0] == fr]:
+            del self._bound[key]
+
+    def retire_range(self, low: int, high: int) -> None:
+        """A frame's stack is gone: so is every object in it, however it was reached."""
+        for key in [k for k in self._objects if low <= k[1] < high]:
+            self._drop(key)
+
+    def _drop(self, key: tuple[str, int]) -> None:
+        oid, _ = self._objects.pop(key)
+        self._forget_places(oid)
+        for held in [k for k in self._containers if k[:2] == ("obj", oid)]:
+            del self._containers[held]
+        for unread in [k for k in self._unread if k[0] == oid]:
+            del self._unread[unread]
+
+    def bound(self, fr: int, name: str) -> bool:
+        return (fr, name) in self._bound
+
+    def live_keys(self) -> set:
+        return set(self._containers)
 
     def returned_object(self, type_name: str, lvalue: str, fr: int, loc: dict[str, int]) -> dict[str, Any] | None:
         """An object returned by value, or None unless every member of it can be read."""

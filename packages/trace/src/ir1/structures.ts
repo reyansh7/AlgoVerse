@@ -3,23 +3,37 @@
  * which recognised structures (ADR-0016) get a panel, and the sentence for
  * each recognised op, read from REPLAYED state. Layout lives in engine/.
  */
-import { display, type ObjState, type State } from "./replay";
+import { display, type State } from "./replay";
+import { nodeLabel } from "./engine/layout";
 import type { IrEvent, Value } from "./types";
-import type { Recognition, SemanticOpV1, StructureKind, OpTarget } from "./recognize";
+import { STR_CELL, type Recognition, type SemanticOpV1, type StructureKind, type OpTarget } from "./recognize";
 
 export type PanelKind = "array" | "stack" | "queue" | "heap" | "matrix" | "linked_list" | "tree" | "string" | "set" | "map";
 export interface OpRef {
   op: string; p: "inferred" | "annotated"; basis: "observed" | "reconstructed"; confidence: number;
   evidence: number[]; why: string; structure?: StructureKind;
+  decision?: SemanticOpV1["decision"];
+  targets?: OpTarget[];
 }
 
 const DRAWN: ReadonlySet<StructureKind> = new Set(["heap", "linked_list", "tree", "stack", "queue", "matrix", "array", "string", "set", "map"]);
 const SPECIAL: ReadonlySet<StructureKind> = new Set(["heap", "linked_list", "tree", "stack", "queue", "matrix"]);
 const PREFERRED: ReadonlySet<StructureKind> = new Set(["heap", "linked_list", "tree", "stack", "queue", "matrix", "string", "set", "map"]);
 
-export const opRef = (o: SemanticOpV1): OpRef => ({ op: o.op, p: o.p, basis: o.basis, confidence: o.confidence, evidence: o.evidence, why: o.why, structure: o.structure });
+export const opRef = (o: SemanticOpV1): OpRef => ({ op: o.op, p: o.p, basis: o.basis, confidence: o.confidence, evidence: o.evidence, why: o.why, structure: o.structure, decision: o.decision, targets: o.targets });
 
 /** Frame arguments that are strings: enough to draw a text panel without a recognised string oid. */
+/** The one local variable that holds object `oid`, innermost call first; undefined when none does or several different names do. */
+function holderName(s: State, oid: number): string | undefined {
+  // The innermost few calls: a name from further out would be a different variable of a different call.
+  for (let i = s.frames.length - 1; i >= Math.max(0, s.frames.length - 3); i--) {
+    const names = Object.entries(s.frames[i].locals).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n);
+    if (names.length === 1) return names[0];
+    if (names.length > 1) return undefined;
+  }
+  return undefined;
+}
+
 export function streamHasString(events: IrEvent[]): boolean {
   for (const e of events) {
     if (e.k !== "frame.enter") continue;
@@ -36,7 +50,7 @@ export function streamHasString(events: IrEvent[]): boolean {
  */
 export function wantsStructureScene(rec: Recognition): boolean {
   const special = rec.structures.filter((s) => SPECIAL.has(s.kind));
-  const actingOnSpecial = rec.ops.some((o) => o.op !== "read" && special.some((s) => s.oids.length && touches(o, s.oids)));
+  const actingOnSpecial = rec.ops.some((o) => o.op !== "read" && special.some((s) => s.oids.length && (touches(o, s.oids) || touches(o, s.parts ?? []))));
   const acting = rec.ops.filter((o) => o.op !== "read" && o.targets.length > 0);
   const panels = choosePanels(rec);
   const legacy = panels.filter((p) => p.kind !== "string" && p.kind !== "set" && p.kind !== "map");
@@ -44,7 +58,8 @@ export function wantsStructureScene(rec: Recognition): boolean {
   // Legacy specialised panels keep the original coverage rule, and a newly drawn
   // map/set panel must not raise coverage enough to steal a generic object scene.
   if (actingOnSpecial) {
-    const covered = acting.filter((o) => legacy.some((p) => touches(o, p.oids))).length;
+    const parts = rec.structures.flatMap((s) => s.parts ?? []);
+    const covered = acting.filter((o) => touches(o, parts) || legacy.some((p) => touches(o, p.oids))).length;
     return acting.length > 0 && covered / acting.length >= 0.5;
   }
   // A tree or list that is only read (or only received as input) still has a shape to draw.
@@ -129,11 +144,6 @@ function short(state: State, v: Value | undefined, seen?: Set<number>): string {
   return s.length > 10 ? s.slice(0, 9) + "…" : s;
 }
 /** A node's caption: its first scalar field, in attribute order. */
-function nodeLabel(state: State, o: ObjState): string {
-  for (const [, v] of o.entries) if (v.t !== "ref" && v.t !== "none") return short(state, v);
-  for (const [, v] of o.entries) if (v.t === "ref" && state.objects.get(v.oid)?.kind === "tuple") return short(state, v);
-  return o.type.name;
-}
 function vkey(v: Value): string {
   if (v.t === "ref") return `ref:${v.oid}`;
   if (v.t === "int" || v.t === "float") return `${v.t}:${"v" in v ? v.v : v.s}`;
@@ -179,6 +189,15 @@ function oneEntryChange(prev: [Value, Value][] | undefined, next: [Value, Value]
   return undefined;
 }
 
+/** Longest string in the topmost frame that has one. Character reads are recorded against that text. */
+function drawnText(s: State): string {
+  for (let i = s.frames.length - 1; i >= 0; i--) {
+    let best = "";
+    for (const v of Object.values(s.frames[i].locals)) if (v.t === "str" && !("trunc" in v && v.trunc) && v.v.length > best.length) best = v.v;
+    if (best) return best;
+  }
+  return "";
+}
 function listItems(st: State, oid: number | undefined): Value[] | undefined {
   if (oid === undefined) return undefined;
   const o = st.objects.get(oid);
@@ -192,6 +211,10 @@ const LABEL: Record<string, string> = {
 };
 
 export function describe(o: SemanticOpV1, s: State, before: State): { sentence: string; label: string } {
+  if (o.why.startsWith("selection kept ") || o.why.startsWith("selection updated ")) {
+    const kept = o.why.startsWith("selection kept ");
+    return { label: kept ? "Keep" : "Update", sentence: o.why.slice(kept ? "selection kept ".length : "selection updated ".length) };
+  }
   const label = LABEL[o.op] ?? o.op;
   const t0: OpTarget | undefined = o.targets[0];
   const t1: OpTarget | undefined = o.targets[1];
@@ -206,6 +229,12 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       return { label, sentence: "Swap two values" };
     }
     case "compare": {
+      if (o.decision) {
+        const { expression, operands, outcome, effect } = o.decision;
+        const action = effect === "continue" ? "skip this iteration" : effect === "skip branch" ? "run the next statement" : effect;
+        const subject = t0?.path?.length === 2 && !t1 ? `Cell [${idx}][${t0.path[1]}]` : `Compare ${expression}`;
+        return { label, sentence: `${subject} · ${operands} — ${outcome}${action ? " → " + action : ""}` };
+      }
       const m = /(?:agrees with|operands of) (.*?) evaluated on replayed state(?: · (.+?) · (match|differ))?$/.exec(o.why);
       if (!m) return { label, sentence: "Compare two values" };
       const expr = m[1].trim();
@@ -230,7 +259,11 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         const which = o.why.includes("max-heap") ? "max-heap" : o.why.includes("min-heap") ? "min-heap" : "heap";
         return { label: "Insert", sentence: `Insert ${shown} into the ${which}` };
       }
-      const where = o.op === "push" ? "onto the top" : o.op === "enqueue" ? "at the back" : idx !== undefined ? `at position ${idx}` : changed ? `at position ${changed.at}` : "";
+      const name = Object.entries(s.frames.find((f) => f.fr === o.fr)?.locals ?? {}).find(([, value]) => refOid(value) === t0?.oid)?.[0];
+      const pos = idx ?? changed?.at;
+      if (name && pos !== undefined && o.op === "insert") return { label, sentence: `Insert ${shown} into ${name}[${pos}]` };
+      const side = /\b(?:at|from) the (front|back) of a FIFO/.exec(o.why)?.[1];
+      const where = o.op === "push" ? "onto the top" : o.op === "enqueue" ? (side ? `at the ${side}` : "") : idx !== undefined ? `at position ${idx}` : changed ? `at position ${changed.at}` : "";
       return { label, sentence: `${label} ${shown}${where ? " " + where : ""}` };
     }
     case "pop": case "dequeue": case "delete": {
@@ -243,7 +276,8 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         }
       }
       const changed = idx === undefined ? oneListChange(prev?.items, obj?.kind === "list" ? obj.items : undefined) : undefined;
-      const v = idx !== undefined ? prev?.items[idx] : changed?.v ?? (o.op === "pop" ? prev?.items[prev.items.length - 1] : o.op === "dequeue" ? prev?.items[0] : undefined);
+      const side = /\bfrom the (front|back) of a FIFO/.exec(o.why)?.[1];
+      const v = idx !== undefined ? prev?.items[idx] : changed?.v ?? (o.op === "pop" || side === "back" ? prev?.items[prev.items.length - 1] : side === "front" ? prev?.items[0] : undefined);
       const shown = v ? short(before, v) : "a value";
       if (o.structure === "heap") {
         const pulled = /^extracted (.+) from a (min-heap|max-heap|heap);/.exec(o.why);
@@ -255,11 +289,18 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         if (changed && head && vkey(changed.v) === vkey(head)) return { label: "Extract", sentence: `Extract ${short(before, changed.v)} from the ${which}` };
         return { label: "Remove", sentence: `Remove ${shown} from the ${which}` };
       }
-      const where = o.op === "pop" ? " from the top" : o.op === "dequeue" ? " from the front" : "";
+      const where = o.op === "pop" ? " from the top" : o.op === "dequeue" && side ? ` from the ${side}` : "";
       return { label, sentence: `${label} ${shown}${where}` };
     }
     case "read": {
+      if (t0?.oid === STR_CELL && typeof idx === "number") {
+        const text = drawnText(s);
+        const ch = idx >= 0 && idx < text.length ? text[idx] : undefined;
+        return { label: "Read", sentence: ch !== undefined ? `Read character ${idx} '${ch}'` : `Read character ${idx}` };
+      }
       const v = t0 && idx !== undefined ? at(s, t0.oid, idx) : undefined;
+      if (v?.t === "ref" && t0?.path?.length === 1 && s.objects.get(v.oid)?.kind === "list")
+        return { label: "Read row", sentence: `Read row ${idx} = ${short(s, v)}` };
       if (t0 && typeof t0.path?.[0] === "number" && typeof t0.path?.[1] === "number") {
         const row = s.objects.get(refOid(s.objects.get(t0.oid)?.items[t0.path[0]]) ?? -1);
         return { label: "Read", sentence: `Read cell [${t0.path[0]}][${t0.path[1]}] = ${short(s, row?.items[t0.path[1]])}` };
@@ -274,9 +315,12 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         const owner = s.objects.get(t0.oid);
         const en = owner?.kind === "object" ? owner.entries.find((e) => e[0].t === "str" && e[0].v === name) : undefined;
         const who = owner?.kind === "object" ? nodeLabel(s, owner) : "object";
-        return { label: "Read", sentence: `Read ${who}.${name}${en ? " = " + short(s, en[1]) : ""}` };
+        // A collection too big to write inline is named, not shown as a placeholder.
+        const shown = en ? short(s, en[1]) : "";
+        const value = en && shown !== "{…}" && shown !== "[…]" ? " = " + shown : "";
+        return { label: "Read", sentence: `Read ${who}.${name}${value}` };
       }
-      return { label: "Read", sentence: idx !== undefined ? `Read slot ${idx} = ${short(s, v)}` : "Read a value" };
+      return { label: "Read", sentence: idx !== undefined ? `Read ${t0 && holderName(s, t0.oid) ? `${holderName(s, t0.oid)}[${idx}]` : `slot ${idx}`} = ${short(s, v)}` : "Read a value" };
     }
     case "cell_update": {
       const r = t0?.path?.[0], c = t0?.path?.[1];
@@ -288,10 +332,16 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
     }
     case "write": case "relax": {
       if (o.why === "the list is arranged into a min-heap") return { label: "Build heap", sentence: "Arrange the list into a min-heap" };
-      if (o.why === "the dict contents are replaced" && t0) {
-        const delta = oneEntryChange(before.objects.get(t0.oid)?.entries, s.objects.get(t0.oid)?.entries);
+      if (t0 && (o.why === "the dict contents are replaced" || o.why === "an existing key is overwritten" || o.why === "a new key is added")) {
+        const prevEntries = before.objects.get(t0.oid)?.entries;
+        const nextEntries = s.objects.get(t0.oid)?.entries;
+        const delta = oneEntryChange(prevEntries, nextEntries);
         if (delta?.kind === "add" && delta.val) return { label: "Insert", sentence: `Insert ${short(s, delta.key)} = ${short(s, delta.val)}` };
-        if (delta?.kind === "set" && delta.val) return { label: "Set", sentence: `Set ${short(s, delta.key)} to ${short(s, delta.val)}` };
+        if (delta?.kind === "set" && delta.val) {
+          const old = prevEntries?.find((en) => vkey(en[0]) === vkey(delta.key))?.[1];
+          const from = old ? ` from ${short(before, old)}` : "";
+          return { label: "Set", sentence: `Set ${short(s, delta.key)}${from} to ${short(s, delta.val)}` };
+        }
         if (delta?.kind === "del") return { label: "Delete", sentence: `Delete ${short(before, delta.key)}` };
       }
       const v = idx !== undefined ? at(s, t0!.oid, idx) : undefined;
@@ -303,7 +353,17 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         const en = owner.entries.find((e) => e[0].t === "str" && e[0].v === name);
         if (en) return { label, sentence: `${verb} ${nodeLabel(s, owner)}.${name} to ${short(s, en[1])}` };
       }
-      return { label, sentence: idx !== undefined ? `${verb} slot ${idx} to ${short(s, v)}` : `${verb} a value` };
+      if (idx !== undefined) return { label, sentence: `${verb} ${t0 && holderName(s, t0.oid) ? `${holderName(s, t0.oid)}[${idx}]` : `slot ${idx}`} to ${short(s, v)}` };
+      // A whole-list write (a C++ vector reported as one replace) that changed exactly one slot is that slot's write.
+      const was = t0 ? before.objects.get(t0.oid)?.items : undefined, now = t0 ? s.objects.get(t0.oid)?.items : undefined;
+      if (t0 && was && now && was.length === now.length) {
+        const changed = now.flatMap((x, i) => (JSON.stringify(x) === JSON.stringify(was[i]) ? [] : [i]));
+        if (changed.length === 1) {
+          const who = holderName(s, t0.oid);
+          return { label, sentence: `${verb} ${who ? `${who}[${changed[0]}]` : `slot ${changed[0]}`} to ${short(s, now[changed[0]])}` };
+        }
+      }
+      return { label, sentence: `${verb} a value` };
     }
     case "visit": {
       const k = t0?.path?.[0];

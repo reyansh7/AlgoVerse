@@ -1,0 +1,18 @@
+{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"c1ce0ddc-91be-4dd5-a134-f8512d92f709","created":"2026-12-16T16:07:12+05:30","producer":{"lang":"java","runtime":"Java 26.0.2","adapter":"algoverse-java","adapter_version":"0.2.0b1","backend":"jdi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions","loc:statement"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"Main.java"}
+{"seq":1,"k":"source","t":60871200,"p":"observed","fid":1,"path":"/workspace/owner/Main.java","sha256":"599117847b8db693b6f84b1999d8f3d4fd2483a5ebe3a7e273cd02d14f8c7c7f","lang":"java","text":"public class Main {\n    public static void main(String[] args) {\n        int[] a = {1, 2, 3, 4};\n        int k = 0;\n        if (a[k - 1] > 0) {\n            k = 1;\n        }\n    }\n}\n"}
+{"seq":2,"k":"checkpoint","t":61004900,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":3,"k":"lane.start","t":61049800,"p":"observed","lane":0,"kind":"main","name":"main"}
+{"seq":4,"k":"obj.new","t":208501900,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":3},"oid":1,"gen":1,"type":{"name":"java.lang.String[]","kind":"list"},"snap":{"kind":"list","items":[],"len":0},"x":{"attribution":{"observedAt":{"f":1,"l":3},"status":"unknown","evidence":[]}}}
+{"seq":5,"k":"frame.enter","t":209273800,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":3},"args":[{"name":"args","v":{"t":"ref","oid":1}}],"loc":{"f":1,"l":3}}
+{"seq":6,"k":"var.set","t":219046800,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":3},"scope":"local","name":"args","v":{"t":"ref","oid":1}}
+{"seq":7,"k":"line","t":219153800,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":3}}
+{"seq":8,"k":"obj.new","t":221261300,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":3},"oid":2,"gen":1,"type":{"name":"int[]","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":1},{"t":"int","v":2},{"t":"int","v":3},{"t":"int","v":4}],"len":4},"x":{"attribution":{"observedAt":{"f":1,"l":4},"status":"unknown","evidence":[]}}}
+{"seq":9,"k":"var.set","t":221354000,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":3},"scope":"local","name":"a","v":{"t":"ref","oid":2}}
+{"seq":10,"k":"line","t":221379900,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":4}}
+{"seq":11,"k":"var.set","t":223468200,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":4},"scope":"local","name":"k","v":{"t":"int","v":0}}
+{"seq":12,"k":"line","t":223529600,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":5}}
+{"seq":13,"k":"exc.raise","t":229039400,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":5},"exc":{"type":"ArrayIndexOutOfBoundsException","msg":"Index -1 out of bounds for length 4"}}
+{"seq":14,"k":"frame.exit","t":233064000,"p":"observed","lane":0,"fr":1,"how":"unwind"}
+{"seq":15,"k":"lane.end","t":233095400,"p":"observed","lane":0}
+{"seq":16,"k":"x-io","t":439426800,"p":"observed","stream":"stderr","text":"Exception in thread \"main\" java.lang.ArrayIndexOutOfBoundsException: Index -1 out of bounds for length 4\r\n\tat Main.main(Main.java:5)\r\n","bytes":134}
+{"seq":17,"k":"session.end","t":439426800,"p":"observed","outcome":"exception","complete":true,"events":18,"dropped":0,"exit_code":1}

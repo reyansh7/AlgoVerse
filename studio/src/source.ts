@@ -1,12 +1,28 @@
 /**
  * Where events come from: the local hub (SSE over fetch so the token travels in
  * a header, never a query string; resumes with Last-Event-ID) or a dropped
- * .avtrace file. The token arrives in the URL fragment, is moved to
- * sessionStorage for this tab and stripped from the address bar.
+ * .avtrace file. A token in the URL fragment is moved to sessionStorage for
+ * this tab and stripped from the address bar; a one-time launch code stays
+ * there until the hub has answered for it, so a reload cannot lose it.
  */
-export type LinkStatus = "idle" | "connecting" | "live" | "reconnecting" | "complete" | "offline" | "denied" | "file";
+export type LinkStatus = "idle" | "connecting" | "live" | "reconnecting" | "complete" | "offline" | "unreachable" | "denied" | "file";
+
+/** A failed fetch with no HTTP status: nothing is listening. A 404 is the hub, not this. */
+export function isUnreachable(err: unknown): boolean {
+  if (err instanceof TypeError) return true;
+  const msg = err instanceof Error ? err.message : "";
+  return /failed to fetch|networkerror|econnrefused|fetch failed/i.test(msg);
+}
 
 export interface HubParams { session: string | null; token: string | null; code: string | null }
+
+/** Remove a secret from the address bar, leaving the rest of the fragment. */
+function strip(key: "token" | "code") {
+  const h = new URLSearchParams(location.hash.replace(/^#/, ""));
+  if (!h.has(key)) return;
+  h.delete(key);
+  history.replaceState(null, "", `${location.pathname}${location.search}${h.toString() ? "#" + h : ""}`);
+}
 
 export function readParams(): HubParams {
   const h = new URLSearchParams(location.hash.replace(/^#/, ""));
@@ -26,11 +42,7 @@ export function readParams(): HubParams {
       token = null;
     }
   }
-  if (h.has("token") || h.has("code")) {
-    const keep = new URLSearchParams();
-    if (session) keep.set("session", session);
-    history.replaceState(null, "", `${location.pathname}${location.search}${keep.toString() ? "#" + keep : ""}`);
-  }
+  if (h.has("token")) strip("token");
   if (!session) session = null;
   return { session, token, code };
 }
@@ -40,13 +52,17 @@ export function readParams(): HubParams {
 export async function redeemCode(code: string, held: string | null): Promise<string | null> {
   try {
     const r = await fetch("/v1/redeem", { method: "POST", body: code, headers: { "Content-Type": "text/plain" }, cache: "no-store" });
-    if (!r.ok) return held;
+    if (!r.ok) {
+      strip("code"); // refused: spent or expired, and of no further use
+      return held;
+    }
     const token = String((await r.json()).token);
     try {
       sessionStorage.setItem("algoverse.token", token);
     } catch {
       /* storage disabled: keep in memory */
     }
+    strip("code");
     return token;
   } catch {
     return held;
@@ -85,10 +101,7 @@ export async function follow(
         onStatus("denied");
         return;
       }
-      if (res.status === 404) {
-        onStatus("connecting");
-        throw new Error("HTTP 404");
-      }
+      if (res.status === 404) throw new Error("HTTP 404");
       if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
       onStatus("live");
       failures = 0;
@@ -138,11 +151,14 @@ export async function follow(
         }
       }
       throw new Error("stream closed");
-    } catch {
+    } catch (err) {
       if (signal.aborted) return;
       failures++;
-      onStatus(failures > 40 ? "offline" : failures > 3 ? "reconnecting" : "connecting");
-      if (failures > 40) return;
+      const missing = err instanceof Error && err.message === "HTTP 404";
+      if (isUnreachable(err)) onStatus("unreachable");
+      else if (missing) onStatus(failures > 8 ? "offline" : "reconnecting");
+      else onStatus(failures > 40 ? "offline" : failures > 3 ? "reconnecting" : "connecting");
+      if ((isUnreachable(err) && failures > 8) || failures > 40 || (missing && failures > 8)) return;
       await new Promise((r) => setTimeout(r, Math.min(1500, 100 * failures)));
     }
   }

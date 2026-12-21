@@ -6,6 +6,7 @@
  * (backward = the same transition with t running 1 -> 0).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { stepIndexAt } from "../../packages/trace/src/ir1/scene";
 
 export const SPEEDS = [0.5, 1, 1.5, 2, 4] as const;
 const STEP_MS = 1100;
@@ -146,13 +147,13 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
     setPlaying(false);
     target.current = null;
     phase.current = 0;
-    commit(Math.round(pRef.current));
+    commit(stepIndexAt({ length: nRef.current }, pRef.current));
   }, []);
   const play = useCallback(() => {
     target.current = null;
     phase.current = 0;
-    if (Math.floor(pRef.current) >= nRef.current - 1) commit(0);
-    else commit(Math.floor(pRef.current));
+    const at = stepIndexAt({ length: nRef.current }, pRef.current);
+    commit(at >= nRef.current - 1 ? 0 : at);
     playRef.current = true;
     setPlaying(true);
   }, []);
@@ -162,13 +163,14 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
     setPlaying(false);
     phase.current = 0;
     const max = Math.max(0, nRef.current - 1);
-    const from = target.current ?? pRef.current;
-    const to = d > 0 ? Math.min(max, Math.floor(from + 1e-9) + 1) : Math.max(0, Math.ceil(from - 1e-9) - 1);
-    target.current = to;
+    const from = target.current ?? stepIndexAt({ length: nRef.current }, pRef.current);
+    target.current = Math.max(0, Math.min(max, from + d));
   };
   const next = useCallback(() => step(1), []);
   const prev = useCallback(() => step(-1), []);
   const seek = useCallback((i: number) => {
+    playRef.current = false;
+    setPlaying(false);
     target.current = null;
     phase.current = 0;
     commit(Math.max(0, Math.min(nRef.current - 1, Math.round(i))));

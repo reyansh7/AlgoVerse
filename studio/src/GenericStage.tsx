@@ -17,7 +17,17 @@ import { SeriesStrip } from "./SeriesStrip";
 type Mut = IrEvent & { k: "obj.mut" };
 
 export function GenericStage({ view, cursors = [], series = [] }: { view: StateView | null; cursors?: string[]; series?: NumSeries[] }) {
-  if (!view) return <div className="generic-stage muted">Loading state…</div>;
+  // Honest placeholder only: data-meaningful stays 0 until real trace values/ops appear.
+  // Latency gates must not treat this chip as first-drawn marks.
+  if (!view) {
+    return (
+      <div className="gx" data-testid="generic-stage" data-meaningful="0">
+        <div className="gx-vars" aria-label="Variables">
+          <span className="gx-var" data-placeholder="true"><span className="gx-var-name">…</span><span className="gx-var-val">loading</span></span>
+        </div>
+      </div>
+    );
+  }
   const top = view.frames[view.frames.length - 1] ?? null;
   const objs = new Map(view.objects);
   const mut = view.evidence.find((e) => e.k === "obj.mut") as Mut | undefined;
@@ -32,7 +42,16 @@ export function GenericStage({ view, cursors = [], series = [] }: { view: StateV
   const containers = locals.filter(([, v]) => v.t === "ref" && objs.has(v.oid));
   const scalars = locals.filter(([, v]) => v.t !== "ref");
   if (!top) {
-    return <div className="generic-stage muted">{view.returned ? "The function has returned." : "Waiting for the call."}</div>;
+    return (
+      <div className="gx" data-testid="generic-stage" data-meaningful="0">
+        <div className="gx-vars" aria-label="Variables">
+          <span className="gx-var" data-placeholder="true">
+            <span className="gx-var-name">status</span>
+            <span className="gx-var-val">{view.returned ? "returned" : "waiting"}</span>
+          </span>
+        </div>
+      </div>
+    );
   }
   const keyed = (v: Value) => { const k = objs.get((v as { oid: number }).oid)!.kind; return k === "dict" || k === "object"; };
   const seqs = containers.filter(([, v]) => !keyed(v));
@@ -43,8 +62,11 @@ export function GenericStage({ view, cursors = [], series = [] }: { view: StateV
     const v = top.locals[name];
     if (v && v.t === "int") { const n = "v" in v ? v.v : Number(v.s); (curAt.get(n) ?? curAt.set(n, []).get(n)!).push(name); }
   }
+  const empty = seqs.length === 0 && maps.length === 0 && scalars.length === 0 && series.length === 0;
+  // Meaningful = evidence-backed values or container tiles from the trace (not placeholders).
+  const meaningful = seqs.length > 0 || maps.length > 0 || scalars.length > 0 || series.length > 0 || !!mut || !!setVar;
   return (
-    <div className="gx" data-testid="generic-stage">
+    <div className="gx" data-testid="generic-stage" data-meaningful={meaningful ? "1" : "0"}>
       {view.returned && <div className="gx-returned">final state · the function has returned</div>}
       <div className="gx-structs">
         {seqs.length > 0 && (
@@ -63,14 +85,20 @@ export function GenericStage({ view, cursors = [], series = [] }: { view: StateV
         )}
       </div>
       {series.length > 0 && seqs.length === 0 && maps.length === 0 && <SeriesStrip series={series} seq={view.seq} />}
-      {scalars.length > 0 && (
+      {(scalars.length > 0 || empty) && (
         <div className="gx-vars" aria-label="Variables">
           {scalars.map(([k, v]) => (
-            <span key={k} className={`gx-var ${setVar?.name === k ? "hot" : ""}`} data-var={k}>
+            <span key={k} className={`gx-var ${setVar?.name === k ? "hot" : ""}`} data-var={k} data-evidence="1">
               <span className="gx-var-name">{k}</span>
               <span key={valueKey(v)} className="gx-var-val">{display(v)}</span>
             </span>
           ))}
+          {empty && (
+            <span className="gx-var" data-placeholder="true">
+              <span className="gx-var-name">…</span>
+              <span className="gx-var-val">running</span>
+            </span>
+          )}
         </div>
       )}
     </div>

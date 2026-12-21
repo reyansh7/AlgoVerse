@@ -30,6 +30,8 @@ class OutputCapture:
         self._parts: dict[str, list[bytes]] = {s: [] for s in STREAMS}
         self._kept: dict[str, int] = {s: 0 for s in STREAMS}
         self._total: dict[str, int] = {s: 0 for s in STREAMS}
+        # Set when the program started another process while this capture was installed.
+        self.child_process = False
 
     def feed(self, stream: str, data: bytes | str) -> None:
         if not data:
@@ -66,6 +68,12 @@ class OutputCapture:
 
     def write_to(self, add: Callable[[str, str, dict[str, Any]], Any]) -> None:
         """Append the ``x-io`` events (and a gap if a stream was cut) with ``add(kind, provenance, fields)``."""
+        if self.child_process:
+            add("gap", "observed", {
+                "reason": "unsupported", "scope": "events",
+                "detail": "the program started another process; what it writes straight to the terminal "
+                          "is not in the recording's output",
+            })
         for stream in STREAMS:
             if not self._total[stream]:
                 continue
@@ -167,10 +175,34 @@ class Tee:
         return None
 
 
+_CHILD_EVENTS = frozenset({
+    "subprocess.Popen", "os.system", "os.posix_spawn", "os.spawn", "os.exec", "os.fork", "os.forkpty",
+    "os.startfile",
+})
+_watching: list[OutputCapture] = []
+_hooked = False
+
+
+def _audit(event: str, args: tuple) -> None:
+    if event in _CHILD_EVENTS:
+        for capture in _watching:
+            capture.child_process = True
+
+
 def install(capture: OutputCapture) -> tuple[Any, Any, Any, Any]:
-    """Wrap ``sys.stdout`` and ``sys.stderr``. Returns what ``uninstall`` needs."""
+    """Wrap ``sys.stdout`` and ``sys.stderr``. Returns what ``uninstall`` needs.
+
+    A child process shares the terminal, so its output never passes through the wrapper; the audit
+    hook notes that one was started, which ``write_to`` turns into a gap. The hook stays for the life
+    of the process (audit hooks cannot be removed) and does nothing while no capture is installed.
+    """
     import sys
 
+    global _hooked
+    if not _hooked:
+        sys.addaudithook(_audit)
+        _hooked = True
+    _watching.append(capture)
     out, err = sys.stdout, sys.stderr
     tee_out = Tee(out, "stdout", capture) if out is not None else None
     tee_err = Tee(err, "stderr", capture) if err is not None else None
@@ -186,6 +218,9 @@ def uninstall(token: tuple[Any, Any, Any, Any]) -> None:
     import sys
 
     out, err, tee_out, tee_err = token
+    for capture in [t._capture for t in (tee_out, tee_err) if t is not None][:1]:
+        if capture in _watching:
+            _watching.remove(capture)
     if tee_out is not None and sys.stdout is tee_out:
         sys.stdout = out
     if tee_err is not None and sys.stderr is tee_err:

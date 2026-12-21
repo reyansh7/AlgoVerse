@@ -14,7 +14,7 @@ import { ArrayStage } from "./ArrayStage";
 import { GraphStage } from "./GraphStage";
 import { EngineStage, type Renderer } from "./EngineStage";
 import { highlight } from "./highlight";
-import { nextBreak, toggleBreak } from "./breakpoints";
+import { nextBreak, scanned, scanPage, toggleBreak, type Scan } from "./breakpoints";
 import { currentLine, functionSpan } from "./functionSpan";
 import { Icon } from "./icons";
 import { GenericStage } from "./GenericStage";
@@ -45,14 +45,16 @@ function initialTheme(): Theme {
 }
 
 function useReducedMotion(): boolean {
-  const forced = new URLSearchParams(location.search).get("motion") === "reduce";
-  const [rm, setRm] = useState(() => forced || matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const motion = new URLSearchParams(location.search).get("motion");
+  const forcedReduce = motion === "reduce";
+  const forcedFull = motion === "full";
+  const [rm, setRm] = useState(() => forcedReduce || (!forcedFull && matchMedia("(prefers-reduced-motion: reduce)").matches));
   useEffect(() => {
     const mq = matchMedia("(prefers-reduced-motion: reduce)");
-    const on = () => setRm(forced || mq.matches);
+    const on = () => setRm(forcedReduce || (!forcedFull && mq.matches));
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
-  }, [forced]);
+  }, [forcedReduce, forcedFull]);
   return rm;
 }
 
@@ -61,16 +63,29 @@ const TONE_LABEL: Record<Step["tone"], string> = {
   compare: "Compare",
   swap: "Swap elements",
   write: "Write",
-  structure: "Restructure",
-  visit: "Visit node",
-  discover: "Discover node",
-  look: "Inspect edge",
-  path: "Build path",
+  structure: "Call",
+  visit: "Visit",
+  discover: "Discover",
+  look: "Read",
+  path: "Follow",
   done: "Finished",
   note: "Step",
   error: "Exception",
   gap: "Recording gap",
 };
+/** Graph steps earned these names from a recognised graph. Nothing else may use them. */
+const GRAPH_LABEL: Partial<Record<Step["tone"], string>> = {
+  look: "Inspect edge",
+  visit: "Visit node",
+  discover: "Discover node",
+  path: "Build path",
+  structure: "Restructure",
+};
+
+function operationTitle(step: Step): string {
+  if (step.scene === "graph") return GRAPH_LABEL[step.tone] ?? TONE_LABEL[step.tone];
+  return step.label || TONE_LABEL[step.tone];
+}
 
 export function App() {
   const workerRef = useRef<{ postMessage(m: ToWorker): void; terminate(): void } | null>(null);
@@ -88,6 +103,11 @@ export function App() {
   const [dragging, setDragging] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [grain, setGrain] = useState<"semantic" | "detailed" | "raw">("semantic");
+  const holdSeq = useRef<number | null>(null);
+  /** Which step to show once another page of steps arrives, counted over all pages. */
+  const holdStep = useRef<number | "last" | null>(null);
+  const scan = useRef<Scan | null>(null);
   const [workerReady, setWorkerReady] = useState(false);
   snapRef.current = snap;
   const fileRef = useRef<HTMLInputElement>(null);
@@ -169,6 +189,7 @@ export function App() {
   const loadText = useCallback((text: string) => {
     rawRef.current = text;
     setLoadError(null);
+    setGrain("semantic");
     send({ type: "reset" });
     const kind = classifyTrace(text);
     if (kind.kind === "empty") {
@@ -188,7 +209,8 @@ export function App() {
     send({ type: "lines", lines });
   }, [send]);
   const [pinned, setPinned] = useState<string[]>([]);
-  const [codeW, setCodeW] = useState(360);
+  // Wide enough that ordinary source lines do not wrap on a laptop screen.
+  const [codeW, setCodeW] = useState(() => Math.min(480, Math.max(360, Math.round(window.innerWidth * 0.32))));
   const [panelQuery, setPanelQuery] = useState("");
   const fetchScenes = useCallback(async (ver: number, steps: number[]) => {
     const r = await ask<Extract<FromWorker, { type: "scenes" }>>({ type: "scenes", id: ++reqId.current, ver, steps, pinned });
@@ -222,6 +244,11 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [workerReady, loadText]);
 
+  // Redeem at once: until then this tab holds nothing that survives a reload.
+  useEffect(() => {
+    if (params.code) redeemed.current ??= redeemCode(params.code, params.token);
+  }, [params]);
+
   // hub connection — wait for the worker so the first SSE batch is not dropped
   useEffect(() => {
     if (!workerReady) return;
@@ -248,11 +275,61 @@ export function App() {
 
   const timeline = useMemo(() => (snap ? new Timeline(snap.analysis) : null), [snap]);
   const n = timeline?.length ?? 0;
-  const complete = !!snap?.complete;
-  const autoplay = new URLSearchParams(location.search).get("autoplay") !== "0";
+  const complete = !!snap?.ended;
+  // Paused on the first step unless the link asks for playback.
+  const autoplay = new URLSearchParams(location.search).get("autoplay") === "1";
   const pb = usePlayback(n, complete, autoplay);
   const si = timeline ? stepIndexAt(timeline, pb.p) : 0;
   const step = timeline?.steps[si];
+  const pbRef = useRef(pb);
+  pbRef.current = pb;
+  // A grain change rebuilds the steps from the recording already loaded.
+  // Land on the step that covers the event the user was looking at.
+  useEffect(() => {
+    const target = holdSeq.current;
+    if (target == null || !timeline) return;
+    holdSeq.current = null;
+    let best = 0;
+    let dist = Number.POSITIVE_INFINITY;
+    timeline.steps.forEach((s, i) => {
+      const d = Math.abs(s.seq - target);
+      if (d < dist) { dist = d; best = i; }
+    });
+    pbRef.current.pause();
+    pbRef.current.seek(best);
+  }, [snap?.ver, timeline]);
+  // A very long recording is planned a page of steps at a time.
+  const page = snap?.analysis.page;
+  const first = page?.first ?? 0;
+  const verNow = useRef<number | undefined>(undefined);
+  const scanSentAt = useRef<number | undefined>(undefined);
+  const goPage = useCallback((from: number | "end", land: number | "last" | "scan") => {
+    // Any move of the user's own ends a search that was still looking.
+    if (land === "scan") scanSentAt.current = verNow.current; else scan.current = null;
+    holdStep.current = land === "scan" ? null : land;
+    pbRef.current.pause();
+    send({ type: "page", from });
+  }, [send]);
+  useEffect(() => {
+    const land = holdStep.current;
+    if (land === null || !timeline) return;
+    holdStep.current = null;
+    pbRef.current.pause();
+    pbRef.current.seek(land === "last" ? timeline.length - 1 : Math.max(0, Math.min(timeline.length - 1, land - first)));
+  }, [snap?.ver, timeline, first]);
+  const stepNext = useCallback(() => {
+    scan.current = null;
+    if (page?.next !== undefined && si >= n - 1) goPage(page.next, first + si + 1);
+    else pb.next();
+  }, [page, first, si, n, goPage, pb]);
+  const stepPrev = useCallback(() => {
+    scan.current = null;
+    // A page holds 20,000 steps; starting one short of that before this page keeps the step before it.
+    if (first > 0 && si === 0) goPage(Math.max(0, first - 19_000), first - 1);
+    else pb.prev();
+  }, [first, si, goPage, pb]);
+  const stepHome = useCallback(() => { scan.current = null; if (first > 0) goPage(0, 0); else pb.home(); }, [first, goPage, pb]);
+  const stepEnd = useCallback(() => { scan.current = null; if (page?.next !== undefined) goPage("end", "last"); else pb.end(); }, [page, goPage, pb]);
   const fault = step?.tone === "error" ? step.fault : undefined;
   const stepLines = useMemo(() => timeline?.steps.map((s) => s.line) ?? [], [timeline]);
   const shownLine = currentLine(stepLines, si);
@@ -262,12 +339,33 @@ export function App() {
     (dir: 1 | -1) => {
       if (!timeline) return;
       const at = nextBreak(stepLines, si, dir, bps);
-      if (at === null) return;
-      pb.pause();
-      pb.seek(at);
+      if (at !== null) { pb.pause(); pb.seek(at); return; }
+      // Not on this page: search the pages beyond it, one at a time.
+      const more = dir === 1 ? page?.next : first > 0 ? Math.max(0, first - 19_000) : undefined;
+      if (more === undefined || !bps.size) return;
+      scan.current = { dir, bound: dir === 1 ? first + si : first, origin: { first, at: first + si } };
+      goPage(more, "scan");
     },
-    [timeline, stepLines, si, bps, pb],
+    [timeline, stepLines, si, bps, pb, page, first, goPage],
   );
+  useEffect(() => {
+    verNow.current = snap?.ver;
+    const s = scan.current;
+    // Only a page that arrived after the request is searched, not the one still showing.
+    if (!s || !timeline || holdStep.current !== null || snap?.ver === scanSentAt.current) return;
+    const hit = scanPage(stepLines, first, s, bps);
+    if (hit !== null) { scan.current = null; pbRef.current.pause(); pbRef.current.seek(hit); return; }
+    const after = scanned(s, first, stepLines.length);
+    const more = s.dir === 1 ? page?.next : first > 0 ? Math.max(0, first - 19_000) : undefined;
+    if (more === undefined) {
+      // Nothing anywhere: go back to where the search began.
+      scan.current = null;
+      goPage(s.origin.first, s.origin.at);
+      return;
+    }
+    scan.current = after;
+    goPage(more, "scan");
+  }, [snap?.ver, timeline, stepLines, first, page, bps, goPage]);
   const lastSi = useRef(si);
   useEffect(() => {
     const moved = lastSi.current !== si;
@@ -277,9 +375,9 @@ export function App() {
   }, [si, step, bps, pb]);
 
   const frame = useMemo(() => (timeline && n ? frameAt(timeline, pb.p) : null), [timeline, n, pb.p]);
-  const lo = timeline && n ? frameAt(timeline, Math.floor(pb.p)) : null;
-  const hi = timeline && n ? frameAt(timeline, Math.min(n - 1, Math.ceil(pb.p))) : null;
-  const fade = pb.p - Math.floor(pb.p);
+  // Reduced motion shows the narrated step (si), not Math.floor(p), so the
+  // stage matches the sentence when p is between integers.
+  const lo = timeline && n ? frameAt(timeline, si) : null;
 
   const maxAbs = useMemo(() => {
     const a = snap?.analysis.array;
@@ -330,7 +428,10 @@ export function App() {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" && (e.target as HTMLInputElement).type !== "range") return;
+      if (tag === "INPUT") {
+        const type = (e.target as HTMLInputElement).type;
+        if (type !== "range" && type !== "file") return;
+      }
       if (tag === "SELECT" || tag === "TEXTAREA") return;
       if ((e.target as HTMLElement | null)?.isContentEditable) return;
       if (help && e.key !== "Escape" && e.key !== "?") return;
@@ -339,16 +440,16 @@ export function App() {
         pb.toggle();
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        pb.next();
+        stepNext();
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
-        pb.prev();
+        stepPrev();
       } else if (e.key === "Home") {
         e.preventDefault();
-        pb.home();
+        stepHome();
       } else if (e.key === "End") {
         e.preventDefault();
-        pb.end();
+        stepEnd();
       } else if ((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         runToBreak(e.key === "C" ? -1 : 1);
@@ -374,7 +475,7 @@ export function App() {
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [pb, help, focusMode, doExport, toggleFocus, runToBreak]);
+  }, [pb, help, focusMode, doExport, toggleFocus, runToBreak, stepNext, stepPrev, stepHome, stepEnd]);
 
   useEffect(() => {
     const sync = () => {
@@ -417,8 +518,9 @@ export function App() {
   }, [help]);
 
   // inspector data
-  const [stateView, setStateView] = useState<StateView | null>(null);
-  const [events, setEvents] = useState<IrEvent[]>([]);
+  const [inspection, setInspection] = useState<{ step: Step; state: StateView; events: IrEvent[] } | null>(null);
+  const current = inspection?.step === step ? inspection : null;
+  const stateView = current?.state ?? null;
   const needState = inspector || snap?.analysis.scene === "generic";
   useEffect(() => {
     if (!needState || !step) return;
@@ -427,17 +529,19 @@ export function App() {
     const t = setTimeout(async () => {
       const r = await ask<Extract<FromWorker, { type: "state" }>>({ type: "state", id, seq: step.seq, evidence: step.evidence });
       if (!live) return;
-      setStateView(r.state);
-      if (!inspector) return;
-      const ev = step.evidence.length ? step.evidence : [step.seq];
-      const e = await ask<Extract<FromWorker, { type: "events" }>>({ type: "events", id: ++reqId.current, from: Math.min(...ev) - 3, to: Math.max(...ev) + 3 });
-      if (live) setEvents(e.events);
+      setInspection({ step, state: r.state, events: [] });
+      if (!inspector || tab !== "events") return;
+      const cited = step.evidence.length ? step.evidence : [step.seq];
+      const from = Math.min(step.seq - 3, ...cited);
+      const to = Math.max(step.seq + 3, ...cited);
+      const e = await ask<Extract<FromWorker, { type: "events" }>>({ type: "events", id: ++reqId.current, from, to });
+      if (live) setInspection({ step, state: r.state, events: e.events });
     }, 0);
     return () => {
       live = false;
       clearTimeout(t);
     };
-  }, [needState, inspector, step, ask]);
+  }, [needState, inspector, tab, step, ask]);
 
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault();
@@ -451,6 +555,7 @@ export function App() {
   const file = snap?.sources.find((s) => s.fid === a?.entry?.fid)?.path?.split(/[\\/]/).pop();
   const title = !a?.entry?.name ? "Waiting for a trace" : a.entry.moduleScope && file ? file : prettyName(a.entry.name);
   const live = status === "live" && !complete;
+  const stdout = step?.tone === "done" && complete ? snap?.output?.find((o) => o.stream === "stdout") : undefined;
 
   return (
     <div
@@ -520,8 +625,8 @@ export function App() {
             <div className="panel-label">Algorithm</div>
             <Code text={src?.text} entryLine={a.entry?.line} line={shownLine} fileFid={src?.fid} error={step?.tone === "error"} bps={bps} onToggle={(l) => setBps((s) => toggleBreak(s, l))} />
             <div className="op-box" data-testid="operation">
-              <span className="op-label">Current operation</span>
-              <span className={`op-value tone-${step?.tone}`}>{step ? (((step.scene === "generic" || step.scene === "structures") && step.label) || TONE_LABEL[step.tone]) : ""}</span>
+              <span className="op-label">Current operation{shownLine ? ` · line ${shownLine}` : ""}</span>
+              <span className={`op-value tone-${step?.tone}`}>{step ? operationTitle(step) : ""}</span>
             </div>
           </section>
           <div
@@ -568,14 +673,11 @@ export function App() {
             <div className={`stage ${fault ? "has-fault" : ""}`} data-testid="stage" data-step={si} data-p={pb.p} data-fps={pb.fps ?? ""} data-line={step?.line ?? ""} data-evidence={step?.evidence.join(",") ?? ""} data-tone={step?.tone} data-prov={step?.p}>
               <div className="stage-main">
               {a.scene === "generic" ? (
-                <GenericStage view={stateView && stateView.seq === step?.seq ? stateView : null} cursors={snap?.analysis.cursors} series={snap?.analysis.series} />
+                <GenericStage view={stateView} cursors={snap?.analysis.cursors} series={snap?.analysis.series} />
               ) : a.scene === "structures" && frame?.kind === "structures" ? (
                 <EngineStage frame={frame as StructureFrame} ver={snap!.ver} fetch={fetchScenes} pinKey={pinned.join("\n")} reduced={reduced} renderer={renderer} onRenderer={onRenderer} />
-              ) : reduced && lo && hi ? (
-                <div className="xfade">
-                  <Stage f={lo} a={a} maxAbs={maxAbs} opacity={1 - fade} />
-                  {fade > 0 && <Stage f={hi} a={a} maxAbs={maxAbs} opacity={fade} />}
-                </div>
+              ) : reduced && lo ? (
+                <Stage f={lo} a={a} maxAbs={maxAbs} />
               ) : (
                 frame && <Stage f={frame} a={a} maxAbs={maxAbs} />
               )}
@@ -585,12 +687,13 @@ export function App() {
             {(a.engine?.panels.length ?? 0) > 4 && (
               <div className="pin-row" role="group" aria-label="Other structures">
                 <input className="pin-find" value={panelQuery} placeholder="Find a structure" aria-label="Find a structure" onChange={(ev) => setPanelQuery(ev.target.value)} />
-                {a.engine!.panels.filter((p) => `${p.title} ${p.caption ?? ""}`.toLowerCase().includes(panelQuery.trim().toLowerCase())).map((p) => {
-                  const on = pinned.includes(p.id);
+                {pinGroups(a.engine!.panels.filter((p) => `${p.title} ${p.caption ?? ""}`.toLowerCase().includes(panelQuery.trim().toLowerCase()))).map(({ label, ids }) => {
+                  const on = ids.some((id) => pinned.includes(id));
+                  const last = ids[ids.length - 1];
                   return (
-                    <button key={p.id} type="button" className={`pin${on ? " on" : ""}`} aria-pressed={on}
-                      onClick={() => setPinned((cur) => cur.includes(p.id) ? cur.filter((id) => id !== p.id) : [...cur, p.id].slice(-4))}>
-                      {p.caption ? `${p.title} · ${p.caption}` : p.title}
+                    <button key={label} type="button" className={`pin${on ? " on" : ""}`} aria-pressed={on}
+                      onClick={() => setPinned((cur) => on ? cur.filter((x) => !ids.includes(x)) : [...cur, last].slice(-4))}>
+                      {ids.length > 1 ? `${label} ×${ids.length}` : label}
                     </button>
                   );
                 })}
@@ -612,15 +715,38 @@ export function App() {
                   {step?.tone === "error" && <span className="err-dot" aria-hidden />}
                   {step?.sentence}
                 </p>
-                {step && <Story step={step} />}
+                {stdout?.text ? (
+                  <button className="stdout-preview" onClick={() => { setTab("output"); setInspector(true); }}>
+                    Standard output · {stdout.text.slice(0, 160)}{stdout.truncated || stdout.text.length > 160 ? "…" : ""}
+                  </button>
+                ) : step && <Story step={step} />}
               </div>
               <span className="counter" data-testid="counter">
-                Step {si + 1} <span className="of">/ {n}{live ? "+" : ""}</span>
+                Step {(first + si + 1).toLocaleString("en-US")} <span className="of">/ {(first + n).toLocaleString("en-US")}{live || page?.next !== undefined ? "+" : ""}</span>
               </span>
             </div>
-            <Scrubber p={pb.p} n={n} onSeek={pb.seek} steps={timeline.steps} />
+            <Scrubber p={si} n={n} onSeek={pb.seek} steps={timeline.steps} />
+            {page && (
+              <nav className="pager" aria-label="Pages of steps" data-testid="pager">
+                <button className="pager-btn" disabled={!first} onClick={() => goPage(Math.max(0, first - 19_000), first - 1)}>Earlier steps</button>
+                <span className="meta">This recording is long: the timeline shows steps {(first + 1).toLocaleString("en-US")} to {(first + n).toLocaleString("en-US")}.</span>
+                <button className="pager-btn" disabled={page.next === undefined} onClick={() => goPage(page.next!, page.next!)}>Later steps</button>
+              </nav>
+            )}
             <div className="controls">
               <div className="ctl-left">
+                <select className="speed" value={grain} aria-label="Timeline detail" data-testid="grain" title="Semantic groups structure operations. Detailed adds assignments, lines and branches. Raw stops on every recorded event. The program is not run again." onChange={(e) => {
+                  const next = e.target.value as "semantic" | "detailed" | "raw";
+                  if (next === grain) return;
+                  holdSeq.current = step?.seq ?? null;
+                  setGrain(next);
+                  pb.pause();
+                  send({ type: "grain", grain: next });
+                }}>
+                  <option value="semantic">Semantic</option>
+                  <option value="detailed">Detailed</option>
+                  <option value="raw">Raw events</option>
+                </select>
                 <select className="speed" value={pb.speed} onChange={(e) => pb.setSpeed(Number(e.target.value))} aria-label="Playback speed" data-testid="speed">
                   {SPEEDS.map((s) => (
                     <option key={s} value={s}>{s}×</option>
@@ -628,16 +754,16 @@ export function App() {
                 </select>
               </div>
               <div className="ctl-mid">
-                <button className="ctl" onClick={pb.home} aria-label="First step" title="First (Home)"><Icon.start /></button>
-                <button className="ctl" onClick={pb.prev} aria-label="Previous step" title="Previous (←)" data-testid="prev"><Icon.prev /></button>
+                <button className="ctl" onClick={stepHome} aria-label="First step" title="First (Home)"><Icon.start /></button>
+                <button className="ctl" onClick={stepPrev} aria-label="Previous step" title="Previous (←)" data-testid="prev"><Icon.prev /></button>
                 <button className="ctl play" onClick={pb.toggle} aria-label={pb.playing ? "Pause" : "Play"} title="Play/Pause (Space)" data-testid="play">
                   {pb.playing ? <Icon.pause /> : <Icon.play />}
                 </button>
-                <button className="ctl" onClick={pb.next} aria-label="Next step" title="Next (→)" data-testid="next"><Icon.next /></button>
-                <button className="ctl" onClick={pb.end} aria-label="Last step" title="Last (End)"><Icon.end /></button>
+                <button className="ctl" onClick={stepNext} aria-label="Next step" title="Next (→)" data-testid="next"><Icon.next /></button>
+                <button className="ctl" onClick={stepEnd} aria-label="Last step" title="Last (End)"><Icon.end /></button>
               </div>
               <div className="ctl-right">
-                <span className="meta">{snap!.received.toLocaleString()} events{a.gaps ? ` · ${a.gaps} gap${a.gaps > 1 ? "s" : ""}` : ""}</span>
+                <span className="meta" title="A step can group several recorded events. Raw events stops on each one. Open Evidence to inspect the inputs.">{step && !a.legacy ? `Event ${step.seq}${step.evidence.length > 1 ? ` · ${step.evidence.length} events in this step` : ""} · ` : ""}{snap!.received.toLocaleString()} events{a.gaps ? ` · ${a.gaps} gap${a.gaps > 1 ? "s" : ""}` : ""}{!complete || !a.complete ? ` · ${recordingNote(a)}` : ""}</span>
               </div>
             </div>
           </section>
@@ -660,11 +786,11 @@ export function App() {
               </div>
               <div className="tab-body">
                 {tab === "diag" && snap && <Diagnostics snap={snap} fault={fault} />}
-                {tab === "output" && <OutputPanel output={snap?.output} complete={!!snap?.complete} />}
+                {tab === "output" && <OutputPanel output={snap?.output} complete={!!snap?.ended} />}
                 {tab === "vars" && <Vars view={stateView} />}
                 {tab === "step" && step && <Evidence step={step} events={stateView?.evidence ?? []} />}
                 {tab === "stack" && <Stack view={stateView} />}
-                {tab === "events" && <Events events={events} evidence={step?.evidence ?? []} />}
+                {tab === "events" && <Events events={current?.events ?? []} evidence={step?.evidence ?? []} />}
               </div>
             </div>
           )}
@@ -731,6 +857,34 @@ function prettyName(n: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** One pin per distinct name: the calls of a recursive function each make a panel of the same name. */
+function pinGroups(panels: { id: string; title: string; caption?: string }[]): { label: string; ids: string[] }[] {
+  const groups = new Map<string, { label: string; ids: string[] }>();
+  for (const p of panels) {
+    const label = p.caption ? `${p.title} · ${p.caption}` : p.title;
+    const g = groups.get(label);
+    if (g) g.ids.push(p.id); else groups.set(label, { label, ids: [p.id] });
+  }
+  return [...groups.values()];
+}
+
+const STOPPED: Record<string, string> = {
+  execution_timeout: "the program timed out and was stopped",
+  time_budget: "recording hit its time budget",
+  event_limit: "recording hit its event limit",
+  tracer_error: "the tracer reported an error",
+  unsupported: "some values could not be recorded",
+  detached: "the debugger detached",
+};
+
+/** Says apart what happened to the recording and what happened to the program. */
+function recordingNote(a: { recording?: { termination?: string; executionContinued?: boolean } }): string {
+  const t = a.recording?.termination;
+  if (!t) return "incomplete";
+  const why = STOPPED[t] ?? "recording is incomplete";
+  return a.recording?.executionContinued ? `incomplete: ${why}; the program kept running` : `incomplete: ${why}`;
+}
+
 function statusText(s: LinkStatus, complete: boolean, snap: Snapshot | null): string {
   if (s === "file") return "Local file";
   if (complete) return "Local session";
@@ -738,12 +892,15 @@ function statusText(s: LinkStatus, complete: boolean, snap: Snapshot | null): st
   if (s === "connecting") return "Connecting";
   if (s === "reconnecting") return "Reconnecting";
   if (s === "denied") return "Not authorised";
+  if (s === "unreachable") return "Hub not running";
   if (s === "offline") return "Hub offline";
   return "Local session";
 }
 function statusTitle(s: LinkStatus, complete: boolean): string {
-  if (complete) return "Program finished; the full trace is loaded.";
+  if (complete) return "Program finished; the recording is loaded.";
   if (s === "live") return "Receiving events from the running program.";
+  if (s === "unreachable") return "This page cannot reach AlgoVerse. The hub for this window has exited.";
+  if (s === "connecting") return "Opening the connection. Not connected yet.";
   return s;
 }
 
@@ -828,17 +985,21 @@ function Empty({ status, hasToken, dragging, onOpen }: { status: LinkStatus; has
     ? "Open a trace"
     : status === "denied"
       ? "This link has expired"
-      : status === "offline"
-        ? "The local hub is offline"
+      : status === "unreachable"
+        ? "AlgoVerse is not running"
+        : status === "offline"
+        ? "This recording is gone"
         : "Waiting for your program";
   const detail = !hasToken
     ? "Run a function decorated with @trace, or open an .avtrace or legacy v0.x JSON file."
     : status === "denied"
-      ? "Run your program again to get a fresh link."
-      : status === "offline"
-        ? "The program finished before Studio could connect, or the hub exited. Run the traced function again."
+      ? "This link was already used or it belongs to an older run. Run the program again; a new window opens."
+      : status === "unreachable"
+        ? "Nothing is listening at this address, so this window is from a run that has exited. Run the program again, or open the saved .avtrace file."
+        : status === "offline"
+        ? "The hub is up, but it no longer has this recording. Run the program again, or open the saved .avtrace file."
         : status === "connecting" || status === "reconnecting"
-          ? "Connected to the local hub. The first animation appears as soon as events arrive."
+          ? "Reaching the local hub. The first animation appears once events arrive."
           : "The first step appears here as soon as your traced function starts.";
   return (
     <main className={`empty ${dragging ? "drag" : ""}`}>
@@ -870,7 +1031,7 @@ function Code({ text, entryLine, line, fileFid, error, bps, onToggle }: { text?:
       const delta = el.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 2 + el.clientHeight / 2;
       const top = Math.max(0, box.scrollTop + delta);
       if (Math.abs(delta) < 2) return;
-      box.scrollTo({ top, behavior: "smooth" });
+      box.scrollTop = top;
     };
     center();
     const id = requestAnimationFrame(center);
@@ -913,6 +1074,7 @@ function Evidence({ step, events }: { step: Step; events: IrEvent[] }) {
               <div key={q} className="rop">
                 <b>{o.op}</b> <span className={`pbadge ${o.p}`}>{o.p}</span> <span className="muted">basis {o.basis} · {Math.round(o.confidence * 100)}% · seq {o.evidence.join(", ")}</span>
                 <div className="muted">{o.why}</div>
+                {o.decision && <div>{o.decision.confirmed ? "Confirmed by a branch event" : "Reconstructed from captured operands"}{o.decision.effect && ` · ${o.decision.effect}`}</div>}
               </div>
             ))}
           </dd>
@@ -1024,6 +1186,13 @@ function fmt(v: Value | undefined, objs: Map<number, StateView["objects"][number
   if (v.t === "ref") {
     const o = objs.get(v.oid);
     if (!o) return `<object #${v.oid}>`;
+    if (o.kind === "object") {
+      // An instance: its type and fields, never an empty list.
+      const name = o.type?.name ?? "object";
+      if (depth > 1) return `${name} {…}`;
+      const body = o.entries.slice(0, 8).map(([k, x]) => `${k.t === "str" ? k.v : fmt(k, objs, depth + 1)}: ${fmt(x, objs, depth + 1)}`).join(", ");
+      return `${name} {${body}${o.trunc || o.entries.length > 8 ? ", …" : ""}}`;
+    }
     if (depth > 1) return o.kind === "dict" ? "{…}" : "[…]";
     if (o.kind === "dict") {
       const body = o.entries.slice(0, 12).map(([k, x]) => `${fmt(k, objs, depth + 1)}: ${fmt(x, objs, depth + 1)}`).join(", ");

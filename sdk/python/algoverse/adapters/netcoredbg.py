@@ -280,7 +280,7 @@ def trace_csharp(
             "lang": "csharp",
             "runtime": runtime,
             "adapter": "algoverse-csharp",
-            "adapter_version": "0.2.0b1",
+            "adapter_version": "0.2.0b2",
             "backend": "netcoredbg-mi",
             "capabilities": ["frames", "lines", "var.set", "obj.mut:reconstructed", "exceptions"],
         },

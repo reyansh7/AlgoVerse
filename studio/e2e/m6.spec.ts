@@ -161,6 +161,11 @@ test("visual evidence: light/dark × desktop/mobile", async ({ page }) => {
     await ready(page, /Bubble sort/);
     await page.keyboard.press("End");
     await expect(page.getByTestId("sentence")).toBeVisible();
+    // Too small a change for the pixel tolerance: the phone drops the repeated card and keeps the controls on screen.
+    if (s.w < 520) {
+      await expect(page.getByTestId("operation")).toBeHidden();
+      await expect(page.getByTestId("play")).toBeInViewport({ ratio: 1 });
+    }
     await page.mouse.move(2, 2);
     const file = join(M6, `${s.name}.png`);
     await page.screenshot({ path: file, animations: "disabled" });

@@ -264,3 +264,28 @@ def test_reconstructed_state_equals_real_state(data, ops):
     assert materialise(objs, args["d"]) == d
     assert materialise(objs, args["s"]) == s
     assert materialise(objs, args["q"]) == list(q)
+
+
+# ------------------------------------------------------- loop-target re-binding
+
+@needs_monitoring
+def test_for_target_bound_to_the_same_value_is_still_recorded():
+    """Each iteration binds the target. Dropping the store when the value is
+    unchanged loses the iteration, so a repeated element cannot be located."""
+    from algoverse import trace
+
+    @trace
+    def run(xs):
+        total = 0
+        for item in xs:
+            total += item
+        for item in xs:
+            if item > 100:
+                continue
+        for item in []:
+            pass
+        return total
+
+    assert run([7, 7, 5, 5, 5]) == 29
+    bound = [e["v"]["v"] for e in _events() if e["k"] == "var.set" and e["name"] == "item"]
+    assert bound == [7, 7, 5, 5, 5] * 2

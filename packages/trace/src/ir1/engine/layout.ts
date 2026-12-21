@@ -21,18 +21,24 @@ export interface Ctx {
 export const CAP_CELLS = 64, CAP_BARS = 2000, CAP_GRID = 24, CAP_NODES = 64, CAP_FRAMES = 12;
 
 // ------------------------------------------------------------------ value text
+/** An int as a number; a big one recorded as text may lose precision, which is enough for a position. */
+export const intValue = (v: { v: number } | { s: string }): number => ("v" in v ? v.v : Number(v.s));
 export const refOid = (v: Value | undefined): number | undefined => (v && v.t === "ref" ? v.oid : undefined);
 export function short(state: State, v: Value | undefined, max = 10, seen?: Set<number>): string {
   if (!v) return "?";
+  // Only Python spells these this way.
+  if (!state.wraps && v.t === "bool") return v.v ? "true" : "false";
+  if (!state.wraps && v.t === "none") return "null";
   if (v.t === "ref") {
     const o = state.objects.get(v.oid);
     if (!o) return "…";
     const visiting = seen ?? new Set<number>();
+    if (visiting.size >= 5 || o.trunc) return "…";
     if (visiting.has(v.oid)) return o.kind === "dict" ? "{…}" : "[…]";
     visiting.add(v.oid);
     let text: string | undefined;
     if (o.kind === "tuple" && o.items.length <= 3) text = `(${o.items.map((x) => short(state, x, 6, visiting)).join(", ")})`;
-    else if (o.kind === "list" && o.items.length <= 4) text = `[${o.items.map((x) => short(state, x, 6, visiting)).join(", ")}]`;
+    else if (o.kind === "list" && o.items.length <= 4) text = `[${o.items.map((x) => short(state, x, max >= 48 ? 24 : 6, visiting)).join(", ")}]`;
     else if (o.kind === "dict" && o.entries.length === 1) {
       const [k, val] = o.entries[0];
       text = `{${short(state, k, 6, visiting)}: ${short(state, val, 8, visiting)}}`;
@@ -45,6 +51,13 @@ export function short(state: State, v: Value | undefined, max = 10, seen?: Set<n
   }
   if (v.t === "int" || v.t === "float") {
     const n = numeric(v);
+    if (v.t === "int" && n !== null && Math.abs(n) >= 1e6) {
+      // An exact integer is not rounded: its digits if they fit, else the limit it equals.
+      const digits = String(n);
+      if (digits.length <= max) return digits;
+      const limit = n === 2147483647 ? "INT_MAX" : n === -2147483648 ? "INT_MIN" : undefined;
+      if (limit && limit.length <= Math.max(max, 8)) return limit;
+    }
     if (n !== null && Math.abs(n) >= 1e6) {
       const exp = n.toExponential(2).replace("e+", "e");
       if (exp.length <= Math.max(max, 8)) return exp;
@@ -53,11 +66,37 @@ export function short(state: State, v: Value | undefined, max = 10, seen?: Set<n
   const s = display(v);
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
 }
+/** The exact value, when the cell's label shows a shortened form of it. */
+export function exactTip(_state: State, v: Value | undefined, label: string | undefined): string | undefined {
+  // A long word is cut in its cell; a number can be spelled as a limit. A flag or a null says all it has.
+  if (v?.t === "str") return label !== undefined && v.v.trim() !== "" && label !== v.v && v.v.length <= 80 ? v.v : undefined;
+  if (!v || (v.t !== "int" && v.t !== "float")) return undefined;
+  const full = display(v);
+  return label !== undefined && full !== label && full.length <= 80 ? full : undefined;
+}
+/** What a container's cell says. The cell is already a value's place, so a string
+ *  needs no quotes unless it would otherwise look empty. */
+export function cellText(state: State, v: Value | undefined, max: number): string {
+  // A cell too narrow for "false" says T or F rather than half a word.
+  if (v?.t === "bool" && max < 5) return v.v ? "T" : "F";
+  if (v?.t !== "str" || !v.v.trim()) return short(state, v, max);
+  const text = v.v.replace(/\s+/g, " ") + (v.trunc ? "…" : "");
+  return text.length > max ? text.slice(0, max - 1) + "…" : text;
+}
 /** A node's caption: its first scalar field, in attribute order. */
 export function nodeLabel(state: State, o: ObjState): string {
-  for (const [, v] of o.entries) if (v.t !== "ref" && v.t !== "none") return short(state, v);
+  // A flag says little about which node this is, so it never names one.
+  for (const [, v] of o.entries) if (v.t !== "ref" && v.t !== "none" && v.t !== "bool") return short(state, v);
   for (const [, v] of o.entries) if (v.t === "ref" && state.objects.get(v.oid)?.kind === "tuple") return short(state, v);
   return o.type.name;
+}
+
+/** What a drawn node says: nodeLabel, except that a node whose only scalar is an empty string is left blank
+ *  rather than captioned with the two quote marks of its empty text (a trie's `word`). */
+export function nodeCaption(state: State, o: ObjState): string {
+  const scalars = o.entries.filter(([, v]) => v.t !== "ref" && v.t !== "none" && v.t !== "bool");
+  if (scalars.length && scalars.every(([, v]) => v.t === "str" && !v.v.trim())) return "";
+  return nodeLabel(state, o);
 }
 
 /** ids for a list's current items: tracked ids reconciled with the replayed length (pure). */
@@ -114,14 +153,15 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
   }
   const gap = n > 24 ? 4 : 10;
   const fit = (box.w - 28 - gap * Math.max(0, n - 1)) / Math.max(1, n);
-  const w = Math.min(86, Math.max(14, fit));
+  const nested = items.slice(0, n).some((v) => v.t === "ref" && ctx.state.objects.get(v.oid)?.kind === "list");
+  const w = Math.min(nested ? 196 : 86, Math.max(14, fit));
   const h = Math.min(72, Math.max(32, Math.min(box.h - 36, w * 0.9)));
   const total = n * w + (n - 1) * gap;
   const x0 = box.x + (box.w - total) / 2;
   const y = box.y + (box.h - h) / 2 - 8;
   const fs = Math.max(10, Math.min(22, Math.min(w * 0.36, h * 0.42)));
   for (let k = 0; k < n; k++) {
-    out.push({ id: ids[k], kind: "rect", panel: ctx.panel, x: x0 + k * (w + gap), y, w, h, label: short(ctx.state, items[k], w > 40 ? 10 : 5), role: roleOf(ctx, `o:${oid}:${k}`), fs });
+    out.push({ id: ids[k], kind: "rect", panel: ctx.panel, x: x0 + k * (w + gap), y, w, h, label: cellText(ctx.state, items[k], w > 40 ? 10 : 5), tip: exactTip(ctx.state, items[k], cellText(ctx.state, items[k], w > 40 ? 10 : 5)), role: roleOf(ctx, `o:${oid}:${k}`), fs });
     if (w >= 18) out.push({ id: `ix:${oid}:${k}`, kind: "text", panel: ctx.panel, x: x0 + k * (w + gap) + w / 2, y: y + h + 16, w: 0, h: 0, label: String(k), role: "index", fs: 11, anchor: "middle" });
   }
   if (items.length > n) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: x0 + total + 10, y: y + h / 2, w: 0, h: 0, label: `+${items.length - n}`, role: "muted", fs: 12, anchor: "start" });
@@ -146,14 +186,17 @@ export function layoutBars(ctx: Ctx, oid: number, box: Box, maxAbs: number): Mar
   const bars = items.map((v, k) => {
     const val = numeric(v) ?? 0;
     const bh = Math.max(3, (Math.abs(val) / (maxAbs || 1)) * usable);
-    return { id: ids[k], kind: "bar", panel: ctx.panel, x: box.x + k * slot + (slot - bw) / 2, y: base - bh, w: bw, h: bh, label: slot >= 22 ? short(ctx.state, v, 5) : undefined, role: roleOf(ctx, `o:${oid}:${k}`), fs: Math.max(9, Math.min(16, slot * 0.34)) } as Mark;
+    return { id: ids[k], kind: "bar", panel: ctx.panel, x: box.x + k * slot + (slot - bw) / 2, y: base - bh, w: bw, h: bh, label: slot >= 22 ? cellText(ctx.state, v, 5) : undefined, tip: exactTip(ctx.state, v, slot >= 22 ? cellText(ctx.state, v, 5) : undefined), role: roleOf(ctx, `o:${oid}:${k}`), fs: Math.max(9, Math.min(16, slot * 0.34)) } as Mark;
   });
   return [...bars, ...linkCompared(ctx, bars, `arc:${oid}:`, box.y + 8)];
 }
 
-export function layoutStack(ctx: Ctx, oid: number, box: Box): Mark[] {
+export function layoutStack(ctx: Ctx, oid: number, box: Box, topIsFirst = false): Mark[] {
   const o = ctx.state.objects.get(oid);
-  const items = o?.items ?? [];
+  // Drawn bottom to top; a stack kept at the front of a deque is stored the other way round.
+  const stored = o?.items ?? [];
+  const items = topIsFirst ? [...stored].reverse() : stored;
+  const slot = (k: number) => (topIsFirst ? stored.length - 1 - k : k);
   const show = Math.min(items.length, 14);
   const ids = itemIds(ctx, oid, items.length);
   const w = Math.min(170, box.w * 0.5);
@@ -169,7 +212,7 @@ export function layoutStack(ctx: Ctx, oid: number, box: Box): Mark[] {
   const first = items.length - show;
   for (let k = first; k < items.length; k++) {
     const q = k - first;
-    out.push({ id: ids[k], kind: "rect", panel: ctx.panel, x, y: bottom - (q + 1) * (h + 6), w, h, label: short(ctx.state, items[k], 14), role: roleOf(ctx, `o:${oid}:${k}`), fs: Math.max(11, Math.min(18, h * 0.45)) });
+    out.push({ id: ids[slot(k)], kind: "rect", panel: ctx.panel, x, y: bottom - (q + 1) * (h + 6), w, h, label: cellText(ctx.state, items[k], 14), tip: exactTip(ctx.state, items[k], cellText(ctx.state, items[k], 14)), role: roleOf(ctx, `o:${oid}:${slot(k)}`), fs: Math.max(11, Math.min(18, h * 0.45)) });
   }
   if (first > 0) out.push({ id: `deeper:${oid}`, kind: "text", panel: ctx.panel, x: x + w + 24, y: bottom - 10, w: 0, h: 0, label: `+${first} below`, role: "muted", fs: 12, anchor: "start" });
   if (items.length) out.push({ id: `top:${oid}`, kind: "text", panel: ctx.panel, x: x + w + 24, y: bottom - show * (h + 6) + h / 2, w: 0, h: 0, label: "top", role: "muted", fs: 12, anchor: "start" });
@@ -221,12 +264,67 @@ export function layoutHeap(ctx: Ctx, oid: number, box: Box, base: 0 | 1): Mark[]
     out.push({ id: `he:${oid}:${k}`, kind: "edge", panel: ctx.panel, x: p.x, y: p.y, x2: pos[k].x, y2: pos[k].y, w: 0, h: 0, role: "muted" });
   }
   items.forEach((v, k) => {
-    out.push({ id: ids[k + base], kind: "circle", panel: ctx.panel, x: pos[k].x - r, y: pos[k].y - r, w: 2 * r, h: 2 * r, label: short(ctx.state, v, 6), role: roleOf(ctx, `o:${oid}:${k + base}`), fs: Math.max(10, Math.min(18, r * 0.8)) });
+    out.push({ id: ids[k + base], kind: "circle", panel: ctx.panel, x: pos[k].x - r, y: pos[k].y - r, w: 2 * r, h: 2 * r, label: cellText(ctx.state, v, 6), tip: exactTip(ctx.state, v, cellText(ctx.state, v, 6)), role: roleOf(ctx, `o:${oid}:${k + base}`), fs: Math.max(10, Math.min(18, r * 0.8)) });
   });
   // the backing list sits right under the tree: the heap IS this list
   const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + (depth - 1) * rowH + 24);
   const row = layoutRow({ ...ctx, ids: new Map([[oid, ids.map((id) => `${id}#row`)]]) }, oid, { x: box.x, y: rowY, w: box.w, h: 60 }, {});
   return out.concat(row);
+}
+
+/**
+ * A list whose entries are positions in itself, drawn as the forest those links make:
+ * entry i names the node i points to, and a node that names itself (or nothing) is a root.
+ * The list stays under the forest, as it does under a heap.
+ */
+export function layoutForest(ctx: Ctx, oid: number, box: Box): Mark[] {
+  const o = ctx.state.objects.get(oid);
+  const all = o?.items ?? [];
+  const n = Math.min(all.length, CAP_NODES);
+  const ids = itemIds(ctx, oid, all.length);
+  const up = all.slice(0, n).map((v, i) => {
+    const p = v.t === "int" ? intValue(v) : NaN;
+    return Number.isInteger(p) && p >= 0 && p < n && p !== i ? p : -1;
+  });
+  const kids: number[][] = Array.from({ length: n }, () => []);
+  up.forEach((p, i) => { if (p >= 0) kids[p].push(i); });
+  const pos = new Map<number, { slot: number; depth: number }>();
+  let slots = 0, deepest = 0;
+  const place = (root: number) => {
+    // A cycle is cut where it closes. Depth is at most CAP_NODES, so recursion is safe.
+    const seen = new Set<number>();
+    const visit = (node: number, depth: number): number => {
+      if (seen.has(node)) return slots;
+      seen.add(node);
+      deepest = Math.max(deepest, depth);
+      const below = kids[node].filter((k) => !seen.has(k)).map((k) => visit(k, depth + 1));
+      const slot = below.length ? below.reduce((a, b) => a + b, 0) / below.length : slots++;
+      pos.set(node, { slot, depth });
+      return slot;
+    };
+    visit(root, 0);
+  };
+  for (let i = 0; i < n; i++) if (up[i] < 0) place(i);
+  for (let i = 0; i < n; i++) if (!pos.has(i)) place(i); // a cycle with no root of its own
+  const rowH = Math.max(18, Math.min(64, (box.h - 90) / (deepest + 1)));
+  // Nodes shrink with the width they get, so a list of 64 roots does not overlap.
+  const r = Math.max(4, Math.min(20, rowH * 0.36, box.w / Math.max(1, slots) / 2.4));
+  const at = (i: number) => {
+    const p = pos.get(i)!;
+    return { x: box.x + ((p.slot + 0.5) / Math.max(1, slots)) * box.w, y: box.y + r + 2 + p.depth * rowH };
+  };
+  const out: Mark[] = [];
+  for (let i = 0; i < n; i++) {
+    if (up[i] < 0 || !pos.has(i) || !pos.has(up[i])) continue;
+    const a = at(up[i]), b = at(i);
+    out.push({ id: `fe:${oid}:${i}`, kind: "edge", panel: ctx.panel, x: a.x, y: a.y, x2: b.x, y2: b.y, w: 0, h: 0, role: "muted" });
+  }
+  for (let i = 0; i < n; i++) {
+    const p = at(i);
+    out.push({ id: ids[i], kind: "circle", panel: ctx.panel, x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r, label: String(i), role: roleOf(ctx, `o:${oid}:${i}`), fs: Math.max(10, Math.min(18, r * 0.8)) });
+  }
+  const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + deepest * rowH + 24);
+  return out.concat(layoutRow({ ...ctx, ids: new Map([[oid, ids.map((id) => `${id}#row`)]]) }, oid, { x: box.x, y: rowY, w: box.w, h: 60 }, {}));
 }
 
 // ------------------------------------------------------------------ table
@@ -235,13 +333,30 @@ export function layoutMatrix(ctx: Ctx, oid: number, box: Box): Mark[] {
   const rows = (o?.items ?? []).slice(0, CAP_GRID).map((r) => ctx.state.objects.get(refOid(r) ?? -1));
   const nr = Math.max(1, rows.length);
   const nc = Math.max(1, ...rows.map((r) => Math.min(CAP_GRID, r?.items.length ?? 0)));
-  const s = Math.max(10, Math.min(54, (box.w - 40) / nc - 4, (box.h - 4) / nr - 4));
-  const x0 = box.x + (box.w - nc * (s + 4)) / 2;
-  const y0 = box.y + (box.h - nr * (s + 4)) / 2;
+  const s = Math.max(10, Math.min(100, (box.w - 56) / nc - 4, (box.h - 40) / nr - 4));
+  const x0 = box.x + (box.w - nc * (s + 4)) / 2 + 10;
+  const y0 = box.y + (box.h - nr * (s + 4)) / 2 + 10;
   const out: Mark[] = [];
+  const axis = (id: string, x: number, y: number, label: string, active = false) => {
+    out.push({ id: `axis:${oid}:${id}`, kind: "text", panel: ctx.panel, x, y, w: 0, h: 0, label,
+      role: active ? "current" : "index", fs: active ? 16 : 13, anchor: "middle" });
+  };
+  if (s >= 20 && rows.length) {
+    for (let ci = 0; ci < nc; ci++) axis(`col:${ci}`, x0 + ci * (s + 4) + s / 2, y0 - 13, String(ci));
+    for (let ri = 0; ri < rows.length; ri++) axis(`row:${ri}`, x0 - 16, y0 + ri * (s + 4) + s / 2, String(ri));
+  }
+  let pointed = false;
   rows.forEach((row, ri) => {
     (row?.items ?? []).slice(0, CAP_GRID).forEach((v, ci) => {
-      out.push({ id: `m:${oid}:${ri},${ci}`, kind: "rect", panel: ctx.panel, x: x0 + ci * (s + 4), y: y0 + ri * (s + 4), w: s, h: s, label: s >= 16 ? short(ctx.state, v, 4) : undefined, role: roleOf(ctx, `o:${oid}:${ri},${ci}`), fs: Math.max(9, Math.min(20, s * 0.4)) });
+      const x = x0 + ci * (s + 4), y = y0 + ri * (s + 4);
+      const role = roleOf(ctx, `o:${oid}:${ri},${ci}`, roleOf(ctx, `o:${oid}:${ri}`));
+      out.push({ id: `m:${oid}:${ri},${ci}`, kind: "rect", panel: ctx.panel, x, y, w: s, h: s, label: s >= 16 ? cellText(ctx.state, v, 4) : undefined, tip: exactTip(ctx.state, v, s >= 16 ? cellText(ctx.state, v, 4) : undefined), role, fs: Math.max(9, Math.min(30, s * 0.4)) });
+      if (!pointed && s >= 20 && role !== "idle" && role !== "visited" && ctx.hl.has(`o:${oid}:${ri},${ci}`)) {
+        // Stable IDs let the two axis markers travel between accessed cells.
+        axis("col", x + s / 2, y0 + nr * (s + 4) + 8, "▲", true);
+        axis("row", x0 + nc * (s + 4) + 10, y + s / 2, "◀", true);
+        pointed = true;
+      }
     });
   });
   const hidden = Math.max(0, (o?.items.length ?? 0) - CAP_GRID);
@@ -250,13 +365,27 @@ export function layoutMatrix(ctx: Ctx, oid: number, box: Box): Mark[] {
 }
 
 // ------------------------------------------------------------------ linked nodes
-function childList(state: State, oid: number, slots: string[], nodes: Set<number>): (number | null)[] {
+/**
+ * The nodes each link attribute leads to, with the name of the link: the
+ * attribute itself, or the key inside a child dict. A missing direct child is
+ * ``null`` so that left and right stay apart.
+ */
+function links(state: State, oid: number, slots: string[], nodes: Set<number>): { to: number | null; name: string; keyed?: boolean }[] {
   const o = state.objects.get(oid);
-  return slots.map((s) => {
+  return slots.flatMap<{ to: number | null; name: string; keyed?: boolean }>((s) => {
     const r = refOid(o?.entries.find(([k]) => k.t === "str" && k.v === s)?.[1]);
-    return r !== undefined && nodes.has(r) ? r : null;
+    if (r === undefined) return [{ to: null, name: s }];
+    if (nodes.has(r)) return [{ to: r, name: s }];
+    const held = state.objects.get(r);
+    const children = !held ? [] : held.kind === "dict"
+      ? held.entries.map(([k, v]) => ({ to: refOid(v), name: k.t === "str" ? k.v : short(state, k, 4), keyed: true }))
+      : held.items.map((v) => ({ to: refOid(v), name: "" }));
+    const got = children.filter((c): c is { to: number; name: string; keyed?: boolean } => c.to !== undefined && nodes.has(c.to));
+    return got.length ? got : [{ to: null, name: s }];
   });
 }
+
+const childList = (state: State, oid: number, slots: string[], nodes: Set<number>): (number | null)[] => links(state, oid, slots, nodes).map((c) => c.to);
 
 /** Attributes that hold node references, first-seen order; back-pointers (child.parent) removed. */
 export function nodeSlots(state: State, nodes: Set<number>): string[] {
@@ -265,7 +394,10 @@ export function nodeSlots(state: State, nodes: Set<number>): string[] {
     for (const [k, v] of state.objects.get(oid)?.entries ?? []) {
       if (k.t !== "str") continue;
       const r = refOid(v);
-      if ((r !== undefined && nodes.has(r)) && !slots.includes(k.v)) slots.push(k.v);
+      if (r === undefined || slots.includes(k.v)) continue;
+      const held = nodes.has(r) ? undefined : state.objects.get(r);
+      const inside = held ? (held.kind === "dict" ? held.entries.map((e) => e[1]) : held.items) : [];
+      if (nodes.has(r) || inside.some((x) => nodes.has(refOid(x) ?? -1))) slots.push(k.v);
     }
   }
   const fanIn = (slot: string) => {
@@ -279,7 +411,7 @@ export function nodeSlots(state: State, nodes: Set<number>): string[] {
       const y = childList(state, oid, [sl], nodes)[0];
       if (y === null) continue;
       pairs++;
-      if (slots.some((t) => t !== sl && childList(state, y, [t], nodes)[0] === oid)) mirrored++;
+      if (slots.some((t) => t !== sl && childList(state, y, [t], nodes).includes(oid))) mirrored++;
     }
     if (!pairs || mirrored !== pairs) return false;
     const mine = fanIn(sl), other = Math.max(0, ...slots.filter((t) => t !== sl).map(fanIn));
@@ -305,6 +437,31 @@ function roots(state: State, nodes: Set<number>, slots: string[]): number[] {
   return (live.length ? live : rs).sort((a, b) => a - b);
 }
 
+/**
+ * Without the nodes a list has let go of: nothing outside the list leads to
+ * them, and their stale pointers still lead into it. A separate list, or a
+ * state where nothing holds any node, is kept whole.
+ */
+export function liveNodes(state: State, nodes: Set<number>): Set<number> {
+  const slots = nodeSlots(state, nodes);
+  const reach = new Set<number>();
+  const hold = (v: Value) => { const r = refOid(v); if (r !== undefined && nodes.has(r)) reach.add(r); };
+  for (const f of state.frames) for (const v of Object.values(f.locals)) hold(v);
+  for (const [oid, o] of state.objects) if (!nodes.has(oid)) { o.items.forEach(hold); o.entries.forEach(([, v]) => hold(v)); }
+  // a set iterates what is added while it is walked
+  for (const n of reach) for (const c of childList(state, n, slots, nodes)) if (c !== null) reach.add(c);
+  if (!reach.size) return nodes;
+  const gone = new Set<number>();
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const n of nodes) {
+      if (reach.has(n) || gone.has(n) || !childList(state, n, slots, nodes).some((c) => c !== null && (reach.has(c) || gone.has(c)))) continue;
+      gone.add(n); grew = true;
+    }
+  }
+  return new Set([...nodes].filter((n) => !gone.has(n)));
+}
+
 const nodeRole = (ctx: Ctx, oid: number): Role => {
   for (const [k, r] of ctx.hl) if (k === `n:${oid}` || k.startsWith(`o:${oid}:`)) return r;
   return "idle";
@@ -312,7 +469,7 @@ const nodeRole = (ctx: Ctx, oid: number): Role => {
 
 export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string[]): Mark[] {
   const state = ctx.state;
-  const nodes = new Set(oids.filter((x) => state.objects.has(x)));
+  const nodes = liveNodes(state, new Set(oids.filter((x) => state.objects.has(x))));
   const out: Mark[] = [];
   if (!nodes.size) return out;
   const slots = slotsHint.length ? slotsHint : nodeSlots(state, nodes);
@@ -329,17 +486,61 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
       if (chain.length > best.length) best = chain;
     }
   }
-  const per = Math.min(Math.max(best.length, 1), 9);
-  const rowsN = Math.ceil(best.length / per) || 1;
-  const w = Math.min(64, (box.w - 40) / per - 26), h = Math.min(46, box.h / rowsN - 26);
+  // Everything the longest chain misses is still on the heap: other lists, and
+  // nodes being rewired. Follow their links and pack them below it.
+  const placed = new Set(best);
+  const held = (id: number) => state.frames.some((f) => Object.values(f.locals).some((v) => refOid(v) === id))
+    || [...state.objects].some(([oid, o]) => oid !== id && (o.items.some((v) => refOid(v) === id) || o.entries.some(([, v]) => refOid(v) === id)));
+  const rest: number[][] = [];
+  const left = () => [...nodes].filter((n) => !placed.has(n)).sort((a, b) => a - b);
+  for (let open = left(); open.length && placed.size < CAP_NODES; open = left()) {
+    const linked = new Set(open.flatMap((n) => childList(state, n, slots, nodes)));
+    let cur: number | null = open.find((n) => !linked.has(n)) ?? open[0];
+    const chain: number[] = [];
+    while (cur !== null && !placed.has(cur) && placed.size < CAP_NODES) {
+      chain.push(cur); placed.add(cur);
+      cur = childList(state, cur, slots, nodes).find((c) => c !== null && !placed.has(c)) ?? null;
+    }
+    // A node with no link either way that nothing refers to has left the program.
+    const gone = chain.length === 1 && !held(chain[0]) && childList(state, chain[0], slots, nodes).every((c) => c === null)
+      && ![...nodes].some((n) => childList(state, n, slots, nodes).includes(chain[0]));
+    if (!gone) rest.push(chain);
+  }
+  const per = Math.min(Math.max(best.length, ...rest.map((c) => c.length), 1), 9);
+  const mainRows = Math.ceil(best.length / per) || 1;
+  const cells = new Map<number, [row: number, col: number]>();
+  let row = mainRows, col = 0;
+  for (const chain of rest) {
+    if (col > 0 && col + chain.length > per) { row++; col = 0; }
+    for (const id of chain) {
+      if (col >= per) { row++; col = 0; }
+      cells.set(id, [row, col++]);
+    }
+    col++; // a gap, so two chains do not read as one
+  }
+  const rowsN = rest.length ? row + 1 : mainRows;
+  const foot = 16;
+  const usable = Math.max(40, box.h - foot);
+  const w = Math.min(64, (box.w - 40) / per - 26), h = Math.min(46, usable / rowsN - 26);
   const sx = per > 1 ? (box.w - w - 40) / (per - 1) : 0;
   const at = (q: number) => {
     const row = Math.floor(q / per), col = row % 2 === 0 ? q % per : per - 1 - (q % per); // wrap like a snake: arrows stay short
-    return { x: box.x + 20 + col * sx + (per === 1 ? (box.w - w) / 2 - 20 : 0), y: box.y + (box.h / (rowsN + 1)) * (row + 1) - h / 2 };
+    return { x: box.x + 20 + col * sx + (per === 1 ? (box.w - w) / 2 - 20 : 0), y: box.y + (usable / (rowsN + 1)) * (row + 1) - h / 2 };
   };
+  const cellAt = ([r, c]: [number, number]) => ({ x: box.x + 20 + c * sx, y: box.y + (usable / (rowsN + 1)) * (r + 1) - h / 2 });
+  for (const chain of rest) {
+    chain.forEach((id, q) => {
+      const p = cellAt(cells.get(id)!);
+      out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeCaption(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
+      const next = chain[q + 1];
+      if (next === undefined || cells.get(next)![0] !== cells.get(id)![0]) return;
+      const b = cellAt(cells.get(next)!);
+      out.push({ id: `ne:${id}>${next}`, kind: "edge", panel: ctx.panel, x: p.x + w, y: p.y + h / 2, x2: b.x - 4, y2: b.y + h / 2, w: 0, h: 0, role: roleOf(ctx, `e:${id}>${next}`, "muted"), arrow: true });
+    });
+  }
   best.forEach((id, q) => {
     const p = at(q);
-    out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeLabel(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
+    out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeCaption(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
   });
   for (let q = 0; q + 1 < best.length; q++) {
     const a = at(q), b = at(q + 1);
@@ -351,8 +552,9 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     out.push(e);
   }
   if (best.length) out.push({ id: `head:${ctx.panel}`, kind: "text", panel: ctx.panel, x: at(0).x + w / 2, y: at(0).y - 10, w: 0, h: 0, label: "start", role: "muted", fs: 11, anchor: "middle" });
-  const hidden = nodes.size - best.length;
-  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 4, y: box.y + 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
+  const hidden = nodes.size - placed.size;
+  // Bottom-right inside the card (baseline needs ~12px clearance).
+  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - 14, w: 0, h: 0, label: `${hidden} more node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
 }
 
@@ -370,8 +572,10 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   const place = (n: number, d: number): number => {
     if (seen.has(n) || seen.size >= CAP_NODES) return next;
     seen.add(n);
-    const kids = childList(state, n, slots, nodes);
-    if (binary) {
+    const found = links(state, n, slots, nodes);
+    const kids = found.map((c) => c.to);
+    // Two direct link attributes are a binary shape; a child container is not.
+    if (binary && kids.length === 2 && found.every((c, i) => c.name === slots[i])) {
       // slot order = attribute order: first child slot left, second right
       if (kids[0] !== null) { place(kids[0], d + 1); edges.push([n, kids[0], slots[0] ?? ""]); }
       const me = next++;
@@ -380,7 +584,7 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
       return me;
     }
     const xs: number[] = [];
-    kids.forEach((k, i) => { if (k !== null) { xs.push(place(k, d + 1)); edges.push([n, k, slots[i] ?? ""]); } });
+    found.forEach(({ to, name }) => { if (to !== null) { xs.push(place(to, d + 1)); edges.push([n, to, name]); } });
     const me = xs.length ? (xs[0] + xs[xs.length - 1]) / 2 : next++;
     pos.set(n, { x: me, y: d });
     return me;
@@ -389,19 +593,40 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   const maxX = Math.max(0, ...[...pos.values()].map((p) => p.x));
   const maxY = Math.max(0, ...[...pos.values()].map((p) => p.y));
   const r = Math.max(12, Math.min(25, box.w / ((maxX + 1) * 2.5), box.h / ((maxY + 1) * 2.6)));
-  const xy = (p: { x: number; y: number }) => ({ x: box.x + ((p.x + 0.5) / (maxX + 1)) * box.w, y: box.y + r + 4 + (maxY ? (p.y / maxY) * (box.h - 2 * r - 10) : 0) });
+  // Reserve a bottom band for the detached-node footnote (text baseline + ascent).
+  const foot = 28;
+  const xy = (p: { x: number; y: number }) => ({
+    x: box.x + ((p.x + 0.5) / (maxX + 1)) * box.w,
+    y: box.y + r + 4 + (maxY ? (p.y / maxY) * Math.max(0, box.h - 2 * r - 10 - foot) : 0),
+  });
   for (const [a, b, slot] of edges) {
     const p = xy(pos.get(a)!), q = xy(pos.get(b)!);
     const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     out.push({ id: `ne:${a}>${b}`, kind: "edge", panel: ctx.panel, x: p.x + ((q.x - p.x) / d) * r, y: p.y + ((q.y - p.y) / d) * r, x2: q.x - ((q.x - p.x) / d) * r, y2: q.y - ((q.y - p.y) / d) * r, w: 0, h: 0, role: roleOf(ctx, `e:${a}>${b}`, "muted") });
-    if (slot) out.push({ id: `nl:${a}>${b}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 6, w: 0, h: 0, label: slot, role: "muted", fs: 11, anchor: "middle" });
+    // Beside the link, a little toward the child and to the side away from its parent's other link, never on the line.
+    if (slot) {
+      const nx = -(q.y - p.y) / d, ny = (q.x - p.x) / d; // unit normal of the link
+      const side = q.x >= p.x ? 1 : -1;
+      const off = Math.max(8, Math.min(14, r * 0.5));
+      out.push({ id: `nl:${a}>${b}`, kind: "text", panel: ctx.panel, x: p.x + (q.x - p.x) * 0.55 + nx * off * side * (Math.abs(q.x - p.x) < 4 ? 1.4 : 1), y: p.y + (q.y - p.y) * 0.55 + ny * off * side, w: 0, h: 0, label: slot, role: "muted", fs: Math.max(11, Math.min(15, r * 0.6)), anchor: "middle" });
+    }
   }
+  // Nodes with no value of their own would all read the same type name; the
+  // names on the links tell them apart, so the circles stay empty.
+  const labelled = [...pos.keys()].map((id) => [id, nodeCaption(state, state.objects.get(id)!)] as const);
+  const keyed = [...pos.keys()].some((id) => links(state, id, slots, nodes).some((c) => c.keyed));
+  const typed = ([id, l]: readonly [number, string]) => l === state.objects.get(id)!.type.name;
+  const blank = keyed || labelled.every(typed);
+  const names = new Map(labelled.map((n) => [n[0], blank && typed(n) ? "" : n[1]] as const));
   for (const [id, p] of pos) {
     const c = xy(p);
-    out.push({ id: `n:${id}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: nodeLabel(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(10, Math.min(17, r * 0.72)) });
+    out.push({ id: `n:${id}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: names.get(id), role: nodeRole(ctx, id), fs: Math.max(10, Math.min(17, r * 0.72)) });
+    // Flags that are set on this node (end of a word, visited) are named under it.
+    const on = (state.objects.get(id)?.entries ?? []).flatMap(([k, v]) => (k.t === "str" && v.t === "bool" && v.v ? [k.v] : []));
+    if (on.length) out.push({ id: `nf:${id}`, kind: "text", panel: ctx.panel, x: c.x, y: c.y + r + 11, w: 0, h: 0, label: on.join(" "), role: "muted", fs: 10, anchor: "middle" });
   }
   const hidden = nodes.size - pos.size;
-  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 4, y: box.y + 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
+  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
 }
 
@@ -421,11 +646,67 @@ function pairEnds(state: State, v: Value): number[] | null {
   return nums.every((n) => n !== null && Number.isInteger(n)) ? (nums as number[]) : null;
 }
 
-export function adjacency(state: State, oid: number): { keys: string[]; labels: Map<string, string>; edges: [string, string, string?][] } {
+/** Neighbour rows, one record per edge, or a square table of cells. */
+export type GraphForm = "rows" | "records" | "cells";
+
+/**
+ * Which half of a two-element neighbour entry names the neighbour. It is one
+ * position for the whole graph: chosen per edge, a weight that happens to equal
+ * a node id re-targets that edge. ``assumed`` marks a tie, read as (neighbour, weight).
+ */
+export function endpointPosition(state: State, oid: number): { at: 0 | 1; assumed: boolean } {
+  const o = state.objects.get(oid);
+  const known = new Set<string>();
+  const lists: Value[] = [];
+  if (o?.kind === "list") {
+    o.items.forEach((row, i) => { known.add(valueKey({ t: "int", v: i } as Value)); lists.push(row); });
+  } else {
+    for (const [k, v] of o?.entries ?? []) { known.add(valueKey(k)); lists.push(v); }
+    // Other node-keyed maps (distance, visited) name nodes the graph has no key for.
+    for (const [other, map] of state.objects) if (other !== oid && map.kind === "dict") for (const [k] of map.entries) if (k.t !== "ref") known.add(valueKey(k));
+  }
+  const hits = [0, 0];
+  for (const list of lists) {
+    for (const item of state.objects.get(refOid(list) ?? -1)?.items ?? []) {
+      const pair = state.objects.get(refOid(item) ?? -1);
+      if (!pair || (pair.kind !== "tuple" && pair.kind !== "list") || pair.items.length !== 2) continue;
+      pair.items.forEach((x, i) => { if (known.has(valueKey(x))) hits[i]++; });
+    }
+  }
+  return { at: hits[1] > hits[0] ? 1 : 0, assumed: hits[0] === hits[1] && hits[0] > 0 };
+}
+
+export function adjacency(state: State, oid: number, form: GraphForm = "rows", end: 0 | 1 = 0): { keys: string[]; labels: Map<string, string>; edges: [string, string, string?][] } {
   const o = state.objects.get(oid);
   const keys: string[] = [];
   const labels = new Map<string, string>();
   const edges: [string, string, string?][] = [];
+  // Edge list: every record is one edge. Only the nodes it names exist.
+  if (form === "records") {
+    const seen = new Set<number>();
+    for (const item of o?.items ?? []) {
+      const record = state.objects.get(refOid(item) ?? -1);
+      if (!record) continue;
+      const fields = record.kind === "dict" ? record.entries.map((e) => e[1]) : record.items;
+      const [a, b] = fields.slice(0, 2).map((x) => numeric(x));
+      if (a === null || b === null || a === undefined || b === undefined) continue;
+      seen.add(a); seen.add(b);
+      edges.push([`i:${a}`, `i:${b}`, fields[2] ? short(state, fields[2], 5) : undefined]);
+    }
+    for (const n of [...seen].sort((x, y) => x - y)) { keys.push(`i:${n}`); labels.set(`i:${n}`, String(n)); }
+    return { keys, labels, edges };
+  }
+  // Adjacency matrix: cell (i, j) is the edge from i to j, absent when zero.
+  if (form === "cells") {
+    const rows = (o?.items ?? []).map((v) => state.objects.get(refOid(v) ?? -1)?.items ?? []);
+    rows.forEach((_, i) => { keys.push(`i:${i}`); labels.set(`i:${i}`, String(i)); });
+    rows.forEach((row, i) => row.forEach((cell, j) => {
+      const w = numeric(cell);
+      if (w === null || w === 0 || j >= rows.length) return;
+      edges.push([`i:${i}`, `i:${j}`, w === 1 ? undefined : short(state, cell, 5)]);
+    }));
+    return { keys, labels, edges };
+  }
   // Array of rows: the index is the source. A row holds neighbour ids or pairs.
   if (o?.kind === "list" && o.items.some((v) => v.t === "ref")) {
     const n = o.items.length;
@@ -440,20 +721,25 @@ export function adjacency(state: State, oid: number): { keys: string[]; labels: 
         let id = ends[0];
         let weight: string | undefined;
         if (ends.length === 2) {
-          const aIn = ends[0] >= 0 && ends[0] < n;
-          const bIn = ends[1] >= 0 && ends[1] < n;
-          if (aIn) { id = ends[0]; weight = String(ends[1]); }
-          else if (bIn) { id = ends[1]; weight = String(ends[0]); }
-          else continue;
+          if (ends[end] < 0 || ends[end] >= n) continue;
+          id = ends[end];
+          weight = String(ends[1 - end]);
         }
         const to = `i:${id}`;
         if (!known.has(to)) { known.add(to); keys.push(to); labels.set(to, String(id)); }
         edges.push([`i:${i}`, to, weight]);
       }
     }
-    if (edges.length) return { keys, labels, edges };
-    keys.length = 0;
-    labels.clear();
+    // Keep row-index vertices even before the first edge so seeking early does
+    // not draw an empty panel for a known list-backed graph. Slot 0 of a table that
+    // is filled from 1 is padding, not a vertex: it has no edge in or out while every
+    // other vertex has one.
+    const touched = new Set(edges.flatMap(([a, b]) => [a, b]));
+    if (n > 2 && !touched.has("i:0") && keys.slice(1).every((k) => touched.has(k))) {
+      keys.shift();
+      labels.delete("i:0");
+    }
+    return { keys, labels, edges };
   }
   for (const [k] of o?.entries ?? []) { const kk = valueKey(k); keys.push(kk); labels.set(kk, short(state, k, 6)); }
   const known = new Set(keys);
@@ -465,9 +751,8 @@ export function adjacency(state: State, oid: number): { keys: string[]; labels: 
       let weight: string | undefined = item[1] ? short(state, item[1], 5) : undefined;
       const tup = state.objects.get(refOid(target) ?? -1);
       if (tup && tup.kind === "tuple" && tup.items.length >= 2) {
-        // (neighbour, weight) or (weight, neighbour): the element that is a node key is the neighbour
-        const [p, q] = tup.items;
-        if (known.has(valueKey(p))) { target = p; weight = short(state, q, 5); } else if (known.has(valueKey(q))) { target = q; weight = short(state, p, 5); }
+        target = tup.items[end];
+        weight = short(state, tup.items[1 - end], 5);
       }
       const to = valueKey(target);
       if (!known.has(to)) { known.add(to); keys.push(to); labels.set(to, short(state, target, 6)); }
@@ -517,22 +802,66 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   const n = g.keys.length;
   const rowsN = new Set([...g.pos.values()].map((p) => p.y)).size;
   const widest = Math.max(1, ...[...new Set([...g.pos.values()].map((p) => p.y))].map((y) => [...g.pos.values()].filter((p) => p.y === y).length));
-  const r = Math.max(16, Math.min(36, box.w / (widest * 2.35), box.h / (rowsN * 2.5)));
-  const xy = (k: string) => { const p = g.pos.get(k)!; return { x: box.x + r + p.x * (box.w - 2 * r), y: box.y + r + 4 + p.y * (box.h - 2 * r - 8) }; };
+  // Layers run down the panel, or across it when that leaves the nodes more room.
+  const radius = (across: number, down: number) => Math.min(36, box.w / (across * 2.35), box.h / (down * 2.5));
+  const sideways = radius(rowsN, widest) > radius(widest, rowsN);
+  const r = Math.max(16, sideways ? radius(rowsN, widest) : radius(widest, rowsN));
+  const xy = (k: string) => {
+    const p = g.pos.get(k)!;
+    const [u, v] = sideways ? [p.y, p.x] : [p.x, p.y];
+    // Inset from the lane border: a node flush against it reads as clipped.
+    const m = 10;
+    return { x: box.x + r + m + u * Math.max(0, box.w - 2 * r - 2 * m), y: box.y + r + m + v * Math.max(0, box.h - 2 * r - 2 * m) };
+  };
   const pair = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
+  // Every link answered both ways is an undirected graph: one line, no heads. When
+  // only some are, the graph is directed and a pair is two arrows, never one line.
+  const symmetric = g.edges.every(([a, b]) => a === b || pair.has(`${b}>${a}`));
   const drawn = new Set<string>();
+  // The same link written twice is two edges: one line carries the count rather than hiding the second.
+  const times = new Map<string, number>();
+  const weights = new Map<string, string[]>();
   for (const [a, b, w] of g.edges) {
-    if (!g.pos.has(a) || !g.pos.has(b) || a === b) continue;
-    const und = pair.has(`${b}>${a}`);
+    times.set(`${a}>${b}`, (times.get(`${a}>${b}`) ?? 0) + 1);
+    if (w !== undefined) weights.set(`${a}>${b}`, [...(weights.get(`${a}>${b}`) ?? []), w]);
+  }
+  const repeated = (key: string, w: string | undefined): string | undefined => {
+    const n = times.get(key) ?? 1;
+    return n > 1 ? `×${n}${weights.has(key) ? ` (${weights.get(key)!.join(", ")})` : ""}` : w;
+  };
+  for (const [a, b, w] of g.edges) {
+    if (!g.pos.has(a) || !g.pos.has(b)) continue;
+    if (a === b) {
+      // A vertex that links to itself: a loop standing on the node, three segments, the last with the head.
+      const key = `${a}>${a}`;
+      if (drawn.has(key)) continue;
+      drawn.add(key);
+      const c = xy(a), x1 = c.x - r * 0.45, x2 = c.x + r * 0.45, top = c.y - r * 0.9, lift = c.y - r * 1.9;
+      const role = roles.get(`e:${a}>${a}`) ?? "muted";
+      out.push({ id: `ge:${oid}:${key}:a`, kind: "edge", panel: ctx.panel, x: x1, y: top, x2: x1, y2: lift, w: 0, h: 0, role });
+      out.push({ id: `ge:${oid}:${key}:b`, kind: "edge", panel: ctx.panel, x: x1, y: lift, x2: x2, y2: lift, w: 0, h: 0, role });
+      out.push({ id: `ge:${oid}:${key}:c`, kind: "edge", panel: ctx.panel, x: x2, y: lift, x2: x2, y2: top, w: 0, h: 0, role, arrow: g.directed });
+      const label = repeated(key, w);
+      if (label !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: c.x, y: lift - 6, w: 0, h: 0, label, role: "index", fs: 12, anchor: "middle" });
+      continue;
+    }
+    const both = pair.has(`${b}>${a}`);
+    const und = both && symmetric;
     const key = und ? [a, b].sort().join("~") : `${a}>${b}`;
     if (drawn.has(key)) continue;
     drawn.add(key);
-    const p = xy(a), q = xy(b);
+    let p = xy(a), q = xy(b);
     const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     const ux = (q.x - p.x) / d, uy = (q.y - p.y) / d;
+    if (both && !und) {
+      const side = a < b ? 8 : -8; // the two arrows of a pair run side by side, far enough apart for both heads
+      p = { x: p.x - uy * side, y: p.y + ux * side };
+      q = { x: q.x - uy * side, y: q.y + ux * side };
+    }
     const role = roles.get(`e:${a}>${b}`) ?? roles.get(`e:${b}>${a}`) ?? "muted";
     out.push({ id: `ge:${oid}:${key}`, kind: "edge", panel: ctx.panel, x: p.x + ux * r, y: p.y + uy * r, x2: q.x - ux * (r + (und ? 0 : 3)), y2: q.y - uy * (r + (und ? 0 : 3)), w: 0, h: 0, role, arrow: g.directed && !und });
-    if (w !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 - uy * 12, y: (p.y + q.y) / 2 + ux * 12, w: 0, h: 0, label: w, role: "index", fs: 13, anchor: "middle" });
+    const text = repeated(`${a}>${b}`, w);
+    if (text !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 - uy * 12, y: (p.y + q.y) / 2 + ux * 12, w: 0, h: 0, label: text, role: "index", fs: 13, anchor: "middle" });
   }
   for (const k of g.keys.slice(0, 200)) {
     const c = xy(k);
@@ -571,7 +900,8 @@ export function layoutString(ctx: Ctx, text: string, box: Box, focus?: number): 
   }
   const n = Math.min(text.length, CAP_CELLS);
   const gap = n > 40 ? 2 : 6;
-  const top = 40, bottom = 22;
+  // Extra bottom room for index labels and evidence-backed window spans.
+  const top = 40, bottom = 36;
   const w = Math.max(14, Math.min(52, (box.w - 20 - (n - 1) * gap) / Math.max(1, n)));
   const h = Math.max(24, Math.min(56, box.h - top - bottom));
   const total = n * w + (n - 1) * gap;
@@ -598,7 +928,11 @@ export function layoutSet(ctx: Ctx, oid: number, box: Box): Mark[] {
   const items = o?.items ?? [];
   const out: Mark[] = [];
   if (!items.length) {
-    out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" });
+    out.push({
+      id: `empty:${ctx.panel}`, kind: "rect", panel: ctx.panel,
+      x: box.x + 6, y: box.y + 6, w: Math.max(24, box.w - 12), h: Math.min(40, Math.max(24, box.h - 12)),
+      label: "empty", role: "muted", fs: 13, anchor: "start",
+    });
     return out;
   }
   const show = items.slice(0, CAP_CELLS);
@@ -622,7 +956,13 @@ export function layoutMap(ctx: Ctx, oid: number, box: Box): Mark[] {
   const entries = o?.entries ?? [];
   const out: Mark[] = [];
   if (!entries.length) {
-    out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" });
+    // A real empty card body (not text-only) so first frames are not a blank stage
+    // while streaming — latency e2e and seek both need drawable marks immediately.
+    out.push({
+      id: `empty:${ctx.panel}`, kind: "rect", panel: ctx.panel,
+      x: box.x + 6, y: box.y + 6, w: Math.max(24, box.w - 12), h: Math.min(40, Math.max(24, box.h - 12)),
+      label: "empty", role: "muted", fs: 13, anchor: "start",
+    });
     return out;
   }
   const show = entries.slice(0, CAP_GRID * 2);
@@ -678,14 +1018,14 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
     // A text mark is not clipped to the node, so the arguments stay readable on a small circle.
     out.push({ id: `ctl:${n.fr}`, kind: "text", panel: ctx.panel, x: nx + nodeW + 6, y: p.y + nodeH / 2, w: 0, h: 0, label: n.label, role: n.fr === top ? "current" : "muted", fs: 12, anchor: "start" });
     if (done && n.ret !== undefined) {
-      out.push({ id: `ctr:${n.fr}`, kind: "text", panel: ctx.panel, x: nx + nodeW + 6, y: p.y + nodeH / 2 + 14, w: 0, h: 0, label: n.unwound ? "raised" : `→ ${n.ret}`, role: "muted", fs: 11, anchor: "start" });
+      out.push({ id: `ctr:${n.fr}`, kind: "text", panel: ctx.panel, x: nx + nodeW + 6, y: p.y + nodeH / 2 + 14, w: 0, h: 0, label: n.unwound ? "raised" : n.ret ? `→ ${n.ret}` : "done", role: "muted", fs: 11, anchor: "start" });
     }
   }
   return out;
 }
 
 /** What a structure needs from the stage. Independent of any one algorithm. */
-export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: number }
+export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: number; writes?: number; /** every cell only ever held one of two values */ flags?: boolean }
 
 const CANVAS_KIND = new Set<PanelKind>(["graph", "tree", "linked_list", "matrix", "heap", "calltree"]);
 const BAND_KIND = new Set<PanelKind>(["array", "string", "queue", "map", "set"]);
@@ -695,7 +1035,11 @@ export function structureScore(slot: StageSlot): number {
   const extent = Math.max(1, slot.extent);
   const attention = 1 + Math.log2(1 + Math.max(0, slot.heat));
   const spatial = CANVAS_KIND.has(slot.kind) ? 2.1 : BAND_KIND.has(slot.kind) ? 1 : 0.55;
-  return extent * spatial * attention;
+  // What the algorithm changes is its state; what it only reads is its input, however long.
+  const state = slot.writes === undefined || slot.writes > 0 ? 1 : 0.5;
+  // A table of two-valued flags (used, seen) serves a structure that holds real values.
+  const richness = slot.flags ? 0.4 : 1;
+  return extent * spatial * attention * state * richness;
 }
 
 /**
@@ -727,7 +1071,7 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
     return out;
   };
   const canvas = take(slots.filter((s) => CANVAS_KIND.has(s.kind)), 3);
-  const bands = take(slots.filter((s) => BAND_KIND.has(s.kind)), canvas.length ? 1 : 3);
+  const bands = take(slots.filter((s) => BAND_KIND.has(s.kind)), canvas.length ? 2 : 4);
   const rails = take(slots.filter((s) => railKind(s.kind)), 2);
   const used = new Set<string>([...canvas, ...bands, ...rails].map((s) => s.id));
   const rest = slots.filter((s) => !used.has(s.id));
@@ -750,7 +1094,7 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
   if (!canvas.length) {
     const ranked = [...bands].sort((a, b) => structureScore(b) - structureScore(a) || (a.id < b.id ? -1 : 1));
     const hero = ranked[0];
-    const rest = ranked.slice(1, 3);
+    const rest = ranked.slice(1, 4);
     const restH = rest.length ? Math.min(150, Math.round(innerH * 0.32)) : 0;
     const heroH = innerH - (restH ? restH + rowGap : 0);
     if (hero) boxes.set(hero.id, { x: pad, y: top, w: mainW, h: Math.max(80, heroH) });
@@ -762,8 +1106,7 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
     placeRest();
     return boxes;
   }
-  const band = bands[0];
-  const bandH = band ? Math.min(156, Math.round(innerH * 0.28)) : 0;
+  const bandH = bands.length ? Math.min(156, Math.round(innerH * 0.28)) : 0;
   const canvasH = Math.max(80, innerH - (bandH ? bandH + rowGap : 0));
   const scored = canvas.map((s) => Math.max(1, structureScore(s)));
   const sum = scored.reduce((a, x) => a + x, 0);
@@ -786,7 +1129,11 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
     boxes.set(s.id, { x, y: top, w, h: canvasH });
     x += w + gap;
   });
-  if (band) boxes.set(band.id, { x: pad, y: top + canvasH + rowGap, w: mainW, h: bandH });
+  if (bands.length) {
+    // The structures an algorithm changes share the row under the canvas.
+    const bw = (mainW - gap * (bands.length - 1)) / bands.length;
+    bands.forEach((s, i) => boxes.set(s.id, { x: pad + i * (bw + gap), y: top + canvasH + rowGap, w: Math.max(40, bw), h: bandH }));
+  }
   placeRail(canvasH, top);
   placeRest();
   return boxes;

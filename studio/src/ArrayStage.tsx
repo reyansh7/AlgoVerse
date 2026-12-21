@@ -65,15 +65,12 @@ export function ArrayStage({ frame, maxAbs, opacity = 1 }: Props) {
             {q}
           </text>
         ))}
-      {(frame.cursors ?? []).length >= 2 && (() => {
-        const xs = frame.cursors!.map((c) => c.x);
-        const lo = Math.min(...xs);
-        const hi = Math.max(...xs);
-        if (hi <= lo) return null;
-        const x = cx(lo) - barW / 2;
-        const w = cx(hi) - cx(lo) + barW;
-        return <rect className="index-span" data-testid="index-span" x={x} y={BASE + 6} width={Math.max(4, w)} height={5} rx={2.5} />;
-      })()}
+      {(frame.spans ?? []).map((sp, i) => {
+        if (sp.to <= sp.from) return null;
+        const x = cx(sp.from) - barW / 2;
+        const w = cx(sp.to) - cx(sp.from) + barW;
+        return <rect key={`span:${i}`} className="index-span" data-testid="index-span" x={x} y={BASE + 6} width={Math.max(4, w)} height={5} rx={2.5} />;
+      })}
       {(frame.cursors ?? []).map((c, q, all) => {
         const stack = all.filter((o, r) => r < q && Math.round(o.x) === Math.round(c.x)).length;
         const x = cx(c.x);

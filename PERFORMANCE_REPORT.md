@@ -181,3 +181,21 @@ machine, so this report cannot say how much of the difference is noise.
 
 **Studio end-to-end.** 46 / 46 Playwright tests pass locally and in CI, including the new output
 panel tests and the Finished-step pointer check.
+
+## Update: Java read batching (this branch)
+
+The Java tracer spent 70 to 85 % of each stop in JDWP round trips (about 100 to 130 µs each on Windows `dt_shmem`). It now reads all locals, statics and object fields of a stop in one call, caches boxed values, and skips re-reading what the previous line of bytecode cannot have changed (read from the class file; skipping is off for a second thread, a cyclic container or an unreadable class file; `ALGOVERSE_JDI_FULL_READS=1` forces every read).
+
+Measured on the final code on Windows, one run each, on an otherwise idle machine, against the commit before the change (`ddfeb77~1`). Wall seconds of `algoverse run`, including about 2 s of fixed JVM and javac cost. Recordings were compared event by event (ignoring `t`, `session.session`, `session.created`); stdout, stderr and exit status were equal.
+
+| Program | Events | Before | After | Speed-up | Recording |
+|---|---|---|---|---|---|
+| bubble sort, `int[70]` | 10,145 | 6.8 s | 4.4 s | 1.5 x | identical |
+| 30 x 30 DP grid | 3,652 | 6.2 s | 4.4 s | 1.4 x | identical |
+| fill and sum `int[300]` in one-line loops | 1,775 | 3.8 s | 3.7 s | 1.0 x | identical |
+| recursive `fib(15)` | 8,891 | 4.5 s | 4.4 s | 1.0 x | identical |
+| HashMap + ArrayList, 600 iterations | 2,079 after | 121.3 s (cut off at the 120 s tracing budget after 2,060 events) | 14.8 s (ran to the end) | at least 8 x | identical up to the cut-off |
+
+The gain is large when a stop reads many objects (maps, lists of boxed values), moderate for arrays, and absent for one-line loops and plain recursion, which have little to skip. The `int[300]` and map recordings say `complete: false` before and after, because containers over 256 elements are recorded in part. The one-run timings vary by some tenths of a second.
+
+C++ is unchanged: about 16 ms a stop, about 85 % of it GDB's own stepping. A real gain needs a different mechanism (breakpoint-driven stepping or selective instrumentation) and is not part of this release.

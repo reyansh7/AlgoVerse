@@ -1,11 +1,11 @@
 # AlgoVerse roadmap
 
-Status of AlgoVerse as of the published beta, **`0.2.0b1`** (on [PyPI](https://pypi.org/project/algoverse/)).
+Status of AlgoVerse as of the beta **`0.2.0b2`**. (`0.2.0b1` is the release on [PyPI](https://pypi.org/project/algoverse/) until `0.2.0b2` is published.)
 Four labels are used:
 
-- **Released**: in `0.2.0b1`. "Beta" means it works for the benchmark programs and has had less use
+- **Released**: in `0.2.0b2`. "Beta" means it works for the benchmark programs and has had less use
   than a stable release.
-- **Experimental**: shipped in `0.2.0b1`, but may be wrong or incomplete.
+- **Experimental**: shipped in `0.2.0b2`, but may be wrong or incomplete.
 - **In development**: being built on a development branch. **Not in any release.**
 - **Planned**: wanted, not started. No date, and no promise.
 
@@ -34,7 +34,7 @@ benchmark programs; see [LANGUAGE_SUPPORT.md](../LANGUAGE_SUPPORT.md).
 | Detailed step planning | On a development branch; not verified |
 | Universal pointer and range animations | On a development branch; not verified |
 
-Nothing here should be assumed to work in `0.2.0b1`. New screenshots and demonstration recordings
+Nothing marked in development here should be assumed to work in `0.2.0b2`. New screenshots and demonstration recordings
 will be added to the README only after this work is independently verified.
 
 ## Planned

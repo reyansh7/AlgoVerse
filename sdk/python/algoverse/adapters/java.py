@@ -137,7 +137,8 @@ def compile_java(javac: str, script: Path, out_dir: Path) -> tuple[str | None, l
     errors: list[str] = []
 
     def build(dest: Path) -> bool:
-        cmd = [javac, "-g", "-d", str(dest), script.name]
+        # "./": a file named "-x" or "@args" is a file, not a compiler option or an argument file.
+        cmd = [javac, "-g", "-d", str(dest), "./" + script.name]
         proc = subprocess.run(cmd, check=False, capture_output=True, text=True, cwd=str(script.resolve().parent))
         if proc.returncode != 0:
             blob = (proc.stderr or proc.stdout or "").strip() or "compile failed"

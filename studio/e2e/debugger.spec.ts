@@ -12,7 +12,7 @@ test("breakpoints: continue and run back stop only on the marked line", async ({
   const run = await openRun(page, join(root, "examples/m2/bubble_sort.py"));
   try {
     await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
-    await page.getByTestId("play").click(); // pause autoplay
+    await expect(page.getByTestId("counter")).toHaveText(/Step 1 \/ \d{2,}$/); // loaded, and paused
     await page.keyboard.press("Home");
     // Walk to a step deep in the loops and take its line as the breakpoint.
     for (let i = 1; i <= 12; i++) {
@@ -105,8 +105,14 @@ for (const [name, t] of Object.entries(THROWERS)) {
     try {
       await page.goto(`${srv.url}/?autoplay=0&motion=reduce`, { waitUntil: "domcontentloaded" });
       await page.getByTestId("file").setInputFiles(rec);
-      await expect(page.getByTestId("stage")).toBeVisible({ timeout: 20_000 });
-      await page.keyboard.press("End");
+      const stage = page.getByTestId("stage");
+      await expect(stage).toBeVisible({ timeout: 20_000 });
+      // Wait until the plan includes the terminal error step (file open is async).
+      await expect(stage).toHaveAttribute("data-tone", /.+/);
+      await stage.click();
+      // Prefer the control over End: a focused <select> swallows keyboard End.
+      await page.getByRole("button", { name: "Last step" }).click();
+      await expect(stage).toHaveAttribute("data-tone", "error", { timeout: 20_000 });
       await expect(page.locator(".code-line.on.err")).toHaveAttribute("data-line", String(t.line), { timeout: 20_000 });
     } finally {
       await srv.close();

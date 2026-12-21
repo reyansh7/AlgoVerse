@@ -44,9 +44,9 @@ test("three trees, two matrices and five arrays do not need a graph", () => {
   assert.equal(boxes.has("graph"), false);
   const drawnCanvas = ["tree:a", "trie", "matrix:a"].filter((id) => boxes.has(id));
   assert.equal(drawnCanvas.length, 3, `expected the three largest 2D structures, got ${[...boxes.keys()].join(",")}`);
-  assert.ok(boxes.has("array:0"), "the busiest array takes the band");
-  assert.ok(boxes.has("array:1"), "a quieter array stays visible");
-  assert.ok((boxes.get("array:1")?.h ?? 99) < 40, "a quieter array is a compact row, not a second stage");
+  assert.ok((boxes.get("array:0")?.h ?? 0) > 40, "the busiest array takes a band");
+  assert.ok((boxes.get("array:1")?.h ?? 0) > 40, "the next one shares the band row");
+  assert.ok(boxes.has("array:2") && (boxes.get("array:2")?.h ?? 99) < 40, "a quieter array is a compact row, not a third band");
   assert.ok(boxes.has("callstack"));
   const wide = boxes.get("matrix:a")!;
   const narrow = boxes.get("tree:b");
@@ -66,7 +66,8 @@ test("a pin keeps a small structure on stage and puts it first in its class", ()
   const boxes = packStage(slots, ["array:pinned", "tree:small"], W, H);
   assertPacked(boxes);
   assert.ok(boxes.has("array:pinned"));
-  assert.ok(boxes.has("array:long") && (boxes.get("array:long")?.h ?? 99) < 40, "the pin takes the band and the busier array stays visible below it");
+  assert.ok((boxes.get("array:long")?.h ?? 0) > 40, "the busier array shares the band row with the pin");
+  assert.ok(boxes.get("array:pinned")!.x < boxes.get("array:long")!.x, "the pin comes first");
   assert.ok(boxes.has("tree:small"));
   assert.ok(boxes.get("tree:small")!.x < boxes.get("tree:big")!.x);
 });
@@ -106,4 +107,16 @@ test("stacked panels leave room for the lower panel's title", () => {
     const overlapsAcross = upper.x < lower.x + lower.w && lower.x < upper.x + upper.w;
     if (upper !== lower && overlapsAcross && upper.y < lower.y) assert.ok(lower.y - (upper.y + upper.h) >= 24, `${JSON.stringify(upper)} / ${JSON.stringify(lower)}`);
   }
+});
+
+test("a long list that is only read does not take the stage from a shorter one that is written", () => {
+  const slots: StageSlot[] = [
+    { id: "array:input", kind: "array", extent: 40, heat: 30, writes: 0 },
+    { id: "array:state", kind: "array", extent: 28, heat: 30, writes: 14 },
+    { id: "array:state2", kind: "array", extent: 24, heat: 20, writes: 9 },
+    { id: "tree:t", kind: "tree", extent: 10, heat: 4, writes: 2 },
+  ];
+  const boxes = packStage(slots, [], W, H);
+  assert.ok((boxes.get("array:state")?.h ?? 0) > 40 && (boxes.get("array:state2")?.h ?? 0) > 40, "the written arrays are drawn in full");
+  assert.ok((boxes.get("array:input")?.h ?? 99) <= 40, "the input list is a chip");
 });

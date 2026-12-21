@@ -10,7 +10,7 @@ stored anywhere: uploads use GitHub OIDC ("Trusted Publishing").
 |---|---|
 | `workflow_dispatch`, target `dry-run` (default) | CI, then build and verify the wheel and sdist (`scripts/verify_wheel.py`, `twine check --strict`). Uploads nothing. |
 | `workflow_dispatch`, target `testpypi` | The same, then uploads to TestPyPI through the `testpypi` environment. |
-| push of a tag `v*` | The same, then uploads to PyPI through the `pypi` environment. The tag must equal `v` plus the version in `sdk/python/pyproject.toml` (`v0.2.0b1`), or the build job fails. |
+| push of a tag `v*` | The same, then uploads to PyPI through the `pypi` environment. The tag must equal `v` plus the version in `sdk/python/pyproject.toml` (`v0.2.0b2`), or the build job fails. |
 
 A dispatch can never reach PyPI: the `publish` job runs only for a pushed tag.
 
@@ -66,15 +66,16 @@ second index is needed:
 
 ```powershell
 python -m venv $env:TEMP\av-testpypi
-& $env:TEMP\av-testpypi\Scripts\python.exe -m pip install --index-url https://test.pypi.org/simple/ algoverse==0.2.0b1
+& $env:TEMP\av-testpypi\Scripts\python.exe -m pip install --index-url https://test.pypi.org/simple/ algoverse==0.2.0b2
 & $env:TEMP\av-testpypi\Scripts\algoverse.exe --version
 & $env:TEMP\av-testpypi\Scripts\algoverse.exe doctor
 ```
 
 TestPyPI refuses to take the same file name twice. If anything changes after the rehearsal upload, the
-rehearsal for that build cannot be repeated under `0.2.0b1`; either accept that (PyPI is a separate
-index and still accepts `0.2.0b1`) or bump to `0.2.0b2` everywhere (`tests/test_version_consistency.py`
-checks that every place agrees).
+rehearsal for that build cannot be repeated under `0.2.0b2`; either accept that (PyPI is a separate
+index and still accepts `0.2.0b2`) or bump to `0.2.0b3` everywhere (`tests/test_version_consistency.py`
+checks that every place agrees). `0.2.0b1` is already on PyPI and its tag `v0.2.0b1` exists: never
+reuse or move either.
 
 ## The real release (each step needs its own approval)
 
@@ -86,18 +87,18 @@ checks that every place agrees).
 
    ```powershell
    git switch main; git pull
-   git tag -a v0.2.0b1 -m "Algoverse 0.2.0b1"
-   git push origin v0.2.0b1
+   git tag -a v0.2.0b2 -m "Algoverse 0.2.0b2"
+   git push origin v0.2.0b2
    ```
 3. Verify from PyPI in a clean environment:
 
    ```powershell
-   pip install --pre algoverse==0.2.0b1
+   pip install --pre algoverse==0.2.0b2
    ```
 4. Create the GitHub release (mark it as a pre-release):
 
    ```powershell
-   gh release create v0.2.0b1 --verify-tag --prerelease --title "Algoverse 0.2.0b1" --notes-file docs/RELEASE_NOTES_0.2.0b1.md
+   gh release create v0.2.0b2 --verify-tag --prerelease --title "Algoverse 0.2.0b2" --notes-file docs/RELEASE_NOTES_0.2.0b2.md
    ```
 
 A PyPI upload cannot be replaced. A bad release can only be yanked, and its version number is used up.

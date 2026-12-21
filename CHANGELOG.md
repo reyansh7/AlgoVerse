@@ -4,10 +4,56 @@ All notable changes to the Algoverse product (Python SDK + Studio) are
 documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions before 0.2.0 were not published to PyPI.
 
-## 0.2.0b1 (unreleased; the first beta)
+## 0.2.0b2 (unreleased; not on PyPI)
 
-The first beta is this `0.2.0` work with the changes below. Nothing has been uploaded to PyPI or
-TestPyPI yet.
+The second beta. `0.2.0b1` stays as published; this version never reuses its number or its tag.
+
+### Fixed
+
+- C++: a `for` loop written on one line over a range (`for (int x : v) t += x;`) now records every
+  value of its variable. It was never recorded, and the recording still said complete.
+- C++: a variable declared inside the body of a one-line loop is a declared gap, not a stale value.
+- C++: a program that starts threads keeps its output and exit status (the debugger could not run it
+  to the end). Code the other threads run is a declared `lanes` gap, and the recording is incomplete.
+- Java: a program with a second thread no longer has that thread's frames recorded on the main
+  thread's lane. Another thread's code is a declared `lanes` gap; the recording is incomplete.
+- Java and C++: program arguments reach the traced program unchanged (quotes, tabs, empty strings,
+  non-ASCII text). On Windows, GDB refuses a double quote in a C++ argument while input and output are
+  redirected; that is reported, not altered.
+- C++: an allocation the tracer cannot follow is a gap once memory is released, never a silent drop;
+  the debugger is never asked to store into the program.
+- Python: a program that starts a child process is a declared gap in the recording's output (what the
+  child writes straight to the terminal is not in the Output tab), and the recording is incomplete.
+- A recording that is a gzip bomb is refused (512 MiB of decompressed text at most).
+- The engine reads a whole-map snapshot that differs by one entry (what Java records for a
+  `HashMap`) as an insert, a write or a delete on that key.
+- Graphs: a self-loop is drawn, and parallel edges are one line with their count. Both were in the
+  data and missing from the drawing.
+- Studio: seeking in a long recording no longer copies a list's element ids for every marker and every
+  operation. Scrubbing every 40th step of a 20,000-step scan over a 10,000-element array took 2,121 ms
+  and now takes 146 ms; the slowest seek went from 98 ms to 2.7 ms.
+
+### Changed
+
+- Java: fewer JDWP round trips per stop with an identical recording (full reads are still available
+  with `ALGOVERSE_JDI_FULL_READS`). One run each, same recordings: bubble sort 6.8 s to 4.4 s, a
+  `HashMap` and `ArrayList` loop of 600 iterations 121 s (cut off at the 120 s budget) to 15 s;
+  short programs gain little.
+- The publish workflow refuses a tag that is not an ancestor of `origin/main`.
+- Engine: unified step planning, pointer and range animations, graph and tree layout fixes, narration
+  that names the structure it touches. See `docs/architecture/engine-overhaul/DEFECT_LEDGER.md`.
+
+### Known
+
+- No language records what other threads do; this is declared in the recording, not hidden.
+- C++: `return new T`, `f(new T)` or `push_back(new T)` followed by a free makes the recording
+  incomplete (binary search tree inserts).
+- Cross-language parity of the animation is partial: three of twelve paired programs agree on every
+  checked dimension; five of the nine differing sets are explained in the ledger and four are not.
+
+## 0.2.0b1 (2026-12-15; the first beta, on PyPI)
+
+The first beta is the `0.2.0` work with the changes below.
 
 ### Added
 

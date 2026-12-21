@@ -55,6 +55,7 @@ export function colours(p: PaintPalette, role: Role): { fill: string; stroke: st
   if (role === "link") return { fill: p.nodeIdle, stroke: p.path, text: p.text, lw: 2.6 };
   if (role === "match") return { fill: p.hl, stroke: p.active, text: p.text, lw: 2.6 };
   if (role === "differ") return { fill: "rgba(255,107,107,0.16)", stroke: p.err, text: p.err, lw: 2.6 };
+  if (role === "range") return { fill: p.hl, stroke: "transparent", text: p.text, lw: 0 };
   if (role === "focus") return { fill: p.hl, stroke: p.path, text: p.text, lw: 2.4 };
   if (role === "frame") return { fill: p.panel2, stroke: p.line, text: p.text, lw: 1.2 };
   if (STRONG.has(role)) return { fill: p.hl, stroke: p.active, text: p.text, lw: 2.4 };

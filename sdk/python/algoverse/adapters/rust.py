@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -139,7 +140,8 @@ def parse_compile_errors(script: Path, blob: str) -> list[str]:
 
 def _host_triple(rustc: str) -> str:
     try:
-        proc = subprocess.run([rustc, "-vV"], check=False, capture_output=True, text=True, timeout=5, env=_merge_env())
+        # The first call on a cold machine can take far longer than later ones.
+        proc = subprocess.run([rustc, "-vV"], check=False, capture_output=True, text=True, timeout=60, env=_merge_env())
     except (OSError, subprocess.TimeoutExpired):
         return ""
     for line in (proc.stdout or "").splitlines():
@@ -215,8 +217,11 @@ def run_rust(
         # and do not execute the program while choosing.
         exe, errors = None, []
         host = _host_triple(rustc)
-        if sys.platform == "win32" and host.endswith("-msvc"):
-            gnu = "aarch64-pc-windows-gnu" if host.startswith("aarch64") else "x86_64-pc-windows-gnu"
+        if sys.platform == "win32" and (not host or host.endswith("-msvc")):
+            # An unknown host is treated as MSVC: GDB reads nothing from what
+            # that target builds, and a missing GNU target falls back below.
+            arm = host.startswith("aarch64") or platform.machine().lower() in {"arm64", "aarch64"}
+            gnu = "aarch64-pc-windows-gnu" if arm else "x86_64-pc-windows-gnu"
             exe, errors = compile_rust(rustc, script, work, target=gnu)
         if exe is None:
             exe, errors = compile_rust(rustc, script, work)

@@ -1,0 +1,32 @@
+{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"95983983-4684-48f9-9216-e1820e4ad3e9","created":"2026-12-16T19:31:48+05:30","producer":{"lang":"java","runtime":"Java 26.0.2","adapter":"algoverse-java","adapter_version":"0.2.0b1","backend":"jdi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions","loc:statement"]},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"Main.java"}
+{"seq":1,"k":"source","t":307027400,"p":"observed","fid":1,"path":"/workspace/owner/Main.java","sha256":"e6fa4ea6741e264f68a060cce71da93fdd266d65cda34d7daed6c86fd444528d","lang":"java","text":"public class Main {\n  static void stop(int[] a) {\n    a[0] = 7;\n    System.exit(3);\n  }\n  public static void main(String[] args) {\n    int[] a = {1, 2, 3};\n    for (int i = 0; i < 3; i++) a[i] += 1;\n    stop(a);\n  }\n}\n"}
+{"seq":2,"k":"checkpoint","t":307318400,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":3,"k":"lane.start","t":307395200,"p":"observed","lane":0,"kind":"main","name":"main"}
+{"seq":4,"k":"obj.new","t":836028800,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":7},"oid":1,"gen":1,"type":{"name":"java.lang.String[]","kind":"list"},"snap":{"kind":"list","items":[],"len":0},"x":{"attribution":{"observedAt":{"f":1,"l":7},"status":"unknown","evidence":[]}}}
+{"seq":5,"k":"frame.enter","t":838217500,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":7},"args":[{"name":"args","v":{"t":"ref","oid":1}}],"loc":{"f":1,"l":7}}
+{"seq":6,"k":"var.set","t":868266600,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":7},"scope":"local","name":"args","v":{"t":"ref","oid":1}}
+{"seq":7,"k":"line","t":868581100,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":7}}
+{"seq":8,"k":"obj.new","t":876530300,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":7},"oid":2,"gen":1,"type":{"name":"int[]","kind":"list"},"snap":{"kind":"list","items":[{"t":"int","v":1},{"t":"int","v":2},{"t":"int","v":3}],"len":3},"x":{"attribution":{"observedAt":{"f":1,"l":8},"status":"unknown","evidence":[]}}}
+{"seq":9,"k":"var.set","t":876707300,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":7},"scope":"local","name":"a","v":{"t":"ref","oid":2}}
+{"seq":10,"k":"line","t":876772500,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8}}
+{"seq":11,"k":"var.set","t":884208200,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8},"scope":"local","name":"i","v":{"t":"int","v":0}}
+{"seq":12,"k":"obj.mut","t":908036000,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":8},"oid":2,"op":"set","path":[0],"v":{"t":"int","v":2},"old":{"t":"int","v":1},"x":{"attribution":{"observedAt":{"f":1,"l":8},"status":"interval","evidence":[8],"from":{"fr":1,"loc":{"f":1,"l":8}}}}}
+{"seq":13,"k":"var.set","t":908336300,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8},"scope":"local","name":"i","v":{"t":"int","v":1}}
+{"seq":14,"k":"line","t":908432600,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8}}
+{"seq":15,"k":"obj.mut","t":932551600,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":8},"oid":2,"op":"set","path":[1],"v":{"t":"int","v":3},"old":{"t":"int","v":2},"x":{"attribution":{"observedAt":{"f":1,"l":8},"status":"interval","evidence":[12,14],"from":{"fr":1,"loc":{"f":1,"l":8},"seq":14}}}}
+{"seq":16,"k":"var.set","t":932970700,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8},"scope":"local","name":"i","v":{"t":"int","v":2}}
+{"seq":17,"k":"line","t":933025100,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8}}
+{"seq":18,"k":"obj.mut","t":952898100,"p":"reconstructed","lane":0,"fr":1,"loc":{"f":1,"l":8},"oid":2,"op":"set","path":[2],"v":{"t":"int","v":4},"old":{"t":"int","v":3},"x":{"attribution":{"observedAt":{"f":1,"l":8},"status":"interval","evidence":[15,17],"from":{"fr":1,"loc":{"f":1,"l":8},"seq":17}}}}
+{"seq":19,"k":"var.set","t":953077000,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8},"scope":"local","name":"i","v":{"t":"int","v":3}}
+{"seq":20,"k":"line","t":953141500,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":8}}
+{"seq":21,"k":"var.del","t":959514000,"p":"observed","lane":0,"fr":1,"scope":"local","name":"i","loc":{"f":1,"l":8}}
+{"seq":22,"k":"line","t":960540600,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":9}}
+{"seq":23,"k":"frame.enter","t":966194900,"p":"observed","lane":0,"fr":2,"fn":{"name":"stop","qualname":"stop","fid":1,"line":3},"args":[{"name":"a","v":{"t":"ref","oid":2}}],"loc":{"f":1,"l":3}}
+{"seq":24,"k":"var.set","t":966888600,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3},"scope":"local","name":"a","v":{"t":"ref","oid":2}}
+{"seq":25,"k":"line","t":966934600,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":3}}
+{"seq":26,"k":"obj.mut","t":969543100,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":3},"oid":2,"op":"set","path":[0],"v":{"t":"int","v":7},"old":{"t":"int","v":2},"x":{"attribution":{"observedAt":{"f":1,"l":4},"status":"interval","evidence":[18],"from":{"fr":2,"loc":{"f":1,"l":3}}}}}
+{"seq":27,"k":"line","t":971011700,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4}}
+{"seq":28,"k":"frame.exit","t":981575900,"p":"observed","lane":0,"fr":2,"how":"unwind","x":{"java":{"exit":3}}}
+{"seq":29,"k":"frame.exit","t":981650700,"p":"observed","lane":0,"fr":1,"how":"unwind","x":{"java":{"exit":3}}}
+{"seq":30,"k":"lane.end","t":1635228800,"p":"observed","lane":0}
+{"seq":31,"k":"session.end","t":1848403400,"p":"observed","outcome":"return","complete":true,"events":32,"dropped":0,"exit_code":3}

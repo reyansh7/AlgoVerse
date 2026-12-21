@@ -1,0 +1,33 @@
+{"seq":0,"k":"session","p":"observed","schema":"algoverse.ir","version":"1.0","session":"8f84a58f-34f0-403e-bf4f-a995cbc92915","created":"2026-12-16T15:21:11+05:30","producer":{"lang":"cpp","runtime":"g++.exe (GCC) 16.2.0; GNU gdb (GDB) 18.1","adapter":"algoverse-cpp","adapter_version":"0.2.0b1","backend":"gdb-mi","capabilities":["frames","lines","var.set","obj.mut:reconstructed","exceptions","loc:statement"],"std":"c++20"},"clock":{"unit":"ns","kind":"monotonic"},"requires":[],"options":{"detail":"lines","scope":"files","lens":false},"limits":{"max_events":20000,"values":{"depth":3,"items":256,"str_len":200}},"entry":"/workspace/benchmarks/crosslang/alias.cpp"}
+{"seq":1,"k":"source","t":741200,"p":"observed","fid":1,"path":"/workspace/benchmarks/crosslang/alias.cpp","sha256":"a7e93ff59e65a58ad9be95f19762b0052e1a4558458aca43bd30930a14629d26","lang":"cpp","text":"#include <iostream>\nstruct Node { int v; Node* next; Node(int x): v(x), next(nullptr) {} };\nint build() {\n  Node* a = new Node(1);\n  Node* b = new Node(2);\n  a->next = b;\n  Node* alias = a;\n  alias->next->v = 9;\n  int out = a->next->v;\n  delete b; delete a;\n  return out;\n}\nint main() { std::cout << build() << \"\\n\"; return 0; }\n"}
+{"seq":2,"k":"checkpoint","t":747500,"p":"reconstructed","objects":[],"lanes":[]}
+{"seq":3,"k":"lane.start","t":751100,"p":"observed","lane":0,"kind":"main","name":"main"}
+{"seq":4,"k":"frame.enter","t":549802700,"p":"observed","lane":0,"fr":1,"fn":{"name":"main","qualname":"main","fid":1,"line":13},"args":[],"loc":{"f":1,"l":13}}
+{"seq":5,"k":"line","t":623143200,"p":"observed","lane":0,"fr":1,"loc":{"f":1,"l":13}}
+{"seq":6,"k":"frame.enter","t":674215500,"p":"observed","lane":0,"fr":2,"fn":{"name":"build","qualname":"build","fid":1,"line":4},"args":[],"loc":{"f":1,"l":4}}
+{"seq":7,"k":"var.set","t":795127200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"scope":"local","name":"out","v":{"t":"none"}}
+{"seq":8,"k":"line","t":795131400,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4}}
+{"seq":9,"k":"obj.new","t":872154200,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":4},"oid":1,"gen":1,"type":{"name":"Node","kind":"object"},"snap":{"kind":"object","attrs":{},"len":0}}
+{"seq":10,"k":"var.set","t":872166500,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":4},"scope":"local","name":"a","v":{"t":"ref","oid":1}}
+{"seq":11,"k":"obj.mut","t":888422100,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":4},"oid":1,"op":"attr.set","path":[{"t":"str","v":"v"}],"v":{"t":"int","v":1}}
+{"seq":12,"k":"obj.mut","t":888444300,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":4},"oid":1,"op":"attr.set","path":[{"t":"str","v":"next"}],"v":{"t":"none"}}
+{"seq":13,"k":"line","t":888528700,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5}}
+{"seq":14,"k":"obj.new","t":951260300,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":5},"oid":2,"gen":1,"type":{"name":"Node","kind":"object"},"snap":{"kind":"object","attrs":{},"len":0}}
+{"seq":15,"k":"var.set","t":951269100,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":5},"scope":"local","name":"b","v":{"t":"ref","oid":2}}
+{"seq":16,"k":"obj.mut","t":966361800,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":5},"oid":2,"op":"attr.set","path":[{"t":"str","v":"v"}],"v":{"t":"int","v":2}}
+{"seq":17,"k":"obj.mut","t":966379700,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":5},"oid":2,"op":"attr.set","path":[{"t":"str","v":"next"}],"v":{"t":"none"}}
+{"seq":18,"k":"line","t":966511000,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":6}}
+{"seq":19,"k":"obj.mut","t":986693500,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":6},"oid":1,"op":"attr.set","path":[{"t":"str","v":"next"}],"v":{"t":"ref","oid":2},"old":{"t":"none"}}
+{"seq":20,"k":"line","t":986789200,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":7}}
+{"seq":21,"k":"var.set","t":1058649700,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":7},"scope":"local","name":"alias","v":{"t":"ref","oid":1}}
+{"seq":22,"k":"line","t":1058903500,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":8}}
+{"seq":23,"k":"obj.mut","t":1119767700,"p":"reconstructed","lane":0,"fr":2,"loc":{"f":1,"l":8},"oid":2,"op":"attr.set","path":[{"t":"str","v":"v"}],"v":{"t":"int","v":9},"old":{"t":"int","v":2}}
+{"seq":24,"k":"line","t":1119936000,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":9}}
+{"seq":25,"k":"var.set","t":1196840600,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":9},"scope":"local","name":"out","v":{"t":"int","v":9}}
+{"seq":26,"k":"line","t":1196845000,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":10}}
+{"seq":27,"k":"line","t":1252848600,"p":"observed","lane":0,"fr":2,"loc":{"f":1,"l":11}}
+{"seq":28,"k":"frame.exit","t":1321690100,"p":"observed","lane":0,"fr":2,"how":"return","v":{"t":"int","v":9}}
+{"seq":29,"k":"frame.exit","t":1370542000,"p":"observed","lane":0,"fr":1,"how":"return"}
+{"seq":30,"k":"lane.end","t":1370546600,"p":"observed","lane":0}
+{"seq":31,"k":"x-io","t":1370568000,"p":"observed","stream":"stdout","text":"9\r\n","bytes":3}
+{"seq":32,"k":"session.end","t":1370585300,"p":"observed","outcome":"return","complete":true,"events":33,"dropped":0,"exit_code":0}

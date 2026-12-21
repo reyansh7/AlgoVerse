@@ -220,3 +220,30 @@ def test_cli_run_prints_the_same_bytes_and_exit_status_as_the_untraced_program(t
     io_events = {r["stream"]: r["text"] for r in rows if r["k"] == "x-io"}
     assert io_events["stdout"].replace("\r\n", "\n") == plain.stdout.decode("utf-8").replace("\r\n", "\n")
     assert io_events["stderr"].replace("\r\n", "\n") == plain.stderr.decode("utf-8").replace("\r\n", "\n")
+
+
+def _run_traced(tmp_path: Path, source: str) -> list[dict]:
+    script = tmp_path / "child.py"
+    script.write_text(source, encoding="utf-8")
+    out = tmp_path / "child.avtrace"
+    proc = subprocess.run(
+        [sys.executable, "-m", "algoverse", "run", str(script), "--no-open", "--save", str(out)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd=ROOT, env={**os.environ, "ALGOVERSE_OPEN": "0"},
+    )
+    assert proc.returncode == 0, proc.stderr
+    return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_a_child_process_that_writes_to_the_terminal_makes_the_recording_incomplete(tmp_path: Path):
+    """What a child writes straight to the shared terminal never passes the wrapper: say so."""
+    events = _run_traced(tmp_path, "import os\nprint('parent')\nos.system('echo child')\n")
+    gaps = [e for e in events if e["k"] == "gap"]
+    assert any("another process" in g.get("detail", "") for g in gaps), gaps
+    assert events[-1]["complete"] is False
+    assert [e["text"] for e in events if e["k"] == "x-io" and e["stream"] == "stdout"] == ["parent\n"]
+
+
+def test_a_program_that_starts_no_process_stays_complete(tmp_path: Path):
+    events = _run_traced(tmp_path, "print('alone')\n")
+    assert not [e for e in events if e["k"] == "gap"]
+    assert events[-1]["complete"] is True

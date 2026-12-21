@@ -136,9 +136,17 @@ function statSyncSafe(file: string): boolean {
 export function record(file: string, out: string, extra: string[] = []): string {
   const r = spawnSync(python(), ["-m", "algoverse", "run", "--no-open", "--save", out, ...extra, file], {
     cwd: root,
-    env: { ...process.env, ALGOVERSE_OPEN: "0", PYTHONPATH: join(root, "sdk", "python"), PYTHONUTF8: "1" },
+    env: {
+      ...process.env,
+      ALGOVERSE_OPEN: "0",
+      PYTHONPATH: join(root, "sdk", "python"),
+      PYTHONUTF8: "1",
+      // Cap a hung debugger so Playwright's own timeout is not spent entirely in GDB.
+      ALGOVERSE_RUN_TIMEOUT: process.env.ALGOVERSE_RUN_TIMEOUT ?? "45",
+    },
     input: "",
-    timeout: 300_000,
+    // Keep this near ALGOVERSE_RUN_TIMEOUT so a stuck gdb cannot eat the whole Playwright test budget.
+    timeout: 60_000,
   });
   if (!existsSync(out)) throw new Error(`no recording for ${file}: ${String(r.stderr)}`);
   return out;

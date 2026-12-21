@@ -34,7 +34,6 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
   const cachePin = useRef(pinKey);
   const inflight = useRef(new Set<number>());
   const [tick, setTick] = useState(0);
-  const last = useRef<Frame | null>(null);
   if (cacheVer.current !== ver || cachePin.current !== pinKey) {
     cacheVer.current = ver;
     cachePin.current = pinKey;
@@ -50,13 +49,13 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
     if (!want.length) return;
     want.forEach((q) => inflight.current.add(q));
     fetch(ver, want).then((r) => {
+      if (r.ver !== cacheVer.current || pinKey !== cachePin.current) return;
       want.forEach((q) => inflight.current.delete(q));
-      if (r.ver !== cacheVer.current) return;
       for (const [q, s] of r.scenes) cache.current.set(q, s);
       if (cache.current.size > KEEP) for (const k of [...cache.current.keys()]) if (Math.abs(k - b) > KEEP / 2) cache.current.delete(k);
       setTick((x) => x + 1);
     });
-  }, [a, b, ver, fetch]);
+  }, [a, b, ver, fetch, pinKey]);
 
   const wrap = useRef<HTMLDivElement>(null);
   const [narrow, setNarrow] = useState(false);
@@ -86,30 +85,31 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
   }, [narrow]);
   const sa = cache.current.get(a), sb = cache.current.get(b);
   const ready = !!(sa && sb);
-  const out = useMemo<Frame | null>(() => {
-    if (sa && sb) return reduced ? still(frame.t < 0.5 ? sa : sb) : interpolate(sa, sb, frame.t);
-    const one = sb ?? sa;
-    return one ? still(one) : null;
+  const f = useMemo<Frame | null>(() => {
+    if (!sb) return null;
+    return reduced || !sa ? still(sb) : interpolate(sa, sb, frame.t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sa, sb, frame.t, reduced, tick]);
-  if (out) last.current = out;
-  const f = out ?? last.current;
   const marks = f?.marks.length ?? 0;
   const use: "svg" | "canvas" = renderer === "auto" ? (marks > SVG_MAX_MARKS ? "canvas" : "svg") : renderer;
   useEffect(() => { if (f) onRenderer?.(use, marks); }, [use, marks, f, onRenderer]);
   if (!f) return <div className="engine-wrap" ref={wrap} data-ready="false" />;
-  const label = `${f.panels.map((p) => p.title).join(", ")}`;
+  const visible = f.panels.filter((p) => !p.hidden);
+  const label = `${visible.map((p) => p.title).join(", ")}`;
   const fit = () => { setZoom(1); setPan({ x: 0, y: 0 }); setFocus(null); };
-  const surface = use === "canvas" ? <CanvasMarks frame={f} label={label} />
+  // A panel for a structure that does not exist yet has no box, so it gets no title and no chip.
+  const drawn = { ...f, panels: visible };
+  const surface = !visible.length && !f.marks.length ? <p className="engine-empty">Nothing to draw yet. Press Play, or the right arrow, to run the first statement.</p>
+    : use === "canvas" ? <CanvasMarks frame={drawn} label={label} />
     : narrow ? (
       <div className="engine-stack">
-        {f.panels.map((p, i) => (
-          <SvgMarks key={p.id} frame={f} label={p.title} panelId={p.id} marker={`s${i}`} />
+        {visible.map((p, i) => (
+          <SvgMarks key={p.id} frame={drawn} label={p.title} panelId={p.id} marker={`s${i}`} tight />
         ))}
       </div>
     ) : (
       <div className="engine-zoom" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
-        <SvgMarks frame={f} label={label} panelId={focus ?? undefined} />
+        <SvgMarks frame={drawn} label={label} panelId={focus ?? undefined} />
       </div>
     );
   return (
@@ -139,7 +139,7 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
         <button type="button" className="chip" onClick={() => setZoom((z) => Math.min(4, z * 1.25))} aria-label="Zoom in">+</button>
         <button type="button" className="chip" onClick={() => setZoom((z) => Math.max(0.6, z / 1.25))} aria-label="Zoom out">−</button>
         <button type="button" className="chip" onClick={fit} aria-label="Fit to view">Fit</button>
-        {f.panels.map((p) => (
+        {visible.map((p) => (
           <button type="button" key={p.id} className={`chip ${focus === p.id ? "on" : ""}`} onClick={() => { setFocus(focus === p.id ? null : p.id); setZoom(1); setPan({ x: 0, y: 0 }); }} aria-pressed={focus === p.id}>
             {p.title}
           </button>

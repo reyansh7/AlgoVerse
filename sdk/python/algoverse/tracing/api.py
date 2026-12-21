@@ -402,7 +402,7 @@ class _Session:
             extra = {k: d[k] for k in ("hint", "component", "data") if k in d}
             log.add("diag", "observed", level=d["level"], code=d["code"], message=d["message"], **extra)
         rec._side_diags.clear()
-        if self._output is not None and self._output.any():
+        if self._output is not None and (self._output.any() or self._output.child_process):
             self._output.write_to(lambda k, p, f: log.add(k, p, **f))
         gaps = log.of_kind("gap")
         dropped = sum(int(e.get("dropped_events") or 0) for e in gaps)
