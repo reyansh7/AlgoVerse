@@ -4,7 +4,7 @@
 
 | Version | Security fixes |
 |---|---|
-| 0.2.x (currently the `0.2.0b1` beta) | yes |
+| 0.2.x (currently the `0.2.0b2` beta) | yes |
 | older | no |
 
 This is a beta: it has not had an independent security review. The checks below describe what was

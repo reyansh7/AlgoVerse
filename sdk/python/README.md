@@ -4,13 +4,13 @@
 debugger, records what it actually did, and replays it step by step in a local viewer. No animation
 code, no account, no cloud. Zero Python dependencies.
 
-> **Beta (`0.2.0b1`).** A pre-release for trying it out and reporting problems. Install it with
+> **Beta (`0.2.0b2`).** A pre-release for trying it out and reporting problems. Install it with
 > `--pre` or an exact pin; once a stable release exists, plain `pip install` skips pre-releases.
 
 ![Dijkstra in Python: the graph, the distance list and the heap](https://raw.githubusercontent.com/reyansh7/AlgoVerse/main/docs/images/studio-dijkstra-python.png)
 
 ```bash
-pip install --pre algoverse          # or: pip install algoverse==0.2.0b1
+pip install --pre algoverse          # or: pip install algoverse==0.2.0b2
 ```
 
 ```python

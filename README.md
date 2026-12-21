@@ -22,7 +22,7 @@ no API key.
 
 </div>
 
-> **Public beta (`0.2.0b1`).** Python and Java have the fewest known gaps. C++ works with
+> **Public beta (`0.2.0b2`).** Python and Java have the fewest known gaps. C++ works with
 > [named gaps](LANGUAGE_SUPPORT.md) and is slow on Windows. Read [Limitations](#limitations) first.
 
 ![A Java binary search tree being built, with the recursive call stack, in AlgoVerse Studio](docs/images/studio-tree-java.png)
@@ -56,12 +56,12 @@ algoverse run solution.py
 The program runs, prints `[1, 2, 5, 7, 9]` as usual, and Studio opens in your browser. Press play,
 or step with the arrow keys. Add `--no-open` to record without opening a browser.
 
-**Pinned install.** While `0.2.0b1` is the only release on PyPI, plain `pip install algoverse`
-installs it. Once a stable release exists, pip skips pre-releases unless asked. For a reproducible
+**Pinned install.** While only pre-releases exist on PyPI, plain `pip install algoverse` installs the
+newest one. Once a stable release exists, pip skips pre-releases unless asked. For a reproducible
 setup, pin the version:
 
 ```bash
-pip install "algoverse==0.2.0b1"
+pip install "algoverse==0.2.0b2"
 ```
 
 Check the environment and any C++ or Java toolchain with `algoverse doctor`. On Windows write
@@ -241,7 +241,7 @@ flowchart LR
     R --> X["Offline HTML export"]
 ```
 
-| Stage | What it does | Status in `0.2.0b1` |
+| Stage | What it does | Status in `0.2.0b2` |
 |---|---|---|
 | Tracer | Runs the program under the language's own runtime or debugger and records line, call, value-change and output events. | Released (beta) |
 | Recording (IR v1) | One JSON Lines event per line, with a [JSON schema](docs/architecture/ir-v1/avtrace-v1.schema.json). Values that could not be read are explicit `gap` events. | Released (beta) |
@@ -280,8 +280,8 @@ Evidence: [FINAL_RELEASE_REPORT.md](FINAL_RELEASE_REPORT.md) (method, skips and 
 | Studio viewer | Released (beta) |
 | Offline HTML export, Output tab | Released |
 | JavaScript, TypeScript, C, Rust, Go, C# tracers | Experimental |
-| More precise semantic engine and step planning | In development (not in `0.2.0b1`) |
-| Universal pointer and range animations | In development (not in `0.2.0b1`) |
+| More precise semantic engine and step planning | Partly in `0.2.0b2` (beta); more in development |
+| Universal pointer and range animations | Partly in `0.2.0b2` (beta); more in development |
 | Production support for more languages | Planned |
 | Cross-language differential debugging | Planned |
 | Automatic failure localization | Planned |
@@ -325,7 +325,7 @@ The full list is in [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md).
 | Architecture | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Recording format (IR v1) | [docs/architecture/ir-v1/](docs/architecture/ir-v1/) |
 | Release report and benchmarks | [FINAL_RELEASE_REPORT.md](FINAL_RELEASE_REPORT.md), [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md) |
-| Release notes | [docs/RELEASE_NOTES_0.2.0b1.md](docs/RELEASE_NOTES_0.2.0b1.md), [CHANGELOG.md](CHANGELOG.md) |
+| Release notes | [docs/RELEASE_NOTES_0.2.0b2.md](docs/RELEASE_NOTES_0.2.0b2.md), [CHANGELOG.md](CHANGELOG.md) |
 
 **Troubleshooting in brief.** Run `algoverse doctor` first: it lists each compiler and debugger,
 its version and where it was found. If `algoverse` is not found after install, use

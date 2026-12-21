@@ -1576,7 +1576,7 @@ def trace_native(
             "lang": lang,
             "runtime": runtime,
             "adapter": adapter,
-            "adapter_version": "0.2.0b1",
+            "adapter_version": "0.2.0b2",
             "backend": "gdb-mi",
             "capabilities": caps,
             "std": std,

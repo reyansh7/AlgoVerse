@@ -21,7 +21,7 @@ for Studio only; Vite's engine requirement):
 ```bash
 cd studio && npm ci && npm run build && cd ..
 python -m pip wheel ./sdk/python --no-deps -w dist
-python -m pip install dist/algoverse-0.2.0b1-py3-none-any.whl
+python -m pip install dist/algoverse-0.2.0b2-py3-none-any.whl
 ```
 
 ## Checks

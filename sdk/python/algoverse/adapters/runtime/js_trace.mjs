@@ -419,7 +419,7 @@ async function main() {
     lang,
     runtime: `node ${process.version.replace(/^v/, "")}`,
     adapter: opts.adapter,
-    adapter_version: "0.2.0b1",
+    adapter_version: "0.2.0b2",
     backend: "node-inspector",
     capabilities: ["frames", "lines", "var.set", "obj.mut:reconstructed", "exceptions"],
   };
