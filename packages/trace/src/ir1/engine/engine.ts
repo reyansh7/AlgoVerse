@@ -954,7 +954,8 @@ export class Engine {
         } else if (p.kind === "array") {
           const o = state.objects.get(p.oids[0]);
           if (!o || k >= o.items.length || k >= CAP_CELLS * (p.bars ? 40 : 1)) continue;
-          const c = marks.find((m) => m.id === itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], o.items.length)[k]);
+          const cellId = itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], o.items.length)[k];
+          const c = marks.find((m) => m.id === cellId);
           if (c) { ax = c.x + c.w / 2; ay = c.kind === "bar" ? c.y + c.h + 26 : c.y + c.h + 32; }
         }
         if (ax === undefined || ay === undefined) continue;
@@ -981,9 +982,11 @@ export class Engine {
         if (p.kind !== "array" && p.kind !== "string") continue;
         const txt = p.kind === "string" ? this.pickStringVar(state)?.[1] : undefined;
         const len = p.kind === "string" ? (txt?.length ?? 0) : (state.objects.get(p.oids[0])?.items.length ?? 0);
+        const cellIds = p.kind === "string" ? [] : itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], len);
         const cell = (k: number) => {
           if (p.kind === "string") return marks.find((m) => m.id === `s:${k}`);
-          return marks.find((m) => m.id === itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], len)[k]);
+          const id = cellIds[k];
+          return marks.find((m) => m.id === id);
         };
         const aMark = cell(lo);
         let bMark = cell(hi);
@@ -1009,8 +1012,10 @@ export class Engine {
         v.t === "ref" && v.oid === p.oids[0] && boundsIndex(text, name, a, b));
       if (!searched) continue;
       const length = state.objects.get(p.oids[0])?.items.length ?? 0;
+      const byId = new Map<string, Mark>();
+      for (const m of marks) if (!byId.has(m.id)) byId.set(m.id, m);
       itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], length).forEach((id, k) => {
-        const cell = k < lo || k > hi ? marks.find((m) => m.id === id) : undefined;
+        const cell = k < lo || k > hi ? byId.get(id) : undefined;
         if (cell && cell.role === "idle") cell.role = "muted";
       });
     }
@@ -1997,18 +2002,21 @@ function lastAtMost<T>(list: T[], limit: number, key: (x: T) => number): number 
 const truthy = (v: Value) => !(v.t === "none" || (v.t === "bool" && !(v as { v: boolean }).v) || ((v.t === "int" || v.t === "float") && Number((v as { v: unknown }).v) === 0));
 const i0 = (t: OpTarget): number | undefined => (typeof t.path?.[0] === "number" ? (t.path[0] as number) : undefined);
 
+/** Apply one id operation to the list in `ids`, in place: a copy per operation made a seek cost the list's length. */
 function applyId(ids: Map<number, string[]>, op: IdOp) {
-  const cur = ids.get(op.oid) ?? [];
-  ids.set(op.oid, simulate(cur, [op]));
+  let cur = ids.get(op.oid);
+  if (!cur) ids.set(op.oid, (cur = []));
+  applyIdOp(cur, op);
+}
+function applyIdOp(a: string[], op: IdOp): void {
+  if (op.k === "swap") { if (op.i < a.length && op.j < a.length) [a[op.i], a[op.j]] = [a[op.j], a[op.i]]; }
+  else if (op.k === "ins") a.splice(Math.min(op.i, a.length), 0, op.id);
+  else if (op.k === "del") { if (op.i >= 0 && op.i < a.length) a.splice(op.i, 1); }
+  else if (op.n < a.length) a.length = op.n;
 }
 function simulate(cur: string[], ops: IdOp[]): string[] {
-  let a = cur.slice();
-  for (const op of ops) {
-    if (op.k === "swap") { if (op.i < a.length && op.j < a.length) [a[op.i], a[op.j]] = [a[op.j], a[op.i]]; }
-    else if (op.k === "ins") a.splice(Math.min(op.i, a.length), 0, op.id);
-    else if (op.k === "del") { if (op.i >= 0 && op.i < a.length) a.splice(op.i, 1); }
-    else a = a.slice(0, op.n);
-  }
+  const a = cur.slice();
+  for (const op of ops) applyIdOp(a, op);
   return a;
 }
 
