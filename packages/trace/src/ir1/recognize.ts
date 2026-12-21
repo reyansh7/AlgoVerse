@@ -595,13 +595,31 @@ export function recognize(stream: IrStream): Recognition {
         const atFront = o?.kind === "list" && !o.trunc
           ? changedEnd(o.items, e.snap?.kind === "list" ? e.snap.items : undefined, e.op, k0, lineText(e.loc?.f, line) ?? undefined)
           : undefined;
+        let mutOp: string = e.op;
+        let mutValue = e.v;
+        let mutOld = e.old;
+        // A whole-dict replace that differs from the dict as replayed by one entry is
+        // that entry being added, overwritten or removed (JDI snapshots a HashMap whole).
+        if (e.op === "replace" && o?.kind === "dict" && !o.trunc && e.snap?.kind === "dict" && k0 === undefined) {
+          const was = new Map(o.entries.map(([k, v]) => [valueKey(k), v] as const));
+          const now = e.snap.entries ?? [];
+          const changed = now.filter(([k, v]) => !was.has(valueKey(k)) || valueKey(was.get(valueKey(k)) as Value) !== valueKey(v));
+          const gone = o.entries.filter(([k]) => !now.some(([k2]) => valueKey(k2) === valueKey(k)));
+          if (changed.length === 1 && gone.length === 0) {
+            [k0, mutValue] = changed[0];
+            mutOp = "set";
+          } else if (changed.length === 0 && gone.length === 1 && now.length === o.entries.length - 1) {
+            [k0, mutOld] = gone[0];
+            mutOp = "delete";
+          }
+        }
         let existed = false;
         if (o && (o.kind === "dict" || o.kind === "object") && k0 !== undefined) {
           const kk = valueKey(k0 as Value);
           existed = o.entries.some((en) => valueKey(en[0]) === kk);
         }
         const lenAfter = e.op === "replace" && e.snap ? (e.snap.items ?? e.snap.entries ?? []).length : undefined;
-        cur.muts.push({ seq: e.seq, p: e.p, oid: e.oid, op: e.op, key: k0, key2: e.path?.[1], v: e.v, old: e.old, lenBefore: o ? (o.kind === "dict" || o.kind === "object" ? o.entries.length : o.items.length) : 0, lenAfter, existed, atFront });
+        cur.muts.push({ seq: e.seq, p: e.p, oid: e.oid, op: mutOp as typeof e.op, key: k0, key2: e.path?.[1], v: mutValue, old: mutOld, lenBefore: o ? (o.kind === "dict" || o.kind === "object" ? o.entries.length : o.items.length) : 0, lenAfter, existed, atFront });
         if (o && o.kind === "object" && e.op === "attr.set" && isRef(e.v)) {
           const t = state.objects.get(e.v.oid);
           if (t && typeKey(t) === typeKey(o) && k0 && (k0 as Value).t === "str") {
