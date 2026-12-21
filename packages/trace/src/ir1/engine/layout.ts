@@ -818,8 +818,25 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   // only some are, the graph is directed and a pair is two arrows, never one line.
   const symmetric = g.edges.every(([a, b]) => a === b || pair.has(`${b}>${a}`));
   const drawn = new Set<string>();
+  // The same link written twice is two edges: one line carries the count rather than hiding the second.
+  const times = new Map<string, number>();
+  for (const [a, b] of g.edges) times.set(`${a}>${b}`, (times.get(`${a}>${b}`) ?? 0) + 1);
   for (const [a, b, w] of g.edges) {
-    if (!g.pos.has(a) || !g.pos.has(b) || a === b) continue;
+    if (!g.pos.has(a) || !g.pos.has(b)) continue;
+    if (a === b) {
+      // A vertex that links to itself: a loop standing on the node, three segments, the last with the head.
+      const key = `${a}>${a}`;
+      if (drawn.has(key)) continue;
+      drawn.add(key);
+      const c = xy(a), x1 = c.x - r * 0.45, x2 = c.x + r * 0.45, top = c.y - r * 0.9, lift = c.y - r * 1.9;
+      const role = roles.get(`e:${a}>${a}`) ?? "muted";
+      out.push({ id: `ge:${oid}:${key}:a`, kind: "edge", panel: ctx.panel, x: x1, y: top, x2: x1, y2: lift, w: 0, h: 0, role });
+      out.push({ id: `ge:${oid}:${key}:b`, kind: "edge", panel: ctx.panel, x: x1, y: lift, x2: x2, y2: lift, w: 0, h: 0, role });
+      out.push({ id: `ge:${oid}:${key}:c`, kind: "edge", panel: ctx.panel, x: x2, y: lift, x2: x2, y2: top, w: 0, h: 0, role, arrow: g.directed });
+      const label = (times.get(key) ?? 1) > 1 ? `×${times.get(key)}${w !== undefined ? ` ${w}` : ""}` : w;
+      if (label !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: c.x, y: lift - 6, w: 0, h: 0, label, role: "index", fs: 12, anchor: "middle" });
+      continue;
+    }
     const both = pair.has(`${b}>${a}`);
     const und = both && symmetric;
     const key = und ? [a, b].sort().join("~") : `${a}>${b}`;
@@ -835,7 +852,9 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     }
     const role = roles.get(`e:${a}>${b}`) ?? roles.get(`e:${b}>${a}`) ?? "muted";
     out.push({ id: `ge:${oid}:${key}`, kind: "edge", panel: ctx.panel, x: p.x + ux * r, y: p.y + uy * r, x2: q.x - ux * (r + (und ? 0 : 3)), y2: q.y - uy * (r + (und ? 0 : 3)), w: 0, h: 0, role, arrow: g.directed && !und });
-    if (w !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 - uy * 12, y: (p.y + q.y) / 2 + ux * 12, w: 0, h: 0, label: w, role: "index", fs: 13, anchor: "middle" });
+    const count = times.get(`${a}>${b}`) ?? 1;
+    const text = count > 1 ? `×${count}${w !== undefined ? ` ${w}` : ""}` : w;
+    if (text !== undefined) out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: (p.x + q.x) / 2 - uy * 12, y: (p.y + q.y) / 2 + ux * 12, w: 0, h: 0, label: text, role: "index", fs: 13, anchor: "middle" });
   }
   for (const k of g.keys.slice(0, 200)) {
     const c = xy(k);
