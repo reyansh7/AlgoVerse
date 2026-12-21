@@ -21,6 +21,8 @@ _MEMBER = re.compile(
 _METHOD = re.compile(r"\)\s*(?:(?:const|noexcept|override|final|&&?|=\s*(?:0|default|delete))\s*)*;\s*$")
 _FUNCTION_POINTER = re.compile(r"\(\*+\s*([A-Za-z_]\w*)\s*(?:\[\d*\])*\)\s*\(")
 _SMART_POINTER = re.compile(r"std::(__cxx11::)?(unique_ptr|shared_ptr)<")
+# What a smart pointer may own and still be recorded: a library container, which is read whole.
+_HELD_CONTAINER = re.compile(r"(?:const )?std::(__cxx11::)?(vector|deque|list|map|set|unordered_map|unordered_set|multimap|multiset|basic_string|string)\b")
 _BASES = re.compile(r"type = (?:struct|class) [^{\n]*?\s:\s+([^{\n]*)\{")
 _HEAD = re.compile(r"type = (?:struct|class) [^\n{]*\{")
 _ADDRESS = re.compile(r"0x[0-9a-fA-F]+")
@@ -451,11 +453,16 @@ class ObjectGraph:
                 # Both hold the pointer first: read it where it is, calling nothing.
                 _, args = template_parts(elem)
                 target = args[0].removeprefix("struct ").removeprefix("class ") if args else ""
-                if not target or target.startswith("std::") or not self.members(target):
+                held_container = bool(target) and _HELD_CONTAINER.match(target) is not None
+                if not target or (target.startswith("std::") and not held_container) or (not held_container and not self.members(target)):
                     return None
                 pointer = self._evaluate(f"*(({target} **) &({lvalue}))")
                 found = _ADDRESS.search(pointer or "")
-                return ref(target, found[0]) if found else None
+                if not found:
+                    return None
+                if held_container:
+                    return self.heap_container(target, found[0], where["fr"], where["loc"])
+                return ref(target, found[0])
             head, args = template_parts(elem)
             if elem.startswith("std::") and head == "vector" and args and args[0] != "bool":
                 size = self._evaluate(f"({lvalue})._M_impl._M_finish-({lvalue})._M_impl._M_start")
@@ -719,8 +726,31 @@ class ObjectGraph:
             })
         return {"t": "ref", "oid": oid}
 
+    def heap_container(self, type_name: str, raw: str, fr: int, loc: dict[str, int]) -> dict[str, Any] | None:
+        """The library container a pointer leads to, as one object however many pointers lead to it.
+
+        Keyed by the address and the type, so that every shared or unique pointer to it, and every
+        element of another container that holds one, names the same object; read again each time it
+        is named, so that a change made through any of them is seen.
+        """
+        hit = _ADDRESS.match(raw.strip().removeprefix("(" + self._spelled(type_name) + " *) "))
+        address = int(hit[0], 16) if hit else 0
+        if not address:
+            return {"t": "none"}
+        key = ("heap", address, re.sub(r"\s|__cxx11::", "", type_name))
+        lvalue = f"(*(({self._spelled(type_name)} *) {address:#x}))"
+        got = self._container(lvalue, f"type = {type_name}", fr, loc)
+        if got is None:
+            known = self._containers.get(key)
+            return {"t": "ref", "oid": known[0]} if known else None
+        value = self._materialize(key, self._nest(self._container_value(*got)), {"lane": 0, "fr": fr, "loc": loc})
+        self._located(key, lvalue)
+        return value
+
     def pointer(self, type_name: str, raw: str, fr: int, loc: dict[str, int]) -> dict[str, Any] | None:
         """A reference for a pointer found in a container; None when it is not to a program object."""
+        if _HELD_CONTAINER.match(type_name):
+            return self.heap_container(type_name, raw, fr, loc)
         if type_name.startswith(("std::", "__")) or "*" in type_name or not self.members(type_name):
             return None
         return self._ref(type_name, raw, {"lane": 0, "fr": fr, "loc": loc})

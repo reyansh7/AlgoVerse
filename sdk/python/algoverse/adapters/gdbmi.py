@@ -153,6 +153,8 @@ _COUNTED_RELEASE = re.compile(
     r"\bfor\s*\(\s*(?:(?:unsigned|long|short|int|size_t|std::size_t|auto)\s+)+(\w+)\s*=\s*([\w.]+)\s*;"
     r"\s*\1\s*<(=?)\s*([\w.]+(?:\(\))?)\s*;[^;()]*\)\s*\{?\s*"
     r"(?:delete(?:\s*\[\s*\])?\s+|free\s*\(\s*)([A-Za-z_]\w*)\s*\[\s*\1\s*\]")
+_EACH_RELEASE = re.compile(
+    r"\bfor\s*\(\s*(?:const\s+)?[\w:<>]+\s*\*\s*(\w+)\s*:\s*(\w+)\s*\)\s*\{?\s*(?:delete\s+|free\s*\(\s*)(\w+)\s*\)?")
 _LOOP = re.compile(r"\b(?:for|while)\s*\(")
 
 
@@ -162,6 +164,13 @@ def released_by(line: str, evaluate) -> list[str] | None:
         return []
     if not _LOOP.search(line):
         return [found[1] or found[2] for found in _RELEASES.finditer(line)]
+    each = _EACH_RELEASE.search(line)
+    if each and each[1] == each[3]:
+        # ``for (T* p : owner) delete p;``: the pointers are read from the vector before the loop runs.
+        held = _cxx_vector(evaluate, each[2]) if reads_only(each[2]) else None
+        if held is not None and all(isinstance(x, str) and _HEX.match(x) for x in held):
+            return [f"(void*){x}" for x in held if int(x, 16)]
+        return None
     counted = _COUNTED_RELEASE.search(line)
     if not counted:
         return None
@@ -2797,6 +2806,12 @@ def trace_native(
                         bound_aliases[fr_id, name] = oid
                         args.append({"name": name, "v": {"t": "ref", "oid": oid}})
                         continue
+                if lang == "cpp" and _STRING_TYPE.match(type_text) and reads_only(name):
+                    # A string passed by reference or by value: its text is its value.
+                    text = string_text(evaluate(f"*&({name})") or "")
+                    if text is not None:
+                        args.append({"name": name, "v": enc_value(text)})
+                        continue
                 if not raw:
                     # A container or struct parameter; its contents are
                     # recorded by the snapshots inside the function.
@@ -4502,6 +4517,7 @@ def _cxx_hash(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | No
 _STD_CONTAINER = re.compile(
     r"\s*type = (?:const )?std::(?:__cxx11::)?(?:vector|deque|list|map|set|multiset|unordered_map|unordered_set|"
     r"queue|stack|priority_queue|array|tuple|optional|bitset)<")
+_STRING_TYPE = re.compile(r"(?:const )?std::(?:__cxx11::)?(?:basic_)?string\b[^*]*?(?:&|&&)?\s*$")
 _PLAIN_VECTOR = re.compile(r"\s*type = (?:const )?std::vector<")
 
 
@@ -4645,6 +4661,8 @@ def _calls_refused(records: list[dict[str, Any]]) -> bool:
     return False
 
 
+# ``std::vector<int, std::allocator<int> >``: the commas of a library type's arguments are not the comma operator.
+_TEMPLATE_ARGS = re.compile(r"(::[A-Za-z_]\w*)<[^<>()=+\-]*>")
 _SIDE_EFFECT = re.compile(r"\+\+|--|(?<![=!<>])=(?!=)|\b(?!sizeof\b)[A-Za-z_]\w*\s*\(|,")
 
 
@@ -4670,6 +4688,8 @@ def reads_only(expr: str) -> bool:
     Text taken from the program's own source goes to the debugger, which would run it
     inside the program, and again at every later stop.
     """
+    while (plain := _TEMPLATE_ARGS.sub(r"\1", expr)) != expr:  # innermost arguments first
+        expr = plain
     return not _SIDE_EFFECT.search(expr)
 
 
