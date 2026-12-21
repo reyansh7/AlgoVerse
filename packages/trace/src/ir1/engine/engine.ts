@@ -33,7 +33,7 @@ import { choosePanels, describe, streamHasString } from "../structures";
 import { isActiveRole, type Mark, type PanelBox, type Primitive, type Role, type Scene } from "./marks";
 import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote, type StepRead } from "./note";
 import {
-  adjacency, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
+  adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
   intValue, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
@@ -1133,8 +1133,40 @@ export class Engine {
   }
   private flagSet?: Set<string>;
 
-  private layoutBoxes(live: PanelSpec[]): Map<string, Box> {
+  /** The first event at which each object held anything: a structure made empty and not yet used has nothing to show. */
+  private get filledAt(): Map<number, number> {
+    if (this.filled) return this.filled;
+    const at = new Map<number, number>();
+    const first = (oid: number, seq: number) => { if (!at.has(oid)) at.set(oid, seq); };
+    for (const e of this.stream.events) {
+      if (e.k === "obj.new") { if ((e.snap.items?.length ?? 0) + (e.snap.entries?.length ?? 0) > 0 || (e.snap.attrs && Object.keys(e.snap.attrs).length > 0)) first(e.oid, e.seq); }
+      else if (e.k === "obj.mut") {
+        if (e.op === "pop" || e.op === "delete" || e.op === "clear") continue;
+        if (e.op === "replace" && e.snap && (e.snap.items?.length ?? 0) + (e.snap.entries?.length ?? 0) === 0) continue;
+        first(e.oid, e.seq);
+      }
+    }
+    return this.filled = at;
+  }
+  private filled?: Map<number, number>;
+
+  /** Panels whose structures are empty now and have never held anything: placed after the ones that show something. */
+  private idlePanels(live: PanelSpec[], state: State): Set<string> {
+    const idle = new Set<string>();
+    for (const p of live) {
+      if (!p.oids.length || !BAND_KINDS.has(p.kind)) continue;
+      const empty = p.oids.every((id) => {
+        const o = state.objects.get(id);
+        return !!o && !o.trunc && o.items.length === 0 && o.entries.length === 0 && (this.filledAt.get(id) ?? Infinity) > state.seq;
+      });
+      if (empty) idle.add(p.id);
+    }
+    return idle;
+  }
+
+  private layoutBoxes(live: PanelSpec[], idle: Set<string> = new Set()): Map<string, Box> {
     return packStage(live.map((p) => ({
+      idle: idle.has(p.id),
       flags: this.flagPanels.has(p.id) && (p.writes ?? 0) > 0,
       // A list drawn as the forest its entries make needs the room of a two-dimensional structure.
       id: p.id, kind: p.links ? "heap" : p.kind, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0, writes: p.writes ?? 0,
@@ -1724,7 +1756,7 @@ export class Engine {
     // a helper called once per test case keeps what its latest call built.
     const kept = present.filter((p) => !this.gone(p.oids, state));
     const live = kept.some((p) => p.kind !== "callstack" && p.kind !== "calltree") ? kept : present;
-    const boxes = this.layoutBoxes(live);
+    const boxes = this.layoutBoxes(live, this.idlePanels(live, state));
     for (const p of this.panels) {
       const oid = p.oids[0];
       // A list becomes a heap at the first heap call, including while the panel is hidden or only a chip.
@@ -1808,9 +1840,15 @@ export class Engine {
       const obj = oid !== undefined ? state.objects.get(oid) : undefined;
       const len = p.kind === "map" ? obj?.entries.length : obj?.items.length;
       if (p.kind !== "callstack" && p.kind !== "calltree" && p.kind !== "graph" && p.kind !== "string" && len !== undefined && !p.bars) {
-        const inView = marks.filter((m) => m.panel === p.id && m.kind === "rect" && !m.id.includes("#row")).length;
+        // One pass, no copies: a scrub draws this at every step.
+        let inView = 0, clipped = false;
+        for (const m of marks) {
+          if (m.panel !== p.id) continue;
+          if (m.kind === "rect" && !m.id.includes("#row")) inView++;
+          else if (m.id.startsWith("more:") || m.id.startsWith("before:")) clipped = true;
+        }
         if (len > CAP_CELLS) note = `${len} items, ${Math.min(inView, CAP_CELLS)} in view around the active one`;
-        else if ((p.kind === "array" || p.kind === "queue") && inView < len && marks.some((m) => m.panel === p.id && (m.id.startsWith("more:") || m.id.startsWith("before:")))) note = `${len} items, ${inView} in view around the active one`;
+        else if ((p.kind === "array" || p.kind === "queue") && inView < len && clipped) note = `${len} items, ${inView} in view around the active one`;
       }
       panels.push({ id: p.id, kind: drawnKind, title: drawnTitle, ...box, note });
     }

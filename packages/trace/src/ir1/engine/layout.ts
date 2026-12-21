@@ -160,17 +160,22 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
   const intWidth = new Map<number, number>();
   for (let k = 0; k < upTo; k++) {
     const v = items[k];
-    let len: number | undefined = v.t === "int" ? intWidth.get(v.v) : undefined;
+    const small = v.t === "int" && "v" in v ? v.v : undefined; // an integer too large for a number carries its digits instead
+    let len: number | undefined = small === undefined ? undefined : intWidth.get(small);
     if (len === undefined) {
       len = cellText(ctx.state, v, 5).length;
-      if (v.t === "int") intWidth.set(v.v, len);
+      if (small !== undefined) intWidth.set(small, len);
     }
     if (len > widest) widest = len;
   }
   const MIN_CELL = Math.max(14, Math.min(48, widest * 8 + 6));
   const gapFor = (count: number) => (count > 24 ? 4 : 10);
   const room = box.w - 28 - 2 * 34; // the two "+k" markers
-  const capacity = Math.max(3, Math.floor((room + gapFor(upTo)) / (MIN_CELL + gapFor(upTo))));
+  // The gap depends on how many cells are drawn, and how many fit depends on the gap: a row that only fits
+  // 24 or fewer cells is drawn with the wider gap, so the room is counted with that one.
+  let capacity = Math.floor((room + gapFor(upTo)) / (MIN_CELL + gapFor(upTo)));
+  if (capacity <= 24) capacity = Math.floor((room + gapFor(24)) / (MIN_CELL + gapFor(24)));
+  capacity = Math.max(3, capacity);
   const n = Math.min(upTo, capacity);
   let start = 0;
   if (n < upTo) {
@@ -1016,26 +1021,50 @@ export function layoutString(ctx: Ctx, text: string, box: Box, focus?: number): 
     out.push({ id: `empty:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" });
     return out;
   }
-  const n = Math.min(text.length, CAP_CELLS);
-  const gap = n > 40 ? 2 : 6;
+  const upTo = Math.min(text.length, CAP_CELLS);
+  const gapOf = (c: number) => (c > 40 ? 2 : 6);
+  const need = (c: number) => c * 14 + (c - 1) * gapOf(c);
+  // A string that does not fit is a window on it, around the first active character, with the count of what
+  // is out of view at either end; the cells keep their own index.
+  let n = upTo;
+  if (need(n) > box.w - 20 || text.length > n) {
+    n = Math.min(upTo, 3);
+    for (let c = upTo; c >= 3; c--) if (need(c) <= box.w - 20 - 68) { n = c; break; }
+  }
+  let start = 0;
+  if (n < text.length) {
+    let first = focus ?? 0;
+    let active = Infinity;
+    for (const [key, role] of ctx.hl) {
+      if (role === "idle" || !key.startsWith("s:")) continue;
+      const k = Number(key.slice(2));
+      if (Number.isInteger(k) && k >= 0 && k < active) active = k;
+    }
+    if (active !== Infinity) first = active;
+    start = Math.max(0, Math.min(text.length - n, first - Math.floor(n / 2)));
+  }
+  const gap = gapOf(n);
+  const marked_ends = n < text.length ? 68 : 0;
   // Extra bottom room for index labels and evidence-backed window spans.
   const top = 40, bottom = 36;
-  const w = Math.max(14, Math.min(52, (box.w - 20 - (n - 1) * gap) / Math.max(1, n)));
+  const w = Math.max(14, Math.min(52, (box.w - 20 - marked_ends - (n - 1) * gap) / Math.max(1, n)));
   const h = Math.max(24, Math.min(56, box.h - top - bottom));
   const total = n * w + (n - 1) * gap;
   const x0 = box.x + Math.max(8, (box.w - total) / 2);
   const y = box.y + top + Math.max(0, (box.h - top - bottom - h) / 2);
   const cells: Mark[] = [];
-  for (let k = 0; k < n; k++) {
+  for (let q = 0; q < n; q++) {
+    const k = start + q;
     const marked = ctx.hl.get(`s:${k}`);
     const role = marked ?? (focus === k ? "focus" : "idle");
     const ch = text[k] === " " ? "␣" : text[k];
-    const cell: Mark = { id: `s:${k}`, kind: "rect", panel: ctx.panel, x: x0 + k * (w + gap), y, w, h, label: ch, role, fs: Math.max(11, Math.min(20, w * 0.55)) };
+    const cell: Mark = { id: `s:${k}`, kind: "rect", panel: ctx.panel, x: x0 + q * (w + gap), y, w, h, label: ch, role, fs: Math.max(11, Math.min(20, w * 0.55)) };
     cells.push(cell);
     out.push(cell);
-    if (w >= 16) out.push({ id: `si:${k}`, kind: "text", panel: ctx.panel, x: x0 + k * (w + gap) + w / 2, y: y + h + 14, w: 0, h: 0, label: String(k), role: "index", fs: 11, anchor: "middle" });
+    if (w >= 16) out.push({ id: `si:${k}`, kind: "text", panel: ctx.panel, x: x0 + q * (w + gap) + w / 2, y: y + h + 14, w: 0, h: 0, label: String(k), role: "index", fs: 11, anchor: "middle" });
   }
-  if (text.length > n) out.push({ id: `smore`, kind: "text", panel: ctx.panel, x: x0 + total + 10, y: y + h / 2, w: 0, h: 0, label: `+${text.length - n}`, role: "muted", fs: 12, anchor: "start" });
+  if (start > 0) out.push({ id: `sbefore`, kind: "text", panel: ctx.panel, x: x0 - 8, y: y + h / 2, w: 0, h: 0, label: `+${start}`, role: "muted", fs: 12, anchor: "end" });
+  if (text.length > start + n) out.push({ id: `smore`, kind: "text", panel: ctx.panel, x: x0 + total + 10, y: y + h / 2, w: 0, h: 0, label: `+${text.length - start - n}`, role: "muted", fs: 12, anchor: "start" });
   out.push(...linkCompared(ctx, cells, "cmp:", box.y + 12));
   return out;
 }
@@ -1178,10 +1207,11 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
 }
 
 /** What a structure needs from the stage. Independent of any one algorithm. */
-export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: number; writes?: number; /** every cell only ever held one of two values */ flags?: boolean }
+export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: number; writes?: number; /** every cell only ever held one of two values */ flags?: boolean; /** empty, and never yet held anything: it waits behind the structures that show something */ idle?: boolean }
 
 const CANVAS_KIND = new Set<PanelKind>(["graph", "tree", "linked_list", "matrix", "heap", "calltree"]);
 const BAND_KIND = new Set<PanelKind>(["array", "string", "queue", "map", "set"]);
+export const BAND_KINDS = BAND_KIND;
 /** The narrowest a collapsed structure's chip may be and still show what it is. */
 const MIN_CHIP = 72;
 
@@ -1194,7 +1224,9 @@ export function structureScore(slot: StageSlot): number {
   const state = slot.writes === undefined || slot.writes > 0 ? 1 : 0.5;
   // A table of two-valued flags (used, seen) serves a structure that holds real values.
   const richness = slot.flags ? 0.4 : 1;
-  return extent * spatial * attention * state * richness;
+  // Not yet used: a table of empty buckets made up front, a queue before its first push.
+  const used = slot.idle ? 0.15 : 1;
+  return extent * spatial * attention * state * richness * used;
 }
 
 /**

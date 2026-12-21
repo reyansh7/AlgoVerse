@@ -596,12 +596,20 @@ export function recognize(stream: IrStream): Recognition {
             o.items.slice(1).every((v, i) => valueKey(v) === valueKey(e.snap?.items?.[i]))) {
           k0 = 0;
         }
+        // A whole-list replace (a C++ vector is published whole) that differs from the list as replayed in exactly one
+        // slot, of the same length, is that slot being written: the same operation Python and Java record as a set.
+        let wholeSet: { v: Value; old: Value } | undefined;
+        if (k0 === undefined && e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" && !e.snap.trunc && e.snap.items?.length === o.items.length) {
+          let at = -1, changed = 0;
+          for (let i = 0; i < o.items.length && changed < 2; i++) if (valueKey(o.items[i]) !== valueKey(e.snap.items[i])) { at = i; changed++; }
+          if (changed === 1) { k0 = at; wholeSet = { v: e.snap.items[at], old: o.items[at] }; }
+        }
         const atFront = o?.kind === "list" && !o.trunc
           ? changedEnd(o.items, e.snap?.kind === "list" ? e.snap.items : undefined, e.op, k0, lineText(e.loc?.f, line) ?? undefined)
           : undefined;
-        let mutOp: string = e.op;
-        let mutValue = e.v;
-        let mutOld = e.old;
+        let mutOp: string = wholeSet ? "set" : e.op;
+        let mutValue = wholeSet?.v ?? e.v;
+        let mutOld = wholeSet?.old ?? e.old;
         // A whole-dict replace that differs from the dict as replayed by one entry is
         // that entry being added, overwritten or removed (JDI snapshots a HashMap whole).
         if (e.op === "replace" && o?.kind === "dict" && !o.trunc && e.snap?.kind === "dict" && k0 === undefined) {

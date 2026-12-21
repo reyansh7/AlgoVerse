@@ -439,3 +439,17 @@ test("a data array filled while the graph is built is not a record of which vert
   const end = engine.sceneAt(engine.steps.length - 1).marks.filter((m) => m.kind === "circle" && m.id.startsWith("g:") && m.role === "visited");
   assert.equal(end.length, 5, "the walk itself still marks what it visited");
 });
+
+test("a whole-list replace that changes one slot is that slot being written, as it is in the other languages", () => {
+  // A C++ vector is published whole after each line: [0,0,0] then [1,0,0] is `v[0] = 1`.
+  const stream = run(
+    listNew(1, [int(0), int(0), int(0)]),
+    { k: "frame.enter", fr: 1, fn: { name: "f", qualname: "f", fid: 1, line: 1 }, args: [] },
+    { k: "obj.mut", fr: 1, oid: 1, op: "replace", snap: { kind: "list", len: 3, items: [int(1), int(0), int(0)] } },
+    { k: "obj.mut", fr: 1, oid: 1, op: "replace", snap: { kind: "list", len: 3, items: [int(1), int(0), int(0)] } },
+    { k: "obj.mut", fr: 1, oid: 1, op: "replace", snap: { kind: "list", len: 3, items: [int(1), int(2), int(0)] } },
+  );
+  assert.deepEqual(stream.problems, []);
+  const writes = recognize(stream).ops.filter((o) => o.op === "write" || o.op === "cell_update");
+  assert.deepEqual(writes.map((o) => o.targets?.[0]?.path?.map((p) => (p as { v?: number }).v ?? p)), [[0], [1]], "two writes: slot 0 then slot 1; the unchanged republish is nothing");
+});

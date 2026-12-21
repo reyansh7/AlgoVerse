@@ -69,8 +69,10 @@ that is changing.
 | Call tree | the rows and columns around the current call | "N more calls out of view" |
 
 Structures that do not fit the stage at their minimum size become chips below it and stay reachable (pin one
-to bring it up). A panel that is open but empty still takes its share of the stage; collapsing empty panels is
-not done yet.
+to bring it up). A set, list, queue or similar panel whose structures are all empty now and were never filled
+before this step ranks far below the others, so a program that declares 27 sets and uses one draws the one and
+chips the rest (`idle-panels.test.ts`). A panel that holds something, or held something earlier in the run, is
+not retired by this rule.
 
 `packages/trace/src/ir1/layout-bounds.test.ts` checks the rule on every regression recording: every panel is on
 the stage, no two panels overlap, and every mark a panel owns is inside it. It includes recordings of 100

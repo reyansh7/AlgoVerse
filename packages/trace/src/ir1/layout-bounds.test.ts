@@ -36,6 +36,14 @@ function violations(panels: PanelBox[], marks: Mark[], width: number, height: nu
       out.push(`mark ${m.id} (${m.kind}) [${left.toFixed(0)},${top.toFixed(0)}..${right.toFixed(0)},${bottom.toFixed(0)}] is outside panel ${p.id} [${p.x.toFixed(0)},${p.y.toFixed(0)}..${(p.x + p.w).toFixed(0)},${(p.y + p.h).toFixed(0)}]`);
     }
   }
+  // A "+k" marker counts what is out of view at one end of a row. It sits beside the row, never over a cell.
+  for (const m of marks) {
+    if (m.kind !== "text" || !/^(before|more):/.test(m.id) || !/^\+\d+$/.test(m.label ?? "")) continue;
+    const reach = (m.label ?? "").length * 7;
+    const from = m.anchor === "end" ? m.x - reach : m.x, to = m.anchor === "end" ? m.x : m.x + reach;
+    const hit = marks.find((c) => c.kind === "rect" && c.panel === m.panel && c.x < to - 1 && from < c.x + c.w - 1 && c.y <= m.y && m.y <= c.y + c.h);
+    if (hit) out.push(`marker ${m.id} "${m.label}" sits over cell ${hit.id}`);
+  }
   return out;
 }
 
