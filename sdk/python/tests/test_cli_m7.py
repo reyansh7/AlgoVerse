@@ -178,3 +178,17 @@ def test_commands_are_not_stubs() -> None:
         assert proc.returncode == 0, cmd
         assert "not implemented yet" not in (proc.stderr or "")
         assert "not implemented yet" not in (proc.stdout or "")
+
+
+def test_inspect_prints_no_control_character_from_a_recording(tmp_path: Path) -> None:
+    src = _tiny_ir1(tmp_path / "t.avtrace")
+    lines = src.read_text(encoding="utf-8").splitlines()
+    header = json.loads(lines[0])
+    header["producer"]["adapter"] = "x\x1b]0;owned\x07y"
+    lines[0] = json.dumps(header)
+    hostile = tmp_path / "hostile.avtrace"
+    hostile.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    proc = _run("inspect", str(hostile))
+    assert proc.returncode == 0
+    assert "\x1b" not in proc.stdout and "\x07" not in proc.stdout
+    assert "owned" in proc.stdout  # the text stays, the control bytes go

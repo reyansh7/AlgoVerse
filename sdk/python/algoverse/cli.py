@@ -356,8 +356,14 @@ def cmd_inspect(trace: str, *, as_json: bool) -> int:
             lines.append(f"  - {p}")
     else:
         lines.append("problems  none")
-    sys.stdout.write("\n".join(lines) + "\n")
+    # The text comes from the recording, which may be someone else's: no control byte may reach the terminal.
+    sys.stdout.write(_printable("\n".join(lines)) + "\n")
     return 1 if summary.get("kind") == "empty" else 0
+
+
+def _printable(text: str) -> str:
+    """``text`` with every control character except the line break replaced by ``?``."""
+    return "".join("?" if (ord(c) < 32 and c != "\n") or 127 <= ord(c) <= 159 else c for c in text)
 
 
 def cmd_doctor(*, as_json: bool) -> int:

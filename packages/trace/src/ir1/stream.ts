@@ -35,6 +35,10 @@ export class IrStream {
     } else {
       ev = line;
     }
+    if (ev === null || typeof ev !== "object" || Array.isArray(ev)) {
+      this.fail("a line is not a JSON object");
+      return false;
+    }
     const expected = this.header ? this.events.length + 1 : 0;
     if (typeof ev.seq !== "number" || ev.seq < expected) {
       // duplicate delivery (e.g. after reconnect): ignore if identical seq already present
@@ -50,6 +54,10 @@ export class IrStream {
       const h = ev as SessionHeader;
       if (h.k !== "session" || h.schema !== "algoverse.ir") {
         this.fail("first line is not an algoverse.ir session header");
+        return false;
+      }
+      if (typeof h.version !== "string") {
+        this.fail("the session header has no version");
         return false;
       }
       if (compareVersion(h.version, "1.0") < 0 || Number(h.version.split(".")[0]) !== 1) {

@@ -45,6 +45,17 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
 - Studio: a panel whose structures are empty and were never filled gives its room to the others; a row of
   list cells and its `+k` markers fit the panel (a marker sat over the last cell); a long string is a
   window on it; labels stay inside their panel.
+- Studio: the stage keeps one height while stepping (the call-stack row, the panel-chip row and the
+  narration are fixed-height rows); edge-weight labels of a weighted graph take a free spot along their
+  edge and stay off the vertices.
+- Security hardening found by review: `algoverse call` and the legacy viewer start Python with `-P`
+  (the current directory is not searched for modules); the legacy viewer refuses a negative
+  `Content-Length`; `algoverse inspect` prints control characters from a recording as `?`; a recording
+  cannot set a list index of billions or stall the loop-header search with a hostile source text; a line
+  that is not a JSON object, or a header without a text version, is a reported problem, not an exception.
+- C++: a `weak_ptr` is not followed (it may name freed memory); what one run could not decode no longer
+  leaks into the next run's gaps. A whole-vector replace that changes one slot is read as a slot write
+  only for C and C++ recordings, never for Python or Java.
 
 ### Changed
 

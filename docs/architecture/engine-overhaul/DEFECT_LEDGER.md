@@ -193,11 +193,16 @@ Code review (changes required, 12 findings) and security review (no critical or 
 | C++ `priority_queue` pops are whole-vector replaces, so Dijkstra over one paints nothing visited; a 0/1 table written in a vertex-taking frame still reads as visited | **open** (heuristic; recorded as a limitation) |
 | `caused` costs keys x pops per scene on very large graphs | **open** |
 | Edge-list multiplicity in the API (both directions) and in the drawing (one) differ | **open** |
-| ReDoS in `cursors.ts` loop-header regexes on a hostile source text | **open** |
+| ReDoS in `cursors.ts` loop-header regexes on a hostile source text | fixed: runs are bounded to 200 characters; the old pattern did not finish in 120 s on 20,000 `for(a=`; test in `hostile-input.test.ts` |
 | Studio import has no decompression limit (Python has 512 MiB) | **open** |
-| `algoverse inspect` prints recording strings raw (terminal escapes) | **open** |
+| `algoverse inspect` prints recording strings raw (terminal escapes) | fixed: control characters other than the line break print as `?`; test in `test_cli_m7.py` |
 | Hub URL with token printed to stderr/stdout when redirected | **open** |
 | Home path and OS username inside committed fixtures and docs | **open** |
-| Non-object NDJSON line or non-string version throws in `stream.ts` | **open** (suspected) |
+| Non-object NDJSON line or non-string version throws in `stream.ts` | fixed: the stream reports a problem; tests in `hostile-input.test.ts` |
 | C compilers receive a script name as typed (`-x.c`, `@x.c`) | **open** (hardening) |
 | Narration area scrolls on narrow viewports; empty call-stack landmark; matrix column total capped; `for (... ? a[k] : 0 ...)` range-for regex | **open** (nits) |
+
+### Re-run of the original bundle programs on the final tree (small input, every language)
+
+60 recordings, all exit 0. 58 complete; `LC0239` and `LC0743` in C++ are incomplete with one declared gap (a local object of the program's own class, `Solution sol`, is not recorded). Every program with an expected `small.out` in the bundle printed it (27 of 27); where an earlier recording of the same program existed (34), stdout is identical.
+

@@ -140,7 +140,7 @@ export function discoverWindows(sources: Iterable<CursorSource>): [string, strin
     for (const m of src.text.matchAll(/while\s*\(?\s*([A-Za-z_]\w*)\s*<=\s*([A-Za-z_]\w*)/g)) add(m[1], m[2]);
     for (const m of src.text.matchAll(/while\s*\(?\s*([A-Za-z_]\w*)\s*<\s*([A-Za-z_]\w*)/g)) add(m[1], m[2]);
     // C/Java for-loop window: both ends must be bare identifiers (not `n - 1`).
-    for (const m of src.text.matchAll(/for\s*\([^;]*?([A-Za-z_]\w*)\s*=\s*([^;]+);\s*\1\s*(?:<=|<)\s*([^;]+);/g)) {
+    for (const m of src.text.matchAll(/for\s*\([^;]{0,200}?([A-Za-z_]\w*)\s*=\s*([^;]{1,200});\s*\1\s*(?:<=|<)\s*([^;]{1,200});/g)) {
       const lo = onlyId(m[2]);
       const hi = onlyId(m[3]);
       if (lo && hi) add(lo, hi);
@@ -211,7 +211,7 @@ function loopBounds(text: string): [string, string][] {
   for (const m of text.matchAll(/for\s+([A-Za-z_]\w*)\s+in\s+range\s*\(([^)]*)\)/g)) {
     for (const id of ids(m[2])) if (id !== m[1]) out.push([id, m[1]]);
   }
-  for (const m of text.matchAll(/for\s*\([^;]*?([A-Za-z_]\w*)\s*=\s*([^;]+);\s*\1\s*(?:<=|<|>=|>)\s*([^;]+);/g)) {
+  for (const m of text.matchAll(/for\s*\([^;]{0,200}?([A-Za-z_]\w*)\s*=\s*([^;]{1,200});\s*\1\s*(?:<=|<|>=|>)\s*([^;]{1,200});/g)) {
     for (const id of [...ids(m[2]), ...ids(m[3])]) if (id !== m[1]) out.push([id, m[1]]);
   }
   return out;
