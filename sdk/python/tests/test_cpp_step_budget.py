@@ -29,6 +29,7 @@ int main() {
 def _run(tmp_path, budget: str | None):
     (tmp_path / "t.cpp").write_text(LOOP)
     env = dict(ENV)
+    env.pop("ALGOVERSE_MAX_STEPS", None)  # "the default" must not be whatever the caller's shell has set
     if budget is not None:
         env["ALGOVERSE_MAX_STEPS"] = budget
     done = subprocess.run([sys.executable, "-m", "algoverse", "run", str(tmp_path / "t.cpp"), "--no-open", "--save", str(tmp_path / "t.avtrace")],

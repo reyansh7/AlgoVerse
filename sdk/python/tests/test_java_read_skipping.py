@@ -61,22 +61,25 @@ public class Main {
 
 # A second thread writes the array while the main one is inside a line that makes no call (entering the lock the
 # worker holds): skipping the read there would lose the writes, so the tracer must have noticed the thread. The
-# two sleeps fix the order (the worker holds the lock before main asks, and writes after), so the writes land
-# inside that one line and not wherever the scheduler happens to run the thread.
+# order is fixed by waiting, not by timing: main asks for the lock only once the worker holds it, and the worker
+# writes only once main is blocked on it, so the writes land inside that one line.
 TWO_THREADS = """
 public class Main {
     static final Object lock = new Object();
     public static void main(String[] args) throws Exception {
         int[] data = new int[4];
+        Thread asking = Thread.currentThread();
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
         Thread t = new Thread(() -> {
             synchronized (lock) {
-                try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
+                held.countDown();
+                while (asking.getState() != Thread.State.BLOCKED) Thread.yield();
                 for (int i = 0; i < 4; i++) data[i] = i + 10;
             }
         });
         int before = data[0];
         t.start();
-        Thread.sleep(1000);
+        held.await();
         synchronized (lock) { }
         int sum = 0;
         for (int i = 0; i < 4; i++) sum += data[i];
