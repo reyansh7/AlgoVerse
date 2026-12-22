@@ -1232,8 +1232,10 @@ export function layoutCallStack(ctx: Ctx, box: Box): Mark[] {
   const foot = frames.length > show.length ? 16 : 0;
   const h = Math.max(26, Math.min(44, (box.h - 20 - foot) / Math.max(1, show.length) - 6));
   show.slice().reverse().forEach((f, q) => {
-    // newest frame on top; arguments are the first scalar locals, shown as recorded
-    const args = Object.entries(f.locals).filter(([, v]) => v.t !== "ref").slice(0, 2).map(([k, v]) => `${k}=${short(ctx.state, v, 6)}`).join(" ");
+    // newest frame on top; arguments are the first locals that say something on their own, shown as
+    // recorded: a scalar, or the node a call is working on. The object a method belongs to is not one.
+    const says = ([k, v]: [string, Value]) => !f.receivers?.includes(k) && (v.t !== "ref" || ctx.state.objects.get(v.oid)?.kind === "object");
+    const args = Object.entries(f.locals).filter(says).slice(0, 2).map(([k, v]) => `${k}=${v.t === "ref" ? entryText(ctx.state, v, 6) : short(ctx.state, v, 6)}`).join(" ");
     out.push({ id: `f:${f.fr}`, kind: "rect", panel: ctx.panel, x: box.x + 6, y: box.y + 4 + q * (h + 6), w: box.w - 12, h, label: f.name, sub: args, role: q === 0 ? "frame-top" : "frame", fs: 13, anchor: "start" });
   });
   if (frames.length > show.length) out.push({ id: `fmore:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w / 2, y: box.y + box.h - 4, w: 0, h: 0, label: `+${frames.length - show.length} deeper frames`, role: "muted", fs: 12, anchor: "middle" });

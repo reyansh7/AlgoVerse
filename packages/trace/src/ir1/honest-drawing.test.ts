@@ -276,3 +276,11 @@ test("a link says which field changed, so a back pointer is not read as a forwar
   for (const s of sentences) assert.match(s, /^Link node [^ ]+\.\w+ → node /);
   assert.ok(new Set(sentences.map((s) => /\.(\w+) →/.exec(s)![1])).size === 2, `both directions appear: ${sentences.join(" / ")}`);
 });
+
+test("a recursive call's frame says which node it is on", () => {
+  const engine = engineFor("tree-nine-nodes");
+  const subs = engine.steps.flatMap((s) => engine.sceneAt(s.i).marks.filter((m) => m.id.startsWith("f:") && m.label === "place").map((m) => m.sub ?? ""));
+  assert.ok(subs.length > 0, "the premise: place recurses with the call stack drawn");
+  assert.ok(subs.some((s) => /(^| )\w+=node \d+/.test(s)), [...new Set(subs)].slice(0, 8).join(" | "));
+  assert.ok(!subs.some((s) => /self=/.test(s)), "the object a method was called on is not an argument");
+});
