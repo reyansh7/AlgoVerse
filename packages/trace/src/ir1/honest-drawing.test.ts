@@ -8,6 +8,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { IrStream } from "./stream";
 import { analyse, engineOf } from "./semantics";
 import { explainBranch, explainLoopLine } from "./recognize";
+import { apply, emptyState } from "./replay";
+import { layoutCallStack } from "./engine/layout";
 import { interpolate } from "./engine/marks";
 
 function engineFor(name: string) {
@@ -435,4 +437,17 @@ test("a pointer under a tree node is never written over the list under the tree"
   }
   assert.ok(pointers > 0, "the premise: a tree with a list under it has a pointer");
   assert.deepEqual(wrong.slice(0, 5), []);
+});
+
+test("a call's name and its arguments share a narrow row without running into each other", () => {
+  const state = emptyState();
+  for (const [fr, name] of [[1, "circular_query"], [2, "a_function_name_longer_than_the_whole_row_it_is_in"]] as const) {
+    apply(state, { seq: fr, k: "frame.enter", fr, fn: { fid: 1, name, qualname: name, line: 1 }, args: [{ name: "left", v: { t: "int", v: 600 } }, { name: "right", v: { t: "int", v: 100 } }] } as never);
+  }
+  const rows = layoutCallStack({ state, ids: new Map(), hl: new Map(), panel: "callstack" }, { x: 0, y: 0, w: 150, h: 200 }).filter((m) => m.kind === "rect");
+  assert.equal(rows.length, 2);
+  // The row's type is monospaced: a character is about 0.6 of its size wide, with 10 units clear at each end.
+  for (const m of rows) assert.ok(20 + 0.6 * ((m.label ?? "").length * m.fs! + (m.sub ?? "").length * Math.max(10, m.fs! - 2)) <= m.w, `${m.label} | ${m.sub} in ${m.w}`);
+  // What is cut is still there to read.
+  assert.match(rows[1].tip ?? "", /circular_query\(left=600, right=100\)/);
 });
