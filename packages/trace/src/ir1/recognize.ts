@@ -1468,15 +1468,22 @@ function classify(
   for (const o of objs.values()) if (o.kind === "object") for (const [k, v] of o.entries) if (k.t === "str") callIt(k.v, v);
   // The whole program, for the definitions of its functions: a C++ or Java signature is never executed.
   // A recording with no line stops cannot say which lines ran; its source is all there is.
-  const written: string[] = [];
-  const ran = new Set<number>();
-  for (const e of events) {
-    if (e.k !== "source") continue;
-    for (const line of (e.text ?? "").split(/\r?\n/)) written.push(line);
-    const first = written.length - (e.text ?? "").split(/\r?\n/).length;
-    for (let i = first; i < written.length; i++) if (at.has(`${e.fid}:${i - first + 1}`)) ran.add(i);
-  }
-  const program = new Program(written, calls, at.size ? ran : undefined);
+  // Read only if some list could be a graph.
+  let read: Program | undefined;
+  const program = () => {
+    if (read) return read;
+    const files: { lines: string[]; lang?: string }[] = [];
+    const ran = new Set<number>();
+    let before = 0;
+    for (const e of events) {
+      if (e.k !== "source") continue;
+      const lines = (e.text ?? "").split(/\r?\n/);
+      files.push({ lines, lang: e.lang });
+      for (let i = 0; i < lines.length; i++) if (at.has(`${e.fid}:${i + 1}`)) ran.add(before + i);
+      before += lines.length;
+    }
+    return (read = new Program(files, calls, at.size ? ran : undefined));
+  };
   // An array of adjacency rows: position i holds the edges that leave i.
   // A row is a list of neighbour ids, or of pairs whose endpoint is an index of the same array.
   const adjacencyRows = (builtOnly: boolean): void => {
@@ -1505,7 +1512,7 @@ function classify(
         }
       }
       const ragged = new Set(lengths).size > 1;
-      if (edges >= 3 && hits / edges >= 0.5 && (pairs / edges >= 0.5 || ragged) && rowsAreNeighbours(calledBy.get(o.oid) ?? new Set(), program)) {
+      if (edges >= 3 && hits / edges >= 0.5 && (pairs / edges >= 0.5 || ragged) && rowsAreNeighbours(calledBy.get(o.oid) ?? new Set(), program())) {
         if (!best || edges > best.edges) best = { oid: o.oid, rows: rowOids, edges };
       }
     }
@@ -1532,7 +1539,7 @@ function classify(
     const n = Math.max(...ids) + 1;
     if (Math.min(...ids) < 0 || !writtenLists.some((w) => w.items.length === n)) continue;
     // Edges all have the same fields, and the program has to use two of them as ends.
-    if (new Set(recs.map((r) => vals(r!).length)).size > 1 || !recordsAreEdges(calledBy.get(o.oid) ?? new Set(), program)) continue;
+    if (new Set(recs.map((r) => vals(r!).length)).size > 1 || !recordsAreEdges(calledBy.get(o.oid) ?? new Set(), program())) continue;
     graphOids.push(o.oid);
     graphForm = "edge list";
     for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
@@ -1575,7 +1582,7 @@ function classify(
       if (!rows.every((r) => r && r.kind === "list" && r.items.length === 0 && !(mutsBy.get(r.oid) ?? []).length)) continue;
       if (!writtenLists.some((w) => w.oid !== o.oid && w.items.length === n && !w.items.some(isRef))) continue;
       // And the program reads one of these rows at a vertex it took: without that the three are unrelated.
-      if (!rowsAreWalked(calledBy.get(o.oid) ?? new Set(), program)) continue;
+      if (!rowsAreWalked(calledBy.get(o.oid) ?? new Set(), program())) continue;
       const worklist = [...mutsBy].some(([id, ms]) => {
         const f = objs.get(id);
         if (!f || f.kind !== "list" || id === o.oid || f.items.some(isRef)) return false;

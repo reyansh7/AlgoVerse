@@ -11,7 +11,7 @@ import type { IrEvent } from "./types";
 export interface CursorSource { text?: string }
 
 /** `int `, `final var `, `const auto& `: what may precede a name a statement declares and assigns. */
-const DECLARED = "(?:(?:final|const|static|unsigned)[ \\t]+)*(?:[A-Za-z_][\\w:]*(?:<[^=;\\n]*>)?(?:\\[\\])*[ \\t]*[&*]?[ \\t]+)?";
+const DECLARED = "(?:(?:final|const|static|unsigned)[ \\t]+)*(?:[A-Za-z_][\\w:]*(?:<[^=;\\n]*>)?(?:\\[\\])*(?:[ \\t]*[&*])?[ \\t]+)?";
 /** The right-hand side of an assignment, cut at a second declarator (`int v = e[0], nd = d + 1`) but never inside
  *  brackets, so a keyword argument (`sorted(xs, key=lo)`) keeps what follows it. */
 function rhsOf(text: string): string {
@@ -138,7 +138,7 @@ export function cursorsAt(frames: { locals: Record<string, { t: string; v?: unkn
 export function cursorTargets(sources: Iterable<CursorSource>, whole = false): Map<string, Set<string>> {
   // `whole`: a list in a field is named by its path (`self.cells`), not by the field alone.
   const subscripted = whole
-    ? /(?<![\w$.>])([A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*){0,6})((?:[ \t]*\[[^\[\]\n]+\])+)/g
+    ? /(?<![\w$.]|->)([A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*){0,6})((?:[ \t]*\[[^\[\]\n]+\])+)/g
     : /([A-Za-z_]\w*)((?:[ \t]*\[[^\[\]\n]+\])+)/g;
   const out = new Map<string, Set<string>>();
   const add = (c: string, base: string) => { (out.get(c) ?? out.set(c, new Set()).get(c)!).add(base); };

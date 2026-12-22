@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { IrStream } from "./stream";
+import { analyse } from "./semantics";
 import { discoverWindows, inclusiveWindows, walkedFields } from "./cursors";
 import { Program, recordsAreEdges, rowsAreNeighbours, rowsAreWalked } from "./graph-evidence";
 import { IndexTreeEvidence } from "./index-tree";
@@ -42,13 +44,13 @@ test("a recorded name is text in a graph pattern, never part of the pattern", ()
   for (const name of ["(", "[", "a)|(b", "(?:\\w+\\s?)+!"]) {
     quick(`the name ${name}`, 1000, () => {
       const names = new Set([name]);
-      const program = new Program(lines, new Set());
+      const program = new Program([{ lines }], new Set());
       rowsAreNeighbours(names, program); rowsAreWalked(names, program); recordsAreEdges(names, program);
     });
   }
   // An honest name still finds its evidence, with a `$` in it too.
-  assert.equal(rowsAreNeighbours(new Set(["adj"]), new Program(lines, new Set())), true);
-  assert.equal(rowsAreNeighbours(new Set(["this$0"]), new Program(["for v in this$0[u]:", "    seen[v] = seen[u]"], new Set())), true);
+  assert.equal(rowsAreNeighbours(new Set(["adj"]), new Program([{ lines }], new Set())), true);
+  assert.equal(rowsAreNeighbours(new Set(["this$0"]), new Program([{ lines: ["for v in this$0[u]:", "    seen[v] = seen[u]"] }], new Set())), true);
 });
 
 test("graph evidence stays fast on long and repetitive source", () => {
@@ -60,7 +62,7 @@ test("graph evidence stays fast on long and repetitive source", () => {
   ];
   quick("graph evidence", 4000, () => {
     const names = new Set(["edges"]);
-    const program = new Program(hostile, new Set(["f"]));
+    const program = new Program([{ lines: hostile }], new Set(["f"]));
     rowsAreNeighbours(names, program); rowsAreWalked(names, program); recordsAreEdges(names, program);
   });
 });
@@ -73,7 +75,7 @@ test("one name worked out many times and stored many times does not multiply", (
     ...Array.from({ length: 2_000 }, (_, i) => `    m[a][b${i}] = m[b${i}][a]`),
   ];
   quick("linked names", 4000, () => {
-    const program = new Program(source, new Set());
+    const program = new Program([{ lines: source }], new Set());
     for (let i = 0; i < 40; i++) recordsAreEdges(new Set(["edges", `other${i}`]), program);
   });
 });
@@ -83,7 +85,7 @@ test("loop headers stay fast on long names and deep nesting", () => {
     ...Array.from({ length: 300 }, () => "for (auto " + "x".repeat(1_500) + " : y) {"),
     ...Array.from({ length: 2_000 }, (_, i) => " ".repeat(Math.min(i, 1_000)) + `for i${i} in q[i${i}]:`),
   ];
-  quick("loop scopes", 2000, () => rowsAreNeighbours(new Set(["q"]), new Program(source, new Set())));
+  quick("loop scopes", 2000, () => rowsAreNeighbours(new Set(["q"]), new Program([{ lines: source }], new Set())));
 });
 
 test("the cursor searches stay fast on long lines and deep nesting", () => {
@@ -124,8 +126,25 @@ test("a list length the recording merely claims does not open ten million slots"
 
 test("the limits do not drop evidence from a program with many functions", () => {
   const calls = new Set([...Array.from({ length: 200 }, (_, i) => `helper${i}`), "count"]);
-  assert.equal(rowsAreNeighbours(new Set(["adj"]), new Program(["def count(u):", "    for v in adj[u]:", "        count(v)"], calls)), true);
-  assert.equal(recordsAreEdges(new Set(["edges"]), new Program(["for a, b in edges:", "    parent[find(a)] = find(b)"], new Set([...calls, "find"]))), true);
+  assert.equal(rowsAreNeighbours(new Set(["adj"]), new Program([{ lines: ["def count(u):", "    for v in adj[u]:", "        count(v)"] }], calls)), true);
+  assert.equal(recordsAreEdges(new Set(["edges"]), new Program([{ lines: ["for a, b in edges:", "    parent[find(a)] = find(b)"] }], new Set([...calls, "find"]))), true);
   // A call that is not one of the program's own functions is still no evidence.
-  assert.equal(rowsAreNeighbours(new Set(["adj"]), new Program(["for v in adj[u]:", "    print(v)"], calls)), false);
+  assert.equal(rowsAreNeighbours(new Set(["adj"]), new Program([{ lines: ["for v in adj[u]:", "    print(v)"] }], calls)), false);
+});
+
+test("a recording whose source is long runs of the same few characters still opens", () => {
+  const events = readFileSync(new URL("../../fixtures/regress/buckets.avtrace", import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  // Each run, in each place a loop header can hold one.
+  const runs = [" ", "(", "[", "x,", "for ", "\t ", "#", "'", "/*", '"""'];
+  const hostile = runs.flatMap((run) => {
+    const long = run.repeat(Math.ceil(1_500 / run.length));
+    return [`for${long}inx`, `for x${long}y`, `for x in${long}y:`, `for (${long}`, `for (auto x${long}: y)`, `${long}for`];
+  });
+  const source = events.find((e) => e.k === "source");
+  for (const lang of ["python", "cpp"]) {
+    const stream = new IrStream();
+    const text = `${source.text}\n${[...Array.from({ length: 260 }, () => `for${" ".repeat(1_500)}inx`), ...hostile].join("\n")}`;
+    stream.pushText(events.map((e) => JSON.stringify(e === source ? { ...source, lang, text } : e)).join("\n") + "\n");
+    quick(`analysis of a ${lang} recording of ${Math.round(text.length / 1000)} KB`, 4000, () => assert.ok(analyse(stream)));
+  }
 });

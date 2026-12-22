@@ -7,7 +7,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Program, recordsAreEdges, rowsAreNeighbours } from "./graph-evidence";
 
-const src = (text: string) => text.trim().split("\n");
+const lang = (text: string) => (/\bfor\s*\(|[;{]\s*$/m.test(text) ? "cpp" : "python");
+const src = (text: string) => [{ lang: lang(text), lines: text.trim().split("\n") }];
 const rows = (name: string, text: string, calls: string[] = []) => rowsAreNeighbours(new Set([name]), new Program(src(text), new Set(calls)));
 const records = (name: string, text: string, calls: string[] = []) => recordsAreEdges(new Set([name]), new Program(src(text), new Set(calls)));
 
@@ -143,6 +144,25 @@ for (auto& p : adj[u]) dfs(p.first);`, ["dfs"]],
 void dfs(int u) {
 for (int[] e : adj.get(u)) {
 dfs(e[0]);`, ["dfs"]],
+  ["a braceless loop whose else is on the next line", "adj", `
+void dfs(int u) {
+for (int v : adj[u])
+    if (seen[v]) skips++;
+    else dfs(v);`, ["dfs"]],
+  ["a loop with a brace and a slash in its strings", "adj", `
+for (int v : adj[u]) {
+log("} // not a comment");
+q.push(v);
+}
+u = q.front();`],
+  ["only built, from the two ends of each record", "adj", `
+for (int[] e : edges) { adj[e[0]].add(e[1]); adj[e[1]].add(e[0]); }
+System.out.println(adj[1].size());`],
+  ["only built, from a C++ pair", "adj", `
+for (auto& e : edges) adj[e.first].push_back(e.second);`],
+  ["only built, with a weight, from a Java record", "adj", `
+for (int[] e : roads) {
+adj.get(e[0]).add(new int[]{e[1], e[2]});`],
 ];
 
 const QUERIES: Case[] = [
@@ -191,6 +211,26 @@ for l, r in queries:
   ["a bound checked and nothing written", "queries", `
 for l, r in queries:
     print(pre[l] + k <= pre[r])`],
+  ["moves written on a board whose diagonal is checked", "moves", `
+for r, c in moves:
+    board[r][c] = 1
+for i in range(n):
+    if board[i][i] == 1:
+        hits += 1`],
+  ["cells written and then compared across the diagonal", "cells", `
+for x, y in cells:
+    m[x][y] = 1
+for i in range(n):
+    for j in range(n):
+        if m[i][j] != m[j][i]:
+            bad = True`],
+  ["a matrix multiplied into another", "cells", `
+for x, y in cells:
+    m[x][y] = 1
+for i in range(n):
+    for k in range(n):
+        for j in range(n):
+            res[i][j] += m[i][k] * m[k][j]`],
   ["cells marked from a list of coordinates", "cells", `
 for r, c in cells:
     grid[r][c] = 1`],
@@ -271,6 +311,33 @@ for (const [what, list, text, calls] of QUERIES) {
 }
 for (const [what, list, text, calls] of EDGES) {
   test(`records are edges: ${what}`, () => assert.equal(records(list, text, calls), true));
+}
+
+// Comments, strings, layout and an outer loop say nothing about rows: each leaves the verdict alone.
+const python = (text: string) => lang(text) === "python";
+/** `extra` lines put first in the body of every loop that opens a block. */
+const inBody = (text: string, extra: (indent: string) => string[]) => text.trim().split("\n").flatMap((line) => {
+  const opens = /^(\s*)for\b.*(?::|\{)\s*$/.exec(line);
+  return opens ? [line, ...extra(`${opens[1]}    `)] : [line];
+}).join("\n");
+const mutations: [string, (text: string, list: string) => string][] = [
+  ["a comment at the margin", (t) => inBody(t, () => [python(t) ? "# as before }" : "// as before }"])],
+  ["a string that is not indented", (t) => inBody(t, (i) => (python(t) ? [`${i}note = """`, "} for x in y:", `"""`] : [`${i}note = "} for (x : y) {";`]))],
+  ["a brace in a character", (t) => (python(t) ? t : inBody(t, (i) => [`${i}close = '}';`, `${i}/* } */`]))],
+  ["the brace on its own line", (t) => (python(t) ? t : t.replace(/^(\s*for\b.*\))\s*\{\s*$/gm, "$1\n{"))],
+  ["its list bound by an outer loop", (t, list) => (python(t) ? `for ${list} in cases:\n${t.trim().split("\n").map((l) => `    ${l}`).join("\n")}` : `for (auto& ${list} : cases) {\n${t.trim()}\n}`)],
+];
+const judged: [Case[], (list: string, text: string, calls?: string[]) => boolean][] = [[BUCKETS, rows], [NEIGHBOURS, rows], [QUERIES, records], [EDGES, records]];
+for (const [cases, verdict] of judged) {
+  for (const [what, list, text, calls] of cases) {
+    const is = verdict(list, text, calls);
+    for (const [how, mutate] of mutations) {
+      // A function cannot be defined inside a C++ or Java block, and a module's `def` is still found indented.
+      if (how === "its list bound by an outer loop" && !python(text) && calls) continue;
+      const changed = mutate(text, list);
+      if (changed !== text) test(`same verdict with ${how}: ${what}`, () => assert.equal(verdict(list, changed, calls), is));
+    }
+  }
 }
 
 // A verdict must not turn on how the same thing is written.

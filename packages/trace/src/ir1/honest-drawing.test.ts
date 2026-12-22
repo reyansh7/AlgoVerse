@@ -11,6 +11,7 @@ import { explainBranch, explainLoopLine } from "./recognize";
 import { apply, emptyState } from "./replay";
 import { layoutCallStack } from "./engine/layout";
 import { interpolate } from "./engine/marks";
+import { cursorTargets } from "./cursors";
 
 function engineFor(name: string) {
   const stream = new IrStream();
@@ -450,4 +451,17 @@ test("a call's name and its arguments share a narrow row without running into ea
   for (const m of rows) assert.ok(20 + 0.6 * ((m.label ?? "").length * m.fs! + (m.sub ?? "").length * Math.max(10, m.fs! - 2)) <= m.w, `${m.label} | ${m.sub} in ${m.w}`);
   // What is cut is still there to read.
   assert.match(rows[1].tip ?? "", /circular_query\(left=600, right=100\)/);
+});
+
+test("a comparison written without spaces does not hide the list the far side indexes", () => {
+  const targets = cursorTargets([{ text: "if a[k]>a[best]:\n    node->cells[k] = 1" }], true);
+  assert.deepEqual([...(targets.get("best") ?? [])], ["a"]);
+  assert.ok(targets.get("k")?.has("node->cells"), [...(targets.get("k") ?? [])].join());
+});
+
+test("an argument cut from a call's row is still quoted as it was", () => {
+  const state = emptyState();
+  apply(state, { seq: 1, k: "frame.enter", fr: 1, fn: { fid: 1, name: "a_rather_long_name", qualname: "a_rather_long_name", line: 1 }, args: [{ name: "s", v: { t: "str", v: "a b" } }] } as never);
+  const [row] = layoutCallStack({ state, ids: new Map(), hl: new Map(), panel: "callstack" }, { x: 0, y: 0, w: 150, h: 200 });
+  assert.match(row.tip ?? "", /\(s=.a b.\)$/);
 });

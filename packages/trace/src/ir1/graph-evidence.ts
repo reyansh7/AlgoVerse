@@ -6,6 +6,7 @@
  * that the two ends of a record are linked to each other.
  */
 const INDEX = String.raw`\[(?:[^\[\]]|\[[^\[\]]*\])+\]`;
+/** A name, a member or a fixed slot: `u`, `e.first`, `e[1]`. */
 const ID = String.raw`[A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*|\[\d\])*`;
 /** A member of a record that names its far end: `e.first`, `e[0]`, `e.to`. */
 const END = String.raw`(?:\.(?:first|to|node)\b|\[0\])`;
@@ -17,19 +18,60 @@ const literal = (text: string) => text.replace(/[.[\]()*+?^$\\|{}]/g, "\\$&");
 // A recording can be handed to anyone: its names are text, never pattern, and its source cannot make
 // these searches run long. What is left out is evidence not found, so nothing is drawn on its account.
 const MAX_LINE = 400, MAX_TEXT = 100_000, MAX_NAMES = 32, MAX_VALUES = 64, MAX_SIDE = 16, MAX_CALLS = 2000, MAX_LINKS = 20_000;
-/** The source these searches read: one space where there were many, within the limits above. */
-function bounded(lines: string[]): string[] {
+/** The lines these searches read, within the limit above. Each line has already passed its own. */
+function capped(lines: string[]): string[] {
   const out: string[] = [];
   let total = 0;
-  for (const raw of lines) {
-    if (raw.length > 4 * MAX_LINE) continue;
-    const line = raw.replace(/[^\S\n]+/g, " ").trimEnd();
-    if (line.length > MAX_LINE) continue;
+  for (const line of lines) {
+    if (!line) continue;
     if ((total += line.length + 1) > MAX_TEXT) break;
     out.push(line);
   }
   return out;
 }
+
+export interface SourceLines { lines: string[]; lang?: string }
+/** A line with nothing in it but code, and whether it goes on from the one before. */
+interface Code { code: string; continued: boolean }
+
+/**
+ * Source with comments removed and strings emptied, line for line: what a
+ * program says in them is not code, and no indent or brace is read there.
+ */
+function masked({ lines, lang }: SourceLines, room: { left: number }): Code[] {
+  const python = lang === undefined || lang === "python";
+  let open: string | undefined; // what ends the comment or string now open
+  return lines.map((line) => {
+    const continued = open !== undefined;
+    if ((room.left -= line.length + 1) < 0) return { code: "", continued };
+    let code = "";
+    for (let i = 0; i < line.length; i++) {
+      if (open !== undefined) {
+        const end = line.indexOf(open, i);
+        if (end < 0) break;
+        code += open === "*/" ? " " : open;
+        i = end + open.length - 1;
+        open = undefined;
+        continue;
+      }
+      const c = line[i];
+      if (python ? c === "#" : c === "/" && line[i + 1] === "/") break;
+      if (!python && c === "/" && line[i + 1] === "*") { open = "*/"; i++; continue; }
+      if (python && (c === '"' || c === "'") && line[i + 1] === c && line[i + 2] === c) { open = c + c + c; code += open; i += 2; continue; }
+      if (c === '"' || c === "'") {
+        let j = i + 1;
+        // Outside Python `'` holds one character: farther off, it separates digits or ends nothing.
+        const most = !python && c === "'" ? Math.min(line.length, i + 12) : line.length;
+        while (j < most && line[j] !== c) j += line[j] === "\\" ? 2 : 1;
+        if (j < most) { code += c + c; i = j; continue; }
+        if (python || c === '"') { code += c; break; }
+      }
+      code += c;
+    }
+    return { code, continued };
+  });
+}
+
 /** The names a `for` header binds, and what follows the header on its line; undefined for any other line. */
 function loopHeader(line: string): { names: string[]; rest: string; braced: boolean } | undefined {
   const python = /^\s*(?:async\s+)?for\s+([\w ,()[\]*]{1,80}?)\s+in\s(.*)$/.exec(line);
@@ -54,40 +96,57 @@ function loopHeader(line: string): { names: string[]; rest: string; braced: bool
  * loop is another value. Each is renamed within its header and body, so that
  * evidence about one never counts for the other.
  */
-function inScope(source: string[]): string[] {
+function inScope(source: Code[]): string[] {
   type Open = { renames: Map<string, string>; indent?: number; depth?: number; until?: "brace" | "statement" };
   const open: Open[] = [];
-  let depth = 0, total = 0;
-  return source.map((raw, n) => {
-    if (raw.length > 4 * MAX_LINE || (total += raw.length) > 4 * MAX_TEXT) return "";
-    const indent = raw.length - raw.trimStart().length;
-    if (!raw.trim()) return raw;
-    while (open.length && open.at(-1)!.indent !== undefined && indent <= open.at(-1)!.indent!) open.pop();
-    const header = loopHeader(raw);
+  let depth = 0, brackets = 0, joined = false;
+  // Whether the next line with code goes on with an `if` this one is part of.
+  const elseNext = (from: number) => {
+    for (let i = from; i < Math.min(source.length, from + 8); i++) {
+      const next = source[i].code.trimStart();
+      if (next) return /^else\b/.test(next);
+    }
+    return false;
+  };
+  return source.map(({ code, continued }, n) => {
+    // Inside an open bracket or string, or after `\`, an indent says nothing.
+    const inside = continued || brackets > 0 || joined;
+    for (const c of code) {
+      depth += c === "{" ? 1 : c === "}" ? -1 : 0;
+      brackets = Math.max(0, brackets + (c === "(" || c === "[" ? 1 : c === ")" || c === "]" ? -1 : 0));
+    }
+    joined = code.endsWith("\\");
+    if (!code.trim()) return "";
+    const indent = code.length - code.trimStart().length;
+    if (!inside) while (open.length && open.at(-1)!.indent !== undefined && indent <= open.at(-1)!.indent!) open.pop();
+    let line = code.replace(/[^\S\n]+/g, " ").trimEnd();
+    // A line too long to read is not evidence; its braces have been counted.
+    const read = line.length <= MAX_LINE;
+    const header = read && !inside ? loopHeader(line) : undefined;
+    // The depth before this line, for a loop that starts on it.
+    const before = depth - [...code].reduce((d, c) => d + (c === "{" ? 1 : c === "}" ? -1 : 0), 0);
     if (header?.names.length && open.length < MAX_SIDE) {
       const renames = new Map(header.names.slice(0, 8).map((name) => [name, `${name}_at${n}`]));
       if (!header.braced) open.push({ renames, indent });
-      else open.push({ renames, depth, until: header.rest.trimStart().startsWith("{") ? "brace" : header.rest.trim() ? "statement" : undefined });
+      else open.push({ renames, depth: before, until: header.rest.trimStart().startsWith("{") ? "brace" : header.rest.trim() ? "statement" : undefined });
     }
-    let line = raw;
-    if (open.length) {
-      line = raw.replace(/(?<![\w$.]|->)[A-Za-z_]\w*/g, (name) => {
+    if (read && open.length) {
+      line = line.replace(/(?<![\w$.]|->)[A-Za-z_]\w*/g, (name) => {
         for (let i = open.length - 1; i >= 0; i--) { const to = open[i].renames.get(name); if (to) return to; }
         return name;
       });
     }
-    for (const c of raw) depth += c === "{" ? 1 : c === "}" ? -1 : 0;
     // A brace loop ends with its block, or with the one statement it has.
     for (let top = open.at(-1); top && top.depth !== undefined; top = open.at(-1)) {
       if (top.until === undefined) {
         if (header && top === open.at(-1) && !header.rest.trim()) break; // its body starts on the next line
-        top.until = raw.trimStart().startsWith("{") ? "brace" : "statement";
+        top.until = code.trimStart().startsWith("{") ? "brace" : "statement";
       }
-      const ended = top.until === "brace" ? depth <= top.depth && raw.includes("}") : depth <= top.depth && /[;}]\s*(?:\/\/.*)?$/.test(raw);
-      if (!ended) break;
+      const ended = top.until === "brace" ? depth <= top.depth && code.includes("}") : depth <= top.depth && /[;}]\s*$/.test(code);
+      if (!ended || elseNext(n + 1)) break;
       open.pop();
     }
-    return line;
+    return read ? line : "";
   });
 }
 
@@ -103,11 +162,13 @@ export class Program {
   readonly params = new Map<string, string[]>();
   private read?: ReturnType<typeof readLinks>;
 
-  constructor(source: string[], readonly calls: Set<string>, ran?: ReadonlySet<number>) {
-    const all = inScope(source);
-    this.lines = bounded(ran ? all.filter((_, i) => ran.has(i)) : all);
+  /** `ran` counts lines through the files in order. */
+  constructor(files: SourceLines[], readonly calls: Set<string>, ran?: ReadonlySet<number>) {
+    const room = { left: 4 * MAX_TEXT };
+    const all = inScope(files.flatMap((file) => masked(file, room)));
+    this.lines = capped(ran ? all.filter((_, i) => ran.has(i)) : all);
     this.text = this.lines.join("\n");
-    this.defined = bounded(all).join("\n");
+    this.defined = capped(all).join("\n");
   }
 
   get links() {
@@ -120,6 +181,13 @@ export class Program {
 }
 
 const some = (items: Iterable<string>, most: number) => [...new Set(items)].slice(0, most);
+/** The mark `inScope` puts on a loop's names. */
+const SCOPED = /_at\d+$/;
+/** The pattern for a list's names, one bound by a loop included; empty when there is none. */
+function listing(names: Iterable<string>): string {
+  const any = oneOf(names);
+  return any && `(?:${any})(?:_at\\d+)?`;
+}
 /** `a|b`, each name matched as written; empty when there is no name to look for. */
 const oneOf = (names: Iterable<string>) => some([...names].filter((n) => n && n.length <= 100), MAX_NAMES).map(literal).join("|");
 
@@ -132,7 +200,7 @@ function row(names: string): string {
 function exchanged(names: Set<string>, lines: string[]): { all: Set<string>; read: Set<string> } {
   const found = new Set<string>(), read = new Set<string>();
   const rows = new Set<string>(); // aliases of one row
-  const listed = oneOf(names);
+  const listed = listing(names);
   for (const line of lines) {
     const alias = new RegExp(String.raw`([A-Za-z_]\w*)\s*=\s*&?\s*${row(listed)}\s*;?\s*$`).exec(line);
     if (alias) rows.add(alias[1]);
@@ -265,7 +333,7 @@ function leadsBack(values: Iterable<string>, names: Set<string>, listed: string,
     const uses = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*(?:\[\s*${v}\s*\](\s*(?:[-+*/|&^]?=(?!=)|\+\+|--))?|(?:\.|->)\s*(get|getOrDefault|contains|containsKey|count|find|add|insert|put|merge)\s*\(\s*${v}\s*[),])|(?<![\w$.])${v}\s+(?:not\s+)?in\s+([A-Za-z_]\w*)`, "g");
     for (const m of plain.matchAll(uses)) {
       const t = m[1] ?? m[4];
-      if (!names.has(t)) used.set(t, used.get(t) || !!m[2] || /^(?:add|insert|put|merge)$/.test(m[3] ?? ""));
+      if (!names.has(t.replace(SCOPED, ""))) used.set(t, used.get(t) || !!m[2] || /^(?:add|insert|put|merge)$/.test(m[3] ?? ""));
     }
     return used;
   };
@@ -298,13 +366,20 @@ function leadsBack(values: Iterable<string>, names: Set<string>, listed: string,
 
 /** `for a, b in edges: adj[a].append(b)`: the row's index and its value are the two ends of one record. */
 function builtFromPairs(listed: string, lines: string[], text: string): boolean {
-  const built = new RegExp(String.raw`${row(listed)}\s*(?:\.|->)\s*(?:${PUSH})\s*\(\s*[\(\[\{]?\s*([A-Za-z_]\w*)`);
+  const built = new RegExp(String.raw`${row(listed)}\s*(?:\.|->)\s*(?:${PUSH})\s*\(\s*(?:new\s+[\w\[\]<>]+\s*)?[\(\[\{]?\s*(${ID})`);
+  const picked = new RegExp(String.raw`(?:\[\s*(${ID})\s*\]|(?:\.|->)\s*get\s*\(\s*(${ID})\s*\))\s*(?:\.|->)\s*(?:${PUSH})`);
+  /** `e[0]` or `e.first`: the record and which of its fields. */
+  const field = (end: string) => /^(.+?)(\[\d\]|(?:\.|->)(?:first|second))$/.exec(end);
   const tried = new Set<string>();
   for (const line of lines) {
     const m = built.exec(line);
-    const index = m && /\[\s*([A-Za-z_]\w*)\s*\]\s*(?:\.|->)/.exec(m[0]);
+    const index = m && picked.exec(m[0]);
     if (!m || !index) continue;
-    const pair = String.raw`(?<![\w$])${index[1]}\s*,\s*${m[1]}(?![\w$])|(?<![\w$])${m[1]}\s*,\s*${index[1]}(?![\w$])`;
+    const at = index[1] ?? index[2];
+    // Two fields of one record: its two ends.
+    const x = field(at), y = field(m[1]);
+    if (x && y && x[1] === y[1] && x[2] !== y[2]) return true;
+    const pair = String.raw`(?<![\w$])${literal(at)}\s*,\s*${literal(m[1])}(?![\w$])|(?<![\w$])${literal(m[1])}\s*,\s*${literal(at)}(?![\w$])`;
     if (tried.size >= MAX_SIDE || tried.has(pair)) continue;
     tried.add(pair);
     if (new RegExp(String.raw`\bfor\b[^:\n]{0,120}?(?:${pair})|(?:${pair})[\w ,]{0,80}=(?!=)`).test(text)) return true;
@@ -314,7 +389,7 @@ function builtFromPairs(listed: string, lines: string[], text: string): boolean 
 
 /** Whether the program uses a value exchanged with a row of the lists called `names` as a vertex. */
 export function rowsAreNeighbours(names: Set<string>, program: Program): boolean {
-  const listed = oneOf(names);
+  const listed = listing(names);
   if (!listed) return false;
   const { lines, text } = program;
   const { all: values, read } = exchanged(names, lines);
@@ -338,7 +413,7 @@ export function rowsAreNeighbours(names: Set<string>, program: Program): boolean
  * this is all that can tie them to a traversal.
  */
 export function rowsAreWalked(names: Set<string>, { text }: Program): boolean {
-  const listed = oneOf(names);
+  const listed = listing(names);
   if (!listed) return false;
   const at = new RegExp(String.raw`(?<![\w$])(?:${listed})\s*(?:\[\s*([A-Za-z_]\w*)\s*\]|(?:\.|->)\s*(?:get|at)\s*\(\s*([A-Za-z_]\w*)\s*\))`, "g");
   return some([...text.matchAll(at)].map((m) => m[1] ?? m[2]), MAX_SIDE).some((index) => {
@@ -352,7 +427,7 @@ export function rowsAreWalked(names: Set<string>, { text }: Program): boolean {
  * or a table's value at one worked out from its value at the other.
  */
 export function recordsAreEdges(names: Set<string>, program: Program): boolean {
-  const listed = oneOf(names);
+  const listed = listing(names);
   if (!listed) return false;
   const { text, calls } = program;
   const over = String.raw`(?:enumerate\s*\(\s*)?(?<![\w$])(?:${listed})(?![\w$])`;
@@ -398,12 +473,10 @@ export function recordsAreEdges(names: Set<string>, program: Program): boolean {
     }
   }
   // Appended one way only: an edge when the lists built this way are used as neighbour lists.
-  return some(tables, MAX_SIDE).some((t) => rowsAreNeighbours(new Set([t]), program));
+  return some(tables, MAX_SIDE).some((t) => rowsAreNeighbours(new Set([t.replace(SCOPED, "")]), program));
 }
 
 const key = (a: string, b: string) => `${a}\0${b}`;
-/** A name, a member or a fixed slot: `u`, `e.first`, `e[1]`. */
-const ATOM = String.raw`[A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*|\[\d\])*`;
 
 /** What the program's statements link, read once: every pair of ends is then only looked up. */
 function readLinks(text: string, own: Set<string>) {
@@ -418,30 +491,31 @@ function readLinks(text: string, own: Set<string>) {
     if (set.size < MAX_VALUES && ++links <= MAX_LINKS) set.add(value);
   };
   const works = /[-+*]|\bmin\b|\bmax\b/;
-  const reads = (value: string) => [...value.matchAll(new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\[\s*(${ATOM})\s*\]`, "g"))];
+  const reads = (value: string) => [...value.matchAll(new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\[\s*(${ID})\s*\]`, "g"))];
   // One statement each; `a = find(x), b = find(y)` is two.
   const statements = text.split(/\n|;|(?<=\))\s*,\s*(?=[A-Za-z_]\w*\s*=(?!=))/);
-  const calling = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\(\s*(${ATOM})\s*\)`, "g");
-  const appending = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*(?:\[\s*(${ATOM})\s*\]|(?:\.|->)\s*(?:get|computeIfAbsent|setdefault)\s*\(\s*(${ATOM})\s*(?:,(?:[^()\n]|\([^()\n]*\)){0,80})?\))\s*(?:\.|->)\s*(?:${PUSH})\s*\(([^\n]{0,200})`, "g");
-  const writing = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\[\s*(${ATOM})\s*\]\s*([-+*/|&^]?)=(?!=)\s*(.*)`);
-  const stores = new RegExp(String.raw`\[\s*(${ATOM}(?:\s*\(\s*${ATOM}\s*\))?)\s*\]\s*=(?!=)\s*(${ATOM}(?:\s*\(\s*${ATOM}\s*\))?)(?![\w\[(])`, "g");
+  const calling = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\(\s*(${ID})\s*\)`, "g");
+  const appending = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*(?:\[\s*(${ID})\s*\]|(?:\.|->)\s*(?:get|computeIfAbsent|setdefault)\s*\(\s*(${ID})\s*(?:,(?:[^()\n]|\([^()\n]*\)){0,80})?\))\s*(?:\.|->)\s*(?:${PUSH})\s*\(([^\n]{0,200})`, "g");
+  const writing = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\[\s*(${ID})\s*\]\s*([-+*/|&^]?)=(?!=)\s*(.*)`);
+  const stores = new RegExp(String.raw`\[\s*(${ID}(?:\s*\(\s*${ID}\s*\))?)\s*\]\s*=(?!=)\s*(${ID}(?:\s*\(\s*${ID}\s*\))?)(?![\w\[(])`, "g");
   // `m[a][b]`: a matrix. One entry per record is a list of coordinates; an edge shows as
-  // `m[b][a]` stored too, or as one name standing for a row and for a column of it.
+  // `m[b][a]` stored too, or as `m[a][b]` worked out from `m[a][k]` and `m[k][b]`.
   const cell = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\[\s*([A-Za-z_]\w*)\s*\]\s*\[\s*([A-Za-z_]\w*)\s*\](\s*=(?!=))?`, "g");
-  const cells = new Map<string, Set<string>>(), stores2 = new Set<string>(), rowOf = new Map<string, Set<string>>(), columnOf = new Map<string, Set<string>>();
+  const cells = new Map<string, Set<string>>(), stores2 = new Set<string>(), closed = new Set<string>();
   const naming = /(?<![\w$.\]])([A-Za-z_]\w*)\s*=(?!=)([^\n]{0,200})/g;
   const compact = (expr: string) => expr.replace(/\s+/g, "");
   for (const line of statements) {
     for (const m of line.matchAll(stores)) stored.add(key(compact(m[1]), compact(m[2])));
     for (const m of line.matchAll(appending)) {
-      for (const n of m[4].matchAll(new RegExp(String.raw`(?<![\w$.])(?=(${ATOM}))`, "g"))) add(appended, key(m[2] ?? m[3], n[1]), m[1]);
+      for (const n of m[4].matchAll(new RegExp(String.raw`(?<![\w$.])(?=(${ID}))`, "g"))) add(appended, key(m[2] ?? m[3], n[1]), m[1]);
     }
-    for (const [, t, a, b, store] of line.matchAll(cell)) {
-      add(rowOf, t, a);
-      add(columnOf, t, b);
+    const here = [...line.matchAll(cell)];
+    const read = new Set(here.filter((m) => !m[4]).map((m) => `${m[1]}\0${m[2]}\0${m[3]}`));
+    for (const [, t, a, b, store] of here) {
       if (!store) continue;
       stores2.add(`${t}\0${a}\0${b}`);
       add(cells, key(a, b), t);
+      if (a !== b && here.some(([, u, x, k]) => u === t && x === a && k !== a && k !== b && read.has(`${t}\0${k}\0${b}`))) closed.add(t);
     }
     for (const m of line.matchAll(naming)) if (works.test(m[2])) for (const r of reads(m[2])) add(through, m[1], key(r[1], r[2]));
     const assigned = /^([^=]*?)(?<![<>!+\-*/|&^])=(?!=)(.*)$/.exec(line);
@@ -467,8 +541,7 @@ function readLinks(text: string, own: Set<string>) {
   for (const [ends, tablesOf] of cells) {
     const [a, b] = ends.split("\0");
     for (const t of tablesOf) {
-      const crosses = [...(rowOf.get(t) ?? [])].some((n) => columnOf.get(t)!.has(n));
-      if (stores2.has(`${t}\0${b}\0${a}`) || crosses) stored.add(ends);
+      if (stores2.has(`${t}\0${b}\0${a}`) || closed.has(t)) stored.add(ends);
     }
   }
   return { stored, worked, appended, roots };
