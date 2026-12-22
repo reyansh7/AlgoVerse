@@ -226,3 +226,23 @@ test("a list held in a field is titled with it, and a list passed down keeps the
   const titles = engine.sceneAt(engine.steps.length - 1).panels.map((p) => p.title).sort();
   assert.deepEqual(titles, ["List · book.lazy", "List · book.tree", "List · scores"]);
 });
+
+test("each call and return of the program's own functions is a step, without a call-stack panel too", () => {
+  const engine = engineFor("calls-search");
+  assert.ok(!engine.panels.some((p) => p.kind === "callstack"), "this run has no call-stack panel");
+  const said = engine.steps.map((s) => s.sentence);
+  const calls = said.filter((s) => /^(Call |find returns|Return from)/.test(s));
+  assert.deepEqual(calls, ["Call find(values=[…], target=7)", "find returns 3", "Call find(values=[…], target=4)", "find returns -1", "Call mark(values=[…], i=3)", "Return from mark"]);
+  assert.deepEqual(said.filter((s) => s.includes("<module>")), []);
+});
+
+test("a constructor's return says what was built, not that it returned nothing", () => {
+  const said = engineFor("names-nodes").steps.map((s) => s.sentence);
+  assert.ok(said.includes("Node 3 is ready"), said.join(" | "));
+  assert.deepEqual(said.filter((s) => s.includes("__init__")), []);
+});
+
+test("a class statement running is not told as a call", () => {
+  const said = engineFor("names-nodes").steps.map((s) => s.sentence);
+  assert.deepEqual(said.filter((s) => /^(Call (Node|Recent)\(|Return from (Node|Recent)$)/.test(s)), []);
+});

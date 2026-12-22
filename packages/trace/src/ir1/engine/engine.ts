@@ -16,7 +16,7 @@ import { interpretGraph } from "./graphModel";
 import type { GraphMeta } from "../semantics";
 import type { IrStream } from "../stream";
 import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex, walkedFields } from "../cursors";
-import { apply, emptyState, numeric, Replay, valueKey, type State, exitStatus } from "../replay";
+import { apply, emptyState, numeric, Replay, valueKey, type ObjState, type State, exitStatus } from "../replay";
 import type { IrEvent, Value } from "../types";
 import { evaluateIn, explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
 import { causalLoc, assignsName } from "../attribution";
@@ -34,7 +34,7 @@ import { isActiveRole, type Mark, type PanelBox, type Primitive, type Role, type
 import { absorb, finishNote, snapLive, type LiveBind, type PendingChange, type StepNote, type StepRead } from "./note";
 import {
   adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, barBottom, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
-  intValue, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, mutualSlots, nodeSlots, packStage, pointerSlots, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
+  intValue, nodeLabel, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, mutualSlots, nodeSlots, packStage, pointerSlots, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean; twoWay?: boolean }
@@ -120,6 +120,28 @@ const OP_ROLE: Record<string, Role> = {
   swap: "swap", compare: "compare", read: "focus", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
   insert: "write", pop: "focus", dequeue: "focus", delete: "focus", link: "link", unlink: "link", visit: "visit",
 };
+/** The objects one holds directly. */
+function heldBy(o: ObjState | undefined): number[] {
+  if (!o) return [];
+  return [...o.items, ...o.entries.map(([, v]) => v)].flatMap((v) => (v.t === "ref" ? [v.oid] : []));
+}
+
+/** Functions that handed back a value at least once: for them "returns None" says something. */
+function returning(events: readonly IrEvent[]): Set<string> {
+  const fn = new Map<number, string>(), out = new Set<string>();
+  for (const e of events) {
+    if (e.k === "frame.enter") fn.set(e.fr!, e.fn.name);
+    else if (e.k === "frame.exit" && e.v && e.v.t !== "none") out.add(fn.get(e.fr!) ?? "");
+  }
+  return out;
+}
+
+/** What a finished constructor made: `Node 3`, or just the type for an object that is no node. */
+function builtName(state: State, o: ObjState): string {
+  const label = nodeLabel(state, o);
+  return state.plain?.has(o.oid) || label === o.type.name ? label : `${o.type.name} ${label}`;
+}
+
 /** The one object a child map or list holds now and did not before, with the key or index it sits at. */
 function addedChild(before: State, after: State, oid: number): { at: number | Value; child: number } | undefined {
   const was = before.objects.get(oid), now = after.objects.get(oid);
@@ -512,6 +534,10 @@ export class Engine {
       }
     };
 
+    const named = new Set<number>();
+    const building = new Map<number, number>(); // constructing frame -> the object it makes
+    const classes = new Set<number>(); // frames that are a class statement running, not a call
+    const returnsValue = returning(events);
     // Events an operation already tells, and the containers whose other changes still need a step of their own.
     const told = new Set([...opAt.values()].flatMap((l) => l.flatMap((o) => o.evidence)));
     const containers = this.panels.filter((p) => p.kind !== "linked_list" && p.kind !== "tree" && p.kind !== "callstack" && p.kind !== "calltree" && p.kind !== "string");
@@ -676,31 +702,49 @@ export class Engine {
         if (r !== undefined && nodePanelOids.has(r)) { linked.add(e.oid); linked.add(r); }
       }
       // ---- frames
-      if (hasFrames && (e.k === "frame.enter" || e.k === "frame.exit") && e.seq > firstSeq) {
+      // Which objects a variable or another object has ever held: a method of one that none holds is building it.
+      if (e.k === "var.set") { const r = refOid(e.v); if (r !== undefined) named.add(r); }
+      else if (e.k === "obj.new" || e.k === "obj.mut") for (const v of heldBy(state.objects.get(e.oid))) named.add(v);
+      if (e.seq > firstSeq && (e.k === "frame.enter" || (e.k === "frame.exit" && e.how !== "yield"))) {
         const depth = state.frames.length;
         if (e.k === "frame.enter") {
+          const self = refOid(e.args?.find((a) => a.receiver)?.v);
+          if (self !== undefined && !named.has(self)) building.set(e.fr!, self);
           const cs = this.panels.find((p) => p.kind === "callstack");
-          if (cs) cs.heat = (cs.heat ?? 0) + 1;
-          const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
-          const collapse = depth === CAP_FRAMES + 1;
-          // Highlight the call site (the caller's current line), not the callee's `def`.
-          // A top-level entry has no caller, so the function's own line still stands.
-          const caller = before.frames[before.frames.length - 1];
-          const callFid = caller ? caller.fid : (e.fn.fid ?? loc?.f);
-          const callLine = caller ? caller.line : (e.fn.line ?? loc?.l);
-          push({ seq: e.seq, primitive: collapse ? "collapse" : "frame-enter", label: collapse ? "Collapse" : "Call", sentence: `Call ${e.fn.name}(${args})${collapse ? " — older frames fold away" : ""}`,
-            evidence: [e.seq], fid: callFid, line: callLine, hl: [[`f:${e.fr}`, "frame-top"]], ids: [] });
-        } else if (e.how !== "yield") {
-          const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "frame";
-          const expand = depth === CAP_FRAMES;
-          const out = e.how === "unwind" ? leftEarly(name, e) : e.v ? `${name} returns ${short(state, e.v, 12)}` : `Return from ${name}`;
-          push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
-            evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
+          // Without a call-stack panel a call still says why the locals change. Making an object is told by
+          // its allocation, the outermost call by Start, and an input's call by its own step.
+          if (this.classStatement(e.fn.fid, e.fn.line)) classes.add(e.fr!);
+          const shown = cs ? true : depth > 1 && !e.fn.implicit && !classes.has(e.fr!) && !building.has(e.fr!) && !this.steps.at(-1)?.evidence.includes(e.seq);
+          if (shown) {
+            if (cs) cs.heat = (cs.heat ?? 0) + 1;
+            const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
+            const collapse = !!cs && depth === CAP_FRAMES + 1;
+            // Highlight the call site (the caller's current line), not the callee's `def`.
+            // A top-level entry has no caller, so the function's own line still stands.
+            const caller = before.frames[before.frames.length - 1];
+            const callFid = caller ? caller.fid : (e.fn.fid ?? loc?.f);
+            const callLine = caller ? caller.line : (e.fn.line ?? loc?.l);
+            push({ seq: e.seq, primitive: collapse ? "collapse" : "frame-enter", label: collapse ? "Collapse" : "Call", sentence: `Call ${e.fn.name}(${args})${collapse ? " — older frames fold away" : ""}`,
+              evidence: [e.seq], fid: callFid, line: callLine, hl: hasFrames ? [[`f:${e.fr}`, "frame-top"]] : [], ids: [] });
+          }
+        } else {
+          const leaving = before.frames.find((f) => f.fr === e.fr);
+          const name = leaving?.name ?? "The function";
+          const made = building.get(e.fr!);
+          const own = before.frames.length > 1 && !classes.has(e.fr!) && (!leaving?.implicit || made !== undefined);
+          const shown = hasFrames || own || returnedIndex(e.v).length > 0 || holdsText(e.fr);
+          if (shown) {
+            const expand = hasFrames && depth === CAP_FRAMES;
+            const nothing = !e.v || e.v.t === "none";
+            const object = made === undefined ? undefined : state.objects.get(made);
+            const out = e.how === "unwind" ? leftEarly(name, e)
+              : object && nothing ? `${builtName(state, object)} is ready`
+              : nothing && (!e.v || !returnsValue.has(name)) ? `Return from ${name}`
+              : `${name} returns ${short(state, e.v, hasFrames ? 12 : 16)}`;
+            push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
+              evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
+          }
         }
-      } else if (e.k === "frame.exit" && e.seq > firstSeq && e.how !== "yield" && (nodePanelOids.size > 0 || returnedIndex(e.v).length > 0 || holdsText(e.fr))) {
-        const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "The function";
-        const out = e.how === "unwind" ? leftEarly(name, e) : e.v ? `${name} returns ${short(state, e.v, 16)}` : `Return from ${name}`;
-        push({ seq: e.seq, primitive: "frame-exit", label: "Return", sentence: out, evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
       }
       // ---- semantic ops landing on this event
       for (const o of opAt.get(e.seq) ?? []) {
@@ -1013,6 +1057,14 @@ export class Engine {
     if (leaf > 140) return;
     this.tree = { nodes, leaves: Math.max(1, leaf), depth };
     this.panels.unshift({ id: "calltree", kind: "calltree", oids: [], title: TITLE.calltree, extent: nodes.length, heat: nodes.length });
+  }
+
+  /** Whether a frame starts at a `class` statement (Python runs a class body as a frame of its own). */
+  private classStatement(fid: number | undefined, line: number | undefined): boolean {
+    if (fid === undefined || line === undefined) return false;
+    let at = line;
+    while (/^\s*@/.test(this.lineOf(fid, at) ?? "")) at++;
+    return /^\s*class\s/.test(this.lineOf(fid, at) ?? "");
   }
 
   /** A change to a drawn container, or to a list, set or map held in one, told from the recorded operation. */
