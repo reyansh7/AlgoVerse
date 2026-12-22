@@ -284,3 +284,21 @@ test("a recursive call's frame says which node it is on", () => {
   assert.ok(subs.some((s) => /(^| )\w+=node \d+/.test(s)), [...new Set(subs)].slice(0, 8).join(" | "));
   assert.ok(!subs.some((s) => /self=/.test(s)), "the object a method was called on is not an argument");
 });
+
+test("a key inserted empty and filled on the same line is one insert, with both events behind it", () => {
+  const stream = new IrStream();
+  stream.pushText(readFileSync(new URL("../../fixtures/regress/map-store-cpp.avtrace", import.meta.url), "utf8"));
+  const engine = engineOf(analyse(stream))!;
+  const mapOf = (e: (typeof stream.events)[number]) => (e.k === "obj.mut" && e.op === "replace" && e.snap?.kind === "dict" ? e : undefined);
+  const empty = stream.events.filter((e) => mapOf(e)?.snap?.entries?.some(([, v]) => v.t === "none")).map((e) => e.seq);
+  assert.equal(empty.length, 3, "the premise: the debugger stopped with the new key still empty, three times");
+  for (const seq of empty) {
+    const told = engine.steps.filter((s) => s.evidence.includes(seq));
+    assert.equal(told.length, 1, `event ${seq} is behind ${told.length} steps`);
+    assert.match(told[0].sentence, /^Insert \d = /);
+    assert.doesNotMatch(told[0].sentence, /= (None|null)$/);
+    assert.ok(told[0].seq > seq, "the step shows the value, so it stands at the second stop");
+  }
+  const said = engine.steps.map((s) => s.sentence);
+  assert.ok(!said.some((s) => /from (None|null) to/.test(s)), said.filter((s) => /from (None|null)/.test(s)).join(" / "));
+});

@@ -277,7 +277,7 @@ verification of the final build is recorded separately, at the end of this secti
 | M1 | Many steps change nothing in the drawing | partly: they pass quickly and fold into cards; they are still steps |
 | M2 | Narration restates the source line | **open**: reads and writes now name the list and slot, but no sentence says what a test decided beyond its recorded values |
 | M3 | Setup swamps the algorithm | partly: Overview folds it into cards |
-| M4 | A C++ `map[key] = value` reads as two operations | open |
+| M4 | A C++ `map[key] = value` reads as two operations | fixed: both recorded states are one insert, told where the value is (test) |
 | M5 | A recursive call did not show which node it was on | fixed (test) |
 | M6 | Layout: repeated chips, overlapping labels, small call-stack text | **open**, needs a browser check |
 | M7 | A return value stayed on screen | fixed (test) |

@@ -1757,7 +1757,14 @@ function classify(
       }
       if (o.kind === "dict") {
         if (m.op === "set") {
-          if (relaxOid.has(m.oid)) ops.push(op("relax", b, [m], 0.75, [tgt], "a node's numeric estimate is set lower"));
+          // C++ `m[k] = v` can be seen twice on its line: the key with an empty value, then the value.
+          // Both states were real; together they are one insert, told where the value is.
+          const empty = (x: Mut) => x.op === "set" && !x.existed && x.v?.t === "none";
+          const same = (x: Mut) => x.oid === m.oid && x.op === "set" && x.key !== undefined && m.key !== undefined && keyId(x.key) === keyId(m.key);
+          if (empty(m) && b.muts.some((x) => x.seq > m.seq && same(x))) continue;
+          const first = b.muts.find((x) => x.seq < m.seq && same(x) && empty(x));
+          if (first) ops.push({ ...op("insert", b, [first, m], 0.9, [tgt], "a new key is added"), seq: m.seq });
+          else if (relaxOid.has(m.oid)) ops.push(op("relax", b, [m], 0.75, [tgt], "a node's numeric estimate is set lower"));
           else if (flagOid.has(m.oid)) ops.push(op("visit", b, [m], 0.7, [tgt], "a node is marked in a node-keyed flag map"));
           else if (!m.existed) ops.push(op("insert", b, [m], 0.9, [tgt], "a new key is added"));
           else ops.push(op("write", b, [m], 0.9, [tgt], "an existing key is overwritten"));
