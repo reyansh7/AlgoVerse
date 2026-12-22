@@ -29,6 +29,15 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
   `HashMap`) as an insert, a write or a delete on that key.
 - Graphs: a self-loop is drawn, and parallel edges are one line with their count. Both were in the
   data and missing from the drawing.
+- Java: the tracer could abort the traced program while detaching (exit 134, `JVMTI_ERROR_WRONG_PHASE`);
+  its debugger requests are now removed while the JVM is certainly alive.
+- Java: a JVM that was killed or crashed is recorded as incomplete (`detached`), not as a clean return.
+- Python: `algoverse run` imports the modules beside the script, as `python script.py` does.
+- Trees: every node is drawn whenever the circles fit without touching (a nine-node tree showed seven),
+  and a link's name no longer covers a node or another name.
+- Studio: the drawing keeps one size while stepping; weight labels of a graph avoid each other.
+- Call tree: names sit inside wide nodes, and labels never pile up on crowded ones.
+- Studio: a variable name beside a tree node stays inside its panel.
 - Studio: seeking in a long recording no longer copies a list's element ids for every marker and every
   operation. Scrubbing every 40th step of a 20,000-step scan over a 10,000-element array took 2,121 ms
   and now takes 146 ms; the slowest seek went from 98 ms to 2.7 ms.

@@ -90,7 +90,8 @@ class _Tee:
         return getattr(self.real, name)
 
 
-def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | None, stdin_path: str | None = None, timeout: float | None = None) -> int:
+def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | None, stdin_path: str | None = None, timeout: float | None = None,
+            import_dir: Path | None = None) -> int:
     path = Path(script)
     if not path.is_file():
         _stderr(f"ERROR file not found: {script}")
@@ -136,9 +137,23 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
     sys.argv = [str(path), *argv]
     if stdin_fh is not None:
         sys.stdin = stdin_fh
+    # ``python script.py`` imports the modules beside the script; running it by path does not add that folder.
+    home = str(import_dir or os.path.dirname(os.path.realpath(script)))
+    if open_browser:
+        # Live Studio loads these from a thread while the program runs: load them before its folder is on the path.
+        import encodings.idna  # noqa: F401
+        import webbrowser  # noqa: F401
+
+        from .runtime import hub_client  # noqa: F401
     try:
         with trace(_script=True, **options):
-            runpy.run_path(script, run_name="__main__")
+            # On the path only while the program runs: a file beside it must not stand in for one of the recorder's modules.
+            sys.path.insert(0, home)
+            try:
+                runpy.run_path(script, run_name="__main__")
+            finally:
+                if home in sys.path:
+                    sys.path.remove(home)
         return 0
     except SystemExit as exc:
         code = exc.code
@@ -168,6 +183,8 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
         sys.excepthook(type(exc), exc.with_traceback(tb), tb)
         return 1
     finally:
+        # The recording is closed. What still runs (atexit handlers, threads) imports as it would untraced.
+        sys.path.insert(0, home)
         sys.argv = old_argv
         sys.stdin = old_stdin
         if stdin_fh is not None:
@@ -538,6 +555,9 @@ def cmd_call(script: str, cases: str, *, timeout: float, open_browser: bool) -> 
         "import json, sys\n"
         "from pathlib import Path\n"
         "from algoverse.leetcode import run_one\n"
+        # -P keeps the current directory off the path; the solution's own directory is added, as for
+        # ``python solution.py``, only after the modules above are loaded.
+        "sys.path.insert(0, str(Path(sys.argv[1]).resolve().parent))\n"
         "print(json.dumps(run_one(Path(sys.argv[1]), json.loads(sys.argv[2]))))\n"
     )
     for i, case in enumerate(loaded, start=1):
@@ -601,7 +621,7 @@ def _trace_call(script: Path, case: dict) -> None:
     os.write(fd, (body + trailer).encode("utf-8"))
     os.close(fd)
     try:
-        cmd_run(name, [], open_browser=True, save=None)
+        cmd_run(name, [], open_browser=True, save=None, import_dir=script.resolve().parent)
     finally:
         Path(name).unlink(missing_ok=True)
 

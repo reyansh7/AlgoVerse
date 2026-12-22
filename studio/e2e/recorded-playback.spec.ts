@@ -1,7 +1,7 @@
 /**
  * Plays recordings that were made beforehand (any directory of .avtrace files named by
  * RECORDED_TRACES) through the built Studio in a real browser, and checks what a reader sees:
- * the stage is never blank, no two labels are drawn over each other, nothing is drawn outside the
+ * a drawing once shown never goes blank, no two labels are drawn over each other, nothing is drawn outside the
  * stage, no panel is drawn empty, reverse returns exactly the scene that forward showed, and
  * the same holds under reduced motion. Screenshots go to RECORDED_SHOTS (outside the repository).
  *
@@ -33,19 +33,25 @@ interface Scene {
   size: string;
   /** the playback position has reached the step: an animation between two steps is over */
   rest: boolean;
+  /** what an empty stage says */
+  empty: string;
+  /** the heights of the rows around the drawing */
+  rows: string;
 }
 
 async function scene(page: Page): Promise<Scene> {
   return page.evaluate(() => {
     const stage = document.querySelector<HTMLElement>('[data-testid="stage"]');
     const svg = stage?.querySelector("svg");
-    const out: Scene = { step: stage?.getAttribute("data-step") ?? null, blank: true, overlaps: [], outside: [], hash: "", panels: {}, size: "", rest: false };
-    if (!stage || !svg) return out;
-    const box = svg.getBoundingClientRect();
-    out.rest = Number(stage?.getAttribute("data-p")) === Number(stage?.getAttribute("data-step"));
+    const out: Scene = { step: stage?.getAttribute("data-step") ?? null, blank: true, overlaps: [], outside: [], hash: "", panels: {}, size: "", rest: false, empty: "", rows: "" };
+    if (!stage) return out;
+    out.empty = stage.querySelector(".engine-empty")?.textContent ?? "";
     // The height of every row of the panel beside the drawing: which row moved, when the drawing changed size.
-    const rows = [...(document.querySelector("#visualization")?.children ?? [])].map((c) => `${c.className.split(" ")[0]}=${Math.round(c.getBoundingClientRect().height)}`).join(" ");
-    out.size = `${box.width.toFixed(0)}x${box.height.toFixed(0)} [${rows}]`;
+    out.rows = [...(document.querySelector("#visualization")?.children ?? [])].map((c) => `${c.className.split(" ")[0]}=${Math.round(c.getBoundingClientRect().height)}`).join(" ");
+    out.rest = Number(stage.getAttribute("data-p")) === Number(stage.getAttribute("data-step"));
+    if (!svg) return out;
+    const box = svg.getBoundingClientRect();
+    out.size = `${box.width.toFixed(0)}x${box.height.toFixed(0)}`;
     // Positions in the drawing's own units, so a page that is a few pixels taller does not read as a different scene.
     const k = box.width / (svg.viewBox.baseVal.width || box.width);
     const marks = [...svg.querySelectorAll<SVGElement>("[data-id]")];
@@ -119,8 +125,6 @@ test.describe("recorded programs in the browser", () => {
           await page.getByTestId("file").setInputFiles(join(DIR!, f));
           await expect(page.getByTestId("stage")).toBeVisible({ timeout: 60_000 });
           await page.getByTestId("stage").click();
-          // A long recording gets its pager row once its first page has loaded; that is a one-time change at load, not a change per step.
-          await page.waitForTimeout(2000);
           const wait = motion === "reduce" ? 40 : 160;
 
           const seen: Scene[] = [await settled(page)];
@@ -132,10 +136,18 @@ test.describe("recorded programs in the browser", () => {
             if (SHOTS && now.blank && i > 0) await page.screenshot({ path: join(SHOTS, `${id}-blank-step${i + 1}-${motion}.png`) });
           }
           if (SHOTS && motion === "reduce") await page.screenshot({ path: join(SHOTS, `${id}-step${STEPS}.png`) });
+          // A recording shorter than STEPS stays on its last step: reverse starts from there, not from the
+          // last press. Stopping short of STEPS is only allowed at the end of the recording.
+          const end = seen.findIndex((s) => s.step === seen[seen.length - 1].step);
+          if (end < STEPS) {
+            const at = page.locator('input[type="range"]').first();
+            expect.soft(await at.inputValue(), `${id}: playback stopped before the end of the recording`).toBe(await at.getAttribute("max"));
+            expect.soft(seen.slice(end).filter((s) => s.hash !== seen[end].hash).length, `${id}: the scene changed after the last step`).toBe(0);
+          }
           // reverse: every earlier scene comes back exactly (the same marks, roles, places and words)
           const mismatched: number[] = [];
           const firstDiff: string[] = [];
-          for (let i = STEPS - 1; i >= 0; i--) {
+          for (let i = end - 1; i >= 0; i--) {
             await press(page, "prev", wait);
             const back = await settled(page);
             if (back.hash !== seen[i].hash) {
@@ -163,8 +175,16 @@ test.describe("recorded programs in the browser", () => {
           page.off("pageerror", onError);
           const overlaps = seen.flatMap((s) => s.overlaps);
           const outside = seen.flatMap((s) => s.outside);
-          report.push({ id, motion, blank: seen.filter((s) => s.blank).length, overlaps: overlaps.slice(0, 6), overlapCount: overlaps.length, outside: outside.slice(0, 6), mismatched, firstDiff, sizes: [...new Set(seen.map((q) => q.size))], errors: errors.slice(0, 3) });
-          expect.soft(seen.slice(1).some((s) => s.blank), `${id}: a blank stage after the first step`).toBe(false);
+          report.push({ id, motion, blank: seen.filter((s) => s.blank).length, overlaps: overlaps.slice(0, 6), overlapCount: overlaps.length, outside: outside.slice(0, 6), mismatched, firstDiff, sizes: [...new Set(seen.map((q) => q.size))], rows: [...new Set(seen.map((q) => q.rows))], errors: errors.slice(0, 3) });
+          // Before the program has created anything the stage says so; once something is drawn it never goes blank again.
+          // Only the forward steps count: the jump into the recording must not stand in for them.
+          const forward = seen.slice(0, STEPS + 1);
+          const drawnAt = forward.findIndex((s) => !s.blank);
+          expect.soft(drawnAt, `${id}: nothing was drawn in the first ${STEPS} steps`).toBeGreaterThanOrEqual(0);
+          expect.soft(seen.slice(Math.max(0, drawnAt)).some((s) => s.blank), `${id}: the drawing vanished`).toBe(false);
+          expect.soft(forward.slice(0, Math.max(0, drawnAt)).filter((s) => !s.empty), `${id}: a blank stage that does not say why`).toEqual([]);
+          expect.soft([...new Set(seen.filter((s) => !s.blank).map((s) => s.size))].length, `${id}: the drawing changed size`).toBeLessThanOrEqual(1);
+          expect.soft([...new Set(seen.map((s) => s.rows))], `${id}: a row around the drawing changed height`).toHaveLength(1);
           expect.soft(mismatched, `${id}: reverse/seek returned a different scene`).toEqual([]);
           expect.soft(outside, `${id}: marks drawn outside the stage`).toEqual([]);
           expect.soft(errors, `${id}: page errors`).toEqual([]);

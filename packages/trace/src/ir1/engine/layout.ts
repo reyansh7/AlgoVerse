@@ -678,22 +678,39 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     edges = edges.filter(([a, b]) => pos.has(a) && pos.has(b));
   };
   const extent = () => ({ cols: Math.max(0, ...[...pos.values()].map((p) => p.x)) + 1, rows: Math.max(0, ...[...pos.values()].map((p) => p.y)) + 1 });
-  build(roots(state, nodes, slots), Infinity);
-  const reachable = pos.size;
-  // A tree is drawn whole when it fits the panel at a readable size. Otherwise it is the largest subtree
-  // that fits around the active node (as deep as the panel allows), and the rest is counted.
-  const maxCols = Math.max(3, Math.floor(box.w / 28)), maxRows = Math.max(2, Math.floor((box.h - 38) / 36));
-  if (extent().cols > maxCols || extent().rows > maxRows) {
-    const parent = new Map<number, number>();
-    for (const [a, b] of edges) if (!parent.has(b)) parent.set(b, a);
-    const active = [...pos.keys()].find((id) => isActiveRole(nodeRole(ctx, id))) ?? [...pos.keys()][0];
+  // What the roots reach, however many: the drawing is capped, the count and the way to the active node are not.
+  const starts = roots(state, nodes, slots);
+  const parent = new Map<number, number>();
+  const reached = new Set(starts);
+  for (const n of reached) for (const { to } of links(state, n, slots, nodes)) { // a Set also visits what is added
+    if (to !== null && !reached.has(to)) { reached.add(to); parent.set(to, n); }
+  }
+  const reachable = reached.size;
+  build(starts, Infinity);
+  // A tree is drawn whole when no two circles of the smallest radius (12) would touch. Rows are far enough
+  // apart, so only neighbours in one row decide: in a binary tree they are two columns apart or more, and
+  // the columns may be narrower than a circle. Otherwise it is the largest subtree that fits around the
+  // active node (as deep as the panel allows), and the rest is counted.
+  const maxRows = Math.max(2, Math.floor((box.h - 38) / 36));
+  const fitsAcross = () => {
+    const rows = new Map<number, number[]>();
+    for (const p of pos.values()) rows.set(p.y, [...(rows.get(p.y) ?? []), p.x]);
+    let gap = Infinity;
+    for (const xs of rows.values()) xs.sort((a, b) => a - b).forEach((x, i) => { if (i) gap = Math.min(gap, x - xs[i - 1]); });
+    const cols = extent().cols;
+    if (cols <= 1) return true;
+    const step = (box.w - 24) / (cols - 1);
+    return step >= 12 && gap * step >= 25;
+  };
+  if (pos.size < reachable || !fitsAcross() || extent().rows > maxRows) {
+    const active = [...reached].find((id) => isActiveRole(nodeRole(ctx, id))) ?? [...pos.keys()][0];
     const chain: number[] = [];
     for (let cur: number | undefined = active; cur !== undefined && !chain.includes(cur); cur = parent.get(cur)) chain.unshift(cur);
     let fitted = false;
     for (const top of chain) {
       for (let depth = maxRows - 1; depth >= 1 && !fitted; depth--) {
         build([top], depth);
-        fitted = extent().cols <= maxCols;
+        fitted = fitsAcross();
       }
       if (fitted) break;
     }
@@ -704,21 +721,41 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   const r = Math.max(12, Math.min(25, box.w / ((maxX + 1) * 2.5), box.h / ((maxY + 1) * 2.6)));
   // Reserve a bottom band for the detached-node footnote (text baseline + ascent).
   const foot = 28;
+  // Each column is centred in its share of the width; narrower than a circle, the outer ones keep inside.
+  const pad = Math.max(r, box.w / (maxX + 1) / 2);
   const xy = (p: { x: number; y: number }) => ({
-    x: box.x + ((p.x + 0.5) / (maxX + 1)) * box.w,
+    x: box.x + (maxX ? pad + (p.x / maxX) * (box.w - 2 * pad) : box.w / 2),
     y: box.y + r + 4 + (maxY ? (p.y / maxY) * Math.max(0, box.h - 2 * r - 10 - foot) : 0),
   });
+  const named: { a: number; b: number; slot: string }[] = [];
   for (const [a, b, slot] of edges) {
     const p = xy(pos.get(a)!), q = xy(pos.get(b)!);
     const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
     out.push({ id: `ne:${a}>${b}`, kind: "edge", panel: ctx.panel, x: p.x + ((q.x - p.x) / d) * r, y: p.y + ((q.y - p.y) / d) * r, x2: q.x - ((q.x - p.x) / d) * r, y2: q.y - ((q.y - p.y) / d) * r, w: 0, h: 0, role: roleOf(ctx, `e:${a}>${b}`, "muted") });
-    // Beside the link, a little toward the child and to the side away from its parent's other link, never on the line.
-    if (slot) {
-      const nx = -(q.y - p.y) / d, ny = (q.x - p.x) / d; // unit normal of the link
-      const side = q.x >= p.x ? 1 : -1;
-      const off = Math.max(8, Math.min(14, r * 0.5));
-      out.push({ id: `nl:${a}>${b}`, kind: "text", panel: ctx.panel, x: p.x + (q.x - p.x) * 0.55 + nx * off * side * (Math.abs(q.x - p.x) < 4 ? 1.4 : 1), y: p.y + (q.y - p.y) * 0.55 + ny * off * side, w: 0, h: 0, label: slot, role: "muted", fs: Math.max(11, Math.min(15, r * 0.6)), anchor: "middle" });
-    }
+    if (slot) named.push({ a, b, slot });
+  }
+  // A link's name goes beside it, a little toward the child and to the side away from its parent's other link,
+  // where it covers neither a node nor another name. With no such place a two-link tree goes without it (the
+  // side the child hangs on says which link it is); names that are keys stay where they first stood.
+  const taken = [...pos.values()].map((p) => { const c = xy(p); return { x0: c.x - r, y0: c.y - r, x1: c.x + r, y1: c.y + r }; });
+  const nameSize = Math.max(11, Math.min(15, r * 0.6));
+  for (const { a, b, slot } of named) {
+    const p = xy(pos.get(a)!), q = xy(pos.get(b)!);
+    const d = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+    const nx = -(q.y - p.y) / d, ny = (q.x - p.x) / d; // unit normal of the link
+    const side = q.x >= p.x ? 1 : -1;
+    const off = Math.max(8, Math.min(14, r * 0.5));
+    const at = (t: number, way: number) => ({ x: p.x + (q.x - p.x) * t + nx * off * side * way * (Math.abs(q.x - p.x) < 4 ? 1.4 : 1), y: p.y + (q.y - p.y) * t + ny * off * side * way });
+    const half = (slot.length * nameSize * 0.6) / 2;
+    const boxOf = (c: { x: number; y: number }) => ({ x0: c.x - half, y0: c.y - nameSize * 0.8, x1: c.x + half, y1: c.y + nameSize * 0.25 });
+    const free = [at(0.55, 1), at(0.4, 1), at(0.7, 1), at(0.55, -1), at(0.4, -1), at(0.7, -1)].find((c) => {
+      const n = boxOf(c);
+      return n.x0 >= box.x && n.x1 <= box.x + box.w && taken.every((o) => n.x1 <= o.x0 || o.x1 <= n.x0 || n.y1 <= o.y0 || o.y1 <= n.y0);
+    });
+    if (!free && binary) continue;
+    const spot = free ?? at(0.55, 1);
+    taken.push(boxOf(spot));
+    out.push({ id: `nl:${a}>${b}`, kind: "text", panel: ctx.panel, x: spot.x, y: spot.y, w: 0, h: 0, label: slot, role: "muted", fs: nameSize, anchor: "middle" });
   }
   // Nodes with no value of their own would all read the same type name; the
   // names on the links tell them apart, so the circles stay empty.
@@ -969,6 +1006,14 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     taken.push(box);
     return best;
   };
+  // Labels are placed once every edge is known, the longest first: a long one has the fewest places it can go,
+  // and a one-character weight fits into what is left.
+  const waiting: { mark: Mark; spots: { x: number; y: number }[] }[] = [];
+  const place = (id: string, spots: { x: number; y: number }[], label: string, fs: number) => {
+    const mark: Mark = { id, kind: "text", panel: ctx.panel, x: spots[0].x, y: spots[0].y, w: 0, h: 0, label, role: "index", fs, anchor: "middle" };
+    out.push(mark);
+    waiting.push({ mark, spots });
+  };
   for (const [a, b, w] of g.edges) {
     if (!g.pos.has(a) || !g.pos.has(b)) continue;
     if (a === b) {
@@ -984,8 +1029,7 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
       out.push({ id: `ge:${oid}:${key}:c`, kind: "edge", panel: ctx.panel, x: x2, y: lift, x2: x2, y2: top, w: 0, h: 0, role, arrow: g.directed, logical });
       const label = repeated(key, w);
       if (label !== undefined) {
-        const at = settle([0, 1, 2, 3].flatMap((up) => [0, 1, -1, 2, -2].map((side) => ({ x: c.x + side * 2 * r, y: lift - 6 - up * 15 }))), label, 12);
-        out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: at.x, y: at.y, w: 0, h: 0, label, role: "index", fs: 12, anchor: "middle" });
+        place(`gw:${oid}:${key}`, [0, 1, 2, 3].flatMap((up) => [0, 1, -1, 2, -2].map((side) => ({ x: c.x + side * 2 * r, y: lift - 6 - up * 15 }))), label, 12);
       }
       continue;
     }
@@ -1009,9 +1053,13 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     if (text !== undefined) {
       const spots: { x: number; y: number }[] = [];
       for (const off of [12, 24, 36, 48]) for (const t of [0.5, 0.36, 0.64, 0.25, 0.75, 0.15, 0.85]) for (const side of [1, -1]) spots.push({ x: p.x + (q.x - p.x) * t - uy * off * side, y: p.y + (q.y - p.y) * t + ux * off * side });
-      const at = settle(spots, text, 13);
-      out.push({ id: `gw:${oid}:${key}`, kind: "text", panel: ctx.panel, x: at.x, y: at.y, w: 0, h: 0, label: text, role: "index", fs: 13, anchor: "middle" });
+      place(`gw:${oid}:${key}`, spots, text, 13);
     }
+  }
+  for (const { mark, spots } of [...waiting].sort((a, b) => (b.mark.label ?? "").length - (a.mark.label ?? "").length)) {
+    const at = settle(spots, mark.label ?? "", mark.fs ?? 13);
+    mark.x = at.x;
+    mark.y = at.y;
   }
   for (const k of g.keys.slice(0, 200)) {
     const c = xy(k);
@@ -1215,6 +1263,7 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
       out.push({ id: `cte:${n.fr}`, kind: "edge", panel: ctx.panel, x: q.x + w / 2, y: q.y + h, x2: p.x + w / 2, y2: p.y, w: 0, h: 0, role: n.fr === top ? "current" : "muted" });
     }
   }
+  const shown: { n: CallNode; x: number; y: number; w: number; h: number; mark: Mark; gave?: string }[] = [];
   for (const n of nodes) {
     if (n.enter > seq || !visible(n)) continue;
     const p = pos(n);
@@ -1223,12 +1272,43 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
     const nodeW = wide ? w : Math.min(w, h);
     const nodeH = wide ? h : Math.min(w, h);
     const nx = wide ? p.x : p.x + w / 2 - nodeW / 2;
-    out.push({ id: `ct:${n.fr}`, kind: wide ? "rect" : "circle", panel: ctx.panel, x: nx, y: p.y, w: nodeW, h: nodeH, role, fs: 12 });
-    // A text mark is not clipped to the node, so the arguments stay readable on a small circle.
-    out.push({ id: `ctl:${n.fr}`, kind: "text", panel: ctx.panel, x: nx + nodeW + 6, y: p.y + nodeH / 2, w: 0, h: 0, label: n.label, role: n.fr === top ? "current" : "muted", fs: 12, anchor: "start" });
-    if (done && n.ret !== undefined) {
-      out.push({ id: `ctr:${n.fr}`, kind: "text", panel: ctx.panel, x: nx + nodeW + 6, y: p.y + nodeH / 2 + 14, w: 0, h: 0, label: n.unwound ? "raised" : n.ret ? `→ ${n.ret}` : "done", role: "muted", fs: 11, anchor: "start" });
+    const gave = done && n.ret !== undefined ? (n.unwound ? "raised" : n.ret ? `→ ${n.ret}` : "done") : undefined;
+    const mark: Mark = { id: `ct:${n.fr}`, kind: wide ? "rect" : "circle", panel: ctx.panel, x: nx, y: p.y, w: nodeW, h: nodeH, role, fs: 12, tip: gave ? `${n.label} ${gave}` : n.label };
+    out.push(mark);
+    shown.push({ n, x: nx, y: p.y, w: nodeW, h: nodeH, mark, gave });
+  }
+  // A wide node holds its name (the renderer shrinks or shortens a long one; the tip has it whole). Beside a
+  // round one, and for what did not fit inside, text is written only where it covers no node and no other
+  // text: the running call first, then the calls still open (the innermost first), then the latest others.
+  const taken = shown.map((s) => ({ x0: s.x, y0: s.y, x1: s.x + s.w, y1: s.y + s.h }));
+  const rank = (n: CallNode) => (n.fr === topVisible ? 0 : live.has(n.fr) ? 1 : 2);
+  const write = (id: string, s: (typeof shown)[number], dy: number, label: string, fs: number, role: Role, anyway = false): boolean => {
+    const width = label.length * fs * 0.62, y = s.y + s.h / 2 + dy;
+    // Beside the node on the right; the running call's name may stand on the left instead.
+    const places = [{ x: s.x + s.w + 6, anchor: "start" as const, x0: s.x + s.w + 6 }, ...(s.n.fr === topVisible ? [{ x: s.x - 6, anchor: "end" as const, x0: s.x - 6 - width }] : [])];
+    for (const at of places) {
+      const q = { x0: at.x0, y0: y - fs * 0.75, x1: at.x0 + width, y1: y + fs * 0.25 };
+      if (q.x0 < box.x || q.x1 > box.x + box.w || taken.some((t) => q.x0 < t.x1 && t.x0 < q.x1 && q.y0 < t.y1 && t.y0 < q.y1)) continue;
+      taken.push(q);
+      out.push({ id, kind: "text", panel: ctx.panel, x: at.x, y, w: 0, h: 0, label, role, fs, anchor: at.anchor });
+      return true;
     }
+    if (!anyway) return false;
+    // The running call is named even in a crowd: written first, it may lie over a neighbouring node, never over a name.
+    const left = s.x + s.w + 6 + width > box.x + box.w, x = left ? s.x - 6 : s.x + s.w + 6;
+    taken.push({ x0: left ? x - width : x, y0: y - fs * 0.75, x1: left ? x : x + width, y1: y + fs * 0.25 });
+    out.push({ id, kind: "text", panel: ctx.panel, x, y, w: 0, h: 0, label, role, fs, anchor: left ? "end" : "start" });
+    return true;
+  };
+  for (const s of [...shown].sort((a, b) => rank(a.n) - rank(b.n) || b.n.enter - a.n.enter)) {
+    if (wide) {
+      const both = s.gave ? `${s.n.label} ${s.gave}` : s.n.label;
+      s.mark.label = both.length * 12 * 0.62 <= s.w - 12 ? both : s.n.label;
+      if (s.gave && s.mark.label !== both) write(`ctr:${s.n.fr}`, s, 14, s.gave, 11, "muted");
+      continue;
+    }
+    const named = write(`ctl:${s.n.fr}`, s, 0, s.n.label, 12, s.n.fr === top ? "current" : "muted", s.n.fr === topVisible);
+    if (named && s.gave) write(`ctr:${s.n.fr}`, s, 14, s.gave, 11, "muted");
   }
   const seen = nodes.filter((n) => n.enter <= seq);
   const hidden = seen.filter((n) => !visible(n)).length;

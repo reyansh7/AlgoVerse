@@ -301,6 +301,7 @@ export function App() {
   // A very long recording is planned a page of steps at a time.
   const page = snap?.analysis.page;
   const first = page?.first ?? 0;
+  const pageRange = `the timeline shows steps ${(first + 1).toLocaleString("en-US")} to ${(first + n).toLocaleString("en-US")}`;
   const verNow = useRef<number | undefined>(undefined);
   const scanSentAt = useRef<number | undefined>(undefined);
   const goPage = useCallback((from: number | "end", land: number | "last" | "scan") => {
@@ -725,14 +726,14 @@ export function App() {
                 Step {(first + si + 1).toLocaleString("en-US")} <span className="of">/ {(first + n).toLocaleString("en-US")}{live || page?.next !== undefined ? "+" : ""}</span>
               </span>
             </div>
-            <Scrubber p={si} n={n} onSeek={pb.seek} steps={timeline.steps} />
-            {page && (
-              <nav className="pager" aria-label="Pages of steps" data-testid="pager">
-                <button className="pager-btn" disabled={!first} onClick={() => goPage(Math.max(0, first - 19_000), first - 1)}>Earlier steps</button>
-                <span className="meta">This recording is long: the timeline shows steps {(first + 1).toLocaleString("en-US")} to {(first + n).toLocaleString("en-US")}.</span>
-                <button className="pager-btn" disabled={page.next === undefined} onClick={() => goPage(page.next!, page.next!)}>Later steps</button>
-              </nav>
-            )}
+            {/* One row of fixed height. A long recording learns that it has pages only after its first one has loaded:
+                the two buttons then join the timeline, and nothing above moves. */}
+            {/* A div with a role, not a changed element: the scrubber keeps its focus when the pages arrive. */}
+            <div className="timeline-row" data-testid={page ? "pager" : undefined} role={page ? "navigation" : undefined} aria-label={page ? `Pages of steps: ${pageRange}` : undefined} title={page ? `This recording is long: ${pageRange}.` : undefined}>
+              {page && <button className="pager-btn" title={`Earlier steps (${pageRange})`} disabled={!first} onClick={() => goPage(Math.max(0, first - 19_000), first - 1)}>Earlier steps</button>}
+              <Scrubber p={si} n={n} onSeek={pb.seek} steps={timeline.steps} />
+              {page && <button className="pager-btn" title={`Later steps (${pageRange})`} disabled={page.next === undefined} onClick={() => goPage(page.next!, page.next!)}>Later steps</button>}
+            </div>
             <div className="controls">
               <div className="ctl-left">
                 <select className="speed" value={grain} aria-label="Timeline detail" data-testid="grain" title="Semantic groups structure operations. Detailed adds assignments, lines and branches. Raw stops on every recorded event. The program is not run again." onChange={(e) => {

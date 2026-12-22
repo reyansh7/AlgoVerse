@@ -99,7 +99,7 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
   const fit = () => { setZoom(1); setPan({ x: 0, y: 0 }); setFocus(null); };
   // A panel for a structure that does not exist yet has no box, so it gets no title and no chip.
   const drawn = { ...f, panels: visible };
-  const surface = !visible.length && !f.marks.length ? <p className="engine-empty">Nothing to draw yet. Press Play, or the right arrow, to run the first statement.</p>
+  const surface = !visible.length && !f.marks.length ? <p className="engine-empty">{f.step > 0 ? "No structure to draw yet: the program has not created one at this step." : "Nothing to draw yet. Press Play, or the right arrow, to run the first statement."}</p>
     : use === "canvas" ? <CanvasMarks frame={drawn} label={label} />
     : narrow ? (
       <div className="engine-stack">

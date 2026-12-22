@@ -1852,7 +1852,7 @@ export class Engine {
       }
       panels.push({ id: p.id, kind: drawnKind, title: drawnTitle, ...box, note });
     }
-    this.pointers(state, marks);
+    this.pointers(state, marks, panels);
     this.cursorMarks(state, ids, marks);
     this.iterationMarks(step, state, ids, marks);
     // A label anchored below or beside its structure stays inside the panel that owns it.
@@ -1886,7 +1886,7 @@ export class Engine {
   }
 
   /** Local variables (top frame) that point at drawn nodes: small labels under the node. */
-  private pointers(state: State, marks: Mark[]) {
+  private pointers(state: State, marks: Mark[], panels: Scene["panels"]) {
     const top = state.frames[state.frames.length - 1];
     if (!top) return;
     const byNode = new Map<number, string[]>();
@@ -1900,9 +1900,14 @@ export class Engine {
       const m = marks.find((x) => x.id === `n:${oid}`)!;
       // Under a rectangular node (a list cell); beside a round one, where the links to its children run below it.
       const round = m.kind === "circle";
-      names.sort().forEach((name, q) => marks.push(round
-        ? { id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w + 3, y: m.y + m.h / 2 - 2 + q * 14, w: 0, h: 0, label: `◂ ${name}`, role: "current", fs: 12, anchor: "start" }
-        : { id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w / 2, y: m.y + m.h + 16 + q * 14, w: 0, h: 0, label: `↑ ${name}`, role: "current", fs: 12, anchor: "middle" }));
+      // Beside a round node on its right, or on its left where the right would run out of the panel.
+      const panel = panels.find((p) => p.id === m.panel);
+      names.sort().forEach((name, q) => {
+        const left = round && !!panel && m.x + m.w + 3 + (name.length + 2) * 7.2 > panel.x + panel.w - 4;
+        marks.push(round
+          ? { id: `ptr:${name}`, kind: "text", panel: m.panel, x: left ? m.x - 3 : m.x + m.w + 3, y: m.y + m.h / 2 - 2 + q * 14, w: 0, h: 0, label: left ? `${name} ▸` : `◂ ${name}`, role: "current", fs: 12, anchor: left ? "end" : "start" }
+          : { id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w / 2, y: m.y + m.h + 16 + q * 14, w: 0, h: 0, label: `↑ ${name}`, role: "current", fs: 12, anchor: "middle" });
+      });
     }
   }
 

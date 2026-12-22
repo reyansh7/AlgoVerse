@@ -120,3 +120,104 @@ test("edge-weight labels of a weighted graph do not sit over each other or over 
   }
   assert.deepEqual(found.slice(0, 4), [], `${found.length} overlapping weight labels`);
 });
+
+// Every live node of a tree this size is drawn: none is left out of view to keep columns wide.
+for (const [file, size] of [["tree-nine-nodes.avtrace", 9], ["tree-fifteen-nodes.avtrace", 15]] as const) {
+  test(`a tree of ${size} nodes is drawn whole on every step, and no two nodes touch`, () => {
+    const stream = new IrStream();
+    stream.pushText(readFileSync(new URL(file, dir), "utf8"));
+    const engine = engineOf(analyse(stream))!;
+    let most = 0;
+    for (let i = 0; i < engine.steps.length; i++) {
+      const scene = engine.sceneAt(i);
+      const notes = scene.marks.filter((m) => /nodes, around the active one/.test(m.label ?? ""));
+      assert.deepEqual(notes.map((m) => m.label), [], `step ${i}`);
+      const circles = scene.marks.filter((m) => m.kind === "circle" && m.id.startsWith("n:"));
+      most = Math.max(most, circles.length);
+      for (let a = 0; a < circles.length; a++) for (let b = a + 1; b < circles.length; b++) {
+        const p = circles[a], q = circles[b];
+        const apart = Math.hypot(p.x + p.w / 2 - q.x - q.w / 2, p.y + p.h / 2 - q.y - q.h / 2);
+        assert.ok(apart >= (p.w + q.w) / 2, `step ${i}: ${p.id} and ${q.id} are ${apart.toFixed(1)} apart`);
+      }
+      // Link names cover neither a node nor each other.
+      const solid = circles.map((m) => ({ id: m.id, x0: m.x, y0: m.y, x1: m.x + m.w, y1: m.y + m.h }));
+      for (const m of scene.marks.filter((n) => n.kind === "text" && n.id.startsWith("nl:"))) {
+        const half = ((m.label ?? "").length * m.fs! * 0.6) / 2;
+        const box = { id: m.id, x0: m.x - half, y0: m.y - m.fs! * 0.8, x1: m.x + half, y1: m.y + m.fs! * 0.25 };
+        const hit = solid.find((o) => box.x0 < o.x1 - 0.5 && o.x0 < box.x1 - 0.5 && box.y0 < o.y1 - 0.5 && o.y0 < box.y1 - 0.5);
+        assert.equal(hit?.id, undefined, `step ${i}: ${box.id} covers ${hit?.id}`);
+        solid.push(box);
+      }
+    }
+    assert.equal(most, size);
+  });
+}
+
+test("a tree past the drawing cap counts what it left out as nodes of the tree, never as detached", () => {
+  const scene = sceneOf("tree-ninety-five-nodes.avtrace", (n) => n - 1);
+  const labels = scene.marks.map((m) => m.label ?? "");
+  const window = labels.find((l) => /nodes, around the active one/.test(l));
+  assert.match(window ?? "", /^\d+ of 95 nodes/, labels.filter((l) => /node/.test(l)).join("; "));
+  assert.deepEqual(labels.filter((l) => /detached/.test(l)), []);
+});
+
+test("call-tree labels never cover each other or a node, and the running call is always named", () => {
+  const stream = new IrStream();
+  stream.pushText(readFileSync(new URL("tree-nine-nodes.avtrace", dir), "utf8"));
+  const engine = engineOf(analyse(stream))!;
+  let labelled = 0;
+  for (let i = 0; i < engine.steps.length; i++) {
+    const marks = engine.sceneAt(i).marks.filter((m) => m.panel === "calltree");
+    const boxes = marks.filter((m) => m.id.startsWith("ct:")).map((m) => ({ id: m.id, x0: m.x, y0: m.y, x1: m.x + m.w, y1: m.y + m.h }));
+    for (const m of marks.filter((n) => n.id.startsWith("ctl:") || n.id.startsWith("ctr:"))) {
+      const width = (m.label ?? "").length * m.fs! * 0.6, x0 = m.anchor === "end" ? m.x - width : m.x;
+      const box = { id: m.id, x0, y0: m.y - m.fs! * 0.75, x1: x0 + width, y1: m.y + m.fs! * 0.25 };
+      // The running call's name may lie over a node; no name lies over another name.
+      const running = marks.some((n) => n.role === "current" && n.id === `ct:${m.id.slice(4)}`);
+      const hit = boxes.filter((o) => !running || !o.id.startsWith("ct:")).find((o) => box.x0 < o.x1 - 0.5 && o.x0 < box.x1 - 0.5 && box.y0 < o.y1 - 0.5 && o.y0 < box.y1 - 0.5);
+      assert.equal(hit?.id, undefined, `step ${i}: ${box.id} covers ${hit?.id}`);
+      boxes.push(box);
+      labelled++;
+    }
+    const running = marks.find((m) => m.id.startsWith("ct:") && m.role === "current");
+    if (running) assert.ok(running.label || marks.some((m) => m.id === `ctl:${running.id.slice(3)}`), `step ${i}: the running call has no name`);
+  }
+  assert.ok(labelled > 0);
+});
+
+test("a small recursion names every call inside its own node, and nothing lies over another node", () => {
+  const stream = new IrStream();
+  stream.pushText(readFileSync(new URL("calls-wide.avtrace", dir), "utf8"));
+  const engine = engineOf(analyse(stream))!;
+  let drawn = 0;
+  for (let i = 0; i < engine.steps.length; i++) {
+    const marks = engine.sceneAt(i).marks.filter((m) => m.panel === "calltree");
+    const nodes = marks.filter((m) => m.id.startsWith("ct:"));
+    for (const node of nodes) {
+      assert.match(node.label ?? "", /^(fib\(|<module>)/, `step ${i}: ${node.id} has no name`);
+      drawn++;
+    }
+    for (const text of marks.filter((m) => m.id.startsWith("ctr:") || m.id.startsWith("ctl:"))) {
+      const x0 = text.anchor === "end" ? text.x - (text.label ?? "").length * text.fs! * 0.6 : text.x, x1 = x0 + (text.label ?? "").length * text.fs! * 0.6;
+      const hit = nodes.find((o) => x0 < o.x + o.w - 0.5 && o.x < x1 - 0.5 && text.y - text.fs! * 0.75 < o.y + o.h - 0.5 && o.y < text.y + text.fs! * 0.25 - 0.5);
+      assert.equal(hit?.id, undefined, `step ${i}: ${text.id} covers ${hit?.id}`);
+    }
+  }
+  assert.ok(drawn > 50);
+});
+
+test("a pointer name beside a tree node stays inside the panel of its tree", () => {
+  for (const fixture of ["tree-nine-nodes.avtrace", "tree-fifteen-nodes.avtrace"]) {
+    const stream = new IrStream();
+    stream.pushText(readFileSync(new URL(fixture, dir), "utf8"));
+    const engine = engineOf(analyse(stream))!;
+    for (let i = 0; i < engine.steps.length; i++) {
+      const scene = engine.sceneAt(i);
+      for (const m of scene.marks.filter((n) => n.id.startsWith("ptr:") && n.anchor !== "middle")) {
+        const panel = scene.panels.find((q) => q.id === m.panel)!, width = (m.label ?? "").length * m.fs! * 0.6;
+        const left = m.anchor === "end" ? m.x - width : m.x;
+        assert.ok(left >= panel.x && left + width <= panel.x + panel.w, `${fixture} step ${i}: "${m.label}" leaves its panel`);
+      }
+    }
+  }
+});

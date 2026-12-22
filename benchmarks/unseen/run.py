@@ -221,6 +221,20 @@ def check(lang, name, source, stdin, env):
             result["fail"].append("stdout")
         if mine != err:
             result["fail"].append("stderr")
+        if result["fail"]:
+            # The work directory is deleted: keep what differed, or an intermittent fault leaves no evidence.
+            # The report may be committed or uploaded: the machine's own folders are not written into it.
+            def tail(text: str) -> str:
+                for real, shown in ((str(work), "<work>"), (str(REPO), "<repo>"), (str(Path.home()), "<home>")):
+                    text = text.replace(real, shown).replace(real.replace("\\", "/"), shown)
+                return text
+
+            crash = next(work.glob("hs_err*"), None)
+            result["differed"] = {
+                "untraced": {"exit": code, "stdout": tail(out.decode(errors="replace"))[-4000:], "stderr": tail(err.decode(errors="replace"))[-4000:]},
+                "traced": {"exit": tcode, "stdout": tail(tout.decode(errors="replace"))[-4000:], "stderr": tail(terr.decode(errors="replace"))[-4000:]},
+                "crash_log": tail(crash.read_text(errors="replace"))[:6000] if crash else None,
+            }
         trace = work / "t.avtrace"
         if not trace.is_file():
             result["fail"].append("no trace: " + terr.decode(errors="replace")[-300:])

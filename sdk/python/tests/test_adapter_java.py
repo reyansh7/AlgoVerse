@@ -234,3 +234,28 @@ def test_java_stores_are_attributed_to_the_line_that_ran(tmp_path):
     built = [e for e in events if e["k"] == "obj.new" and e.get("snap", {}).get("len") == 6]
     assert [e["loc"]["l"] for e in built] == [13]
     assert [e["loc"]["l"] for e in events if e["k"] == "var.set" and e["name"] == "nums" and e["fr"] == 1] == [13]
+
+
+def test_a_jvm_that_dies_without_announcing_it_is_not_a_complete_recording(tmp_path):
+    """Killed or crashed, the JVM sends no VMDeath: the recording must not claim a clean, whole run."""
+    if os.name == "nt":
+        pytest.skip("a JVM cannot send itself a signal on Windows")
+    source = tmp_path / "Main.java"
+    source.write_text(
+        "public class Main {\n"
+        "    public static void main(String[] args) throws Exception {\n"
+        "        int x = 1;\n"
+        "        System.out.println(x);\n"
+        "        new ProcessBuilder(\"kill\", \"-KILL\", Long.toString(ProcessHandle.current().pid())).start().waitFor();\n"
+        "        x = 2;\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "t.avtrace"
+    proc = _run(source, "--save", str(out))
+    events = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    end = events[-1]
+    assert proc.returncode == 137 and end["exit_code"] == 137, proc.stderr
+    assert end["complete"] is False and end["outcome"] == "detached", end
+    assert [e["reason"] for e in events if e["k"] == "gap"] == ["detached"]

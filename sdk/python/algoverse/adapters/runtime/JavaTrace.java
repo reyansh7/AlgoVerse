@@ -42,6 +42,7 @@ import com.sun.jdi.request.ClassPrepareRequest;
 import com.sun.jdi.request.EventRequest;
 import com.sun.jdi.request.EventRequestManager;
 import com.sun.jdi.request.ExceptionRequest;
+import com.sun.jdi.request.VMDeathRequest;
 import com.sun.jdi.request.MethodEntryRequest;
 import com.sun.jdi.request.MethodExitRequest;
 import com.sun.jdi.request.StepRequest;
@@ -174,6 +175,7 @@ public class JavaTrace {
     private boolean capped = false;
     private boolean failed = false;  // the tracer itself threw and stopped following
     private boolean incomplete = false;
+    private boolean detached = false;  // the VM disappeared without a VMDeath event
     private boolean anotherThreadReported = false;
     private String sourceNameLower;
 
@@ -266,11 +268,16 @@ public class JavaTrace {
         Thread errT = pump(proc.getErrorStream(), System.err);
         int exit = 0;
         boolean complete = true;
+        boolean died = false;  // the VM announced its death (VMDeath)
         try {
             EventRequestManager erm = vm.eventRequestManager();
             ClassPrepareRequest cpr = erm.createClassPrepareRequest();
             cpr.setSuspendPolicy(EventRequest.SUSPEND_ALL);
             cpr.enable();
+            // Hold the VM at its death, so the requests can be removed while it is alive (releaseRequests).
+            VMDeathRequest vdr = erm.createVMDeathRequest();
+            vdr.setSuspendPolicy(EventRequest.SUSPEND_ALL);
+            vdr.enable();
             // No vm.resume() here: the queued VMStartEvent set resumes the VM.
             // A second resume would, under load, release the class-prepare
             // suspension and let the program run before the breakpoint exists.
@@ -307,6 +314,10 @@ public class JavaTrace {
                     if (ev instanceof VMDeathEvent || ev instanceof VMDisconnectEvent) {
                         disconnected = true;
                         resume = ev instanceof VMDeathEvent;
+                        if (resume) {
+                            died = true;
+                            releaseRequests(erm);
+                        }
                         continue;
                     }
                     if (ev instanceof com.sun.jdi.event.ClassPrepareEvent cpe) {
@@ -384,6 +395,11 @@ public class JavaTrace {
                     try { set.resume(); } catch (com.sun.jdi.VMDisconnectedException ignored) {}
                 }
             }
+            if (disconnected && !died && !timedOut) {
+                detached = true;
+                complete = false;
+                addGap("detached", "the program's JVM ended without announcing it (killed or crashed); its last steps may be missing");
+            }
         } catch (Exception ex) {
             failed = true;
             complete = false;
@@ -403,7 +419,12 @@ public class JavaTrace {
                     proc.destroyForcibly();
                 }
                 // Disconnect before waiting: a finished JVM holds its exit for
-                // about two seconds while a debugger is still attached.
+                // about two seconds while a debugger is still attached. A JVM that
+                // announced its death has had its requests removed already; any
+                // other path removes them here, for the same reason.
+                if (!died) {
+                    try { releaseRequests(vm.eventRequestManager()); } catch (Exception ignored) {}
+                }
                 try { vm.dispose(); } catch (Exception ignored) {}
                 if (proc.isAlive()) {
                     proc.waitFor();
@@ -419,7 +440,7 @@ public class JavaTrace {
             errT.join();
             try { System.out.flush(); System.err.flush(); } catch (Exception ignored) {}
         }
-        String outcome = timedOut ? "timeout" : failed ? "tracer_error" : (uncaught && exit != 0) ? "exception" : "return";
+        String outcome = timedOut ? "timeout" : failed ? "tracer_error" : detached ? "detached" : (uncaught && exit != 0) ? "exception" : "return";
         Map<String, Object> end = new LinkedHashMap<>();
         end.put("outcome", outcome);
         end.put("complete", complete && !incomplete);
@@ -429,6 +450,21 @@ public class JavaTrace {
         addEvent("session.end", "observed", end);
         Files.write(outPath, String.join("", events).getBytes(StandardCharsets.UTF_8));
         return exit;
+    }
+
+    /**
+     * Removes every request. Left in place, the JDWP agent removes them itself when the debugger
+     * detaches, and removing a step request from a VM that has since died aborts it
+     * (JVMTI_ERROR_WRONG_PHASE, exit 134): a program that ended normally would be reported as crashed.
+     */
+    private static void releaseRequests(EventRequestManager erm) {
+        erm.deleteEventRequests(new ArrayList<>(erm.stepRequests()));
+        erm.deleteEventRequests(new ArrayList<>(erm.methodEntryRequests()));
+        erm.deleteEventRequests(new ArrayList<>(erm.methodExitRequests()));
+        erm.deleteEventRequests(new ArrayList<>(erm.exceptionRequests()));
+        erm.deleteEventRequests(new ArrayList<>(erm.threadStartRequests()));
+        erm.deleteEventRequests(new ArrayList<>(erm.classPrepareRequests()));
+        erm.deleteAllBreakpoints();
     }
 
     private void installMainBreakpoint(EventRequestManager erm, ReferenceType rt) {

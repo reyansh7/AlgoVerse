@@ -192,3 +192,61 @@ def test_inspect_prints_no_control_character_from_a_recording(tmp_path: Path) ->
     assert proc.returncode == 0
     assert "\x1b" not in proc.stdout and "\x07" not in proc.stdout
     assert "owned" in proc.stdout  # the text stays, the control bytes go
+
+
+def test_call_imports_from_the_solution_folder_and_nothing_from_the_current_one(tmp_path: Path) -> None:
+    here, there = tmp_path / "cwd", tmp_path / "solution"
+    here.mkdir()
+    there.mkdir()
+    (there / "helper.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (there / "sol.py").write_text(
+        "from helper import add\n\nclass Solution:\n    def two(self, a, b):\n        return add(a, b)\n", encoding="utf-8")
+    (there / "cases.json").write_text(json.dumps(
+        {"class": "Solution", "method": "two", "cases": [{"args": [2, 3], "output": 5}]}), encoding="utf-8")
+    # A module the user never named, lying in the folder the command is run from.
+    (here / "json.py").write_text("raise SystemExit('planted module was imported')\n", encoding="utf-8")
+    # -P: the installed ``algoverse`` command does not have the current directory on its path either.
+    proc = subprocess.run([sys.executable, "-P", "-m", "algoverse", "call", str(there / "sol.py"), "--cases", str(there / "cases.json")],
+                          cwd=here, env=_env(), capture_output=True, text=True, timeout=60, check=False)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "planted" not in proc.stdout + proc.stderr
+
+
+def test_a_traced_script_imports_its_neighbours_as_python_does(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    here, there = tmp_path / "cwd", tmp_path / "project"
+    here.mkdir()
+    there.mkdir()
+    (there / "helper.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    (there / "late.py").write_text("WORD = 'late'\n", encoding="utf-8")
+    (there / "sol.py").write_text(
+        "import atexit\nfrom helper import add\n\ndef bye():\n    import late\n    print(late.WORD)\n\natexit.register(bye)\nprint(add(2, 3))\n",
+        encoding="utf-8")
+    # Names the recorder imports for itself: the script never does, so untraced Python never runs these.
+    for name in ("uuid", "heapq", "dis", "datetime", "secrets", "hmac", "http", "webbrowser"):
+        (there / f"{name}.py").write_text(f"raise SystemExit('{name}.py beside the script was imported')\n", encoding="utf-8")
+    proc = _run("run", "--no-open", str(there / "sol.py"), cwd=here)
+    assert (proc.returncode, proc.stdout) == (0, "5\nlate\n"), proc.stderr
+    # The same with live Studio, which loads more, some of it from another thread. The browser is not opened.
+    live = (
+        "import sys, webbrowser\n"
+        "webbrowser.open = lambda *a, **k: True\n"
+        "from algoverse import cli\n"
+        "sys.exit(cli.cmd_run(sys.argv[1], [], open_browser=True, save=None))\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", live, str(there / "sol.py")], cwd=here,
+                          env=_env({"ALGOVERSE_HOME": str(tmp_path / "hub"), "ALGOVERSE_HUB_IDLE": "3"}),
+                          capture_output=True, text=True, timeout=90, check=False)
+    assert (proc.returncode, proc.stdout) == (0, "5\nlate\n"), proc.stderr
+    # The trace of a failing case runs from a copy in another folder and still finds them.
+    (there / "case.py").write_text("from helper import add\n\ndef two(a, b):\n    return add(a, b) + 1\n", encoding="utf-8")
+    code = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from algoverse import cli\n"
+        "real = cli.cmd_run\n"
+        "cli.cmd_run = lambda *a, **k: real(*a, **{**k, 'open_browser': False})\n"
+        "cli._trace_call(Path(sys.argv[1]), {'class': 'Solution', 'method': 'two', 'args': [2, 3]})\n"
+    )
+    traced = subprocess.run([sys.executable, "-c", code, str(there / "case.py")], cwd=here, env=_env(),
+                            capture_output=True, text=True, timeout=60, check=False)
+    assert traced.returncode == 0 and traced.stdout == "6\n", traced.stdout + traced.stderr
