@@ -269,3 +269,10 @@ test("a return value is told on one step, not on every step until the next retur
     }
   }
 });
+
+test("a link says which field changed, so a back pointer is not read as a forward one", () => {
+  const sentences = engineFor("dll-push-front").steps.filter((s) => s.label === "Link").map((s) => s.sentence);
+  assert.ok(sentences.length > 0, "the premise: the program links nodes");
+  for (const s of sentences) assert.match(s, /^Link node [^ ]+\.\w+ → node /);
+  assert.ok(new Set(sentences.map((s) => /\.(\w+) →/.exec(s)![1])).size === 2, `both directions appear: ${sentences.join(" / ")}`);
+});

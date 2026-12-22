@@ -427,7 +427,10 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       const b = t1 ? s.objects.get(t1.oid) : undefined;
       const an = a ? nodeLabel(s, a) : "a node";
       const bn = b ? nodeLabel(s, b) : "another node";
-      return { label, sentence: o.op === "link" ? `Link node ${an} → node ${bn}` : `Unlink node ${an} from node ${bn}` };
+      // The field, so that `prev` is not read as `next`.
+      const key = t0?.path?.[0];
+      const field = key && typeof key === "object" && (key as Value).t === "str" ? `.${(key as { v: string }).v}` : "";
+      return { label, sentence: o.op === "link" ? `Link node ${an}${field} → node ${bn}` : `Unlink node ${an}${field} from node ${bn}` };
     }
     default:
       return { label, sentence: label };
