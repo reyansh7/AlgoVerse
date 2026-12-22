@@ -79,3 +79,17 @@ def test_java_without_main_says_what_to_do(tmp_path: Path) -> None:
     script.write_text("class Solution {\n    public int add(int a, int b) { return a + b; }\n}\n", encoding="utf-8")
     main, errors = compile_java(find_javac(), script, tmp_path / "out")
     assert main is None and "no main method" in errors[0]
+
+
+def test_a_difference_report_carries_no_environment_from_a_crash_log(tmp_path):
+    """The report is committed or uploaded; a JVM crash log lists the whole environment below its header."""
+    (tmp_path / "hs_err_pid7.log").write_text(
+        "#\n# A fatal error has been detected by the Java Runtime Environment:\n"
+        f"# An error report file is saved as:\n# {tmp_path / 'hs_err_pid7.log'}\n#\n"
+        "Environment Variables:\nPATH=/opt/private/bin\nAPI_TOKEN=do-not-publish\nUSERNAME=someone\n", encoding="utf-8")
+    report = bench.differed(tmp_path, (0, b"1\n", b""), (134, b"", f"crashed in {tmp_path}\n".encode()))
+    text = json.dumps(report)
+    assert "fatal error" in report["crash_log"]
+    assert "do-not-publish" not in text and "someone" not in text and "/opt/private" not in text, text
+    assert str(tmp_path) not in report["crash_log"] + report["traced"]["stderr"], text
+    assert report["traced"]["exit"] == 134 and report["untraced"]["stdout"] == "1\n"

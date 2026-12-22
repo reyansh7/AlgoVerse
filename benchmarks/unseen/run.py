@@ -198,6 +198,24 @@ def invariants(events):
     return f"frames never exited: {stack}" if stack else None
 
 
+def differed(work: Path, untraced, traced) -> dict:
+    """What a report may say about a program that behaved differently. It is committed or uploaded, so the
+    machine's own folders are not written into it, and of a JVM crash log only the ``#`` header naming the
+    fault: below it the log lists the environment, the command line and the machine."""
+
+    def shown(text: str) -> str:
+        for real, name in ((str(work), "<work>"), (str(REPO), "<repo>"), (str(Path.home()), "<home>")):
+            text = text.replace(real, name).replace(real.replace("\\", "/"), name)
+        return text
+
+    def side(code, out, err) -> dict:
+        return {"exit": code, "stdout": shown(out.decode(errors="replace"))[-4000:], "stderr": shown(err.decode(errors="replace"))[-4000:]}
+
+    crash = next(work.glob("hs_err*"), None)
+    header = "\n".join(line for line in crash.read_text(errors="replace").splitlines() if line.startswith("#")) if crash else ""
+    return {"untraced": side(*untraced), "traced": side(*traced), "crash_log": shown(header)[:6000] or None}
+
+
 def check(lang, name, source, stdin, env):
     result = {"lang": lang, "name": name, "fail": [], "native_s": None, "traced_s": None, "events": 0}
     with tempfile.TemporaryDirectory(prefix="av-bench-", ignore_cleanup_errors=True) as tmp:
@@ -223,18 +241,10 @@ def check(lang, name, source, stdin, env):
             result["fail"].append("stderr")
         if result["fail"]:
             # The work directory is deleted: keep what differed, or an intermittent fault leaves no evidence.
-            # The report may be committed or uploaded: the machine's own folders are not written into it.
-            def tail(text: str) -> str:
-                for real, shown in ((str(work), "<work>"), (str(REPO), "<repo>"), (str(Path.home()), "<home>")):
-                    text = text.replace(real, shown).replace(real.replace("\\", "/"), shown)
-                return text
-
-            crash = next(work.glob("hs_err*"), None)
-            result["differed"] = {
-                "untraced": {"exit": code, "stdout": tail(out.decode(errors="replace"))[-4000:], "stderr": tail(err.decode(errors="replace"))[-4000:]},
-                "traced": {"exit": tcode, "stdout": tail(tout.decode(errors="replace"))[-4000:], "stderr": tail(terr.decode(errors="replace"))[-4000:]},
-                "crash_log": tail(crash.read_text(errors="replace"))[:6000] if crash else None,
-            }
+            result["differed"] = differed(work, (code, out, err), (tcode, tout, terr))
+            if env.get("BENCH_KEEP"):  # a local directory, never uploaded: the crash log there is whole
+                for crash in work.glob("hs_err*"):
+                    shutil.copy(crash, Path(env["BENCH_KEEP"]) / f"{lang}_{name}.{crash.name}")
         trace = work / "t.avtrace"
         if not trace.is_file():
             result["fail"].append("no trace: " + terr.decode(errors="replace")[-300:])
