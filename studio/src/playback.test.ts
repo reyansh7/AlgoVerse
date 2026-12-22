@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { advancePlay, advanceSeek, frameStats } from "./playback";
+import { advancePlay, advanceSeek, frameStats, stopBeside } from "./playback";
 import { stepIndexAt } from "../../packages/trace/src/ir1/scene";
 
 test("a pause or breakpoint early in a transition lands on the narrated step", () => {
@@ -56,4 +56,14 @@ test("moving to a step speeds up with the distance, and lands exactly", () => {
   let p = 20;
   for (let i = 0; i < 400 && p !== 0; i++) p = advanceSeek(p, 0, 16, 1100);
   assert.equal(p, 0);
+});
+
+test("overview moves between stops and can always get back to the first step", () => {
+  const stops = [3, 9, 20];
+  assert.equal(stopBeside(stops, 0, 1), 3);
+  assert.equal(stopBeside(stops, 3, 1), 9);
+  assert.equal(stopBeside(stops, 20, 1), undefined);
+  assert.equal(stopBeside(stops, 9, -1), 3);
+  assert.equal(stopBeside(stops, 3, -1), 0);
+  assert.equal(stopBeside(stops, 0, -1), undefined);
 });

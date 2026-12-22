@@ -1,15 +1,16 @@
 /**
  * Playback clock. The only thing that owns time; the stage renders
  * frameAt(timeline, p) purely from p (ADR-0006). While playing, each step takes
- * STEP_MS / speed: the first 62% animates (p goes i -> i+1), the rest holds so
- * the sentence can be read. Next/Prev animate one step forward/backward
- * (backward = the same transition with t running 1 -> 0).
+ * its paced time / speed: the first 62% animates (p goes i -> i+1), the rest holds
+ * so the sentence can be read. Next/Prev animate one step forward/backward
+ * (backward = the same transition with t running 1 -> 0). With stops (Overview),
+ * Next plays through to the next stop and Prev returns to the one before.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stepIndexAt } from "../../packages/trace/src/ir1/scene";
+import { STEP_MS } from "./pacing";
 
 export const SPEEDS = [0.5, 1, 1.5, 2, 4] as const;
-const STEP_MS = 1100;
 const ANIM = 0.62;
 /** Stay just short of the next integer during the hold, or the next frame treats it as a new step. */
 const HOLD = 1 - 1e-4;
@@ -48,6 +49,22 @@ export function advanceSeek(p: number, target: number, dt: number, dur: number):
   return Math.abs(left) <= move ? target : p + Math.sign(left) * move;
 }
 
+export interface Pace {
+  /** Milliseconds, at 1×, to reach step `i`. */
+  duration(i: number): number;
+  /** Ascending step positions Next and Prev move between. Absent: every step. */
+  stops?: readonly number[];
+  /** No motion: Next goes straight to the stop. */
+  instant?: boolean;
+}
+
+/** The first stop after `from`, or the last one before it. */
+export function stopBeside(stops: readonly number[], from: number, direction: 1 | -1): number | undefined {
+  if (direction > 0) return stops.find((s) => s > from);
+  for (let q = stops.length - 1; q >= 0; q--) if (stops[q] < from) return stops[q];
+  return from > 0 ? 0 : undefined;
+}
+
 export interface Playback {
   p: number;
   playing: boolean;
@@ -67,7 +84,11 @@ export interface Playback {
   end(): void;
 }
 
-export function usePlayback(n: number, complete: boolean, autoplay: boolean): Playback {
+export function usePlayback(n: number, complete: boolean, autoplay: boolean, pace?: Pace): Playback {
+  const paceRef = useRef(pace);
+  paceRef.current = pace;
+  /** where a Next in Overview comes to rest */
+  const stopAt = useRef<number | null>(null);
   const [p, setP] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -117,7 +138,8 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
         }
       }
       const max = Math.max(0, nRef.current - 1);
-      const dur = STEP_MS / speedRef.current;
+      const reaching = Math.min(max, Math.floor(pRef.current + 1e-9) + 1);
+      const dur = (paceRef.current?.duration(reaching) ?? STEP_MS) / speedRef.current;
       if (target.current !== null) {
         const v = advanceSeek(pRef.current, target.current, dt, dur);
         if (v === target.current) target.current = null;
@@ -134,6 +156,11 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
           const stepped = advancePlay(pRef.current, phase.current, dt, dur, max);
           phase.current = stepped.phase;
           if (stepped.p !== pRef.current) commit(stepped.p);
+          if (stopAt.current !== null && stepped.p >= stopAt.current) {
+            stopAt.current = null;
+            playRef.current = false;
+            setPlaying(false);
+          }
         }
       }
       raf = requestAnimationFrame(tick);
@@ -143,6 +170,7 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
   }, [complete]);
 
   const pause = useCallback(() => {
+    stopAt.current = null;
     playRef.current = false;
     setPlaying(false);
     target.current = null;
@@ -150,6 +178,7 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
     commit(stepIndexAt({ length: nRef.current }, pRef.current));
   }, []);
   const play = useCallback(() => {
+    stopAt.current = null;
     target.current = null;
     phase.current = 0;
     const at = stepIndexAt({ length: nRef.current }, pRef.current);
@@ -158,17 +187,31 @@ export function usePlayback(n: number, complete: boolean, autoplay: boolean): Pl
     setPlaying(true);
   }, []);
   const toggle = useCallback(() => (playRef.current ? pause() : play()), [pause, play]);
-  const step = (d: number) => {
+  const step = (d: 1 | -1) => {
+    const max = Math.max(0, nRef.current - 1);
+    const from = target.current ?? stepIndexAt({ length: nRef.current }, pRef.current);
+    const stops = paceRef.current?.stops;
+    // A second Next while a card plays finishes it.
+    const running = stopAt.current;
+    stopAt.current = null;
     playRef.current = false;
     setPlaying(false);
     phase.current = 0;
-    const max = Math.max(0, nRef.current - 1);
-    const from = target.current ?? stepIndexAt({ length: nRef.current }, pRef.current);
-    target.current = Math.max(0, Math.min(max, from + d));
+    if (!stops) { target.current = Math.max(0, Math.min(max, from + d)); return; }
+    if (d > 0 && running !== null) { target.current = null; commit(running); return; }
+    const to = stopBeside(stops, from, d);
+    if (to === undefined) return;
+    if (d < 0) { target.current = to; return; }
+    target.current = null;
+    if (paceRef.current?.instant) { commit(to); return; }
+    stopAt.current = to;
+    playRef.current = true;
+    setPlaying(true);
   };
   const next = useCallback(() => step(1), []);
   const prev = useCallback(() => step(-1), []);
   const seek = useCallback((i: number) => {
+    stopAt.current = null;
     playRef.current = false;
     setPlaying(false);
     target.current = null;

@@ -74,7 +74,9 @@ export function outline(steps: readonly OutlineStep[]): Card[] {
       else {
         const lines = steps.slice(start, i + 1).flatMap((s) => (s.line ? [s.line] : []));
         const first = Math.min(...lines), last = Math.max(...lines);
-        const title = !lines.length ? steps[start].sentence : first === last ? `Line ${first}` : `Lines ${first}–${last}`;
+        // One change names the card; several are named by where they happen.
+        const said = changed(start, i);
+        const title = said.length === 1 ? said[0] : !said.length || !lines.length ? steps[start].sentence : first === last ? `Line ${first}` : `Lines ${first}–${last}`;
         out.push(card(start, i, `r${start}`, title, Array.from({ length: i - start + 1 }, (_, q) => single(start + q))));
       }
       start = i + 1;
@@ -134,6 +136,12 @@ export function outline(steps: readonly OutlineStep[]): Card[] {
 /** The cards on screen. `toggled` holds the keys the reader opened or closed against the default. */
 export function visibleCards(cards: readonly Card[], toggled: ReadonlySet<string> = new Set()): Card[] {
   return cards.flatMap((c) => (c.cards && c.split !== toggled.has(c.key) ? visibleCards(c.cards, toggled) : [c]));
+}
+
+/** The open cards around step `i`, outermost first: what the reader can close again. */
+export function openAncestors(cards: readonly Card[], i: number, toggled: ReadonlySet<string> = new Set()): Card[] {
+  const at = cards[cardAt(cards, i)];
+  return at?.cards && at.split !== toggled.has(at.key) ? [at, ...openAncestors(at.cards, i, toggled)] : [];
 }
 
 /** The card holding step `i`. */

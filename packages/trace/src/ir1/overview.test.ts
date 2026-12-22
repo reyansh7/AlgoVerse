@@ -87,3 +87,8 @@ test("steps that change nothing close the card before them", () => {
   covers(cards, 0, 1, "trailing");
   assert.deepEqual(visibleCards(cards).map((c) => [c.from, c.to]), [[0, 1]]);
 });
+
+test("a stretch with one change is named by it", () => {
+  const cards = outline([{ sentence: "Is it empty? No", line: 3 }, { sentence: "Set a[0] to 1", line: 4, drew: true }]);
+  assert.deepEqual(cards.map((c) => c.title), ["Set a[0] to 1"]);
+});

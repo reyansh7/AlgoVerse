@@ -15,7 +15,7 @@ const NARROW = 720;
 export type Renderer = "auto" | "svg" | "canvas";
 type Fetch = (ver: number, steps: number[]) => Promise<{ ver: number; scenes: [number, Scene][] }>;
 
-const PREFETCH = 8;
+const PREFETCH = 16;
 const KEEP = 400;
 
 interface Props {
@@ -85,11 +85,15 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
   }, [narrow]);
   const sa = cache.current.get(a), sb = cache.current.get(b);
   const ready = !!(sa && sb);
-  const f = useMemo<Frame | null>(() => {
+  const painted = useRef<{ ver: number; frame: Frame } | null>(null);
+  const current = useMemo<Frame | null>(() => {
     if (!sb) return null;
     return reduced || !sa ? still(sb) : interpolate(sa, sb, frame.t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sa, sb, frame.t, reduced, tick]);
+  // Quick steps can outrun the worker: keep the last drawing of this recording up, not an empty stage.
+  if (current) painted.current = { ver, frame: current };
+  const f = current ?? (painted.current?.ver === ver ? painted.current.frame : null);
   const marks = f?.marks.length ?? 0;
   const use: "svg" | "canvas" = renderer === "auto" ? (marks > SVG_MAX_MARKS ? "canvas" : "svg") : renderer;
   useEffect(() => { if (f) onRenderer?.(use, marks); }, [use, marks, f, onRenderer]);

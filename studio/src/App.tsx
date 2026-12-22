@@ -8,7 +8,9 @@ import type { FromWorker, Snapshot, StateView, ToWorker } from "./protocol";
 import { classifyTrace } from "@ir1/classify";
 import { follow, latestSession, readFileText, readParams, redeemCode, type LinkStatus } from "./source";
 import { exportStandaloneHtml, downloadText } from "./exportHtml";
-import { usePlayback, SPEEDS } from "./playback";
+import { usePlayback, SPEEDS, type Pace } from "./playback";
+import { overviewDurations, semanticDuration, STEP_MS } from "./pacing";
+import { cardAt, openAncestors, visibleCards, type Card } from "@ir1/engine/outline";
 import { createSession } from "./session";
 import { ArrayStage } from "./ArrayStage";
 import { GraphStage } from "./GraphStage";
@@ -29,6 +31,10 @@ declare global {
     __AV_THEME__?: Theme;
   }
 }
+
+/** Shorter recordings than this are read step by step without grouping. */
+const OVERVIEW_FROM = 80;
+const NO_STEPS: Step[] = [];
 
 function initialTheme(): Theme {
   const boot = typeof window !== "undefined" ? window.__AV_THEME__ : undefined;
@@ -278,7 +284,26 @@ export function App() {
   const complete = !!snap?.ended;
   // Paused on the first step unless the link asks for playback.
   const autoplay = new URLSearchParams(location.search).get("autoplay") === "1";
-  const pb = usePlayback(n, complete, autoplay);
+  // Overview plays one call or loop pass at a time. A long finished recording opens in it
+  // unless the reader, or the link, has said which detail to use.
+  const [overview, setOverview] = useState<boolean | null>(() => {
+    const asked = new URLSearchParams(location.search).get("detail");
+    return asked === "overview" ? true : asked === "semantic" ? false : null;
+  });
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(() => new Set());
+  const tree = snap?.analysis.outline;
+  const cards = useMemo(() => (tree ? visibleCards(tree, toggled) : []), [tree, toggled]);
+  const suggested = useMemo(() => complete && !!tree && n > OVERVIEW_FROM && visibleCards(tree).length * 2 < n, [complete, tree, n]);
+  const inOverview = grain === "semantic" && cards.length > 0 && (overview ?? suggested);
+  const durations = useMemo(
+    () => (!timeline ? [] : inOverview ? overviewDurations(timeline.steps, cards) : timeline.steps.map(semanticDuration)),
+    [timeline, inOverview, cards],
+  );
+  const pace = useMemo<Pace>(
+    () => ({ duration: (i) => durations[i] ?? STEP_MS, stops: inOverview ? cards.map((c) => c.to) : undefined, instant: reduced }),
+    [durations, inOverview, cards, reduced],
+  );
+  const pb = usePlayback(n, complete, autoplay, pace);
   const si = timeline ? stepIndexAt(timeline, pb.p) : 0;
   const step = timeline?.steps[si];
   const pbRef = useRef(pb);
@@ -369,11 +394,32 @@ export function App() {
   }, [snap?.ver, timeline, stepLines, first, page, bps, goPage]);
   const lastSi = useRef(si);
   useEffect(() => {
-    const moved = lastSi.current !== si;
+    const from = lastSi.current;
     lastSi.current = si;
-    const line = step?.line;
-    if (moved && pb.playing && line !== undefined && bps.has(line)) pb.pause();
-  }, [si, step, bps, pb]);
+    if (from === si || !pb.playing || !bps.size) return;
+    // Quick steps can pass between two painted frames: look at every one crossed.
+    for (let q = Math.min(from + 1, si); q <= si; q++) {
+      const line = stepLines[q];
+      if (line === undefined || !bps.has(line)) continue;
+      pb.pause();
+      if (q !== si) pb.seek(q);
+      return;
+    }
+  }, [si, stepLines, bps, pb]);
+
+  const at = inOverview ? cardAt(cards, si) : -1;
+  const card: Card | undefined = inOverview ? cards[at] : undefined;
+  const opened = inOverview && tree ? openAncestors(tree, si, toggled) : [];
+  /** Open a card into its parts, or close an open one, and show the end of the first part or of the whole. */
+  const toggleCard = (c: Card, opening: boolean) => {
+    const next = new Set(toggled);
+    if (!next.delete(c.key)) next.add(c.key);
+    setToggled(next);
+    pb.pause();
+    pb.seek(opening && tree ? visibleCards([c], next)[0].to : c.to);
+  };
+  // A card's title stands for it while it plays; a failure is said in the step's own words.
+  const said = card && step?.tone !== "error" ? card.title : step?.sentence;
 
   const frame = useMemo(() => (timeline && n ? frameAt(timeline, pb.p) : null), [timeline, n, pb.p]);
   // Reduced motion shows the narrated step (si), not Math.floor(p), so the
@@ -714,16 +760,29 @@ export function App() {
               <div className="narration-main">
                 <p className={`sentence ${step?.tone === "error" ? "err" : step?.tone === "gap" ? "warn" : ""}`} data-testid="sentence" aria-live="polite">
                   {step?.tone === "error" && <span className="err-dot" aria-hidden />}
-                  {step?.sentence}
+                  {said}
                 </p>
-                {stdout?.text ? (
+                {card && (card.cards || opened.length > 0) && (
+                  <div className="card-nav" data-testid="card-nav">
+                    {opened.map((c) => (
+                      <button key={c.key} type="button" className="call-frame" title="Show this as one card" onClick={() => toggleCard(c, false)}>{c.title} ▴</button>
+                    ))}
+                    {card.cards && <button type="button" className="call-frame on" data-testid="card-open" onClick={() => toggleCard(card, true)}>Open {card.cards.length} parts ▾</button>}
+                  </div>
+                )}
+                {card && step?.tone !== "error" ? (
+                  <ul className="card-lines" data-testid="card-lines">
+                    {card.lines.filter((line) => line !== card.title).map((line, q) => <li key={q}>{line}</li>)}
+                    {card.changes > card.lines.length && <li className="muted">and {card.changes - card.lines.length} more changes</li>}
+                  </ul>
+                ) : stdout?.text ? (
                   <button className="stdout-preview" onClick={() => { setTab("output"); setInspector(true); }}>
                     Standard output · {stdout.text.slice(0, 160)}{stdout.truncated || stdout.text.length > 160 ? "…" : ""}
                   </button>
                 ) : step && <Story step={step} />}
               </div>
               <span className="counter" data-testid="counter">
-                Step {(first + si + 1).toLocaleString("en-US")} <span className="of">/ {(first + n).toLocaleString("en-US")}{live || page?.next !== undefined ? "+" : ""}</span>
+                {card ? "Part" : "Step"} {(card ? at + 1 : first + si + 1).toLocaleString("en-US")} <span className="of">/ {(card ? cards.length : first + n).toLocaleString("en-US")}{live || page?.next !== undefined ? "+" : ""}</span>
               </span>
             </div>
             {/* One row of fixed height. A long recording learns that it has pages only after its first one has loaded:
@@ -731,19 +790,24 @@ export function App() {
             {/* A div with a role, not a changed element: the scrubber keeps its focus when the pages arrive. */}
             <div className="timeline-row" data-testid={page ? "pager" : undefined} role={page ? "navigation" : undefined} aria-label={page ? `Pages of steps: ${pageRange}` : undefined} title={page ? `This recording is long: ${pageRange}.` : undefined}>
               {page && <button className="pager-btn" title={`Earlier steps (${pageRange})`} disabled={!first} onClick={() => goPage(Math.max(0, first - 19_000), first - 1)}>Earlier steps</button>}
-              <Scrubber p={si} n={n} onSeek={pb.seek} steps={timeline.steps} />
+              {card
+                ? <Scrubber p={at} n={cards.length} onSeek={(k) => pb.seek(cards[k].to)} steps={NO_STEPS} />
+                : <Scrubber p={si} n={n} onSeek={pb.seek} steps={timeline.steps} />}
               {page && <button className="pager-btn" title={`Later steps (${pageRange})`} disabled={page.next === undefined} onClick={() => goPage(page.next!, page.next!)}>Later steps</button>}
             </div>
             <div className="controls">
               <div className="ctl-left">
-                <select className="speed" value={grain} aria-label="Timeline detail" data-testid="grain" title="Semantic groups structure operations. Detailed adds assignments, lines and branches. Raw stops on every recorded event. The program is not run again." onChange={(e) => {
-                  const next = e.target.value as "semantic" | "detailed" | "raw";
+                <select className="speed" value={inOverview ? "overview" : grain} aria-label="Timeline detail" data-testid="grain" title="Overview plays one call or loop pass at a time. Semantic stops on every operation. Detailed adds assignments, lines and branches. Raw stops on every recorded event. The program is not run again." onChange={(e) => {
+                  const chosen = e.target.value as "overview" | "semantic" | "detailed" | "raw";
+                  setOverview(chosen === "overview");
+                  const next = chosen === "overview" ? "semantic" : chosen;
                   if (next === grain) return;
                   holdSeq.current = step?.seq ?? null;
                   setGrain(next);
                   pb.pause();
                   send({ type: "grain", grain: next });
                 }}>
+                  {tree && <option value="overview">Overview</option>}
                   <option value="semantic">Semantic</option>
                   <option value="detailed">Detailed</option>
                   <option value="raw">Raw events</option>
