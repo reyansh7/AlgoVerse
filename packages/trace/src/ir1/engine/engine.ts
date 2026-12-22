@@ -269,8 +269,8 @@ export class Engine {
   private cellWritten = new Map<string, number>();
   private targets = new Map<string, Set<string>>();
   private fnTargets = new Map<string, Map<string, Set<string>>>();
-  /** what each function's lines subscript, as a path of names: `["self", "cells"]`, `["cells"]` */
-  private fnPaths = new Map<string, string[][]>();
+  /** frame -> the definition it runs */
+  private defOf = new Map<number, string>();
   private inclusive = new Set<string>();
   private accumulated = new Set<string>();
   private totals = new Map<string, string>();
@@ -1047,7 +1047,6 @@ export class Engine {
       this.cursors = discoverCursors(events, this.stream.sources.values());
       this.targets = cursorTargets(this.stream.sources.values());
       this.fnTargets = this.targetsByFunction(events);
-      this.fnPaths = this.pathsByFunction(events);
       this.windows = discoverWindows(this.stream.sources.values());
       this.inclusive = inclusiveWindows(this.stream.sources.values());
     }
@@ -1185,38 +1184,33 @@ export class Engine {
     return undefined;
   }
 
-  private pathsByFunction(events: readonly IrEvent[]): Map<string, string[][]> {
-    const fn = new Map<number, string>();
-    const found = new Map<string, Map<string, string[]>>();
-    const read = new Set<string>();
-    for (const e of events) {
-      if (e.k === "frame.enter") fn.set(e.fr!, e.fn.name);
-      if (e.k !== "line" || e.fr === undefined) continue;
-      const name = fn.get(e.fr);
-      const at = `${name}\0${e.loc.f}:${e.loc.l}`;
-      if (name === undefined || read.has(at)) continue;
-      read.add(at);
-      const paths = found.get(name) ?? found.set(name, new Map()).get(name)!;
-      for (const m of (this.lineOf(e.loc.f, e.loc.l) ?? "").slice(0, 400).matchAll(/(?<![\w.>])([A-Za-z_]\w*(?:\s*(?:\.|->)\s*[A-Za-z_]\w*)*)\s*\[/g)) {
-        const path = m[1].split(/\s*(?:\.|->)\s*/);
-        paths.set(path.join("."), path);
-      }
-    }
-    return new Map([...found].map(([name, paths]) => [name, [...paths.values()]]));
-  }
-
-  /** What each function's own lines index, by name: two functions' `i` need not walk the same list. */
+  /**
+   * What each function's own lines index, by path: two functions' `i` need not walk the same list, and
+   * `self.cells[i]` is not every object's `cells`. Keyed by definition: two classes may both have `add`.
+   */
   private targetsByFunction(events: readonly IrEvent[]): Map<string, Map<string, Set<string>>> {
-    const fn = new Map<number, string>();
     const lines = new Map<string, Set<string>>();
     for (const e of events) {
-      if (e.k === "frame.enter") fn.set(e.fr!, e.fn.name);
+      if (e.k === "frame.enter") this.defOf.set(e.fr!, `${e.fn.fid}:${e.fn.line}:${e.fn.qualname}`);
       else if (e.k === "line" && e.fr !== undefined) {
-        const name = fn.get(e.fr);
-        if (name !== undefined) (lines.get(name) ?? lines.set(name, new Set()).get(name)!).add(this.lineOf(e.loc.f, e.loc.l) ?? "");
+        const def = this.defOf.get(e.fr);
+        if (def !== undefined) (lines.get(def) ?? lines.set(def, new Set()).get(def)!).add(this.lineOf(e.loc.f, e.loc.l) ?? "");
       }
     }
-    return new Map([...lines].map(([name, own]) => [name, cursorTargets([{ text: [...own].join("\n") }])]));
+    return new Map([...lines].map(([def, own]) => [def, cursorTargets([{ text: [...own].join("\n") }], true)]));
+  }
+
+  /**
+   * The names among `paths` under which the running frame indexes the list `oid`. A path that can be
+   * followed from here names one object only; one that cannot (a global, a static) goes by its last name.
+   */
+  private indexedAs(state: State, top: FrameState, paths: Iterable<string>, oid: number, bound: Set<string>): boolean {
+    for (const path of paths) {
+      const parts = path.split(/\.|->/);
+      const at = reached(state, top, parts) ?? (parts[0] in top.locals ? undefined : state.frames.map((f) => reached(state, f, parts)).find((x) => x !== undefined));
+      if (at !== undefined ? at === oid : bound.has(parts[parts.length - 1])) return true;
+    }
+    return false;
   }
 
   /** Slide a labelled marker under the cell each cursor currently names (same id every step: it glides). */
@@ -1225,13 +1219,6 @@ export class Engine {
     const top = running(state);
     if (!top) return;
     const taken = new Map<string, number>();
-    // A list held in a field goes by the field's name (`self.cells[i]`), but only in the object those
-    // words reach from here: another object of the class holds a list of the same name.
-    const fields = new Map<number, string[]>();
-    if (this.cursors.length) for (const path of this.fnPaths.get(top.name) ?? []) {
-      const held = reached(state, top, path);
-      if (held !== undefined) (fields.get(held) ?? fields.set(held, []).get(held)!).push(path[path.length - 1]);
-    }
     for (const name of this.cursors) {
       const v = top.locals[name];
       if (!v || v.t !== "int") continue;
@@ -1240,7 +1227,7 @@ export class Engine {
       for (const p of this.panels) {
         let ax: number | undefined, ay: number | undefined, aboveY: number | undefined;
         // What this function's lines index by the name; the whole program's only where it ran no lines of its own.
-        const own = this.fnTargets.get(top.name);
+        const own = this.fnTargets.get(this.defOf.get(top.fr) ?? "");
         const tg = own ? own.get(name) : this.targets.get(name);
         if (own && !tg) continue;
         // names the panel's sequence is bound to in any live frame (a helper's parameter is not the caller's variable)
@@ -1250,8 +1237,12 @@ export class Engine {
         for (const f of state.frames) for (const [n, v] of Object.entries(f.locals)) if (f === top || !(n in top.locals)) {
           if ((p.kind === "array" && refOid(v) === p.oids[0]) || (txt !== undefined && v.t === "str" && v.v === txt)) bound.add(n);
         }
-        if (p.kind === "array") for (const n of fields.get(p.oids[0]) ?? []) bound.add(n);
-        if (tg && ![...bound].some((n) => tg.has(n))) continue;
+        if (tg) {
+          const shown = !own ? [...bound].some((n) => tg.has(n))
+            : p.kind === "array" ? this.indexedAs(state, top, tg, p.oids[0], bound)
+            : [...tg].some((path) => bound.has(path.split(/\.|->/).at(-1)!));
+          if (!shown) continue;
+        }
         if (p.kind === "string") {
           const c = marks.find((m) => m.id === `s:${k}`);
           if (c) {

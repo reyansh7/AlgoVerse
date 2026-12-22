@@ -135,13 +135,17 @@ export function cursorsAt(frames: { locals: Record<string, { t: string; v?: unkn
  * c in x's set, and `m = f(a, b)` hands m's sequences to a and b (two hops, as in discoverCursors).
  * A cursor is only drawn on a panel whose variable is in its set (or when the panel's name is unknown).
  */
-export function cursorTargets(sources: Iterable<CursorSource>): Map<string, Set<string>> {
+export function cursorTargets(sources: Iterable<CursorSource>, whole = false): Map<string, Set<string>> {
+  // `whole`: a list in a field is named by its path (`self.cells`), not by the field alone.
+  const subscripted = whole
+    ? /(?<![\w$.>])([A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*){0,6})((?:[ \t]*\[[^\[\]\n]+\])+)/g
+    : /([A-Za-z_]\w*)((?:[ \t]*\[[^\[\]\n]+\])+)/g;
   const out = new Map<string, Set<string>>();
   const add = (c: string, base: string) => { (out.get(c) ?? out.set(c, new Set()).get(c)!).add(base); };
   const assigns: [string, string[]][] = [];
   for (const src of sources) {
     if (!src.text) continue;
-    for (const m of src.text.matchAll(/([A-Za-z_]\w*)((?:[ \t]*\[[^\[\]\n]+\])+)/g)) {
+    for (const m of src.text.matchAll(subscripted)) {
       for (const sub of m[2].matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of positions(sub[1])) add(id, m[1]);
     }
     for (const m of src.text.matchAll(/([A-Za-z_]\w*)\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of positions(m[2])) add(id, m[1]);

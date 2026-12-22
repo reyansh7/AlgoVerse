@@ -378,3 +378,22 @@ test("a class statement is not reported as a call that returned something", () =
   const results = [...engine.steps.map((s) => s.note?.result ?? ""), ...engine.steps.flatMap((s) => s.scope?.map((c) => c.result ?? "") ?? [])];
   assert.ok(!results.some((r) => /cell|\bStack return/.test(r)), results.filter(Boolean).join(" | "));
 });
+
+test("a pointer goes under a list it subscripts itself, not another object's list of the same name", () => {
+  const stream = new IrStream();
+  stream.pushText(readFileSync(new URL("../../fixtures/regress/other-row.avtrace", import.meta.url), "utf8"));
+  const engine = engineOf(analyse(stream))!;
+  const written = new Map(stream.events.flatMap((e) => (e.k === "obj.mut" && typeof e.path?.[0] === "number" ? [[e.seq, e.oid] as const] : [])));
+  const placed = new Set<number>();
+  for (let i = 0; i < engine.steps.length; i++) {
+    const oid = engine.steps[i].evidence.map((q) => written.get(q)).find((x) => x !== undefined);
+    const cursor = oid === undefined ? undefined : engine.sceneAt(i).marks.find((m) => m.id === "cur:i");
+    if (!cursor) continue;
+    const under = engine.panels.find((p) => p.id === cursor.panel)!.oids[0];
+    // `other.cells[3 - i]` is not subscripted by i; `other.cells[i]` in the log's method is.
+    const sentence = engine.steps[i].sentence;
+    assert.ok(under === oid || sentence.includes("lines"), `step ${i} (${sentence}): i is under another list`);
+    placed.add(oid!);
+  }
+  assert.ok(placed.size >= 1, "the premise: i is shown");
+});
