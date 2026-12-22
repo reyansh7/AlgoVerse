@@ -94,7 +94,7 @@ def test_a_typedef_of_a_pair_is_recorded_with_its_values(tmp_path):
     events = _record(tmp_path, ALIASES)
     state = _final(events)
     assert state["q"] == [1, 2]
-    assert state["p"][1] == 5 and state["p"][0] in (4, 40), state["p"]
+    assert state["p"] == [40, 5]
     assert state["r"] == [6, 7]
     assert not [e for e in events if e["k"] == "gap"], [e["detail"] for e in events if e["k"] == "gap"]
     assert events[-1]["complete"] is True
@@ -186,3 +186,34 @@ def test_a_one_line_range_for_over_objects_by_reference_names_each_element(tmp_p
     assert len(named) == 2 and len(set(named)) == 2, named
     garbage = [e["v"]["v"] for e in events if e["k"] == "obj.mut" and e["v"].get("t") == "int" and abs(e["v"]["v"]) > 1000]
     assert not garbage, garbage
+
+
+PAIRS_IN_MAPS = """#include <cstdio>
+#include <map>
+#include <set>
+#include <unordered_map>
+#include <utility>
+using namespace std;
+int main() {
+    map<int, pair<int, int>> byId;
+    byId[1] = {2, 3};
+    unordered_map<int, pair<int, int>> hashed;
+    hashed[4] = {5, 6};
+    set<pair<int, int>> seen;
+    seen.insert({7, 8});
+    map<pair<int, int>, int> cost;
+    cost[{9, 10}] = 11;
+    printf("%d\\n", (int)(byId.size() + hashed.size()));
+    return 0;
+}
+"""
+
+
+@needs_cxx
+def test_pairs_in_maps_and_sets_are_recorded_like_pairs_in_sequences(tmp_path):
+    events = _record(tmp_path, PAIRS_IN_MAPS)
+    written = [(e.get("path", [{}])[0].get("v"), e.get("v", {}).get("v")) for e in events if e["k"] == "obj.mut"]
+    assert (1, "2, 3") in written and (4, "5, 6") in written and ("9, 10", 11) in written, written
+    assert (None, "7, 8") in written, written
+    assert not [e for e in events if e["k"] == "gap"], [e["detail"] for e in events if e["k"] == "gap"]
+    assert events[-1]["complete"] is True

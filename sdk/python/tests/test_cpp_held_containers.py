@@ -7,6 +7,9 @@ from __future__ import annotations
 import itertools
 from typing import Any
 
+import pytest
+
+from algoverse.adapters import gdbmi
 from algoverse.adapters.cxx_objects import ObjectGraph
 from algoverse.adapters.gdbmi import enc_value
 from test_cpp_aliases_and_smart_pointers import _final, _record, needs_cxx
@@ -95,3 +98,29 @@ def test_a_held_container_that_cannot_be_read_again_is_said_to_be_unknown():
     assert [v["t"] for v in seen] == ["ref", "opaque", "opaque", "ref"], seen
     assert seen[0]["oid"] == seen[3]["oid"]
     assert [e["loc"]["l"] for e in events if e["k"] == "gap"] == [4]
+
+
+@pytest.mark.parametrize("line", [
+    "for (Node* p : keep) delete p->next;",
+    "for (Node* p : keep) delete p[0];",
+    "for (Node* p : keep) { delete p; delete p->twin; }",
+    "for (Node* p : keep) free(p->next);",
+    "for (int i = 0; i < 3; i++) delete keep[i]->next;",
+    "for (int i = 0; i < 3; i++) { delete keep[i]; delete other[i]; }",
+])
+def test_a_one_line_loop_that_releases_something_else_is_not_listed(line, monkeypatch):
+    """Naming the wrong blocks would mark live objects as freed: the line is said to be untracked instead."""
+    monkeypatch.setattr(gdbmi, "_cxx_vector", lambda evaluate, expr: ["0x10", "0x20"])
+    assert gdbmi.released_by(line, lambda expr: expr if expr.isdigit() else None) is None
+
+
+@pytest.mark.parametrize("line,expected", [
+    ("for (Node* p : keep) delete p;", ["(void*)0x10", "(void*)0x20"]),
+    ("for (auto* p : keep) { delete p; }", ["(void*)0x10", "(void*)0x20"]),
+    ("for (Node *p : keep) free(p);", ["(void*)0x10", "(void*)0x20"]),
+    ("for (int i = 0; i < 2; i++) delete keep[i];", ["keep[0]", "keep[1]"]),
+    ("for (int i = 0; i < 2; ++i) { delete[] rows[i]; }", ["rows[0]", "rows[1]"]),
+])
+def test_a_one_line_loop_that_releases_each_element_is_listed(line, expected, monkeypatch):
+    monkeypatch.setattr(gdbmi, "_cxx_vector", lambda evaluate, expr: ["0x10", "0x20"])
+    assert gdbmi.released_by(line, lambda expr: expr if expr.isdigit() else None) == expected

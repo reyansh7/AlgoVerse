@@ -152,9 +152,9 @@ _RELEASES = re.compile(
 _COUNTED_RELEASE = re.compile(
     r"\bfor\s*\(\s*(?:(?:unsigned|long|short|int|size_t|std::size_t|auto)\s+)+(\w+)\s*=\s*([\w.]+)\s*;"
     r"\s*\1\s*<(=?)\s*([\w.]+(?:\(\))?)\s*;[^;()]*\)\s*\{?\s*"
-    r"(?:delete(?:\s*\[\s*\])?\s+|free\s*\(\s*)([A-Za-z_]\w*)\s*\[\s*\1\s*\]")
+    r"(?:delete(?:\s*\[\s*\])?\s+|free\s*\(\s*)([A-Za-z_]\w*)\s*\[\s*\1\s*\]\s*\)?\s*;")
 _EACH_RELEASE = re.compile(
-    r"\bfor\s*\(\s*(?:const\s+)?[\w:<>]+\s*\*\s*(\w+)\s*:\s*(\w+)\s*\)\s*\{?\s*(?:delete\s+|free\s*\(\s*)(\w+)\s*\)?")
+    r"\bfor\s*\(\s*(?:const\s+)?[\w:<>]+\s*\*\s*(\w+)\s*:\s*(\w+)\s*\)\s*\{?\s*(?:delete\s+|free\s*\(\s*)(\w+)\s*\)?\s*;")
 _LOOP = re.compile(r"\b(?:for|while)\s*\(")
 
 
@@ -164,6 +164,9 @@ def released_by(line: str, evaluate) -> list[str] | None:
         return []
     if not _LOOP.search(line):
         return [found[1] or found[2] for found in _RELEASES.finditer(line)]
+    # Only a loop whose one release is the whole element can be listed: ``delete p->next`` frees something else.
+    if len(_RELEASES.findall(line)) != 1:
+        return None
     each = _EACH_RELEASE.search(line)
     if each and each[1] == each[3]:
         # ``for (T* p : owner) delete p;``: the pointers are read from the vector before the loop runs.
@@ -943,6 +946,11 @@ def libstd_string(raw: str) -> str | None:
 _UNRENDERED: set[str] = set()
 
 
+def _plain_scalar(x: Any) -> bool:
+    """A number or a text of the program: not an address, and not a library object's dump."""
+    return isinstance(x, (bool, int, float)) or (isinstance(x, str) and not _HEX.match(x) and "_M_" not in x)
+
+
 def enc_value(v: Any) -> dict[str, Any]:
     if isinstance(v, dict) and v.get("t") in {"ref", "none", "opaque", "str"}:
         return v  # already a reference made by the object graph
@@ -974,6 +982,9 @@ def enc_value(v: Any) -> dict[str, Any]:
         text = _struct_text(v)
         if text is not None:
             return {"t": "str", "v": text[:200]}
+    if isinstance(v, tuple) and len(v) >= 2 and all(_plain_scalar(x) for x in v):
+        # A pair or tuple of values, as a map or set holds it: the same text a sequence records.
+        return enc_value(", ".join(str(x) for x in v))
     # A composite the reader could not decode (a map held inside a map, a library internal):
     # its printed form is not the program's value, so it is not recorded as one.
     _UNRENDERED.add(type(v).__name__)
