@@ -77,7 +77,7 @@ function combine(text: string): { list: string; at: string; from: string[] } | n
     if (!b) return null;
     from.push(b.inner);
   }
-  return from.length >= 2 ? { list: head[1].replace("->", "."), at: store.inner, from } : null;
+  return from.length >= 2 && from.length <= MAX_SAME ? { list: head[1].replace("->", "."), at: store.inner, from } : null;
 }
 
 /** Integer index arithmetic: names are looked up in the recorded frame, anything else gives up. */
@@ -109,6 +109,8 @@ function indexValue(src: string, name: (id: string) => number | null): number | 
   return i === tokens.length ? v : null;
 }
 
+/** A node calls its own function once per child; many more such calls is not that shape. */
+const MAX_SAME = 8, MAX_STATEMENT = 400;
 interface Call { fn: string; parent?: number; args: Map<string, number> }
 interface Seen { pair: [number, number]; since: number }
 
@@ -116,7 +118,9 @@ interface Seen { pair: [number, number]; since: number }
 export class IndexTreeEvidence {
   private readonly source = new Map<number, Map<number, Statement>>();
   private readonly calls = new Map<number, Call>();
-  private readonly kids = new Map<number, number[]>();
+  /** `caller frame:function` → the calls that caller made to it, kept only up to one past the limit */
+  private readonly kids = new Map<string, number[]>();
+  private readonly combines = new Map<Statement, ReturnType<typeof combine>>();
   private readonly seen = new Map<number, Map<number, Seen>>();
   private readonly spans = new Map<number, Map<number, [number, number] | null>>();
   private readonly halves = new Map<number, Set<boolean>>();
@@ -134,7 +138,10 @@ export class IndexTreeEvidence {
     const fn = `${e.fn.fid ?? 0}:${e.fn.line ?? 0}:${e.fn.qualname ?? e.fn.name}`;
     const parent = e.parent ?? caller;
     this.calls.set(e.fr!, { fn, parent, args });
-    if (parent !== undefined) (this.kids.get(parent) ?? this.kids.set(parent, []).get(parent)!).push(e.fr!);
+    if (parent === undefined) return;
+    const key = `${parent}:${fn}`;
+    const made = this.kids.get(key) ?? this.kids.set(key, []).get(key)!;
+    if (made.length <= MAX_SAME) made.push(e.fr!);
   }
 
   /** `lookup` gives what a name or dotted path holds in the running frame: a number, or an object. */
@@ -148,7 +155,9 @@ export class IndexTreeEvidence {
       this.source.set(fid, (lines = statements(src.text, src.hash)));
     }
     const statement = lines.get(e.loc.l);
-    const made = statement && combine(statement.text);
+    if (!statement || statement.text.length > MAX_STATEMENT) return;
+    let made = this.combines.get(statement);
+    if (made === undefined) this.combines.set(statement, (made = combine(statement.text)));
     if (!made) return;
     const list = lookup(made.list);
     if (!list || !("oid" in list)) return;
@@ -182,7 +191,9 @@ export class IndexTreeEvidence {
     if (!call) return;
     const node = [...call.args].find(([, v]) => v === at)?.[0];
     if (node === undefined) return;
-    const made = (this.kids.get(fr) ?? []).map((k) => this.calls.get(k)!).filter((c) => c.fn === call.fn);
+    const same = this.kids.get(`${fr}:${call.fn}`) ?? [];
+    if (same.length > MAX_SAME) return;
+    const made = same.map((k) => this.calls.get(k)!);
     const found: { a: number; b: number; m: number; first: number; second: number; half: boolean }[] = [];
     for (const one of made) for (const two of made) {
       const x = one.args.get(node), y = two.args.get(node);

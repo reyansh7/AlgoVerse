@@ -30,6 +30,9 @@ export interface PassScope {
 
 export type Scope = CallScope | PassScope;
 
+/** Every step keeps the scopes around it, so a very deep stack is grouped by its outer calls and passes. */
+const MAX_SCOPES = 64;
+
 const LOOP = /^\s*(for|while)\b/;
 const VARIABLE = /^\s*for\s+([A-Za-z_]\w*)\s+in\b|^\s*for\s*\(\s*(?:[\w:<>,[\]]+[\s*&]+)+([A-Za-z_]\w*)\s*[=:]/;
 
@@ -89,8 +92,10 @@ export class ScopeTracker {
     for (let i = at - 1; i >= 0; i--) {
       if (top.parent !== undefined && state.frames[i].fr !== top.parent) continue;
       top = state.frames[i];
-      chain.unshift(top);
+      chain.push(top);
     }
-    return chain.flatMap((f) => [this.call(f.fr, f.name, !!f.implicit), ...(this.open.get(f.fr) ?? [])]);
+    return chain.reverse().slice(0, MAX_SCOPES)
+      .flatMap((f) => [this.call(f.fr, f.name, !!f.implicit), ...(this.open.get(f.fr) ?? [])])
+      .slice(0, MAX_SCOPES);
   }
 }

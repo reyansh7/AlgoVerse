@@ -12,6 +12,26 @@ const PUSH = "append|add|push|push_back|emplace_back|emplace|offer|appendleft|ad
 const TAKE = "pop|popleft|poll|remove|removeFirst|removeLast|front|top|pop_front|pop_back";
 
 const literal = (text: string) => text.replace(/[.[\]()*+?^$\\|{}]/g, "\\$&");
+
+// A recording can be handed to anyone: its names are text, never pattern, and its source cannot make
+// these searches run long. What is left out is evidence not found, so nothing is drawn on its account.
+const MAX_LINE = 400, MAX_TEXT = 100_000, MAX_NAMES = 32, MAX_VALUES = 64, MAX_SIDE = 16;
+/** The source these searches read: one space where there were many, within the limits above. */
+function bounded(lines: string[]): string[] {
+  const out: string[] = [];
+  let total = 0;
+  for (const raw of lines) {
+    if (raw.length > 4 * MAX_LINE) continue;
+    const line = raw.replace(/[^\S\n]+/g, " ").trimEnd();
+    if (line.length > MAX_LINE) continue;
+    if ((total += line.length + 1) > MAX_TEXT) break;
+    out.push(line);
+  }
+  return out;
+}
+const some = (items: Iterable<string>, most: number) => [...new Set(items)].slice(0, most);
+/** `a|b`, each name matched as written; empty when there is no name to look for. */
+const oneOf = (names: Iterable<string>) => some([...names].filter((n) => n && n.length <= 100), MAX_NAMES).map(literal).join("|");
 /** Whether the work list `name` is later taken from. */
 const takenFrom = (name: string, text: string) => new RegExp(String.raw`(?<![\w$])${name}\s*(?:\.|->)\s*(?:${TAKE})\b`).test(text);
 
@@ -24,17 +44,17 @@ function row(names: string): string {
 function exchanged(names: Set<string>, lines: string[]): Set<string> {
   const found = new Set<string>();
   const rows = new Set<string>(); // aliases of one row
-  const listed = [...names].join("|");
+  const listed = oneOf(names);
   for (const line of lines) {
     const alias = new RegExp(String.raw`([A-Za-z_]\w*)\s*=\s*&?\s*${row(listed)}\s*;?\s*$`).exec(line);
     if (alias) rows.add(alias[1]);
   }
-  const source = rows.size ? `(?:${row(listed)}|(?<![\\w$.])(?:${[...rows].join("|")})(?![\\w$]))` : row(listed);
+  const source = rows.size ? `(?:${row(listed)}|(?<![\\w$.])(?:${oneOf(rows)})(?![\\w$]))` : row(listed);
   const patterns = [
     // for v in adj[u] / for v, w in sorted(adj[u])
     String.raw`\bfor\s+\(?\s*([A-Za-z_]\w*)\b[^:=]*?\bin\s+(?:(?:sorted|reversed|list)\s*\(\s*)?${source}`,
     // for (auto [v, w] : adj[u]) / for (int[] e : graph.get(u))
-    String.raw`\bfor\s*\([^;:]*?(?:\[\s*([A-Za-z_]\w*)[^\]]*\]|\b([A-Za-z_]\w*))\s*:\s*${source}`,
+    String.raw`\bfor\s*\([^;:]{0,120}?(?:\[\s*([A-Za-z_]\w*)(?!\w)[^\]]{0,120}\]|\b([A-Za-z_]\w*))\s*:\s*${source}`,
     // v = adj[u][i]
     String.raw`\b([A-Za-z_]\w*)\s*=\s*${source}\s*(?:${INDEX}|(?:\.|->)\s*(?:get|at)\s*\([^()]*\))`,
     // adj[a].append(b) / adj[a].push_back({b, w}) / graph.get(a).add(new int[]{b, w})
@@ -51,8 +71,8 @@ function exchanged(names: Set<string>, lines: string[]): Set<string> {
   return found;
 }
 
-/** Whether `value` is used as a node id anywhere in `text`. `own` are the program's functions. */
-function usedAsId(value: string, text: string, own: string): boolean {
+/** Whether `value` is used as a node id in `text`. `plain` is `text` without its loop headers, `own` the program's functions. */
+function usedAsId(value: string, text: string, plain: string, own: string): boolean {
   const v = `${literal(value)}${END}?`;
   const uses = [
     String.raw`[\w\])]\s*\[\s*${v}\s*\]`, // seen[v]
@@ -60,42 +80,47 @@ function usedAsId(value: string, text: string, own: string): boolean {
     String.raw`(?<![\w.])${v}\s+(?:not\s+)?in\s+[A-Za-z_]`, // v not in seen
     ...(own ? [String.raw`(?<![\w$])(?:${own})\s*\((?:[^()]*,)?\s*${v}\s*[,)]`] : []), // dfs(v)
   ];
-  // A loop header's `for v in` is where the value comes from, not a use of it.
-  if (uses.some((u) => new RegExp(u).test(text.replace(/\bfor\s+[\w, ()]+\s+in\b/g, "for")))) return true;
+  if (uses.some((u) => new RegExp(u).test(plain))) return true;
   // Put on a work list that is later taken from: the value is visited.
   const pushed = new RegExp(String.raw`([A-Za-z_]\w*)\s*(?:\.|->)\s*(?:${PUSH})\s*\(\s*${v}\s*\)`, "g");
-  return [...text.matchAll(pushed)].some((m) => takenFrom(m[1], text));
+  return some([...text.matchAll(pushed)].map((m) => m[1]), MAX_SIDE).some((list) => takenFrom(list, text));
 }
 
-const ownCalls = (calls: Set<string>) => [...calls].filter((c) => /^[A-Za-z_]\w*$/.test(c)).join("|");
+const ownCalls = (calls: Set<string>) => oneOf([...calls].filter((c) => /^[A-Za-z_]\w*$/.test(c)));
 
 /**
  * Whether `lines` (the executed source) use a value exchanged with a row of the
  * lists called `names` as a node id. `calls` are the program's own functions.
  */
 export function rowsAreNeighbours(names: Set<string>, lines: string[], calls: Set<string>): boolean {
-  if (!names.size) return false;
+  const listed = oneOf(names);
+  if (!listed) return false;
+  lines = bounded(lines);
   const text = lines.join("\n");
-  const listed = [...names].join("|");
   // A whole row put on a work list that is taken from: stack.extend(adj[u]).
   const spread = new RegExp(String.raw`([A-Za-z_]\w*)\s*(?:\.|->)\s*(?:extend|addAll)\s*\(\s*${row(listed)}`, "g");
-  if ([...text.matchAll(spread)].some((m) => takenFrom(m[1], text))) return true;
+  if (some([...text.matchAll(spread)].map((m) => m[1]), MAX_SIDE).some((list) => takenFrom(list, text))) return true;
   // for a, b in edges: adj[a].append(b) — the row's index and its value are the two ends of one record.
   const built = new RegExp(String.raw`${row(listed)}\s*(?:\.|->)\s*(?:${PUSH})\s*\(\s*[\(\[\{]?\s*([A-Za-z_]\w*)`);
+  const tried = new Set<string>();
   for (const line of lines) {
     const m = built.exec(line);
     const index = m && /\[\s*([A-Za-z_]\w*)\s*\]\s*(?:\.|->)/.exec(m[0]);
     if (!m || !index) continue;
     const pair = String.raw`(?<![\w$])${index[1]}\s*,\s*${m[1]}(?![\w$])|(?<![\w$])${m[1]}\s*,\s*${index[1]}(?![\w$])`;
-    if (new RegExp(String.raw`\bfor\b[^:\n]*?(?:${pair})|(?:${pair})[\w\s,]*=(?!=)`).test(text)) return true;
+    if (tried.size >= MAX_SIDE || tried.has(pair)) continue;
+    tried.add(pair);
+    if (new RegExp(String.raw`\bfor\b[^:\n]{0,120}?(?:${pair})|(?:${pair})[\w ,]{0,80}=(?!=)`).test(text)) return true;
   }
   const values = exchanged(names, lines);
-  for (const value of [...values]) {
+  for (const value of some(values, MAX_VALUES)) {
     const alias = new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}${END}?(?![\w\[.(])`, "g");
     for (const m of text.matchAll(alias)) values.add(m[1]);
   }
   const own = ownCalls(calls);
-  return [...values].some((value) => usedAsId(value, text, own));
+  // A loop header's `for v in` is where the value comes from, not a use of it.
+  const plain = text.replace(/\bfor\s+[\w, ()]+\s+in\b/g, "for");
+  return some(values, MAX_VALUES).some((value) => usedAsId(value, text, plain, own));
 }
 
 /**
@@ -104,12 +129,11 @@ export function rowsAreNeighbours(names: Set<string>, lines: string[], calls: Se
  * this is all that can tie them to a traversal.
  */
 export function rowsAreWalked(names: Set<string>, lines: string[]): boolean {
-  if (!names.size) return false;
-  const text = lines.join("\n");
-  const listed = [...names].join("|");
+  const listed = oneOf(names);
+  if (!listed) return false;
+  const text = bounded(lines).join("\n");
   const at = new RegExp(String.raw`(?<![\w$])(?:${listed})\s*(?:\[\s*([A-Za-z_]\w*)\s*\]|(?:\.|->)\s*(?:get|at)\s*\(\s*([A-Za-z_]\w*)\s*\))`, "g");
-  return [...text.matchAll(at)].some((m) => {
-    const index = m[1] ?? m[2];
+  return some([...text.matchAll(at)].map((m) => m[1] ?? m[2]), MAX_SIDE).some((index) => {
     return new RegExp(String.raw`(?<![\w$.])${index}(?![\w$])[^=\n;]*=(?!=)[^\n;]*(?:(?:\.|->)\s*(?:${TAKE})\b|\bheappop\b)`).test(text);
   });
 }
@@ -119,9 +143,9 @@ export function rowsAreWalked(names: Set<string>, lines: string[]): boolean {
  * meet in one table, or both go to the program's own functions.
  */
 export function recordsAreEdges(names: Set<string>, lines: string[], calls: Set<string>): boolean {
-  if (!names.size) return false;
-  const text = lines.join("\n");
-  const listed = [...names].join("|");
+  const listed = oneOf(names);
+  if (!listed) return false;
+  const text = bounded(lines).join("\n");
   const source = String.raw`(?:enumerate\s*\(\s*)?(?<![\w$])(?:${listed})(?![\w$])`;
   const first = new Set<string>(), second = new Set<string>();
   const record = (name: string) => {
@@ -129,20 +153,23 @@ export function recordsAreEdges(names: Set<string>, lines: string[], calls: Set<
     for (const m of ["[1]", ".second"]) second.add(name + m);
   };
   const two = (a: string, b: string) => { first.add(a); second.add(b); };
-  for (const m of text.matchAll(new RegExp(String.raw`\bfor\s*\(?[^\n:]*?\[\s*(\w+)\s*,\s*(\w+)[\w\s,]*\]\s*:\s*${source}`, "g"))) two(m[1], m[2]);
-  for (const m of text.matchAll(new RegExp(String.raw`\bfor\s+\(?\s*(\w+)\s*,\s*(\w+)[\w\s,]*\)?\s+in\s+${source}`, "g"))) two(m[1], m[2]);
-  for (const m of text.matchAll(new RegExp(String.raw`(?<![\w$])(\w+)\s*,\s*(\w+)(?:\s*,\s*\w+)*\s*=\s*${source}\s*\[`, "g"))) two(m[1], m[2]);
-  for (const m of text.matchAll(new RegExp(String.raw`\bfor\s*\([^\n;:]*?\b(\w+)\s*:\s*${source}|\bfor\s+(\w+)\s+in\s+${source}|(?<![\w$])(\w+)\s*=\s*${source}\s*\[[^\]]*\](?!\s*\[)`, "g"))) record(m[1] ?? m[2] ?? m[3]);
+  for (const m of text.matchAll(new RegExp(String.raw`\bfor\s*\(?[^\n:]{0,120}?\[\s*(\w+)\s*,\s*(\w+)(?!\w)[\w ,]{0,80}\]\s*:\s*${source}`, "g"))) two(m[1], m[2]);
+  for (const m of text.matchAll(new RegExp(String.raw`\bfor\s+\(?\s*(\w+)\s*,\s*(\w+)(?!\w)[\w ,]{0,80}\)?\s+in\s+${source}`, "g"))) two(m[1], m[2]);
+  for (const m of text.matchAll(new RegExp(String.raw`(?<![\w$])(\w+)\s*,\s*(\w+)(?:\s*,\s*\w+){0,8}\s*=\s*${source}\s*\[`, "g"))) two(m[1], m[2]);
+  for (const m of text.matchAll(new RegExp(String.raw`\bfor\s*\([^\n;:]{0,120}?\b(\w+)\s*:\s*${source}|\bfor\s+(\w+)\s+in\s+${source}|(?<![\w$])(\w+)\s*=\s*${source}\s*\[[^\]]*\](?!\s*\[)`, "g"))) record(m[1] ?? m[2] ?? m[3]);
   for (const side of [first, second]) {
-    for (const value of [...side]) {
+    for (const value of some(side, MAX_SIDE)) {
       for (const m of text.matchAll(new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}(?![\w\[.(])`, "g"))) side.add(m[1]);
     }
   }
   const own = ownCalls(calls);
-  const tables = (value: string) => new Set([...text.matchAll(new RegExp(String.raw`([A-Za-z_]\w*)\s*\[\s*${literal(value)}\s*\]`, "g"))].map((m) => m[1]));
+  const firsts = some(first, MAX_SIDE), seconds = some(second, MAX_SIDE);
+  const known = new Map<string, Set<string>>();
+  const find = (value: string) => new Set([...text.matchAll(new RegExp(String.raw`([A-Za-z_]\w*)\s*\[\s*${literal(value)}\s*\]`, "g"))].map((m) => m[1]));
   const called = (value: string) => !!own && new RegExp(String.raw`(?<![\w$])(?:${own})\s*\((?:[^()]*,)?\s*${literal(value)}\s*[,)]`).test(text);
-  for (const a of first) {
-    for (const b of second) {
+  const tables = (value: string) => known.get(value) ?? known.set(value, find(value)).get(value)!;
+  for (const a of firsts) {
+    for (const b of seconds) {
       const at = tables(a), bt = tables(b);
       if ([...at].some((t) => bt.has(t))) return true; // dist[u] and dist[v]
       const stored = String.raw`\[\s*${literal(a)}\s*\]\s*=\s*${literal(b)}(?![\w\[])|\[\s*${literal(b)}\s*\]\s*=\s*${literal(a)}(?![\w\[])`;

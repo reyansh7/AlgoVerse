@@ -258,7 +258,7 @@ def check(lang, name, source, stdin, env):
             shutil.copy(trace, Path(env["BENCH_KEEP"]) / f"{lang}_{name}.avtrace")
         bad = next((x for x in events if not SCHEMA.is_valid(x)), None)
         if bad:
-            result["fail"].append(f"schema: {json.dumps(bad)[:160]}")
+            result["fail"].append(f"schema: {shareable(json.dumps(bad), work)[:160]}")
         broken = invariants(events)
         if broken:
             result["fail"].append(broken[:200])

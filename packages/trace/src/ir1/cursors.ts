@@ -29,7 +29,9 @@ function rhsOf(text: string): string {
  * A name that is only a term of a larger index (`total - coin`, `node * 2`) points at no slot.
  */
 function positions(subscript: string): string[] {
-  return subscript.split(":").flatMap((part) => {
+  return subscript.split(":").flatMap((raw) => {
+    // One space where there were many: the patterns below have optional spaces side by side.
+    const part = raw.replace(/\s+/g, " ");
     const m = /^\s*(?:\+\+|--)?\s*([A-Za-z_]\w*)\s*(?:\+\+|--|[+-]\s*\d+)?\s*$/.exec(part) ?? /^\s*\d+\s*\+\s*([A-Za-z_]\w*)\s*$/.exec(part);
     return m ? [m[1]] : [];
   });
@@ -51,10 +53,10 @@ function argsOf(text: string): string[] {
  * The names an assigned value takes its position from: `j + 1`, `min(lo, hi)`, the midpoint of two
  * ends. `total - coin` is a position worked out from two names, so neither of them is one.
  */
-function positionSources(value: string): string[] {
+function positionSources(value: string, depth = 0): string[] {
   const text = value.replace(/;.*$/, "").trim();
   const bound = /^(?:Math\.)?(?:min|max)\s*\((.*)\)$/.exec(text);
-  if (bound) return argsOf(bound[1]).flatMap(positionSources);
+  if (bound) return depth < 8 ? argsOf(bound[1]).flatMap((arg) => positionSources(arg, depth + 1)) : [];
   const flat = text.replace(/\s+/g, "").replace(/^(?:Math\.floor|int)\((.*)\)$/, "$1");
   const mid = /^\(([A-Za-z_]\w*)\+([A-Za-z_]\w*)(?:\+1)?\)(?:\/\/?2|>>>?1)$/.exec(flat)
     ?? /^([A-Za-z_]\w*)\+\(?\(([A-Za-z_]\w*)-\1(?:\+1)?\)(?:\/\/?2|>>>?1)\)?$/.exec(flat);
@@ -247,10 +249,10 @@ function comparesAtBounds(text: string, array: string, lo: string, hi: string): 
 function loopBounds(text: string): [string, string][] {
   const out: [string, string][] = [];
   for (const m of text.matchAll(/for\s+([A-Za-z_]\w*)\s+in\s+range\s*\(((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*)\)/g)) {
-    for (const id of argsOf(m[2]).flatMap(positionSources)) if (id !== m[1]) out.push([id, m[1]]);
+    for (const id of argsOf(m[2]).flatMap((part) => positionSources(part))) if (id !== m[1]) out.push([id, m[1]]);
   }
   for (const m of text.matchAll(/for\s*\([^;]{0,200}?([A-Za-z_]\w*)\s*=\s*([^;]{1,200});\s*\1\s*(?:<=|<|>=|>)\s*([^;]{1,200});/g)) {
-    for (const id of [m[2], m[3]].flatMap(positionSources)) if (id !== m[1]) out.push([id, m[1]]);
+    for (const id of [m[2], m[3]].flatMap((part) => positionSources(part))) if (id !== m[1]) out.push([id, m[1]]);
   }
   return out;
 }
@@ -262,6 +264,7 @@ function loopBounds(text: string): [string, string][] {
 export function walkedFields(lines: Iterable<string>): Set<string> {
   const out = new Set<string>();
   for (const line of new Set(lines)) {
+    if (line.length > 400) continue; // the search below is quadratic in a line, and no walk needs a long one
     for (const m of line.matchAll(/\b([A-Za-z_]\w*(?:(?:\.|->)\w+)*)\s*=\s*\1((?:\s*(?:\.|->)\s*[A-Za-z_]\w*)+)(?![\w(\[])/g)) {
       for (const field of m[2].split(/\.|->/)) if (field.trim()) out.add(field.trim());
     }

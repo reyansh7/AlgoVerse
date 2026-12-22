@@ -494,7 +494,8 @@ export function layoutIndexTree(ctx: Ctx, oid: number, box: Box, tree: IndexTree
   const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + deepest * rowH + 30);
   // The list stops after the last slot that is in the tree, was ever changed, or holds something.
   let count = all.length;
-  const last = Math.max(changed, ...tree.children.keys(), ...up.keys());
+  let last = changed;
+  for (const slots of [tree.children.keys(), up.keys()]) for (const k of slots) if (k > last) last = k;
   while (count > last + 1 && emptySlot(all[count - 1])) count--;
   if (all.length - count < 4) count = all.length;
   else out.push({ id: `unused:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 6, y: box.y + box.h - 4, w: 0, h: 0, label: `+${all.length - count} more slots, never changed`, role: "muted", fs: 11, anchor: "start" });
