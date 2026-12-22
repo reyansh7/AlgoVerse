@@ -52,15 +52,16 @@ Any `gap` makes a trace incomplete. The one exception is C's documented "no lang
 ## Visualization budgets (what a panel draws)
 
 The engine decides how many items a panel draws from the panel's size, not from the recording's size. What is
-not drawn is counted and said, and the window follows the first active item, so the part you see is the part
-that is changing.
+not drawn is counted and said. The window follows the first active item within a fixed reach: the first 64 items
+of a list or string and the first 24 rows and columns of a matrix. A change past that reach is counted and said
+in the narration, but is not drawn.
 
 | Structure | Drawn at once (desktop panel) | The rest |
 |---|---|---|
-| Array, list, queue | as many cells as fit at 14 px or the width of the longest label, about 20 to 100 | `+k` markers at both ends; the note reads "N items, k in view around the active one" |
+| Array, list, queue | as many cells as fit at 14 px or the width of the longest label, at most 64 | `+k` markers at both ends; the note reads "N items, k in view around the active one", and past 64 items "only the first 64 are windowed" |
 | Numeric list over 24 items | bars, scaled by the run-wide maximum | one bar per item up to 2,000 bars |
-| String | 64 characters | "N characters, first 64 drawn" |
-| Matrix | about 20 rows and 20 columns | "rows a to b and columns c to d of R by C" |
+| String | the characters that fit, from the first 64 | "N characters, a–b drawn" |
+| Matrix | about 20 rows and 20 columns, from the first 24 of each | "rows a to b and columns c to d of R by C" |
 | Set, map | rows that fit in the panel | "+k more" |
 | Binary tree, heap | the subtree around the active node that fits, 15 to 63 nodes | "k of n nodes, around the active one"; a heap's deeper levels stay in its list below |
 | Linked list | 10 to 50 nodes | the chain is windowed around the active node |
