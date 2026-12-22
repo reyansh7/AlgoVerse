@@ -493,6 +493,7 @@ export class Engine {
     let capped = false;
     let resultText = "";
     let resultSeq: number | undefined;
+    let unsaid = ""; // a return not yet told: the first step after it says it, later ones do not
     const liveBinds: Map<number, Map<string, LiveBind>> = new Map();
     const pending: Map<string, PendingChange> = new Map();
 
@@ -531,12 +532,13 @@ export class Engine {
       const live = this.pickString(state);
       this.stringAt.push(live || this.stringAt[this.stringAt.length - 1] || "");
       const running = loops.current(state);
-      const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, resultText,
+      const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, unsaid,
         this.standing(state, running, s.label === "Done"));
       const scope = s.label === "Done" ? [] : scopes.path(ran.at, ran.fr);
       const drew = !!note?.changes.length || CHANGES.has(s.primitive);
       this.steps.push({ ...s, note, i: this.steps.length, scope, drew, ...(running.length ? { iters: running.slice() } : {}) });
       anchored.add(s.seq);
+      unsaid = "";
       for (const op of s.ids) applyId(ids, op);
       drop();
       return true;
@@ -617,6 +619,7 @@ export class Engine {
         if (name && !name.startsWith("<")) {
           resultText = `${name} returns ${short(state, e.v, 96)}`;
           resultSeq = e.seq;
+          unsaid = resultText;
         }
       }
       if (e.k === "frame.exit" && e.fr !== undefined) liveBinds.delete(e.fr);

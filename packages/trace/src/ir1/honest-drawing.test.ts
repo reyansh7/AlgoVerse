@@ -255,3 +255,17 @@ test("only a constructor builds: a helper it calls, and a method on an unnamed o
   assert.ok(unbound.some((s) => s.startsWith("Call rotate(")), unbound.join(" | "));
   assert.deepEqual(unbound.filter((s) => s.endsWith("is ready")), []);
 });
+
+test("a return value is told on one step, not on every step until the next return", () => {
+  for (const name of ["itree-recursive", "java-returns", "trie-words"]) {
+    const stream = new IrStream();
+    stream.pushText(readFileSync(new URL(`../../fixtures/regress/${name}.avtrace`, import.meta.url), "utf8"));
+    const engine = engineOf(analyse(stream))!;
+    const returns = stream.events.filter((e) => e.k === "frame.exit" && e.how === "return" && e.v && e.v.t !== "none").map((e) => e.seq);
+    let after = -1;
+    for (const step of engine.steps) {
+      if (step.note?.result) assert.ok(returns.some((s) => s > after && s <= step.seq), `${name}: step ${step.i + 1} "${step.sentence}" repeats "${step.note.result}"`);
+      if (step.note?.result) after = step.seq;
+    }
+  }
+});
