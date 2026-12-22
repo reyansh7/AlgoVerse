@@ -52,7 +52,7 @@ function reached(state: State, frame: FrameState, path: readonly string[]): numb
 }
 
 /** A field that names itself the way back. */
-const BACK_LINK = /^_*(?:prev|prv|previous|back|backward)(?:_?(?:node|link|ptr))?_*$/i;
+const BACK_LINK = /^_*(?:prev|prv|previous|pre|prior|before|pprev|back|backward)(?:_?(?:node|link|ptr))?_*$/i;
 
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean; twoWay?: boolean; tree?: IndexTree }
 

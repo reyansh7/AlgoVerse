@@ -41,7 +41,7 @@ for (const [name, order] of [["dll-push-front", "prev is declared first"], ["dll
   });
 }
 
-for (const [name, why] of [["dll-no-walk", "the program never walks it"], ["dll-both-ways", "the program walks it both ways"], ["dll-prev-walk", "the program walks it only by its back link"]] as const) {
+for (const [name, why] of [["dll-no-walk", "the program never walks it"], ["dll-both-ways", "the program walks it both ways"], ["dll-prev-walk", "the program walks it only by its back link"], ["dll-pre-walk", "the back link it walks is called pre"]] as const) {
   test(`a doubly linked list has no start and both links when ${why}`, () => {
     const engine = engineFor(name);
     assert.deepEqual(list(engine, engine.steps.length - 1), { start: undefined, edges: ["1>2", "2>1", "2>3", "3>2"] });
