@@ -368,3 +368,13 @@ test("buckets and query lists are drawn as lists, not as a graph", () => {
     assert.ok(kinds.length > 0 && !kinds.includes("graph"), `${name}: ${kinds.join(", ")}`);
   }
 });
+
+test("a class statement is not reported as a call that returned something", () => {
+  const stream = new IrStream();
+  stream.pushText(readFileSync(new URL("../../fixtures/regress/class-cell.avtrace", import.meta.url), "utf8"));
+  const engine = engineOf(analyse(stream))!;
+  const said = engine.steps.map((s) => s.sentence);
+  assert.ok(!said.some((t) => /\bStack return/.test(t)), said.join(" | "));
+  const results = [...engine.steps.map((s) => s.note?.result ?? ""), ...engine.steps.flatMap((s) => s.scope?.map((c) => c.result ?? "") ?? [])];
+  assert.ok(!results.some((r) => /cell|\bStack return/.test(r)), results.filter(Boolean).join(" | "));
+});

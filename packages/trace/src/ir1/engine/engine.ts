@@ -182,7 +182,6 @@ const CHANGES = new Set<Primitive>(["create", "remove", "move", "swap", "write",
 
 // How Python spells the two frames that are not calls. Only Python marks a receiver or runs a class body.
 const CONSTRUCTOR = /^\s*def\s+__init__\s*\(/;
-const CLASS = /^\s*class\s/;
 
 /** Objects whose type has no node in a recognised list, tree or graph, each with whether there are several of it. */
 function plainObjects(events: readonly IrEvent[], rec: Recognition): Map<number, boolean> {
@@ -619,19 +618,21 @@ export class Engine {
       ran = { at: e.k === "frame.exit" ? before : state, fr };
       if (e.k === "frame.enter") {
         const given = (e.args ?? []).filter((a) => !a.receiver);
-        scopes.call(e.fr!, e.fn.name, !!e.fn.implicit || this.definedAt(e.fn.fid, e.fn.line, CLASS)).args = given.slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 12)}`).join(", ") + (given.length > 3 ? ", …" : "");
+        // A class statement runs as a frame, but nobody called it and what it hands back is not a result.
+        if (this.classBody(e.fn.fid, e.fn.line, e.fn.name)) classes.add(e.fr!);
+        scopes.call(e.fr!, e.fn.name, !!e.fn.implicit || classes.has(e.fr!)).args = given.slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 12)}`).join(", ") + (given.length > 3 ? ", …" : "");
       } else if (e.k === "frame.exit") {
         const left = before.frames.find((f) => f.fr === e.fr);
         const call = left && scopes.call(left.fr, left.name, !!left.implicit);
         if (call && e.how === "unwind") call.unwound = true;
-        else if (call && e.how === "return" && e.v && (e.v.t !== "none" || returnsValue.has(e.fr!))) call.result = short(state, e.v, 16);
+        else if (call && !classes.has(e.fr!) && e.how === "return" && e.v && (e.v.t !== "none" || returnsValue.has(e.fr!))) call.result = short(state, e.v, 16);
       } else if (e.k === "line" && fr !== undefined) {
         scopes.step(fr, e.loc.f, e.loc.l, (name) => {
           const v = state.frames.find((f) => f.fr === fr)?.locals[name];
           return v && short(state, v, 16);
         });
       }
-      if (e.k === "frame.exit" && e.how === "return" && e.v && e.v.t !== "none") {
+      if (e.k === "frame.exit" && e.how === "return" && e.v && e.v.t !== "none" && !classes.has(e.fr!)) {
         const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "";
         if (name && !name.startsWith("<")) {
           resultText = `${name} returns ${short(state, e.v, 96)}`;
@@ -776,7 +777,6 @@ export class Engine {
           const cs = this.panels.find((p) => p.kind === "callstack");
           // Without a call-stack panel a call still says why the locals change. Making an object is told by
           // its allocation, the outermost call by Start, and an input's call by its own step.
-          if (this.definedAt(e.fn.fid, e.fn.line, CLASS)) classes.add(e.fr!);
           const shown = cs ? true : depth > 1 && !e.fn.implicit && !classes.has(e.fr!) && !building.has(e.fr!) && !this.steps.at(-1)?.evidence.includes(e.seq);
           if (shown) {
             if (cs) cs.heat = (cs.heat ?? 0) + 1;
@@ -1138,6 +1138,14 @@ export class Engine {
     let at = line;
     while (/^\s*@/.test(this.lineOf(fid, at) ?? "")) at++;
     return form.test(this.lineOf(fid, at) ?? "");
+  }
+
+  /** A class statement running: the frame is named for the class its own line declares. */
+  private classBody(fid: number | undefined, line: number | undefined, name: string): boolean {
+    if (fid === undefined || line === undefined) return false;
+    let at = line;
+    while (/^\s*@/.test(this.lineOf(fid, at) ?? "")) at++;
+    return /^\s*class\s+([A-Za-z_]\w*)/.exec(this.lineOf(fid, at) ?? "")?.[1] === name;
   }
 
   /** A change to a drawn container, or to a list, set or map held in one, told from the recorded operation. */
@@ -1934,7 +1942,7 @@ export class Engine {
       if (e.k !== "frame.exit" || e.how !== "return" || !e.v || e.v.t === "none") continue;
       const fn = names.get(e.fr);
       const label = fn?.name;
-      if (!fn || !label || label.startsWith("<")) continue;
+      if (!fn || !label || label.startsWith("<") || this.classBody(fn.fid, fn.line, label)) continue;
       const loc = at.get(e.fr);
       // Freeze the value at return. The caller can mutate the same object later.
       hit = { text: resultText, fr: e.fr, fid: loc?.f ?? fn.fid, line: loc?.l ?? fn.line };
