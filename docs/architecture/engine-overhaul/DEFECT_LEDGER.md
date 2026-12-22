@@ -383,7 +383,7 @@ that failed first, except the last.
 | `other.cells[3 - i]` still put `i` under the other object's list: the path was followed, then matched by its last name | fixed: lines are read per definition, whole paths kept (`other-row` fixture) |
 | Rows still drawn as graphs: a loop name reused, buckets flattened under it, offline queries over a prefix table, a bound checked with no write | fixed: each loop's names are its own; a table counts only where both ends of one row key it and it is written |
 | Real graphs lost: an own call inside `max(…)`, `if (…)` or `sum(…)`, `dfs(p.first)`, `dfs(e[0])` | fixed |
-| A matrix written from edges (`d[u][v] = w`) was no longer edges | fixed when it is filled both ways or one name is used as its row and its column (`d[i][k] + d[k][j]`) |
+| A matrix written from edges (`d[u][v] = w`) was no longer edges | fixed when it is filled both ways or closed over a middle vertex (`d[i][j]` from `d[i][k]` and `d[k][j]`). The first form of the rule was too wide: see the next table |
 | A recording could make the link searches multiply | fixed: each set and their total are capped, and the program is read once per analysis |
 | A generator resumed inside another function was not the running frame | fixed (`passed-gen` fixture) |
 | A back link called `pre` still set the direction | fixed for `pre`, `prior`, `before`, `pprev` |
@@ -392,6 +392,19 @@ For the seventh finding above, one more attempt: a `delete` of a released `uniqu
 `reserve` that reused the block. The new pointer to it showed the new contents. A pointer left dangling keeps
 the last contents seen through it, as designed. Not reproduced.
 
+Third recheck: "changes required". Each was reproduced by a test that failed first.
+
+| Finding | Disposition |
+|---|---|
+| A 400 KB source of long blank runs took half a minute to analyse | fixed: comments and strings are removed, spaces collapsed and line limits applied before any loop header is read; the source is read only when a list could be a graph. One cursor pattern that backtracked over blanks was also made unambiguous |
+| A board written as `board[r][c]` and checked at `board[i][i]` was drawn as a graph | fixed: a matrix counts only when filled both ways or closed over a middle vertex |
+| A comment at the margin, an unindented string, or a `}` in a comment or a literal ended a loop's scope; a list bound by an outer loop lost its name | fixed; each case in `graph-evidence.test.ts` is also run with these changes and keeps its verdict |
+| `a[k]>a[best]` gave `best` no pointer | fixed |
+| A cut call-stack tooltip put commas inside a quoted argument | fixed |
+| Found while comparing drawings: adjacency rows built as `adj[e[0]].add(e[1])` had become four loose lists (introduced by the first graph fix) | fixed: two fields of one record are its two ends |
+
+Not changed: `self.rows[r].cells[k]` gives `k` no pointer.
+
 What the graph rule still cannot tell apart, because the source does the same thing for both:
 
 - A list of lists that the program only builds from pairs, and never reads, is drawn as an adjacency list;
@@ -399,8 +412,8 @@ What the graph rule still cannot tell apart, because the source does the same th
 - A list of pairs stored as `t[second] = first` is read as parents. Point updates written that way, with
   every value below the length of `t`, look the same.
 - A graph whose edges are only counted (`deg[a] += 1; deg[b] += 1`) is now drawn as a list.
-- A matrix filled one way only (`g[u][v] = 1`), with no name used as both its row and its column, is read
-  as a list of coordinates, so its edge list is drawn as a list.
+- A matrix filled one way only (`g[u][v] = 1`) and never closed over a middle vertex in one statement is
+  read as a list of coordinates, so its edge list is drawn as a list.
 
 ### What behaves differently after the corrective plan, and what is not covered
 
