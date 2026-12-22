@@ -98,3 +98,11 @@ test("a list length the recording merely claims does not open ten million slots"
   apply(state, { seq: 2, k: "obj.mut", oid: 1, op: "set", path: [9_999_999], v: { t: "int", v: 1 } } as never);
   assert.equal(state.objects.get(1)!.items.length, 0);
 });
+
+test("the limits do not drop evidence from a program with many functions", () => {
+  const calls = new Set([...Array.from({ length: 200 }, (_, i) => `helper${i}`), "count"]);
+  assert.equal(rowsAreNeighbours(new Set(["adj"]), ["for v in adj[u]:", "    count(v)"], calls), true);
+  assert.equal(recordsAreEdges(new Set(["edges"]), ["for a, b in edges:", "    if find(a) != find(b):"], new Set([...calls, "find"])), true);
+  // A call that is not one of the program's own functions is still no evidence.
+  assert.equal(rowsAreNeighbours(new Set(["adj"]), ["for v in adj[u]:", "    print(v)"], calls), false);
+});

@@ -72,21 +72,25 @@ function exchanged(names: Set<string>, lines: string[]): Set<string> {
 }
 
 /** Whether `value` is used as a node id in `text`. `plain` is `text` without its loop headers, `own` the program's functions. */
-function usedAsId(value: string, text: string, plain: string, own: string): boolean {
+function usedAsId(value: string, text: string, plain: string, own: Set<string>): boolean {
   const v = `${literal(value)}${END}?`;
   const uses = [
     String.raw`[\w\])]\s*\[\s*${v}\s*\]`, // seen[v]
     String.raw`(?:\.|->)\s*(?:get|at|getOrDefault|contains|containsKey|count|find)\s*\(\s*${v}\s*[),]`, // seen.contains(v)
     String.raw`(?<![\w.])${v}\s+(?:not\s+)?in\s+[A-Za-z_]`, // v not in seen
-    ...(own ? [String.raw`(?<![\w$])(?:${own})\s*\((?:[^()]*,)?\s*${v}\s*[,)]`] : []), // dfs(v)
   ];
-  if (uses.some((u) => new RegExp(u).test(plain))) return true;
+  if (uses.some((u) => new RegExp(u).test(plain)) || handsTo(v, plain, own)) return true; // dfs(v)
   // Put on a work list that is later taken from: the value is visited.
   const pushed = new RegExp(String.raw`([A-Za-z_]\w*)\s*(?:\.|->)\s*(?:${PUSH})\s*\(\s*${v}\s*\)`, "g");
   return some([...text.matchAll(pushed)].map((m) => m[1]), MAX_SIDE).some((list) => takenFrom(list, text));
 }
 
-const ownCalls = (calls: Set<string>) => oneOf([...calls].filter((c) => /^[A-Za-z_]\w*$/.test(c)));
+/** Whether `text` hands `value` to one of the program's own functions. */
+function handsTo(value: string, text: string, own: Set<string>): boolean {
+  // Any call, then asked by name: a list of the program's functions in the pattern would have to be cut short.
+  for (const m of text.matchAll(new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\((?:[^()]*,)?\s*${value}\s*[,)]`, "g"))) if (own.has(m[1])) return true;
+  return false;
+}
 
 /**
  * Whether `lines` (the executed source) use a value exchanged with a row of the
@@ -117,10 +121,9 @@ export function rowsAreNeighbours(names: Set<string>, lines: string[], calls: Se
     const alias = new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}${END}?(?![\w\[.(])`, "g");
     for (const m of text.matchAll(alias)) values.add(m[1]);
   }
-  const own = ownCalls(calls);
   // A loop header's `for v in` is where the value comes from, not a use of it.
   const plain = text.replace(/\bfor\s+[\w, ()]+\s+in\b/g, "for");
-  return some(values, MAX_VALUES).some((value) => usedAsId(value, text, plain, own));
+  return some(values, MAX_VALUES).some((value) => usedAsId(value, text, plain, calls));
 }
 
 /**
@@ -162,11 +165,10 @@ export function recordsAreEdges(names: Set<string>, lines: string[], calls: Set<
       for (const m of text.matchAll(new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}(?![\w\[.(])`, "g"))) side.add(m[1]);
     }
   }
-  const own = ownCalls(calls);
   const firsts = some(first, MAX_SIDE), seconds = some(second, MAX_SIDE);
   const known = new Map<string, Set<string>>();
   const find = (value: string) => new Set([...text.matchAll(new RegExp(String.raw`([A-Za-z_]\w*)\s*\[\s*${literal(value)}\s*\]`, "g"))].map((m) => m[1]));
-  const called = (value: string) => !!own && new RegExp(String.raw`(?<![\w$])(?:${own})\s*\((?:[^()]*,)?\s*${literal(value)}\s*[,)]`).test(text);
+  const called = (value: string) => handsTo(literal(value), text, calls);
   const tables = (value: string) => known.get(value) ?? known.set(value, find(value)).get(value)!;
   for (const a of firsts) {
     for (const b of seconds) {
