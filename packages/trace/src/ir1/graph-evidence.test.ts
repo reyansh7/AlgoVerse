@@ -5,11 +5,11 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { recordsAreEdges, rowsAreNeighbours } from "./graph-evidence";
+import { Program, recordsAreEdges, rowsAreNeighbours } from "./graph-evidence";
 
 const src = (text: string) => text.trim().split("\n");
-const rows = (name: string, text: string, calls: string[] = []) => rowsAreNeighbours(new Set([name]), src(text), new Set(calls));
-const records = (name: string, text: string, calls: string[] = []) => recordsAreEdges(new Set([name]), src(text), new Set(calls));
+const rows = (name: string, text: string, calls: string[] = []) => rowsAreNeighbours(new Set([name]), new Program(src(text), new Set(calls)));
+const records = (name: string, text: string, calls: string[] = []) => recordsAreEdges(new Set([name]), new Program(src(text), new Set(calls)));
 
 /** name, the list, the source, the program's own functions */
 type Case = [string, string, string, string[]?];
@@ -46,6 +46,23 @@ freq[n] += 1
 buckets[c].append(n)
 for num in buckets[i]:
     res.append(num)`],
+  ["a loop name used again elsewhere", "groups", `
+for i in range(3):
+    print(len(groups[i]))
+for i in groups[g]:
+    score[i] += 1`],
+  ["buckets flattened under a loop name that picked them", "groups", `
+for i in range(3):
+    flat.extend(groups[i])
+for i in flat:
+    print(i)`],
+  ["offline queries answered from a prefix table", "ends", `
+for i in range(n):
+    for l in ends[i]:
+        ans[l] = pre[i] - pre[l]`],
+  ["a table only read at the index and the item", "ends", `
+for l in ends[i]:
+    best = best + pre[i] - pre[l]`],
 ];
 
 const NEIGHBOURS: Case[] = [
@@ -103,6 +120,29 @@ int u = cur[1];
 for (int[] e : adj.get(u)) {
 int to = e[0];
 pq.add(new int[]{cur[0] + e[1], to});`],
+  ["own calls inside max", "adj", `
+def height(u):
+    for v in adj[u]:
+        best = max(best, height(v) + 1)`, ["height"]],
+  ["own calls inside sum of a generator", "adj", `
+def count(u):
+    return 1 + sum(count(v) for v in adj[u])`, ["count"]],
+  ["an own call as a condition", "adj", `
+def dfs(u):
+    for v in adj[u]:
+        if (dfs(v)):
+            return True`, ["dfs"]],
+  ["a later argument after a nested call with commas", "adj", `
+def walk(depth, u):
+    for v in adj[u]:
+        walk(max(depth, 0), v)`, ["walk"]],
+  ["the far end of a C++ pair handed on", "adj", `
+void dfs(int u) {
+for (auto& p : adj[u]) dfs(p.first);`, ["dfs"]],
+  ["the far end of a Java array handed on", "adj", `
+void dfs(int u) {
+for (int[] e : adj.get(u)) {
+dfs(e[0]);`, ["dfs"]],
 ];
 
 const QUERIES: Case[] = [
@@ -148,6 +188,12 @@ for t in byday[today]:
 for l, r in queries:
     if s[l] == s[r]:
         hits += 1`],
+  ["a bound checked and nothing written", "queries", `
+for l, r in queries:
+    print(pre[l] + k <= pre[r])`],
+  ["cells marked from a list of coordinates", "cells", `
+for r, c in cells:
+    grid[r][c] = 1`],
   ["two checks that are never linked", "pairs", `
 for a, b in pairs:
     print(check(a), check(b))`, ["check"]],
@@ -201,6 +247,17 @@ for u, v, w in edges:
   ["colouring the far end", "edges", `
 for a, b in edges:
     colour[b] = 1 - colour[a]`],
+  ["a matrix filled both ways", "edges", `
+for a, b in edges:
+    g[a][b] = 1
+    g[b][a] = 1`],
+  ["a matrix closed over a middle vertex", "edges", `
+for u, v, w in edges:
+    d[u][v] = w
+for k in range(n):
+    for i in range(n):
+        for j in range(n):
+            d[i][j] = min(d[i][j], d[i][k] + d[k][j])`],
 ];
 
 for (const [what, list, text, calls] of BUCKETS) {
@@ -214,4 +271,19 @@ for (const [what, list, text, calls] of QUERIES) {
 }
 for (const [what, list, text, calls] of EDGES) {
   test(`records are edges: ${what}`, () => assert.equal(records(list, text, calls), true));
+}
+
+// A verdict must not turn on how the same thing is written.
+const header = /\bfor\s+([A-Za-z_]\w*)\s+in\b/g;
+const wrapped = (text: string, own: string[]) => own.reduce((t, f) => t.replace(new RegExp(`(?<![\\w$.])(?<!def )(?<!void )${f}\\(([^()\n]*)\\)(?!\\s*[:{])`, "g"), `max(0, ${f}($1))`), text);
+
+for (const [what, list, text, calls] of [...BUCKETS, ...NEIGHBOURS]) {
+  const is = NEIGHBOURS.some((c) => c[0] === what);
+  const bound = [...new Set([...text.matchAll(header)].map((m) => m[1]))];
+  if (bound.length) {
+    // The same letter picking rows in a loop of its own says nothing about this one.
+    const again = bound.map((v) => `\nfor ${v} in range(3):\n    print(len(${list}[${v}]))`).join("");
+    test(`same verdict with an unrelated loop reusing its names: ${what}`, () => assert.equal(rows(list, `${text.trim()}${again}`, calls), is));
+  }
+  if (calls && wrapped(text, calls) !== text) test(`same verdict with its calls inside max: ${what}`, () => assert.equal(rows(list, wrapped(text, calls), calls), is));
 }

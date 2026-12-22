@@ -16,7 +16,7 @@ const literal = (text: string) => text.replace(/[.[\]()*+?^$\\|{}]/g, "\\$&");
 
 // A recording can be handed to anyone: its names are text, never pattern, and its source cannot make
 // these searches run long. What is left out is evidence not found, so nothing is drawn on its account.
-const MAX_LINE = 400, MAX_TEXT = 100_000, MAX_NAMES = 32, MAX_VALUES = 64, MAX_SIDE = 16;
+const MAX_LINE = 400, MAX_TEXT = 100_000, MAX_NAMES = 32, MAX_VALUES = 64, MAX_SIDE = 16, MAX_CALLS = 2000, MAX_LINKS = 20_000;
 /** The source these searches read: one space where there were many, within the limits above. */
 function bounded(lines: string[]): string[] {
   const out: string[] = [];
@@ -30,6 +30,95 @@ function bounded(lines: string[]): string[] {
   }
   return out;
 }
+/** The names a `for` header binds, and what follows the header on its line; undefined for any other line. */
+function loopHeader(line: string): { names: string[]; rest: string; braced: boolean } | undefined {
+  const python = /^\s*(?:async\s+)?for\s+([\w ,()[\]*]{1,80}?)\s+in\s(.*)$/.exec(line);
+  if (python && !/^\s*for\s*\(.*[;{]/.test(line)) return { names: python[1].match(/[A-Za-z_]\w*/g) ?? [], rest: python[2], braced: false };
+  const open = /^[\s}]*for\s*\(/.exec(line);
+  if (!open) return undefined;
+  let depth = 1, i = open[0].length;
+  for (; i < line.length && depth; i++) depth += line[i] === "(" ? 1 : line[i] === ")" ? -1 : 0;
+  const inside = line.slice(open[0].length, depth ? i : i - 1);
+  const range = /(?<!:):(?!:)/.exec(inside);
+  const declared = range ? inside.slice(0, range.index) : inside.split(";")[0];
+  const bracket = /\[([\w ,&*]+)\]\s*$/.exec(declared);
+  const last = range
+    ? /(?<![\w$])([A-Za-z_]\w*)\s*$/.exec(declared)?.[1]
+    // `int i = 0` declares `i`; `i = 0` goes on using one from outside.
+    : /^\s*[\w:<>]+[\s&*]+([A-Za-z_]\w*)\s*=/.exec(declared)?.[1];
+  return { names: bracket ? bracket[1].match(/[A-Za-z_]\w*/g) ?? [] : last ? [last] : [], rest: line.slice(i), braced: true };
+}
+
+/**
+ * A loop's variable is its own name inside that loop: the same letter in another
+ * loop is another value. Each is renamed within its header and body, so that
+ * evidence about one never counts for the other.
+ */
+function inScope(source: string[]): string[] {
+  type Open = { renames: Map<string, string>; indent?: number; depth?: number; until?: "brace" | "statement" };
+  const open: Open[] = [];
+  let depth = 0, total = 0;
+  return source.map((raw, n) => {
+    if (raw.length > 4 * MAX_LINE || (total += raw.length) > 4 * MAX_TEXT) return "";
+    const indent = raw.length - raw.trimStart().length;
+    if (!raw.trim()) return raw;
+    while (open.length && open.at(-1)!.indent !== undefined && indent <= open.at(-1)!.indent!) open.pop();
+    const header = loopHeader(raw);
+    if (header?.names.length && open.length < MAX_SIDE) {
+      const renames = new Map(header.names.slice(0, 8).map((name) => [name, `${name}_at${n}`]));
+      if (!header.braced) open.push({ renames, indent });
+      else open.push({ renames, depth, until: header.rest.trimStart().startsWith("{") ? "brace" : header.rest.trim() ? "statement" : undefined });
+    }
+    let line = raw;
+    if (open.length) {
+      line = raw.replace(/(?<![\w$.]|->)[A-Za-z_]\w*/g, (name) => {
+        for (let i = open.length - 1; i >= 0; i--) { const to = open[i].renames.get(name); if (to) return to; }
+        return name;
+      });
+    }
+    for (const c of raw) depth += c === "{" ? 1 : c === "}" ? -1 : 0;
+    // A brace loop ends with its block, or with the one statement it has.
+    for (let top = open.at(-1); top && top.depth !== undefined; top = open.at(-1)) {
+      if (top.until === undefined) {
+        if (header && top === open.at(-1) && !header.rest.trim()) break; // its body starts on the next line
+        top.until = raw.trimStart().startsWith("{") ? "brace" : "statement";
+      }
+      const ended = top.until === "brace" ? depth <= top.depth && raw.includes("}") : depth <= top.depth && /[;}]\s*(?:\/\/.*)?$/.test(raw);
+      if (!ended) break;
+      open.pop();
+    }
+    return line;
+  });
+}
+
+/**
+ * What the searches below read: the lines that ran, with each loop's names its
+ * own, and the whole source, where definitions are. One per analysis, so what
+ * is read once is kept.
+ */
+export class Program {
+  readonly lines: string[];
+  readonly text: string;
+  readonly defined: string;
+  readonly params = new Map<string, string[]>();
+  private read?: ReturnType<typeof readLinks>;
+
+  constructor(source: string[], readonly calls: Set<string>, ran?: ReadonlySet<number>) {
+    const all = inScope(source);
+    this.lines = bounded(ran ? all.filter((_, i) => ran.has(i)) : all);
+    this.text = this.lines.join("\n");
+    this.defined = bounded(all).join("\n");
+  }
+
+  get links() {
+    return (this.read ??= readLinks(this.text, this.calls));
+  }
+
+  parameters(f: string): string[] {
+    return this.params.get(f) ?? this.params.set(f, parameters(f, this.defined)).get(f)!;
+  }
+}
+
 const some = (items: Iterable<string>, most: number) => [...new Set(items)].slice(0, most);
 /** `a|b`, each name matched as written; empty when there is no name to look for. */
 const oneOf = (names: Iterable<string>) => some([...names].filter((n) => n && n.length <= 100), MAX_NAMES).map(literal).join("|");
@@ -99,8 +188,22 @@ function parameters(f: string, defined: string): string[] {
 /** The calls of the program's own functions in `text`, with each one's arguments as written. */
 function ownCalls(text: string, own: Set<string>): { f: string; args: string[] }[] {
   const out: { f: string; args: string[] }[] = [];
-  for (const m of text.matchAll(/(?<![\w$])([A-Za-z_]\w*)\s*\(((?:[^()\n]|\([^()\n]*\)){0,200})\)/g)) {
-    if (own.has(m[1])) out.push({ f: m[1], args: m[2].split(",").map((a) => a.trim()) });
+  // Only the name and its bracket are consumed: a call inside another's arguments is found too.
+  for (const m of text.matchAll(/(?<![\w$])([A-Za-z_]\w*)\s*\(/g)) {
+    if (!own.has(m[1])) continue;
+    const args: string[] = [];
+    let depth = 0, from = m.index + m[0].length;
+    for (let i = from, end = Math.min(text.length, from + 200); i < end && text[i] !== "\n"; i++) {
+      const c = text[i];
+      if (c === "(" || c === "[" || c === "{") depth++;
+      else if (depth && (c === ")" || c === "]" || c === "}")) depth--;
+      else if (!depth && (c === "," || c === ")")) {
+        args.push(text.slice(from, i).trim());
+        from = i + 1;
+        if (c === ")") { out.push({ f: m[1], args }); break; }
+      }
+    }
+    if (out.length >= MAX_CALLS) break;
   }
   return out;
 }
@@ -127,40 +230,67 @@ function putOn(value: string, text: string): string[] {
   return some(out, MAX_SIDE);
 }
 
+/** The names under which a row is picked, beside each value read from that row. */
+function pickedWith(listed: string, lines: string[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const picked = new RegExp(String.raw`(?<![\w$])(?:${listed})\s*(?:\[\s*([A-Za-z_]\w*)\s*\]|(?:\.|->)\s*(?:get|at|getOrDefault|computeIfAbsent|setdefault)\s*\(\s*([A-Za-z_]\w*)\s*[),])`);
+  for (const line of lines) {
+    const index = picked.exec(line);
+    if (!index) continue;
+    const key = index[1] ?? index[2];
+    // Everything this line binds or appends is a value of that row.
+    for (const name of named(line.replace(index[0], " "))) (out.get(name) ?? out.set(name, new Set()).get(name)!).add(key);
+  }
+  return out;
+}
+
 /**
  * Whether a value taken from a row of the lists called `listed` leads back to
  * those rows: it picks a row (`adj[v]`), possibly after a work list or a call,
- * or it keys a table that the rows' own indexes key (`dist[u]`, `dist[v]`).
+ * or one table is keyed by it and by the index of its row, and written.
  */
-function leadsBack(values: Iterable<string>, names: Set<string>, listed: string, text: string, defined: string, own: Set<string>): boolean {
+function leadsBack(values: Iterable<string>, names: Set<string>, listed: string, program: Program): boolean {
+  const { text, calls: own } = program;
   const indexers = new Set<string>();
   const picks = new RegExp(String.raw`(?<![\w$])(?:${listed})\s*(?:\[\s*([A-Za-z_]\w*)${END}?\s*\]|(?:\.|->)\s*(?:get|at|getOrDefault|computeIfAbsent|setdefault)\s*\(\s*([A-Za-z_]\w*)${END}?\s*[),])`, "g");
   for (const m of text.matchAll(picks)) indexers.add(m[1] ?? m[2]);
   // A loop header's `for v in` is where a value comes from, not a use of it.
   const plain = text.replace(/\bfor\s+[\w, ()]+\s+in\b/g, "for");
-  const tables = (value: string) => {
-    const v = `${literal(value)}${END}?`;
-    const out: string[] = [];
-    const uses = new RegExp(String.raw`([A-Za-z_]\w*)\s*(?:\[\s*${v}\s*\]|(?:\.|->)\s*(?:get|getOrDefault|contains|containsKey|count|find|add|insert)\s*\(\s*${v}\s*[),])|(?<![\w$.])${v}\s+(?:not\s+)?in\s+([A-Za-z_]\w*)`, "g");
-    for (const m of plain.matchAll(uses)) { const t = m[1] ?? m[2]; if (!names.has(t)) out.push(t); }
-    return out;
+  const known = new Map<string, Map<string, boolean>>();
+  const tables = (key: string) => {
+    let used = known.get(key);
+    if (used) return used;
+    known.set(key, (used = new Map())); // table -> written there
+    const v = `${literal(key)}${END}?`;
+    const uses = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*(?:\[\s*${v}\s*\](\s*(?:[-+*/|&^]?=(?!=)|\+\+|--))?|(?:\.|->)\s*(get|getOrDefault|contains|containsKey|count|find|add|insert|put|merge)\s*\(\s*${v}\s*[),])|(?<![\w$.])${v}\s+(?:not\s+)?in\s+([A-Za-z_]\w*)`, "g");
+    for (const m of plain.matchAll(uses)) {
+      const t = m[1] ?? m[4];
+      if (!names.has(t)) used.set(t, used.get(t) || !!m[2] || /^(?:add|insert|put|merge)$/.test(m[3] ?? ""));
+    }
+    return used;
   };
-  const keyed = new Set(some(indexers, MAX_SIDE).flatMap(tables));
+  const rowsOf = pickedWith(listed, program.lines);
   const calls = ownCalls(text, own);
-  const params = new Map<string, string[]>();
-  const taking = (f: string) => params.get(f) ?? params.set(f, parameters(f, defined)).get(f)!;
   const followed = new Set<string>();
   const queue = some(values, MAX_VALUES), seen = new Set(queue);
+  // A value, and the row indexes it came with, while it is still the same value.
+  const from = new Map(queue.map((v) => [v, rowsOf.get(v)]));
   for (let i = 0; i < queue.length; i++) {
     const value = queue[i];
-    if (indexers.has(value) || tables(value).some((t) => keyed.has(t))) return true;
+    if (indexers.has(value)) return true;
+    const keys = from.get(value);
+    if (keys) {
+      const mine = tables(value);
+      if (mine.size && some(keys, MAX_SIDE).some((key) => [...tables(key)].some(([t, written]) => mine.has(t) && (written || mine.get(t))))) return true;
+    }
     const next: string[] = [];
+    const whole = new RegExp(String.raw`^&?${literal(value)}(?:\[\d\]|${END})?$`);
     for (const { f, args } of calls) {
-      const at = args.findIndex((a) => a === value);
-      if (at >= 0) next.push(taking(f)[at] ?? "");
+      const at = args.findIndex((a) => whole.test(a));
+      if (at >= 0) next.push(program.parameters(f)[at] ?? "");
     }
     for (const list of putOn(value, text)) next.push(...takenAs(list, text, followed));
-    for (const m of text.matchAll(new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}(?:\[\d\]|${END})?(?![\w\[.(])`, "g"))) next.push(m[1]);
+    for (const m of text.matchAll(new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}(?:\[\d\]|${END})?(?![\w\[.(])`, "g"))) { next.push(m[1]); if (keys) from.set(m[1], keys); }
     for (const name of next) if (name && !seen.has(name) && seen.size < MAX_VALUES) { seen.add(name); queue.push(name); }
   }
   return false;
@@ -182,16 +312,11 @@ function builtFromPairs(listed: string, lines: string[], text: string): boolean 
   return false;
 }
 
-/**
- * Whether `lines` (the executed source) use a value exchanged with a row of the
- * lists called `names` as a vertex. `calls` are the program's own functions, and
- * `source` the whole program, where their definitions are.
- */
-export function rowsAreNeighbours(names: Set<string>, lines: string[], calls: Set<string>, source: string[] = lines): boolean {
+/** Whether the program uses a value exchanged with a row of the lists called `names` as a vertex. */
+export function rowsAreNeighbours(names: Set<string>, program: Program): boolean {
   const listed = oneOf(names);
   if (!listed) return false;
-  lines = bounded(lines);
-  const text = lines.join("\n"), defined = bounded(source).join("\n");
+  const { lines, text } = program;
   const { all: values, read } = exchanged(names, lines);
   // A whole row put on a work list: stack.extend(adj[u]). What comes off it is a value of a row.
   const followed = new Set<string>();
@@ -204,7 +329,7 @@ export function rowsAreNeighbours(names: Set<string>, lines: string[], calls: Se
     const alias = new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}${END}?(?![\w\[.(])`, "g");
     for (const m of text.matchAll(alias)) values.add(m[1]);
   }
-  return leadsBack(values, names, listed, text, defined, calls);
+  return leadsBack(values, names, listed, program);
 }
 
 /**
@@ -212,10 +337,9 @@ export function rowsAreNeighbours(names: Set<string>, lines: string[], calls: Se
  * list (`u = q.pop()` … `adj[u]`). Rows that stay empty exchange no values, so
  * this is all that can tie them to a traversal.
  */
-export function rowsAreWalked(names: Set<string>, lines: string[]): boolean {
+export function rowsAreWalked(names: Set<string>, { text }: Program): boolean {
   const listed = oneOf(names);
   if (!listed) return false;
-  const text = bounded(lines).join("\n");
   const at = new RegExp(String.raw`(?<![\w$])(?:${listed})\s*(?:\[\s*([A-Za-z_]\w*)\s*\]|(?:\.|->)\s*(?:get|at)\s*\(\s*([A-Za-z_]\w*)\s*\))`, "g");
   return some([...text.matchAll(at)].map((m) => m[1] ?? m[2]), MAX_SIDE).some((index) => {
     return new RegExp(String.raw`(?<![\w$.])${index}(?![\w$])[^=\n;]*=(?!=)[^\n;]*(?:(?:\.|->)\s*(?:${TAKE})\b|\bheappop\b)`).test(text);
@@ -227,10 +351,10 @@ export function rowsAreWalked(names: Set<string>, lines: string[]): boolean {
  * are linked, as a parent and child, two ends of appended lists, two roots joined,
  * or a table's value at one worked out from its value at the other.
  */
-export function recordsAreEdges(names: Set<string>, lines: string[], calls: Set<string>, source: string[] = lines): boolean {
+export function recordsAreEdges(names: Set<string>, program: Program): boolean {
   const listed = oneOf(names);
   if (!listed) return false;
-  const text = bounded(lines).join("\n");
+  const { text, calls } = program;
   const over = String.raw`(?:enumerate\s*\(\s*)?(?<![\w$])(?:${listed})(?![\w$])`;
   const first = new Set<string>(), second = new Set<string>();
   const record = (name: string) => {
@@ -248,16 +372,15 @@ export function recordsAreEdges(names: Set<string>, lines: string[], calls: Set<
     }
   }
   // Inside a function handed both ends (`union(a, b)`), they go by its parameters' names.
-  const defined = bounded(source).join("\n");
   for (const { f, args } of ownCalls(text, calls).slice(0, MAX_VALUES)) {
     const a = args.findIndex((x) => first.has(x)), b = args.findIndex((x) => second.has(x));
     if (a < 0 || b < 0 || a === b) continue;
-    const params = parameters(f, defined);
+    const params = program.parameters(f);
     if (params[a]) first.add(params[a]);
     if (params[b]) second.add(params[b]);
   }
   const firsts = some(first, MAX_SIDE), seconds = some(second, MAX_SIDE);
-  const links = readLinks(text, calls);
+  const links = program.links;
   const tables = new Set<string>();
   for (const a of firsts) {
     for (const b of seconds) {
@@ -275,7 +398,7 @@ export function recordsAreEdges(names: Set<string>, lines: string[], calls: Set<
     }
   }
   // Appended one way only: an edge when the lists built this way are used as neighbour lists.
-  return some(tables, MAX_SIDE).some((t) => rowsAreNeighbours(new Set([t]), lines, calls, source));
+  return some(tables, MAX_SIDE).some((t) => rowsAreNeighbours(new Set([t]), program));
 }
 
 const key = (a: string, b: string) => `${a}\0${b}`;
@@ -289,16 +412,23 @@ function readLinks(text: string, own: Set<string>) {
   const appended = new Map<string, Set<string>>(); // [x].append(… y …) -> the tables
   const roots = new Map<string, { calls: Set<string>; names: Set<string> }>();
   const through = new Map<string, Set<string>>(); // a name worked out from t[x] -> the (t, x)
-  const add = <K>(map: Map<K, Set<string>>, at: K, value: string) => (map.get(at) ?? map.set(at, new Set()).get(at)!).add(value);
+  let links = 0; // past this many, the rest is evidence not found
+  const add = <K>(map: Map<K, Set<string>>, at: K, value: string) => {
+    const set = map.get(at) ?? map.set(at, new Set()).get(at)!;
+    if (set.size < MAX_VALUES && ++links <= MAX_LINKS) set.add(value);
+  };
   const works = /[-+*]|\bmin\b|\bmax\b/;
   const reads = (value: string) => [...value.matchAll(new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\[\s*(${ATOM})\s*\]`, "g"))];
   // One statement each; `a = find(x), b = find(y)` is two.
   const statements = text.split(/\n|;|(?<=\))\s*,\s*(?=[A-Za-z_]\w*\s*=(?!=))/);
   const calling = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\(\s*(${ATOM})\s*\)`, "g");
-  const appending = new RegExp(String.raw`([A-Za-z_]\w*)\s*(?:\[\s*(${ATOM})\s*\]|(?:\.|->)\s*(?:get|computeIfAbsent|setdefault)\s*\(\s*(${ATOM})\s*(?:,(?:[^()\n]|\([^()\n]*\)){0,80})?\))\s*(?:\.|->)\s*(?:${PUSH})\s*\(([^\n]{0,200})`, "g");
+  const appending = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*(?:\[\s*(${ATOM})\s*\]|(?:\.|->)\s*(?:get|computeIfAbsent|setdefault)\s*\(\s*(${ATOM})\s*(?:,(?:[^()\n]|\([^()\n]*\)){0,80})?\))\s*(?:\.|->)\s*(?:${PUSH})\s*\(([^\n]{0,200})`, "g");
   const writing = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\[\s*(${ATOM})\s*\]\s*([-+*/|&^]?)=(?!=)\s*(.*)`);
   const stores = new RegExp(String.raw`\[\s*(${ATOM}(?:\s*\(\s*${ATOM}\s*\))?)\s*\]\s*=(?!=)\s*(${ATOM}(?:\s*\(\s*${ATOM}\s*\))?)(?![\w\[(])`, "g");
-  const summed = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\[\s*(${ATOM})\s*\]\s*\+[^\n=]{0,60}?[<>]=?\s*([A-Za-z_]\w*)\s*\[\s*(${ATOM})\s*\]`, "g");
+  // `m[a][b]`: a matrix. One entry per record is a list of coordinates; an edge shows as
+  // `m[b][a]` stored too, or as one name standing for a row and for a column of it.
+  const cell = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\[\s*([A-Za-z_]\w*)\s*\]\s*\[\s*([A-Za-z_]\w*)\s*\](\s*=(?!=))?`, "g");
+  const cells = new Map<string, Set<string>>(), stores2 = new Set<string>(), rowOf = new Map<string, Set<string>>(), columnOf = new Map<string, Set<string>>();
   const naming = /(?<![\w$.\]])([A-Za-z_]\w*)\s*=(?!=)([^\n]{0,200})/g;
   const compact = (expr: string) => expr.replace(/\s+/g, "");
   for (const line of statements) {
@@ -306,7 +436,13 @@ function readLinks(text: string, own: Set<string>) {
     for (const m of line.matchAll(appending)) {
       for (const n of m[4].matchAll(new RegExp(String.raw`(?<![\w$.])(?=(${ATOM}))`, "g"))) add(appended, key(m[2] ?? m[3], n[1]), m[1]);
     }
-    for (const m of line.matchAll(summed)) if (m[1] === m[3]) worked.add(key(m[2], m[4]));
+    for (const [, t, a, b, store] of line.matchAll(cell)) {
+      add(rowOf, t, a);
+      add(columnOf, t, b);
+      if (!store) continue;
+      stores2.add(`${t}\0${a}\0${b}`);
+      add(cells, key(a, b), t);
+    }
     for (const m of line.matchAll(naming)) if (works.test(m[2])) for (const r of reads(m[2])) add(through, m[1], key(r[1], r[2]));
     const assigned = /^([^=]*?)(?<![<>!+\-*/|&^])=(?!=)(.*)$/.exec(line);
     for (const m of line.matchAll(calling)) {
@@ -326,6 +462,13 @@ function readLinks(text: string, own: Set<string>) {
     for (const from of (name && through.get(name)) || []) {
       const [t, x] = from.split("\0");
       if (t === table) worked.add(key(x, at));
+    }
+  }
+  for (const [ends, tablesOf] of cells) {
+    const [a, b] = ends.split("\0");
+    for (const t of tablesOf) {
+      const crosses = [...(rowOf.get(t) ?? [])].some((n) => columnOf.get(t)!.has(n));
+      if (stores2.has(`${t}\0${b}\0${a}`) || crosses) stored.add(ends);
     }
   }
   return { stored, worked, appended, roots };

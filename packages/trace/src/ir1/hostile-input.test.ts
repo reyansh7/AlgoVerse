@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { IrStream } from "./stream";
 import { discoverWindows, inclusiveWindows, walkedFields } from "./cursors";
-import { recordsAreEdges, rowsAreNeighbours, rowsAreWalked } from "./graph-evidence";
+import { Program, recordsAreEdges, rowsAreNeighbours, rowsAreWalked } from "./graph-evidence";
 import { IndexTreeEvidence } from "./index-tree";
 import { ScopeTracker } from "./engine/scope";
 import { apply, emptyState } from "./replay";
@@ -42,12 +42,13 @@ test("a recorded name is text in a graph pattern, never part of the pattern", ()
   for (const name of ["(", "[", "a)|(b", "(?:\\w+\\s?)+!"]) {
     quick(`the name ${name}`, 1000, () => {
       const names = new Set([name]);
-      rowsAreNeighbours(names, lines, new Set()); rowsAreWalked(names, lines); recordsAreEdges(names, lines, new Set());
+      const program = new Program(lines, new Set());
+      rowsAreNeighbours(names, program); rowsAreWalked(names, program); recordsAreEdges(names, program);
     });
   }
   // An honest name still finds its evidence, with a `$` in it too.
-  assert.equal(rowsAreNeighbours(new Set(["adj"]), lines, new Set()), true);
-  assert.equal(rowsAreNeighbours(new Set(["this$0"]), ["for v in this$0[u]:", "    seen[v] = seen[u]"], new Set()), true);
+  assert.equal(rowsAreNeighbours(new Set(["adj"]), new Program(lines, new Set())), true);
+  assert.equal(rowsAreNeighbours(new Set(["this$0"]), new Program(["for v in this$0[u]:", "    seen[v] = seen[u]"], new Set())), true);
 });
 
 test("graph evidence stays fast on long and repetitive source", () => {
@@ -59,8 +60,30 @@ test("graph evidence stays fast on long and repetitive source", () => {
   ];
   quick("graph evidence", 4000, () => {
     const names = new Set(["edges"]);
-    rowsAreNeighbours(names, hostile, new Set(["f"])); rowsAreWalked(names, hostile); recordsAreEdges(names, hostile, new Set(["f"]));
+    const program = new Program(hostile, new Set(["f"]));
+    rowsAreNeighbours(names, program); rowsAreWalked(names, program); recordsAreEdges(names, program);
   });
+});
+
+test("one name worked out many times and stored many times does not multiply", () => {
+  const source = [
+    "for a, b in edges:",
+    ...Array.from({ length: 2_500 }, (_, i) => `    v = t[a${i}] + 1`),
+    ...Array.from({ length: 2_500 }, (_, i) => `    t[b${i}] = v`),
+    ...Array.from({ length: 2_000 }, (_, i) => `    m[a][b${i}] = m[b${i}][a]`),
+  ];
+  quick("linked names", 4000, () => {
+    const program = new Program(source, new Set());
+    for (let i = 0; i < 40; i++) recordsAreEdges(new Set(["edges", `other${i}`]), program);
+  });
+});
+
+test("loop headers stay fast on long names and deep nesting", () => {
+  const source = [
+    ...Array.from({ length: 300 }, () => "for (auto " + "x".repeat(1_500) + " : y) {"),
+    ...Array.from({ length: 2_000 }, (_, i) => " ".repeat(Math.min(i, 1_000)) + `for i${i} in q[i${i}]:`),
+  ];
+  quick("loop scopes", 2000, () => rowsAreNeighbours(new Set(["q"]), new Program(source, new Set())));
 });
 
 test("the cursor searches stay fast on long lines and deep nesting", () => {
@@ -101,8 +124,8 @@ test("a list length the recording merely claims does not open ten million slots"
 
 test("the limits do not drop evidence from a program with many functions", () => {
   const calls = new Set([...Array.from({ length: 200 }, (_, i) => `helper${i}`), "count"]);
-  assert.equal(rowsAreNeighbours(new Set(["adj"]), ["def count(u):", "    for v in adj[u]:", "        count(v)"], calls), true);
-  assert.equal(recordsAreEdges(new Set(["edges"]), ["for a, b in edges:", "    parent[find(a)] = find(b)"], new Set([...calls, "find"])), true);
+  assert.equal(rowsAreNeighbours(new Set(["adj"]), new Program(["def count(u):", "    for v in adj[u]:", "        count(v)"], calls)), true);
+  assert.equal(recordsAreEdges(new Set(["edges"]), new Program(["for a, b in edges:", "    parent[find(a)] = find(b)"], new Set([...calls, "find"]))), true);
   // A call that is not one of the program's own functions is still no evidence.
-  assert.equal(rowsAreNeighbours(new Set(["adj"]), ["for v in adj[u]:", "    print(v)"], calls), false);
+  assert.equal(rowsAreNeighbours(new Set(["adj"]), new Program(["for v in adj[u]:", "    print(v)"], calls)), false);
 });

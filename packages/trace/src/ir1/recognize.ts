@@ -17,7 +17,7 @@
  * downgraded to "reconstructed" when a value was read from replayed state. No
  * op is ever stamped "observed".
  */
-import { recordsAreEdges, rowsAreNeighbours, rowsAreWalked } from "./graph-evidence";
+import { Program, recordsAreEdges, rowsAreNeighbours, rowsAreWalked } from "./graph-evidence";
 import type { IrStream } from "./stream";
 import { loopHeader } from "./engine/loops";
 import { IndexTreeEvidence, type IndexTree } from "./index-tree";
@@ -1456,7 +1456,7 @@ function classify(
   // What the program calls each object, and the source it ran: rows are neighbours only if used so.
   const calledBy = new Map<number, Set<string>>();
   const calls = new Set<string>();
-  const executed = new Set<string>();
+  const at = new Set<string>(); // "file:line" of every line that ran
   const callIt = (name: string, v: Value) => {
     if (!isRef(v)) return;
     (calledBy.get(v.oid) ?? calledBy.set(v.oid, new Set()).get(v.oid)!).add(name);
@@ -1464,13 +1464,20 @@ function classify(
   for (const e of events) {
     if (e.k === "var.set") callIt(e.name, e.v);
     else if (e.k === "frame.enter") { calls.add(e.fn.name); for (const a of e.args ?? []) callIt(a.name, a.v); }
-    else if (e.k === "line") executed.add(lineText(e.loc.f, e.loc.l) ?? "");
+    else if (e.k === "line") at.add(`${e.loc.f}:${e.loc.l}`);
   }
   for (const o of objs.values()) if (o.kind === "object") for (const [k, v] of o.entries) if (k.t === "str") callIt(k.v, v);
-  // A recording with no line stops cannot say which lines ran; its source is all there is.
   // The whole program, for the definitions of its functions: a C++ or Java signature is never executed.
-  const written = events.flatMap((e) => (e.k === "source" ? (e.text ?? "").split(/\r?\n/) : []));
-  if (!executed.size) for (const line of written) executed.add(line);
+  // A recording with no line stops cannot say which lines ran; its source is all there is.
+  const written: string[] = [];
+  const ran = new Set<number>();
+  for (const e of events) {
+    if (e.k !== "source") continue;
+    for (const line of (e.text ?? "").split(/\r?\n/)) written.push(line);
+    const first = written.length - (e.text ?? "").split(/\r?\n/).length;
+    for (let i = first; i < written.length; i++) if (at.has(`${e.fid}:${i - first + 1}`)) ran.add(i);
+  }
+  const program = new Program(written, calls, at.size ? ran : undefined);
   // An array of adjacency rows: position i holds the edges that leave i.
   // A row is a list of neighbour ids, or of pairs whose endpoint is an index of the same array.
   const adjacencyRows = (builtOnly: boolean): void => {
@@ -1499,7 +1506,7 @@ function classify(
         }
       }
       const ragged = new Set(lengths).size > 1;
-      if (edges >= 3 && hits / edges >= 0.5 && (pairs / edges >= 0.5 || ragged) && rowsAreNeighbours(calledBy.get(o.oid) ?? new Set(), [...executed], calls, written)) {
+      if (edges >= 3 && hits / edges >= 0.5 && (pairs / edges >= 0.5 || ragged) && rowsAreNeighbours(calledBy.get(o.oid) ?? new Set(), program)) {
         if (!best || edges > best.edges) best = { oid: o.oid, rows: rowOids, edges };
       }
     }
@@ -1526,7 +1533,7 @@ function classify(
     const n = Math.max(...ids) + 1;
     if (Math.min(...ids) < 0 || !writtenLists.some((w) => w.items.length === n)) continue;
     // Edges all have the same fields, and the program has to use two of them as ends.
-    if (new Set(recs.map((r) => vals(r!).length)).size > 1 || !recordsAreEdges(calledBy.get(o.oid) ?? new Set(), [...executed], calls, written)) continue;
+    if (new Set(recs.map((r) => vals(r!).length)).size > 1 || !recordsAreEdges(calledBy.get(o.oid) ?? new Set(), program)) continue;
     graphOids.push(o.oid);
     graphForm = "edge list";
     for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
@@ -1569,7 +1576,7 @@ function classify(
       if (!rows.every((r) => r && r.kind === "list" && r.items.length === 0 && !(mutsBy.get(r.oid) ?? []).length)) continue;
       if (!writtenLists.some((w) => w.oid !== o.oid && w.items.length === n && !w.items.some(isRef))) continue;
       // And the program reads one of these rows at a vertex it took: without that the three are unrelated.
-      if (!rowsAreWalked(calledBy.get(o.oid) ?? new Set(), [...executed])) continue;
+      if (!rowsAreWalked(calledBy.get(o.oid) ?? new Set(), program)) continue;
       const worklist = [...mutsBy].some(([id, ms]) => {
         const f = objs.get(id);
         if (!f || f.kind !== "list" || id === o.oid || f.items.some(isRef)) return false;
