@@ -818,7 +818,7 @@ export function recognize(stream: IrStream): Recognition {
   flush();
   for (const f of lineFacts) if (!branched.has(f.seq)) compares.push(f);
   const native = nativeRoles(events);
-  const found = classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin, native.heap, native.queue, native.lookup, events, heapCalls, native.set, lineText);
+  const found = classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin, native.heap, native.queue, native.lookup, events, heapCalls, native.set);
   // A list already known as something else (a heap, a graph's rows, a table) keeps that reading.
   const taken = new Set(found.structures.filter((s) => s.kind !== "array").flatMap((s) => s.oids));
   const trees = indexTrees.trees().filter((t) => !taken.has(t.oid) && !state.objects.get(t.oid)?.trunc);
@@ -1266,7 +1266,6 @@ function classify(
   recursion: number[], strIter: { seq: number }[], strRead: number[], selfRefAttrs: Map<string, Set<string>>, typeKey: (o?: ObjState) => string,
   touchedOids: Set<number>, rowJoin: Map<number, number>, nativeHeap: Set<number>, nativeQueue: Set<number>, nativeLookup: LookupFact[],
   events: IrEvent[], heapCalls: HeapNative[] = [], nativeSet: Set<number> = new Set(),
-  lineText: (fid?: number, l?: number) => string | null = () => null,
 ): Recognition {
   const structures: StructureLabel[] = [];
   const ops: SemanticOpV1[] = [];
