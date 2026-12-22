@@ -136,6 +136,8 @@ export function interpolate(a: Scene, b: Scene, tRaw: number): Frame {
         opacity: 1,
       };
       if (src.label !== undefined) m.label = src.label;
+      // A label placed under its bar stays the same distance under it while the bar moves.
+      if (src.labelY !== undefined) m.labelY = m.y + m.h + (src.labelY - src.y - src.h);
       if (src.sub !== undefined) m.sub = src.sub;
       if (src.arrow !== undefined) m.arrow = src.arrow;
       if (src.fs !== undefined) m.fs = src.fs;

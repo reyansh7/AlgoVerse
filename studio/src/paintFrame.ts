@@ -171,7 +171,7 @@ export function paintFrame(
       g.fillStyle = c0.text; g.font = `600 ${m.fs ?? 14}px ${pal.mono}`;
       const start = m.anchor === "start";
       g.textAlign = start ? "left" : "center";
-      g.fillText(m.label, start ? m.x + 12 : m.x + m.w / 2, m.kind === "bar" ? m.y - 8 : m.y + m.h / 2);
+      g.fillText(m.label, start ? m.x + 12 : m.x + m.w / 2, m.kind === "bar" ? m.labelY ?? m.y - 8 : m.y + m.h / 2);
     }
     g.globalAlpha = 1;
     return;
@@ -194,7 +194,7 @@ export function paintFrame(
       g.fillStyle = c0.text; g.font = `600 ${m.fs ?? 14}px ${pal.mono}`;
       const start = m.anchor === "start";
       g.textAlign = start ? "left" : "center";
-      g.fillText(m.label, start ? m.x + 12 : m.x + m.w / 2, m.kind === "bar" ? m.y - 8 : m.y + m.h / 2);
+      g.fillText(m.label, start ? m.x + 12 : m.x + m.w / 2, m.kind === "bar" ? m.labelY ?? m.y - 8 : m.y + m.h / 2);
       if (m.sub) { g.textAlign = "right"; g.fillStyle = pal.muted; g.font = `500 ${Math.max(10, (m.fs ?? 14) - 2)}px ${pal.mono}`; g.fillText(m.sub, m.x + m.w - 10, m.y + m.h / 2); }
     }
   }

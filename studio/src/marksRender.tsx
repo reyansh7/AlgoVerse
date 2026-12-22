@@ -95,7 +95,7 @@ function SvgMark({ m, marker }: { m: FrameMark; marker: string }) {
       <g className={cls} opacity={op} data-id={m.id} data-role={m.role} data-panel={m.panel} data-kind={m.kind}>
         {m.tip && <title>{m.tip}</title>}
         <rect x={m.x} y={m.y} width={Math.max(0, m.w)} height={Math.max(0, m.h)} rx={Math.max(0, Math.min(4, m.w / 3))} />
-        {m.label !== undefined && <text x={m.x + m.w / 2} y={m.y - 8} textAnchor="middle" fontSize={fs}>{m.label}</text>}
+        {m.label !== undefined && <text x={m.x + m.w / 2} y={m.labelY ?? m.y - 8} textAnchor="middle" fontSize={fs}>{m.label}</text>}
       </g>
     );
   }

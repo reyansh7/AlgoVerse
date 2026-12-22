@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { IrStream } from "./stream";
 import { analyse, engineOf } from "./semantics";
+import { interpolate } from "./engine/marks";
 
 function engineFor(name: string) {
   const stream = new IrStream();
@@ -136,4 +137,23 @@ test("the same name in two functions points only at the list that function index
     }
   }
   assert.ok(checked >= 8, `${checked} pointers seen`);
+});
+
+test("a hanging bar keeps its label under it while it moves between steps", () => {
+  const engine = engineFor("bars-signed");
+  let moving = 0;
+  for (let i = 1; i < engine.steps.length; i++) {
+    const a = engine.sceneAt(i - 1), b = engine.sceneAt(i);
+    for (const t of [0.25, 0.75]) {
+      for (const bar of interpolate(a, b, t).marks.filter((m) => m.kind === "bar")) {
+        const from = a.marks.find((m) => m.id === bar.id), to = b.marks.find((m) => m.id === bar.id);
+        if (!from || !to || (from.h === to.h && from.y === to.y)) continue;
+        // The nearer scene's label is under its bar, so the frame's is too.
+        if ((t < 0.5 ? from : to).labelY === undefined) continue;
+        assert.ok(bar.labelY! > bar.y + bar.h, `step ${i} t=${t}: ${bar.id}`);
+        moving++;
+      }
+    }
+  }
+  assert.ok(moving > 0, "no hanging bar moved");
 });
