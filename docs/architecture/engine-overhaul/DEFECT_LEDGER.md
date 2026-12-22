@@ -343,7 +343,7 @@ from two other slots of the same list, the same two every time, each child has o
 worked out before its parent, at least three slots are parents and at least one child is one. No name and
 no index formula is looked for (`index-tree.ts`). A node's span is shown only when the recursion passed
 `(a, m)` and `(m+1, b)`, or `(a, m)` and `(m, b)`, to the calls for its children. A link appears at the step
-that computed it. Tests: `index-tree.test.ts`, with Fibonacci, an ascending in-place
+that computed it. Tests: `index-tree.test.ts`, in Python, C++ and Java, with Fibonacci, an ascending in-place
 compaction, a halves copy, a bit count on `i // 2`, coin change, a heap and an inconsistent slot as
 lookalikes; removing any one of the three link rules fails them.
 

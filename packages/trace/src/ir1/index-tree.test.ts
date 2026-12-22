@@ -62,14 +62,14 @@ test("the drawing shows a link only from the step that computed it", () => {
   assert.ok(nodes.some((m) => m.label === "32"), JSON.stringify(nodes.map((m) => m.label)));
 });
 
-test("slots the run never wrote, past the tree, are counted instead of drawn", () => {
+test("slots the run never changed, past the tree, are counted instead of drawn", () => {
   const engine = engineOf(analyse(load("itree-recursive")))!;
   const last = engine.sceneAt(engine.steps.length - 1);
   const panel = last.panels.find((p) => p.title.startsWith("Tree in a list"))!;
   const cells = last.marks.filter((m) => m.panel === panel.id && m.id.endsWith("#row"));
   // The list has 24 slots; the tree ends at slot 13.
   assert.equal(cells.length, 14);
-  assert.ok(last.marks.some((m) => m.label === "+10 more slots, never written"), JSON.stringify(last.marks.filter((m) => m.panel === panel.id && m.kind === "text").map((m) => m.label)));
+  assert.ok(last.marks.some((m) => m.label === "+10 more slots, never changed"), JSON.stringify(last.marks.filter((m) => m.panel === panel.id && m.kind === "text").map((m) => m.label)));
 });
 
 test("a function building a list kept at module level", () => {
@@ -77,4 +77,30 @@ test("a function building a list kept at module level", () => {
   assert.equal(rest.length, 0);
   assert.deepEqual(links(tree), { 1: [2, 3], 2: [4, 5], 3: [6, 7] });
   assert.deepEqual(ranges(tree)[2], [0, 1]);
+});
+
+// Six values: node 1 spans 0–5, its children 0–2 and 3–5, down to the single values.
+const SIX = { 1: [2, 3], 2: [4, 5], 3: [6, 7], 4: [8, 9], 6: [12, 13] };
+
+test("C++: a member of the object, shifted indexes, and values that do not change", () => {
+  const [tree, ...rest] = trees("itree-cpp");
+  assert.equal(rest.length, 0);
+  assert.deepEqual(links(tree), SIX);
+  assert.deepEqual(ranges(tree)[1], [0, 5]);
+});
+
+test("Java: a static array and a statement over two lines", () => {
+  const [tree, ...rest] = trees("itree-java");
+  assert.equal(rest.length, 0);
+  assert.deepEqual(links(tree), SIX);
+  assert.deepEqual(ranges(tree)[3], [3, 5]);
+});
+
+test("a slot written and then set back to zero is not counted as never changed", () => {
+  const engine = engineOf(analyse(load("itree-cleared")))!;
+  const last = engine.sceneAt(engine.steps.length - 1);
+  const panel = last.panels.find((p) => p.title.startsWith("Tree in a list"))!;
+  // 24 slots, tree up to slot 7, slot 15 written twice: the 8 slots after it never changed.
+  assert.equal(last.marks.filter((m) => m.panel === panel.id && m.id.endsWith("#row")).length, 16);
+  assert.ok(last.marks.some((m) => m.label === "+8 more slots, never changed"), JSON.stringify(last.marks.filter((m) => m.panel === panel.id && m.kind === "text").map((m) => m.label)));
 });

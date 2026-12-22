@@ -534,16 +534,17 @@ export function recognize(stream: IrStream): Recognition {
     const source = stream.sources.get(fid);
     return source?.text ? { text: source.text, hash: python(fid) } : null;
   });
-  // What a name holds in one frame. A member may be named without `this.` in C++ and Java, and a Python
-  // function reads the module's names; neither is assumed when the frame has its own.
-  const holds = (fr: number, fid?: number) => (path: string) => {
+  // What a name holds in one frame: its own binding, else a member of its object (C++ and Java may leave
+  // `this.` out), else what the recording marks as global (a module name, a static field).
+  const globals: Record<string, Value> = {};
+  const holds = (fr: number) => (path: string) => {
     const ctx = { state, fr, reads: [] };
     const frame = state.frames.find((f) => f.fr === fr);
     const head = path.split(".")[0];
     let v = evalFull(path, ctx);
     if (!v && frame && !(head in frame.locals)) {
       if ("this" in frame.locals) v = evalFull(`this.${path}`, ctx);
-      else if (python(fid) && state.frames.length) v = evalFull(path, { state, fr: state.frames[0].fr, reads: [] });
+      if (!v && head in globals) v = evalFull(path, { state: { ...state, frames: [{ fr, name: "", locals: globals }] }, fr, reads: [] });
     }
     return v?.kind === "num" ? { num: v.v } : v?.kind === "ref" ? { oid: v.oid } : null;
   };
@@ -557,7 +558,7 @@ export function recognize(stream: IrStream): Recognition {
         const onStack = state.frames.some((f) => fnKey.get(f.fr) === key && !f.suspended);
         if (onStack) recursion.push(e.seq);
         derived.set(e.fr, new Set());
-        indexTrees.enter(e);
+        indexTrees.enter(e, state.frames.filter((f) => !f.suspended).at(-1)?.fr);
         break;
       }
       case "frame.exit": {
@@ -567,6 +568,7 @@ export function recognize(stream: IrStream): Recognition {
         break;
       }
       case "var.set": {
+        if (e.scope === "global") globals[e.name] = e.v;
         if (e.fr === undefined) break;
         const d = derived.get(e.fr) ?? new Set<string>();
         derived.set(e.fr, d);
@@ -699,7 +701,7 @@ export function recognize(stream: IrStream): Recognition {
       }
       case "line": {
         lastLine.set(e.fr, { line: e.loc.l, seq: e.seq });
-        if (e.fr !== undefined) indexTrees.line(e, state, holds(e.fr, e.loc.f));
+        if (e.fr !== undefined) indexTrees.line(e, state, holds(e.fr));
         let text = lineText(e.loc.f, e.loc.l);
         if (text) {
           // A debugger often reports only the first line of a compound condition.

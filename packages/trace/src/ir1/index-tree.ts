@@ -124,15 +124,17 @@ export class IndexTreeEvidence {
 
   constructor(private readonly text: (fid: number) => { text: string; hash: boolean } | null) {}
 
-  enter(e: IrEvent & { k: "frame.enter" }): void {
+  /** `caller` is the frame running when this one was entered, for recordings that do not name it. */
+  enter(e: IrEvent & { k: "frame.enter" }, caller: number | undefined): void {
     const args = new Map<string, number>();
     for (const a of e.args ?? []) {
       const n = a.v.t === "int" ? numeric(a.v) : null;
       if (n !== null) args.set(a.name, n);
     }
     const fn = `${e.fn.fid ?? 0}:${e.fn.line ?? 0}:${e.fn.qualname ?? e.fn.name}`;
-    this.calls.set(e.fr!, { fn, parent: e.parent, args });
-    if (e.parent !== undefined) (this.kids.get(e.parent) ?? this.kids.set(e.parent, []).get(e.parent)!).push(e.fr!);
+    const parent = e.parent ?? caller;
+    this.calls.set(e.fr!, { fn, parent, args });
+    if (parent !== undefined) (this.kids.get(parent) ?? this.kids.set(parent, []).get(parent)!).push(e.fr!);
   }
 
   /** `lookup` gives what a name or dotted path holds in the running frame: a number, or an object. */

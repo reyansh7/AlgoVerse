@@ -398,12 +398,15 @@ export function layoutForest(ctx: Ctx, oid: number, box: Box): Mark[] {
   return out.concat(layoutRow({ ...ctx, ids: new Map([[oid, ids.map((id) => `${id}#row`)]]) }, oid, { x: box.x, y: rowY, w: box.w, h: 60 }, {}));
 }
 
+/** What a slot holds before anything is put in it. */
+export const emptySlot = (v: Value): boolean => v.t === "none" || (v.t === "bool" && !v.v) || numeric(v) === 0;
+
 /**
  * A tree the run kept in a list: each node is a slot of the list, holding that slot's value, and a link
  * appears once the run has computed the parent from its children. Under a node is its span, where the
  * recursion stated one, or else its slot number. The list stays underneath.
  */
-export function layoutIndexTree(ctx: Ctx, oid: number, box: Box, tree: IndexTree, seq: number, written = -1): Mark[] {
+export function layoutIndexTree(ctx: Ctx, oid: number, box: Box, tree: IndexTree, seq: number, changed = -1): Mark[] {
   const o = ctx.state.objects.get(oid);
   const all = o?.items ?? [];
   const ids = itemIds(ctx, oid, all.length);
@@ -489,13 +492,12 @@ export function layoutIndexTree(ctx: Ctx, oid: number, box: Box, tree: IndexTree
   }
   if (from !== undefined && (up.has(from) || cut || roots.length > 1)) out.push({ id: `deeper:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 6, y: box.y + box.h - 4, w: 0, h: 0, label: `the part under slot ${from}; the rest is in the list`, role: "muted", fs: 11, anchor: "end" });
   const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + deepest * rowH + 30);
-  // The list stops after the last slot that is in the tree, was ever written, or holds something.
-  const empty = (v: Value) => v.t === "none" || (v.t === "bool" && !v.v) || numeric(v) === 0;
+  // The list stops after the last slot that is in the tree, was ever changed, or holds something.
   let count = all.length;
-  const last = Math.max(written, ...tree.children.keys(), ...up.keys());
-  while (count > last + 1 && empty(all[count - 1])) count--;
+  const last = Math.max(changed, ...tree.children.keys(), ...up.keys());
+  while (count > last + 1 && emptySlot(all[count - 1])) count--;
   if (all.length - count < 4) count = all.length;
-  else out.push({ id: `unused:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 6, y: box.y + box.h - 4, w: 0, h: 0, label: `+${all.length - count} more slots, never written`, role: "muted", fs: 11, anchor: "start" });
+  else out.push({ id: `unused:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 6, y: box.y + box.h - 4, w: 0, h: 0, label: `+${all.length - count} more slots, never changed`, role: "muted", fs: 11, anchor: "start" });
   return out.concat(layoutRow({ ...ctx, ids: new Map([[oid, ids.map((id) => `${id}#row`)]]) }, oid, { x: box.x, y: rowY, w: box.w, h: 60 }, { count }));
 }
 

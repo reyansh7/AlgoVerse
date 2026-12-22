@@ -35,7 +35,7 @@ import { ScopeTracker, type Scope } from "./scope";
 import type { IndexTree } from "../index-tree";
 import { absorb, finishNote, snapLive, type LiveBind, type PendingChange, type StepNote, type StepRead } from "./note";
 import {
-  adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, barBottom, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList, layoutIndexTree,
+  adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, barBottom, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList, layoutIndexTree, emptySlot,
   intValue, nodeLabel, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, mutualSlots, nodeSlots, packStage, pointerSlots, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
@@ -243,8 +243,8 @@ export class Engine {
   /** Lowest and highest value each list ever held, zero included: the bar scale. */
   private range = new Map<number, [number, number]>();
   private matrixCells = new Map<number, number>();
-  /** for a list drawn as a tree: the highest slot the run ever wrote */
-  private written = new Map<number, number>();
+  /** for a list drawn as a tree: the highest slot the run ever changed or filled */
+  private changed = new Map<number, number>();
   private sourceLines = new Map<number, string[]>();
   private rowOf = new Map<number, [number, number]>();
   /** int variables that index a drawn sequence: used inside a subscript in the executed source AND in range (evidence, never names) */
@@ -947,7 +947,13 @@ export class Engine {
           if (vals.length >= 3) { if (heapOk(vals, 0)) votes[0]++; if (heapOk(vals, 1)) votes[1]++; }
           heapVotes.set(oid, votes);
         }
-        if (spec?.tree && e.k === "obj.mut" && typeof e.key === "number") this.written.set(oid, Math.max(this.written.get(oid) ?? 0, e.key));
+        if (spec?.tree) {
+          // A write names its slot. A list recorded whole (a C++ vector) shows its changes as what it holds.
+          const slot = e.k === "obj.mut" ? e.path?.[0] : undefined;
+          let top = typeof slot === "number" ? slot : -1;
+          if (top < 0) { const items = state.objects.get(oid)?.items ?? []; top = items.length - 1; while (top >= 0 && emptySlot(items[top])) top--; }
+          this.changed.set(oid, Math.max(this.changed.get(oid) ?? -1, top));
+        }
         if (spec && (spec.kind === "array" || spec.kind === "stack" || spec.kind === "queue")) {
           const items = state.objects.get(oid)?.items ?? [];
           for (const v of items) {
@@ -2041,7 +2047,7 @@ export class Engine {
       const ctx: Ctx = { state, ids, hl, panel: p.id };
       let note: string | undefined;
       switch (p.kind) {
-        case "array": marks.push(...(p.tree ? layoutIndexTree(ctx, oid, box, p.tree, step.seq, this.written.get(oid)) : p.links ? layoutForest(ctx, oid, box) : p.bars ? layoutBars(ctx, oid, box, ...(this.range.get(oid) ?? [0, 1])) : layoutRow(ctx, oid, box))); break;
+        case "array": marks.push(...(p.tree ? layoutIndexTree(ctx, oid, box, p.tree, step.seq, this.changed.get(oid)) : p.links ? layoutForest(ctx, oid, box) : p.bars ? layoutBars(ctx, oid, box, ...(this.range.get(oid) ?? [0, 1])) : layoutRow(ctx, oid, box))); break;
         case "queue": marks.push(...layoutRow(ctx, oid, box, { ends: ["front", "back"] })); break;
         case "stack": marks.push(...layoutStack(ctx, oid, box, this.frontStacks.has(oid))); break;
         case "heap": {
