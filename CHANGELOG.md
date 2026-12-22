@@ -28,7 +28,7 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
   its type, not by its first number.
 - C++: a pair held by a map or set is recorded; a one-line loop that releases only part of each element is
   no longer said to release them all.
-- A C++ or Python recording's live link gives up on a stalled hub after one quiet period, not two.
+- The live link to Studio gives up on a stalled hub after one quiet period, not two.
 - C++: a `for` loop written on one line over a range (`for (int x : v) t += x;`) now records every
   value of its variable. It was never recorded, and the recording still said complete.
 - C++: a variable declared inside the body of a one-line loop is a declared gap, not a stale value.
