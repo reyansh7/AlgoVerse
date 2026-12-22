@@ -99,6 +99,8 @@ _WRITTEN = re.compile(
 
 
 _ALLOCATES = re.compile(r"\bnew\b|\b(?:m|c|re)alloc\s*\(")
+# Calls that allocate with no ``new`` in the program's own source: released addresses may be reused by them too.
+_LIBRARY_ALLOCATES = re.compile(r"\b(?:make_unique|make_shared|allocate_shared|allocate)\b|\bstrn?dup\s*\(")
 _STARTS_THREADS = re.compile(r"\bstd::(?:j?thread|async)\b|\b(?:pthread_create|CreateThread|_beginthread(?:ex)?)\b|execution::par")
 # ``p = new T``, ``p = new T[n]``, ``p = (T*)malloc(size)``: where the block's
 # address lands, and what says how large it is.
@@ -3799,7 +3801,7 @@ def trace_native(
             if in_user and top_user is not None:
                 text = source_line(top_user).strip()
                 if lang in {"c", "cpp"}:
-                    if _ALLOCATES.search(text):
+                    if _ALLOCATES.search(text) or _LIBRARY_ALLOCATES.search(text):
                         graph.allocating()
                         here = int(loc_of(top_user).get("l") or 0)
                         fr_here = frames_open.get(last_user_stack[0], 0) if last_user_stack else 0

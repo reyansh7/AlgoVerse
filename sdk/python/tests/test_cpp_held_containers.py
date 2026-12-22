@@ -51,6 +51,27 @@ int main() {
 """
 
 
+# The same, with no ``new`` in the source for the second vector.
+REMADE = """#include <cstdio>
+#include <deque>
+#include <memory>
+#include <vector>
+using namespace std;
+int main() {
+    deque<vector<int>*> keep;
+    vector<int>* a = new vector<int>(3, 1);
+    keep.push_back(a);
+    keep.pop_back();
+    delete a;
+    auto b = make_unique<vector<int>>(1, 7);
+    keep.push_back(b.get());
+    int seen = keep[0]->size();
+    printf("%d\\n", seen);
+    return 0;
+}
+"""
+
+
 def _refs(events: list[dict[str, Any]], name: str) -> list[int]:
     return [e["v"]["oid"] for e in events if e["k"] == "var.set" and e["name"] == name and e["v"].get("t") == "ref"]
 
@@ -73,6 +94,12 @@ def test_a_new_container_in_deleted_memory_is_a_new_object(tmp_path):
     held = _held(events, "keep")
     assert len(held) >= 2 and held[0] != held[-1], (held, [e for e in events if e["k"].startswith("obj.")])
     assert _final(events)["keep"] == [[7]]
+
+
+@needs_cxx
+def test_memory_reused_without_new_in_the_source_is_not_shown_as_the_old_object(tmp_path):
+    events = _record(tmp_path, REMADE)
+    assert _final(events)["keep"] == [[7]], [e for e in events if e["k"].startswith("obj.")]
 
 
 @needs_cxx
