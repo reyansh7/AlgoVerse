@@ -8,8 +8,27 @@ Versions before 0.2.0 were not published to PyPI.
 
 The second beta. `0.2.0b1` stays as published; this version never reuses its number or its tag.
 
+### Added
+
+- Studio: Overview playback. A recording of more than 80 steps opens as cards, one call or loop pass each;
+  a card opens into its parts, down to single steps. Every recorded step is still played and can be reached.
+- A tree the program keeps in a list (a segment tree, for one) is drawn as a tree when the run shows the
+  parents being worked out from their children; node spans appear when the recursion's arguments state them.
+- Narration says which list and slot is read or written, names a list held in a field, and tells calls and
+  returns of the program's own functions, with or without a call-stack panel.
+
 ### Fixed
 
+- Drawings that stated something false: a list of queries shown as a graph; negative values drawn as
+  positive bars; a pointer under a slot it does not index; a doubly linked list drawn backwards; a change
+  chip comparing two different calls' variables; a C++ character stack shown "empty"; a container reached
+  by pointer showing a deleted one's contents.
+- Every change to the drawing has a step on the line that made it; a return value is told once; a link
+  says which field changed; a recursive call's frame shows the node it is on; a plain object is named by
+  its type, not by its first number.
+- C++: a pair held by a map or set is recorded; a one-line loop that releases only part of each element is
+  no longer said to release them all.
+- A C++ or Python recording's live link gives up on a stalled hub after one quiet period, not two.
 - C++: a `for` loop written on one line over a range (`for (int x : v) t += x;`) now records every
   value of its variable. It was never recorded, and the recording still said complete.
 - C++: a variable declared inside the body of a one-line loop is a declared gap, not a stale value.
