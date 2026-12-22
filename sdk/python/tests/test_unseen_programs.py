@@ -93,3 +93,17 @@ def test_a_difference_report_carries_no_environment_from_a_crash_log(tmp_path):
     assert "do-not-publish" not in text and "someone" not in text and "/opt/private" not in text, text
     assert str(tmp_path) not in report["crash_log"] + report["traced"]["stderr"], text
     assert report["traced"]["exit"] == 134 and report["untraced"]["stdout"] == "1\n"
+
+
+@pytest.mark.parametrize("fail_at", ["native", "trace"])
+def test_a_failure_line_in_the_report_names_no_local_folder(fail_at, tmp_path, monkeypatch):
+    """Compiler and tracer messages carry paths, and the failure line is in the same uploaded report."""
+    home = str(Path.home())
+    if fail_at == "native":
+        monkeypatch.setattr(bench, "native", lambda *a: (_ for _ in ()).throw(RuntimeError(f"{home}/tools/javac failed on {bench.REPO}")))
+    else:  # the traced run ends without writing a trace
+        monkeypatch.setattr(bench, "native", lambda *a: (0, b"", b"", 0.1))
+        monkeypatch.setattr(bench, "run", lambda *a, **k: (0, b"", f"algoverse: cannot read {home}/x in {bench.REPO}\n".encode(), 0.1))
+    report = json.dumps(bench.check("py", "p", "pass\n", "", {}))
+    assert home not in report and str(bench.REPO) not in report, report
+    assert "<home>" in report and "<repo>" in report, report

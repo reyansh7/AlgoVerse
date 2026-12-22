@@ -198,22 +198,25 @@ def invariants(events):
     return f"frames never exited: {stack}" if stack else None
 
 
+def shareable(text: str, work: Path) -> str:
+    """``text`` with this machine's folders named rather than spelled out: the report is committed or uploaded."""
+    for real, name in ((str(work), "<work>"), (str(REPO), "<repo>"), (str(Path.home()), "<home>")):
+        for spelled in (real, real.replace("\\", "/"), real.replace("\\", "\\\\")):
+            text = text.replace(spelled, name)
+    return text
+
+
 def differed(work: Path, untraced, traced) -> dict:
     """What a report may say about a program that behaved differently. It is committed or uploaded, so the
     machine's own folders are not written into it, and of a JVM crash log only the ``#`` header naming the
     fault: below it the log lists the environment, the command line and the machine."""
 
-    def shown(text: str) -> str:
-        for real, name in ((str(work), "<work>"), (str(REPO), "<repo>"), (str(Path.home()), "<home>")):
-            text = text.replace(real, name).replace(real.replace("\\", "/"), name)
-        return text
-
     def side(code, out, err) -> dict:
-        return {"exit": code, "stdout": shown(out.decode(errors="replace"))[-4000:], "stderr": shown(err.decode(errors="replace"))[-4000:]}
+        return {"exit": code, "stdout": shareable(out.decode(errors="replace"), work)[-4000:], "stderr": shareable(err.decode(errors="replace"), work)[-4000:]}
 
     crash = next(work.glob("hs_err*"), None)
     header = "\n".join(line for line in crash.read_text(errors="replace").splitlines() if line.startswith("#")) if crash else ""
-    return {"untraced": side(*untraced), "traced": side(*traced), "crash_log": shown(header)[:6000] or None}
+    return {"untraced": side(*untraced), "traced": side(*traced), "crash_log": shareable(header, work)[:6000] or None}
 
 
 def check(lang, name, source, stdin, env):
@@ -225,7 +228,7 @@ def check(lang, name, source, stdin, env):
         try:
             code, out, err, result["native_s"] = native(lang, work, file, stdin)
         except Exception as exc:  # noqa: BLE001 - a broken benchmark program is reported, not hidden
-            result["fail"].append(f"native: {exc}")
+            result["fail"].append(shareable(f"native: {exc}", work))
             return result
         tcode, tout, terr, result["traced_s"] = run(
             [sys.executable, "-m", "algoverse", "run", "--no-open", "--save", "t.avtrace", file], work, stdin, 240, env)
@@ -247,7 +250,7 @@ def check(lang, name, source, stdin, env):
                     shutil.copy(crash, Path(env["BENCH_KEEP"]) / f"{lang}_{name}.{crash.name}")
         trace = work / "t.avtrace"
         if not trace.is_file():
-            result["fail"].append("no trace: " + terr.decode(errors="replace")[-300:])
+            result["fail"].append("no trace: " + shareable(terr.decode(errors="replace"), work)[-300:])
             return result
         events = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
         result["events"] = len(events)
