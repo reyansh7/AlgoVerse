@@ -33,8 +33,6 @@ function bounded(lines: string[]): string[] {
 const some = (items: Iterable<string>, most: number) => [...new Set(items)].slice(0, most);
 /** `a|b`, each name matched as written; empty when there is no name to look for. */
 const oneOf = (names: Iterable<string>) => some([...names].filter((n) => n && n.length <= 100), MAX_NAMES).map(literal).join("|");
-/** Whether the work list `name` is later taken from. */
-const takenFrom = (name: string, text: string) => new RegExp(String.raw`(?<![\w$])${name}\s*(?:\.|->)\s*(?:${TAKE})\b`).test(text);
 
 /** One row of any of the lists: `adj[u]`, `self.adj[u]`, `graph.get(u)`, `graph.getOrDefault(u, none)`. */
 function row(names: string): string {
