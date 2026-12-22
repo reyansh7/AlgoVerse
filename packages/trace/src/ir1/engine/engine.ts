@@ -784,7 +784,7 @@ export class Engine {
             const collapse = !!cs && depth === CAP_FRAMES + 1;
             // Highlight the call site (the caller's current line), not the callee's `def`.
             // A top-level entry has no caller, so the function's own line still stands.
-            const caller = before.frames[before.frames.length - 1];
+            const caller = running(before);
             const callFid = caller ? caller.fid : (e.fn.fid ?? loc?.f);
             const callLine = caller ? caller.line : (e.fn.line ?? loc?.l);
             push({ seq: e.seq, primitive: collapse ? "collapse" : "frame-enter", label: collapse ? "Collapse" : "Call", sentence: `Call ${e.fn.name}(${args})${collapse ? " — older frames fold away" : ""}`,
@@ -1700,7 +1700,7 @@ export class Engine {
     const exiting = e.k === "frame.exit" ? before.frames.find((f) => f.fr === e.fr)?.locals : undefined;
     const leavingAt = e.k === "frame.exit"
       ? (() => {
-          const f = before.frames.find((x) => x.fr === e.fr) ?? before.frames[before.frames.length - 1];
+          const f = before.frames.find((x) => x.fr === e.fr) ?? running(before);
           return f && f.fid !== undefined && f.line !== undefined ? { f: f.fid, l: f.line } : undefined;
         })()
       : undefined;
@@ -2077,7 +2077,7 @@ export class Engine {
         panels.push({ id: p.id, kind: drawnKind, title: drawnKind === "array" && p.kind === "heap" ? "List" : p.title, x: 0, y: 0, w: 0, h: 0, hidden: true });
         continue;
       }
-      const caption = raw ? Object.entries(state.frames.at(-1)?.locals ?? {}).find(([, v]) => refOid(v) === p.oids[0] && v.t === "ref")?.[0] : p.caption;
+      const caption = raw ? Object.entries(running(state)?.locals ?? {}).find(([, v]) => refOid(v) === p.oids[0] && v.t === "ref")?.[0] : p.caption;
       const title = caption ? `${p.title} · ${caption}` : p.title;
       const drawnTitle = drawnKind === "array" && p.kind === "heap" ? "List" : title;
       if (box.h <= 40) {

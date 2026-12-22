@@ -397,3 +397,18 @@ test("a pointer goes under a list it subscripts itself, not another object's lis
   }
   assert.ok(placed.size >= 1, "the premise: i is shown");
 });
+
+test("a generator resumed inside another function is the frame running while it runs", () => {
+  const stream = new IrStream();
+  stream.pushText(readFileSync(new URL("../../fixtures/regress/passed-gen.avtrace", import.meta.url), "utf8"));
+  const engine = engineOf(analyse(stream))!;
+  const changes = engine.steps.flatMap((s) => s.note?.changes ?? []);
+  const said = changes.map((c) => `${c.name}: ${c.prev} → ${c.next}`).join(" | ");
+  // Its own names change while it runs, with `take` below it.
+  assert.equal(changes.filter((c) => c.name === "v").length, 3, said);
+  assert.equal(changes.filter((c) => c.name === "i").length, 3, said);
+  // `next(g)` is called from take's line: the call is shown there, not on the generator's.
+  const source = [...stream.sources.values()][0].text!.split("\n");
+  const calls = engine.steps.filter((s) => /^Call numbers\b/.test(s.sentence));
+  for (const s of calls) assert.match(source[s.line! - 1] ?? "", /next\(g\)/, `${s.sentence} on line ${s.line}`);
+});

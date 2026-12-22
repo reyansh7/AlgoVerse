@@ -255,8 +255,13 @@ export function apply(s: State, e: IrEvent): void {
       break;
     }
     case "frame.resume": {
-      const f = s.frames.find((x) => x.fr === e.fr);
-      if (f) f.suspended = false;
+      // Resumed by whoever asked for the next value: it now runs on top of them.
+      const i = s.frames.findIndex((x) => x.fr === e.fr);
+      if (i >= 0) {
+        const [f] = s.frames.splice(i, 1);
+        f.suspended = false;
+        s.frames.push(f);
+      }
       break;
     }
     case "line": {
