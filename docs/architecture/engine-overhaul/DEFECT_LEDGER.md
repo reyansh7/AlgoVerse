@@ -263,3 +263,41 @@ Coverage on the 116 recordings both have: complete 98 before, 113 now, none lost
 Local runs on the final source (Windows, 2026-12-22): Python 1070 passed, 9 skipped, 6 expected failures, 1 deselected; the deselected GDB load-failure test passes on its own with the toolchain GDB (`PATH` here has GDB 7.6.1). Engine 599/599. Studio type check and 334 tests. Java unseen 44/44. Browser suite 51 passed, 2 skipped, 1 failed (`latency.spec.ts`, above). Recorded playback in both motions passes on 15 recordings. CI results belong to the pushed commit and are not recorded here.
 
 After the fixes for `f0d213c` (same machine): the Python tests that import the recorder, the hub or live Studio, 553 passed, 3 skipped, 135 subtests (the other Python tests were not rerun locally; CI runs the whole suite); the three live-delivery tests; `latency.spec.ts` on `sort_heavy.py` five times in a row (15 runs), all passed. Engine and Studio sources are unchanged since the runs above.
+
+### CodeRabbit review of PR #6 (2026-12-22)
+
+Each finding was checked against the current code. "Fixed" rows were reproduced by a test that failed first,
+except where the row says otherwise.
+
+| Finding | Disposition |
+|---|---|
+| A list-backed graph dropped vertex 0 and its edges in states before the end | fixed (`coderabbit-regressions.test.ts`) |
+| A start vertex queued before its flag was raised never read as visited | fixed (fixture `causal-queue-first`) |
+| Vertex names containing `>` were split | fixed |
+| A narrow row drew three cells past its panel | fixed |
+| A deep tree could show a subtree without the active node | fixed |
+| A long string's note said "first 64 drawn" after the window had moved | fixed |
+| A C++ string growing past the 200-character capture was not a write | fixed |
+| Empty rows, a table and an unrelated work list were a graph | fixed: a row must be read at a vertex taken from a work list (fixture `unrelated-rows`) |
+| The work-list check rescanned every event for every list | fixed: snapshots are gathered once. No test: the result is unchanged |
+| A write past the captured items of a very long list was dropped | fixed, bounded at ten million |
+| A container reached by pointer kept its identity after `delete` and reuse | fixed (`test_cpp_held_containers.py`) |
+| A pointer to a named container made a second object | fixed for containers read through this path (see the limitations below) |
+| A failed reread of a container showed what it held before, with no gap | fixed: opaque, with a gap |
+| `for (p : v) delete p->next;` marked every element of `v` released | fixed: said to be untracked; same for the counted loop |
+| Pairs in maps and sets were opaque with a gap | fixed: the same text as in a sequence |
+| The live link could be waited on for twice the stall window | fixed |
+| The pair assertion accepted the old value | tightened; it passed as it was |
+| The default step-budget test inherited `ALGOVERSE_MAX_STEPS` | fixed |
+| The two-thread Java test ordered threads by sleeping | it now waits for the lock to be held and for the main thread to block |
+| Recorded playback accepted marks half outside the drawing, ignored their height, and accepted a scene not yet fetched | tightened |
+| The benchmark report carried a JVM crash log, environment included | fixed: header only; `--keep` keeps the whole log locally |
+| CHECKLIST said three graphs were unrecognised; the ledger says fixed | CHECKLIST corrected |
+| WORKLOAD_TIERS did not say that windows stop at 64 items and 24 rows and columns | corrected |
+
+Limitations found while checking these, not fixed:
+
+- A container owned by a smart pointer is freed with no `delete` in the source, so a new one at the same
+  address keeps the old object's id. Its contents are correct.
+- A `vector<T*>` whose elements point to containers is recorded by position, as nested rows, not as the
+  objects pointed to.
