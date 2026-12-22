@@ -86,6 +86,18 @@ export function cellText(state: State, v: Value | undefined, max: number): strin
 }
 /** A node's caption: its first scalar field, in attribute order. */
 export function nodeLabel(state: State, o: ObjState): string {
+  const several = state.plain?.get(o.type.name);
+  if (several === undefined) return scalarLabel(state, o);
+  const own = several ? scalarLabel(state, o) : o.type.name;
+  return own === o.type.name ? own : `${o.type.name} ${own}`;
+}
+/** A key or value of a map as written there: a node is called one, so `3` and the node keyed 3 differ. */
+export function entryText(state: State, v: Value, max: number): string {
+  const o = v.t === "ref" ? state.objects.get(v.oid) : undefined;
+  const text = cellText(state, v, max);
+  return o?.kind === "object" && state.plain && !state.plain.has(o.type.name) && text !== o.type.name ? `node ${text}` : text;
+}
+function scalarLabel(state: State, o: ObjState): string {
   // A flag says little about which node this is, so it never names one.
   for (const [, v] of o.entries) if (v.t !== "ref" && v.t !== "none" && v.t !== "bool") return short(state, v);
   for (const [, v] of o.entries) if (v.t === "ref" && state.objects.get(v.oid)?.kind === "tuple") return short(state, v);
@@ -1256,7 +1268,7 @@ export function layoutMap(ctx: Ctx, oid: number, box: Box): Mark[] {
     const y = box.y + 6 + q * (rowH + 4);
     const role = ctx.hl.get(`o:${oid}:${key}`) ?? ctx.hl.get(`o:${oid}:${i}`) ?? "idle";
     out.push({ id: `mk:${oid}:${key}`, kind: "rect", panel: ctx.panel, x: box.x + 6, y, w: kw, h: rowH, label: short(ctx.state, k, 14), role, fs: 13, anchor: "start" });
-    out.push({ id: `mv:${oid}:${key}`, kind: "rect", panel: ctx.panel, x: box.x + 14 + kw, y, w: box.w - 20 - kw, h: rowH, label: short(ctx.state, v, 16), role, fs: 13, anchor: "start" });
+    out.push({ id: `mv:${oid}:${key}`, kind: "rect", panel: ctx.panel, x: box.x + 14 + kw, y, w: box.w - 20 - kw, h: rowH, label: entryText(ctx.state, v, 16), role, fs: 13, anchor: "start" });
   });
   if (entries.length > show.length) out.push({ id: `more:${oid}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 6, w: 0, h: 0, label: `+${entries.length - show.length} more`, role: "muted", fs: 12, anchor: "start" });
   return out;

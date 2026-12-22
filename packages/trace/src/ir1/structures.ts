@@ -4,7 +4,7 @@
  * each recognised op, read from REPLAYED state. Layout lives in engine/.
  */
 import { display, type State } from "./replay";
-import { nodeLabel } from "./engine/layout";
+import { entryText, nodeLabel } from "./engine/layout";
 import type { IrEvent, Value } from "./types";
 import { STR_CELL, type Recognition, type SemanticOpV1, type StructureKind, type OpTarget } from "./recognize";
 
@@ -245,7 +245,7 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       const keyed = t0?.path?.[0];
       if (keyed && typeof keyed === "object" && obj?.kind === "dict") {
         const en = obj.entries.find((e) => vkey(e[0]) === vkey(keyed as Value));
-        if (en) return { label: "Insert", sentence: `Insert ${short(s, en[0])} = ${short(s, en[1])}` };
+        if (en) return { label: "Insert", sentence: `Insert ${short(s, en[0])} = ${entryText(s, en[1], 10)}` };
       }
       const n = obj?.items.length ?? 0;
       const changed = idx === undefined ? oneListChange(listItems(before, t0?.oid), listItems(s, t0?.oid)) : undefined;

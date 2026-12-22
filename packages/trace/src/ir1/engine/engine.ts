@@ -120,6 +120,18 @@ const OP_ROLE: Record<string, Role> = {
   swap: "swap", compare: "compare", read: "focus", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
   insert: "write", pop: "focus", dequeue: "focus", delete: "focus", link: "link", unlink: "link", visit: "visit",
 };
+/** Object types that are no node of a recognised list, tree or graph, each with whether the run made several. */
+function plainTypes(events: readonly IrEvent[], rec: Recognition): Map<string, boolean> {
+  const nodes = new Set(rec.structures.filter((x) => x.kind === "linked_list" || x.kind === "tree" || x.kind === "graph").flatMap((x) => x.oids));
+  const made = new Map<string, number>(), nodeTypes = new Set<string>();
+  for (const e of events) {
+    if (e.k !== "obj.new" || e.snap.kind !== "object") continue;
+    made.set(e.type.name, (made.get(e.type.name) ?? 0) + 1);
+    if (nodes.has(e.oid)) nodeTypes.add(e.type.name);
+  }
+  return new Map([...made].filter(([name]) => !nodeTypes.has(name)).map(([name, n]) => [name, n > 1]));
+}
+
 const TITLE: Record<PanelKind, string> = { array: "List", stack: "Stack", queue: "Queue", heap: "Heap", matrix: "Table", linked_list: "Linked list", tree: "Tree", graph: "Graph", callstack: "Call stack", calltree: "Call tree", string: "Text", set: "Set", map: "Map" };
 const keyPart = (p: number | Value | undefined): string | undefined =>
   p === undefined ? undefined : typeof p === "number" ? String(p) : p.t === "int" ? String((p as { v: unknown }).v) : p.t === "str" ? `s:${(p as { v: string }).v}` : undefined;
@@ -205,10 +217,12 @@ export class Engine {
   /** First heapq or priority-queue call for a list. Earlier steps are still an array. */
   private heapFrom = new Map<number, number>();
 
+  private plain: ReadonlyMap<string, boolean>;
   constructor(private stream: IrStream, private rec: Recognition, private opts: EngineOptions = {}) {
     this.width = opts.width ?? 1000;
     this.height = opts.height ?? 560;
     this.replay = new Replay(stream.events, opts.checkpointEvery ?? 2048);
+    this.plain = plainTypes(stream.events, rec);
     for (const e of stream.events) {
       if (e.k !== "call.native" || !(e.fn.startsWith("heapq.heap") || e.fn.startsWith("std.priority_queue."))) continue;
       const a = e.args?.[0];
@@ -395,6 +409,7 @@ export class Engine {
 
     const state = emptyState();
     const before = emptyState();
+    state.plain = before.plain = this.plain;
     let bi = 0;
     const ids = new Map<number, string[]>();
     let mint = 0;
@@ -1793,6 +1808,7 @@ export class Engine {
 
   private draw(step: EngineStep, k: number, raw = false): Scene {
     const state = this.replay.seek(step.seq);
+    state.plain = this.plain;
     const ids = k < 0 ? new Map<number, string[]>() : this.idsAt(k);
     const hl = new Map(step.hl);
     for (const [cell, seq] of this.cellWritten) if (seq <= step.seq && !hl.has(cell)) hl.set(cell, "visited");

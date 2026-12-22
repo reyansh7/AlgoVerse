@@ -181,3 +181,33 @@ test("a pass counter that only shortens a loop bound gets no pointer", () => {
   assert.ok(seen.has("j under 5"), `${[...seen]}`);
   assert.deepEqual([...seen].filter((s) => !s.startsWith("j ")), []);
 });
+
+/** Everything a run says and labels: sentences, change chips and marks. */
+function words(name: string) {
+  const engine = engineFor(name);
+  const out: string[] = [];
+  for (let i = 0; i < engine.steps.length; i++) {
+    out.push(engine.steps[i].sentence);
+    for (const m of engine.sceneAt(i).marks) out.push(...[m.label, m.sub].filter((x): x is string => x !== undefined));
+    out.push(JSON.stringify(engine.steps[i].note ?? ""));
+  }
+  return out;
+}
+
+test("an object that is not a node of a structure is named by its type, not by its first number", () => {
+  const said = words("names-owner");
+  assert.deepEqual(said.filter((s) => /(?<![\w.])8\.(tree|size)\b/.test(s)), []);
+  assert.ok(said.some((s) => s.includes("RangeSum")), "the object is never named");
+});
+
+test("two objects of one type keep what tells them apart, after the type", () => {
+  const said = words("names-accounts");
+  assert.ok(said.some((s) => s.includes('Account "amy"')) && said.some((s) => s.includes('Account "bob"')), said.filter((s) => /amy|bob/.test(s)).slice(0, 6).join(" | "));
+});
+
+test("a map entry that holds a node says it is a node, not a second copy of the key", () => {
+  const engine = engineFor("names-nodes");
+  const values = new Set<string>();
+  for (let i = 0; i < engine.steps.length; i++) for (const m of engine.sceneAt(i).marks) if (m.id.startsWith("mv:")) values.add(m.label!);
+  assert.deepEqual([...values].sort(), ["node 1", "node 3", "node 4"]);
+});
