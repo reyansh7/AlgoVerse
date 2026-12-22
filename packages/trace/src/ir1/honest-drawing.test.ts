@@ -328,3 +328,34 @@ test("a structure that exists but holds nothing yet says so instead of showing a
   }
   assert.ok(graphs > 0, "the premise: the rows are drawn as a graph");
 });
+
+test("a pointer goes under the list of the object whose method is running, not its twin's", () => {
+  for (const name of ["two-rows", "two-rows-java"]) {
+    const stream = new IrStream();
+    stream.pushText(readFileSync(new URL(`../../fixtures/regress/${name}.avtrace`, import.meta.url), "utf8"));
+    const engine = engineOf(analyse(stream))!;
+    const written = new Map(stream.events.flatMap((e) => (e.k === "obj.mut" && typeof e.path?.[0] === "number" ? [[e.seq, e.oid] as const] : [])));
+    const lists = new Set<number>(), placed = new Set<number>();
+    for (let i = 0; i < engine.steps.length; i++) {
+      const oid = engine.steps[i].evidence.map((q) => written.get(q)).find((x) => x !== undefined);
+      if (oid === undefined) continue;
+      lists.add(oid);
+      const cursor = engine.sceneAt(i).marks.find((m) => m.id === "cur:i");
+      if (!cursor) continue;
+      placed.add(oid);
+      assert.equal(engine.panels.find((p) => p.id === cursor.panel)!.oids[0], oid, `${name} step ${i} (${engine.steps[i].sentence}): i is under the other list`);
+    }
+    assert.equal(lists.size, 2, `${name}: the premise, two lists are written`);
+    assert.equal(placed.size, 2, `${name}: i is shown under each in turn`);
+  }
+});
+
+test("a generator that yields keeps its variables, and its caller's are the ones changing meanwhile", () => {
+  const stream = new IrStream();
+  stream.pushText(readFileSync(new URL("../../fixtures/regress/yields.avtrace", import.meta.url), "utf8"));
+  const engine = engineOf(analyse(stream))!;
+  const changes = engine.steps.flatMap((s) => s.note?.changes ?? []);
+  const said = changes.map((c) => `${c.name}: ${c.prev} → ${c.next}`).join(" | ");
+  assert.equal(changes.filter((c) => c.name === "total" && c.prev === "—").length, 1, `total is new once: ${said}`);
+  assert.equal(changes.filter((c) => c.name === "v").length, 3, `v changes with each value it is given: ${said}`);
+});

@@ -3,7 +3,7 @@
  * which recognised structures (ADR-0016) get a panel, and the sentence for
  * each recognised op, read from REPLAYED state. Layout lives in engine/.
  */
-import { display, type ObjState, type State } from "./replay";
+import { display, running, type ObjState, type State } from "./replay";
 import { entryText, nodeLabel } from "./engine/layout";
 import type { IrEvent, Value } from "./types";
 import { STR_CELL, type Recognition, type SemanticOpV1, type StructureKind, type OpTarget } from "./recognize";
@@ -40,7 +40,7 @@ const localNames = (locals: Record<string, Value>, oid: number) => Object.entrie
  * that call holds (`self.tree`), else its one name in a caller. Two different names are no name.
  */
 export function listName(s: State, oid: number): string | undefined {
-  const top = s.frames.at(-1);
+  const top = running(s);
   if (top) {
     const own = localNames(top.locals, oid);
     if (own.length) return own.length === 1 ? own[0] : undefined;
@@ -56,7 +56,7 @@ export function listName(s: State, oid: number): string | undefined {
 }
 /** `self` for a plain object the current call holds under one name; a node keeps its value label. */
 function ownerName(s: State, oid: number, owner: ObjState): string {
-  const own = s.plain?.has(oid) ? localNames(s.frames.at(-1)?.locals ?? {}, oid) : [];
+  const own = s.plain?.has(oid) ? localNames(running(s)?.locals ?? {}, oid) : [];
   return own.length === 1 ? own[0] : nodeLabel(s, owner);
 }
 

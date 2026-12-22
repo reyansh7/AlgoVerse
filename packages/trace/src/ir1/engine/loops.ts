@@ -7,7 +7,7 @@
  * entered on holds, at that position, the value the loop variable holds.
  * Anything else is silence.
  */
-import { valueKey, type State } from "../replay";
+import { running, valueKey, type State } from "../replay";
 
 export interface LoopHeader { item: string; source: string }
 
@@ -108,7 +108,7 @@ export class LoopTracker {
 
   /** The loops the innermost frame is inside right now, outermost first. */
   current(state: State): Iteration[] {
-    const top = state.frames[state.frames.length - 1];
+    const top = running(state);
     return top ? this.active.get(top.fr) ?? [] : [];
   }
 

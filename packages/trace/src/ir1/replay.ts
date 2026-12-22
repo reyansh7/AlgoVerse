@@ -45,6 +45,12 @@ export interface State {
   plain?: ReadonlyMap<number, boolean>;
 }
 
+/** The frame running now. A generator that has yielded is kept, but it is not this one. */
+export function running(s: State): FrameState | undefined {
+  for (let i = s.frames.length - 1; i >= 0; i--) if (!s.frames[i].suspended) return s.frames[i];
+  return undefined;
+}
+
 export function emptyState(): State {
   return { seq: 0, objects: new Map(), frames: [], done: false };
 }

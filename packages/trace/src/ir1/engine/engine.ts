@@ -16,7 +16,7 @@ import { interpretGraph } from "./graphModel";
 import type { GraphMeta } from "../semantics";
 import type { IrStream } from "../stream";
 import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex, walkedFields } from "../cursors";
-import { apply, emptyState, numeric, Replay, valueKey, type ObjState, type State, exitStatus } from "../replay";
+import { apply, emptyState, numeric, Replay, running, valueKey, type FrameState, type ObjState, type State, exitStatus } from "../replay";
 import type { IrEvent, Value } from "../types";
 import { evaluateIn, explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
 import { causalLoc, assignsName } from "../attribution";
@@ -38,6 +38,18 @@ import {
   adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, barBottom, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList, layoutIndexTree, emptySlot,
   intValue, nodeLabel, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, mutualSlots, nodeSlots, packStage, pointerSlots, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
+
+/** The object a path of names reaches from a frame; a member may be named without its `this`. */
+function reached(state: State, frame: FrameState, path: readonly string[]): number | undefined {
+  let v: Value | undefined = frame.locals[path[0]];
+  let i = 1;
+  if (!v) { v = frame.locals.this; i = 0; }
+  for (; v && i < path.length; i++) {
+    const oid = refOid(v);
+    v = oid === undefined ? undefined : state.objects.get(oid)?.entries.find(([k]) => k.t === "str" && k.v === path[i])?.[1];
+  }
+  return v && refOid(v);
+}
 
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean; twoWay?: boolean; tree?: IndexTree }
 
@@ -255,6 +267,8 @@ export class Engine {
   private cellWritten = new Map<string, number>();
   private targets = new Map<string, Set<string>>();
   private fnTargets = new Map<string, Map<string, Set<string>>>();
+  /** what each function's lines subscript, as a path of names: `["self", "cells"]`, `["cells"]` */
+  private fnPaths = new Map<string, string[][]>();
   private inclusive = new Set<string>();
   private accumulated = new Set<string>();
   private totals = new Map<string, string>();
@@ -531,12 +545,12 @@ export class Engine {
       if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
       const live = this.pickString(state);
       this.stringAt.push(live || this.stringAt[this.stringAt.length - 1] || "");
-      const running = loops.current(state);
+      const looping = loops.current(state);
       const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, unsaid,
-        this.standing(state, running, s.label === "Done"));
+        this.standing(state, looping, s.label === "Done"));
       const scope = s.label === "Done" ? [] : scopes.path(ran.at, ran.fr);
       const drew = !!note?.changes.length || CHANGES.has(s.primitive);
-      this.steps.push({ ...s, note, i: this.steps.length, scope, drew, ...(running.length ? { iters: running.slice() } : {}) });
+      this.steps.push({ ...s, note, i: this.steps.length, scope, drew, ...(looping.length ? { iters: looping.slice() } : {}) });
       anchored.add(s.seq);
       unsaid = "";
       for (const op of s.ids) applyId(ids, op);
@@ -622,12 +636,12 @@ export class Engine {
           unsaid = resultText;
         }
       }
-      if (e.k === "frame.exit" && e.fr !== undefined) liveBinds.delete(e.fr);
+      if (e.k === "frame.exit" && e.how !== "yield" && e.fr !== undefined) liveBinds.delete(e.fr);
       absorb(liveBinds, pending, snapLive(state));
       this.track(e, state, panelOids, maxLen);
       if (hasFrames) this.noteCall(e, state);
       // obj.* events carry no location: use the line the active frame is on
-      const top = state.frames[state.frames.length - 1];
+      const top = running(state);
       const loc = e.loc ?? (top?.line !== undefined ? { f: top.fid ?? 0, l: top.line } : undefined);
       if (e.k === "line" && e.fr !== undefined) {
         const it = loops.step(e.fr, e.loc.f, e.loc.l, state);
@@ -1030,6 +1044,7 @@ export class Engine {
       this.cursors = discoverCursors(events, this.stream.sources.values());
       this.targets = cursorTargets(this.stream.sources.values());
       this.fnTargets = this.targetsByFunction(events);
+      this.fnPaths = this.pathsByFunction(events);
       this.windows = discoverWindows(this.stream.sources.values());
       this.inclusive = inclusiveWindows(this.stream.sources.values());
     }
@@ -1157,6 +1172,26 @@ export class Engine {
     return undefined;
   }
 
+  private pathsByFunction(events: readonly IrEvent[]): Map<string, string[][]> {
+    const fn = new Map<number, string>();
+    const found = new Map<string, Map<string, string[]>>();
+    const read = new Set<string>();
+    for (const e of events) {
+      if (e.k === "frame.enter") fn.set(e.fr!, e.fn.name);
+      if (e.k !== "line" || e.fr === undefined) continue;
+      const name = fn.get(e.fr);
+      const at = `${name}\0${e.loc.f}:${e.loc.l}`;
+      if (name === undefined || read.has(at)) continue;
+      read.add(at);
+      const paths = found.get(name) ?? found.set(name, new Map()).get(name)!;
+      for (const m of (this.lineOf(e.loc.f, e.loc.l) ?? "").slice(0, 400).matchAll(/(?<![\w.>])([A-Za-z_]\w*(?:\s*(?:\.|->)\s*[A-Za-z_]\w*)*)\s*\[/g)) {
+        const path = m[1].split(/\s*(?:\.|->)\s*/);
+        paths.set(path.join("."), path);
+      }
+    }
+    return new Map([...found].map(([name, paths]) => [name, [...paths.values()]]));
+  }
+
   /** What each function's own lines index, by name: two functions' `i` need not walk the same list. */
   private targetsByFunction(events: readonly IrEvent[]): Map<string, Map<string, Set<string>>> {
     const fn = new Map<number, string>();
@@ -1174,14 +1209,15 @@ export class Engine {
   /** Slide a labelled marker under the cell each cursor currently names (same id every step: it glides). */
   private cursorMarks(state: State, ids: Map<number, string[]>, marks: Mark[], boxes: ReadonlyMap<string, { x: number; y: number; w: number; h: number }>) {
     if (!this.cursors.length && !this.windows.length) return;
-    const top = state.frames[state.frames.length - 1];
+    const top = running(state);
     if (!top) return;
     const taken = new Map<string, number>();
-    // A list held in a field goes by the field's name (`self.cells[i]`).
+    // A list held in a field goes by the field's name (`self.cells[i]`), but only in the object those
+    // words reach from here: another object of the class holds a list of the same name.
     const fields = new Map<number, string[]>();
-    if (this.cursors.length) for (const o of state.objects.values()) if (o.kind === "object") for (const [k, v] of o.entries) {
-      const held = k.t === "str" ? refOid(v) : undefined;
-      if (held !== undefined) (fields.get(held) ?? fields.set(held, []).get(held)!).push((k as { v: string }).v);
+    if (this.cursors.length) for (const path of this.fnPaths.get(top.name) ?? []) {
+      const held = reached(state, top, path);
+      if (held !== undefined) (fields.get(held) ?? fields.set(held, []).get(held)!).push(path[path.length - 1]);
     }
     for (const name of this.cursors) {
       const v = top.locals[name];
@@ -1197,7 +1233,10 @@ export class Engine {
         // names the panel's sequence is bound to in any live frame (a helper's parameter is not the caller's variable)
         const bound = new Set<string>();
         const txt = p.kind === "string" ? this.pickStringVar(state)?.[1] : undefined;
-        for (const f of state.frames) for (const [n, v] of Object.entries(f.locals)) if ((p.kind === "array" && refOid(v) === p.oids[0]) || (txt !== undefined && v.t === "str" && v.v === txt)) bound.add(n);
+        // A name the running frame has is that one; another frame's counts only for a name this one reads from outside.
+        for (const f of state.frames) for (const [n, v] of Object.entries(f.locals)) if (f === top || !(n in top.locals)) {
+          if ((p.kind === "array" && refOid(v) === p.oids[0]) || (txt !== undefined && v.t === "str" && v.v === txt)) bound.add(n);
+        }
         if (p.kind === "array") for (const n of fields.get(p.oids[0]) ?? []) bound.add(n);
         if (tg && ![...bound].some((n) => tg.has(n))) continue;
         if (p.kind === "string") {
@@ -1266,7 +1305,7 @@ export class Engine {
 
   /** The slots a `while lo <= hi` range has ruled out. */
   private dimOutside(state: State, ids: Map<number, string[]>, marks: Mark[], a: string, b: string, lo: number, hi: number) {
-    const frame = state.frames.at(-1);
+    const frame = running(state);
     const text = frame?.fid === undefined ? "" : (this.stream.sources.get(frame.fid)?.text ?? "");
     for (const p of this.panels) {
       if (p.kind !== "array") continue;
@@ -1458,8 +1497,8 @@ export class Engine {
    * totals, and elements a loop keeps testing against (`a[k - 1]`, an index the
    * loop item does not take part in). The last step repeats the final totals.
    */
-  private standing(state: State, running: Iteration[], done: boolean): StepRead[] {
-    const frame = state.frames.at(-1);
+  private standing(state: State, loops: Iteration[], done: boolean): StepRead[] {
+    const frame = running(state);
     const out: StepRead[] = [];
     if (done && this.printed === null) {
       const text = this.stream.events.map((ev) => (ev.k === "x-io" && ev.stream === "stdout" ? String(ev.text ?? "") : "")).join("").trimEnd();
@@ -1474,7 +1513,7 @@ export class Engine {
       const value = now ?? (done ? this.totals.get(name) : undefined);
       if (value !== undefined) out.push({ name, value });
     }
-    for (const it of done ? [] : running) {
+    for (const it of done ? [] : loops) {
       for (let l = it.head + 1; frame && l <= it.end; l++) {
         for (const [expr, index] of code(this.lineOf(frame.fid, l) ?? "").matchAll(/\b[A-Za-z_]\w*\[([^[\]]+)\]/g)) {
           if (new RegExp(`(?<![\\w.])${it.item}(?!\\w)`).test(index) || out.some((r) => r.name === expr)) continue;
@@ -2159,7 +2198,7 @@ export class Engine {
 
   /** Local variables (top frame) that point at drawn nodes: small labels under the node. */
   private pointers(state: State, marks: Mark[], panels: Scene["panels"]) {
-    const top = state.frames[state.frames.length - 1];
+    const top = running(state);
     if (!top) return;
     const byNode = new Map<number, string[]>();
     for (const [name, v] of Object.entries(top.locals)) {

@@ -49,7 +49,8 @@ function strays(name: string) {
   for (const e of stream.events) {
     apply(state, e);
     if (e.k !== "obj.mut" || !drawn(state, panels, e.oid)) continue;
-    const line = state.frames.at(-1)?.line;
+    // Where the event says it happened; else the running frame, which a suspended generator is not.
+    const line = e.loc?.l ?? [...state.frames].reverse().find((f) => !f.suspended)?.line;
     if (line === undefined) continue;
     while (at < engine.steps.length && engine.steps[at].seq < e.seq) at++;
     const step = engine.steps[at];

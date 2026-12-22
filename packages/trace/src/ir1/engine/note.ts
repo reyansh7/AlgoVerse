@@ -2,7 +2,7 @@
  * What a step changed, read from replayed frames. Names are captions of
  * recorded bindings. Nothing here is inferred from an algorithm's name.
  */
-import type { FrameState, State } from "../replay";
+import { running, type FrameState, type State } from "../replay";
 import type { Value } from "../types";
 import { refOid, short } from "./layout";
 
@@ -40,9 +40,9 @@ function frame(state: State): FrameState | undefined {
   for (let i = state.frames.length - 1; i >= 0; i--) {
     const f = state.frames[i];
     const label = f.name;
-    if (label && !label.startsWith("<") && !f.implicit) return f;
+    if (label && !label.startsWith("<") && !f.implicit && !f.suspended) return f;
   }
-  return state.frames[state.frames.length - 1];
+  return running(state);
 }
 
 function lengthOf(state: State, v: Value): number | undefined {
