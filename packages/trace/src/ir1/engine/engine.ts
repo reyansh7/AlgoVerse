@@ -1108,9 +1108,17 @@ export class Engine {
     const cur = this.names.get(oid);
     if (!cur || depth < cur[0]) this.names.set(oid, [depth, name]);
   }
+  /** The object and field that hold a drawn list, for a title like `book.tree`. */
+  private fieldOf = new Map<number, [number, string]>();
+  private held(owner: number, key: Value | number | undefined, v: Value | undefined, panelOids: Set<number>) {
+    const r = refOid(v);
+    if (r !== undefined && panelOids.has(r) && typeof key === "object" && key.t === "str" && !this.fieldOf.has(r)) this.fieldOf.set(r, [owner, key.v]);
+  }
   private track(e: IrEvent, state: State, panelOids: Set<number>, maxLen: Map<number, number>) {
-    if (e.k === "var.set") { const r = refOid(e.v); const d = state.frames.findIndex((f) => f.fr === e.fr); if (r !== undefined && panelOids.has(r)) this.name(r, d < 0 ? 0 : d + 1, e.name); }
-    if (e.k === "frame.enter") for (const a of e.args ?? []) { const r = refOid(a.v); if (r !== undefined && panelOids.has(r)) this.name(r, state.frames.length, a.name); }
+    if (e.k === "var.set") { const r = refOid(e.v); const d = state.frames.findIndex((f) => f.fr === e.fr); if (r !== undefined) this.name(r, d < 0 ? 0 : d + 1, e.name); }
+    if (e.k === "frame.enter") for (const a of e.args ?? []) { const r = refOid(a.v); if (r !== undefined) this.name(r, state.frames.length, a.name); }
+    if (e.k === "obj.new" && state.objects.get(e.oid)?.kind === "object") for (const [k, v] of state.objects.get(e.oid)!.entries) this.held(e.oid, k, v, panelOids);
+    if (e.k === "obj.mut" && e.op === "attr.set") this.held(e.oid, e.path?.[0], e.v, panelOids);
     if (e.k === "obj.new" || e.k === "obj.mut") {
       const oid = (e as { oid: number }).oid;
       const o = state.objects.get(oid);
@@ -1129,7 +1137,15 @@ export class Engine {
     if (p.kind === "graph" && this.graphEndAssumed) return "pairs read as (neighbour, weight)";
     // node structures: the pointer labels already name head/cur/...; a single caption would pick one arbitrarily
     if (p.kind === "callstack" || p.kind === "linked_list" || p.kind === "tree") return undefined;
-    const got = p.oids.map((o) => this.names.get(o)).filter((x): x is [number, string] => !!x).sort((a, b) => a[0] - b[0]);
+    // An outermost variable first, then a field of a named object, then a name a helper gave it.
+    const ranked = (oid: number): [number, string] | undefined => {
+      const own = this.names.get(oid), field = this.fieldOf.get(oid);
+      if (own && own[0] <= 1) return [0, own[1]];
+      const owner = field && this.names.get(field[0]);
+      if (owner) return [1, `${owner[1]}.${field![1]}`];
+      return own && [own[0], own[1]];
+    };
+    const got = p.oids.map(ranked).filter((x): x is [number, string] => !!x).sort((a, b) => a[0] - b[0]);
     if (!got.length) return undefined;
     const name = got[0][1];
     if (name.toLowerCase() === p.kind || name.toLowerCase() === p.title.toLowerCase()) return undefined;

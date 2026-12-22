@@ -211,3 +211,18 @@ test("a map entry that holds a node says it is a node, not a second copy of the 
   for (let i = 0; i < engine.steps.length; i++) for (const m of engine.sceneAt(i).marks) if (m.id.startsWith("mv:")) values.add(m.label!);
   assert.deepEqual([...values].sort(), ["node 1", "node 3", "node 4"]);
 });
+
+test("reads and writes name the list the code names, and say which slots were read", () => {
+  const engine = engineFor("names-lists");
+  const said = engine.steps.map((s) => s.sentence);
+  for (const expected of ["Read self.tree[6] = 2 and self.tree[7] = 6", "Set self.tree[3] to 8", "Set self.lazy[3] to 1", "Set cells[0] to 5"]) {
+    assert.ok(said.includes(expected), `${expected} — got ${said.join(" | ")}`);
+  }
+  assert.deepEqual(said.filter((s) => /\bslot \d/.test(s)), []);
+});
+
+test("a list held in a field is titled with it, and a list passed down keeps the caller's name", () => {
+  const engine = engineFor("names-lists");
+  const titles = engine.sceneAt(engine.steps.length - 1).panels.map((p) => p.title).sort();
+  assert.deepEqual(titles, ["List · book.lazy", "List · book.tree", "List · scores"]);
+});

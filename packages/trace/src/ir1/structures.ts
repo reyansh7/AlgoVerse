@@ -3,7 +3,7 @@
  * which recognised structures (ADR-0016) get a panel, and the sentence for
  * each recognised op, read from REPLAYED state. Layout lives in engine/.
  */
-import { display, type State } from "./replay";
+import { display, type ObjState, type State } from "./replay";
 import { entryText, nodeLabel } from "./engine/layout";
 import type { IrEvent, Value } from "./types";
 import { STR_CELL, type Recognition, type SemanticOpV1, type StructureKind, type OpTarget } from "./recognize";
@@ -32,6 +32,55 @@ function holderName(s: State, oid: number): string | undefined {
     if (names.length > 1) return undefined;
   }
   return undefined;
+}
+
+const localNames = (locals: Record<string, Value>, oid: number) => Object.entries(locals).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n);
+/**
+ * What the running code calls list `oid`: its one local in the current call, else a field of an object
+ * that call holds (`self.tree`), else its one name in a caller. Two different names are no name.
+ */
+function listName(s: State, oid: number): string | undefined {
+  const top = s.frames.at(-1);
+  if (top) {
+    const own = localNames(top.locals, oid);
+    if (own.length) return own.length === 1 ? own[0] : undefined;
+    const fields: string[] = [];
+    for (const [local, v] of Object.entries(top.locals)) {
+      const owner = v.t === "ref" ? s.objects.get(v.oid) : undefined;
+      if (owner?.kind !== "object") continue;
+      for (const [k, held] of owner.entries) if (k.t === "str" && held.t === "ref" && held.oid === oid) fields.push(`${local}.${k.v}`);
+    }
+    if (fields.length) return fields.length === 1 ? fields[0] : undefined;
+  }
+  return holderName(s, oid);
+}
+/** `self` for a plain object the current call holds under one name; a node keeps its value label. */
+function ownerName(s: State, oid: number, owner: ObjState): string {
+  const own = s.plain?.has(owner.type.name) ? localNames(s.frames.at(-1)?.locals ?? {}, oid) : [];
+  return own.length === 1 ? own[0] : nodeLabel(s, owner);
+}
+
+/** The list slots a read touched, a row and the cell inside it as one: `grid[1][2] = 5`. */
+function slotReads(s: State, targets: OpTarget[]): string[] {
+  const slots = targets.filter((t) => {
+    const kind = s.objects.get(t.oid)?.kind;
+    return (kind === "list" || kind === "tuple") && t.path?.length === 1 && typeof t.path[0] === "number";
+  });
+  const out: string[] = [];
+  for (let i = 0; i < slots.length; i++) {
+    const { oid } = slots[i];
+    const path = [slots[i].path![0] as number];
+    let value = s.objects.get(oid)?.items[path[0]];
+    while (value?.t === "ref" && slots[i + 1]?.oid === value.oid) {
+      const inner = slots[++i];
+      path.push(inner.path![0] as number);
+      value = s.objects.get(inner.oid)?.items[inner.path![0] as number];
+    }
+    const name = listName(s, oid);
+    const said = `${name ? `${name}[${path.join("][")}]` : `slot ${path.join("][")}`} = ${short(s, value)}`;
+    if (!out.includes(said)) out.push(said);
+  }
+  return out;
 }
 
 export function streamHasString(events: IrEvent[]): boolean {
@@ -314,13 +363,16 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         const name = (field as { t: "str"; v: string }).v;
         const owner = s.objects.get(t0.oid);
         const en = owner?.kind === "object" ? owner.entries.find((e) => e[0].t === "str" && e[0].v === name) : undefined;
-        const who = owner?.kind === "object" ? nodeLabel(s, owner) : "object";
+        const who = owner?.kind === "object" ? ownerName(s, t0.oid, owner) : "object";
+        // Reading a field to index into it reads the slot: that is what the line used.
+        const slots = slotReads(s, o.targets);
+        if (slots.length) return { label: "Read", sentence: `Read ${slots.slice(0, 3).join(" and ")}` };
         // A collection too big to write inline is named, not shown as a placeholder.
         const shown = en ? short(s, en[1]) : "";
         const value = en && shown !== "{…}" && shown !== "[…]" ? " = " + shown : "";
         return { label: "Read", sentence: `Read ${who}.${name}${value}` };
       }
-      return { label: "Read", sentence: idx !== undefined ? `Read ${t0 && holderName(s, t0.oid) ? `${holderName(s, t0.oid)}[${idx}]` : `slot ${idx}`} = ${short(s, v)}` : "Read a value" };
+      return { label: "Read", sentence: idx !== undefined ? `Read ${t0 && listName(s, t0.oid) ? `${listName(s, t0.oid)}[${idx}]` : `slot ${idx}`} = ${short(s, v)}` : "Read a value" };
     }
     case "cell_update": {
       const r = t0?.path?.[0], c = t0?.path?.[1];
@@ -351,15 +403,15 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       if (owner?.kind === "object" && field && typeof field === "object" && (field as Value).t === "str") {
         const name = (field as { t: "str"; v: string }).v;
         const en = owner.entries.find((e) => e[0].t === "str" && e[0].v === name);
-        if (en) return { label, sentence: `${verb} ${nodeLabel(s, owner)}.${name} to ${short(s, en[1])}` };
+        if (en) return { label, sentence: `${verb} ${ownerName(s, t0!.oid, owner)}.${name} to ${short(s, en[1])}` };
       }
-      if (idx !== undefined) return { label, sentence: `${verb} ${t0 && holderName(s, t0.oid) ? `${holderName(s, t0.oid)}[${idx}]` : `slot ${idx}`} to ${short(s, v)}` };
+      if (idx !== undefined) return { label, sentence: `${verb} ${t0 && listName(s, t0.oid) ? `${listName(s, t0.oid)}[${idx}]` : `slot ${idx}`} to ${short(s, v)}` };
       // A whole-list write (a C++ vector reported as one replace) that changed exactly one slot is that slot's write.
       const was = t0 ? before.objects.get(t0.oid)?.items : undefined, now = t0 ? s.objects.get(t0.oid)?.items : undefined;
       if (t0 && was && now && was.length === now.length) {
         const changed = now.flatMap((x, i) => (JSON.stringify(x) === JSON.stringify(was[i]) ? [] : [i]));
         if (changed.length === 1) {
-          const who = holderName(s, t0.oid);
+          const who = listName(s, t0.oid);
           return { label, sentence: `${verb} ${who ? `${who}[${changed[0]}]` : `slot ${changed[0]}`} to ${short(s, now[changed[0]])}` };
         }
       }
