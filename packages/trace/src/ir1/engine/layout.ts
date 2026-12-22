@@ -415,7 +415,9 @@ export function layoutIndexTree(ctx: Ctx, oid: number, box: Box, tree: IndexTree
   const roots = [...tree.children.keys()].filter((k) => !up.has(k)).sort((a, b) => a - b);
   // Slots the tree reaches that this list still has.
   const below = (k: number) => (tree.children.get(k) ?? []).filter((c) => c < all.length);
-  const fitWide = Math.max(2, Math.floor(box.w / 34)), fitDeep = Math.max(2, Math.floor((box.h - 110) / 40) + 1);
+  // The last line of the panel is for what the list and the tree leave out: it is kept free.
+  const foot = 16;
+  const fitWide = Math.max(2, Math.floor(box.w / 34)), fitDeep = Math.max(2, Math.floor((box.h - 110 - foot) / 40) + 1);
   const span = (k: number, levels: number): { wide: number; deep: number } => {
     const kids = levels > 1 ? below(k) : [];
     if (!kids.length) return { wide: 1, deep: 1 };
@@ -460,7 +462,7 @@ export function layoutIndexTree(ctx: Ctx, oid: number, box: Box, tree: IndexTree
     return slot;
   };
   for (const k of shown) place(k, 0);
-  const rowH = Math.max(36, Math.min(72, (box.h - 110) / Math.max(1, deepest)));
+  const rowH = Math.max(36, Math.min(72, (box.h - 110 - foot) / Math.max(1, deepest)));
   const wide = box.w / Math.max(1, slots);
   const r = Math.max(9, Math.min(20, rowH * 0.3, wide / 2.4));
   const at = (k: number) => {
@@ -491,7 +493,7 @@ export function layoutIndexTree(ctx: Ctx, oid: number, box: Box, tree: IndexTree
     if (wide >= 30) out.push({ id: `itl:${oid}:${k}`, kind: "text", panel: ctx.panel, x: p.x, y: p.y + r + 11, w: 0, h: 0, label: range ?? `#${k}`, role: "muted", fs: 10, anchor: "middle" });
   }
   if (from !== undefined && (up.has(from) || cut || roots.length > 1)) out.push({ id: `deeper:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 6, y: box.y + box.h - 4, w: 0, h: 0, label: `the part under slot ${from}; the rest is in the list`, role: "muted", fs: 11, anchor: "end" });
-  const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + deepest * rowH + 30);
+  const rowY = Math.min(box.y + box.h - 56 - foot, box.y + 2 * r + deepest * rowH + 30);
   // The list stops after the last slot that is in the tree, was ever changed, or holds something.
   let count = all.length;
   let last = changed;

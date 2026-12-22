@@ -313,3 +313,18 @@ test("a branch says which values the test compared", () => {
   assert.equal(explainBranch("if 1 < 2:", true, state, 1), "1 < 2 is true, so this branch runs");
   assert.equal(explainBranch("if more:", true, state, 1), "more is true, so this branch runs");
 });
+
+test("a structure that exists but holds nothing yet says so instead of showing a blank box", () => {
+  const stream = new IrStream();
+  stream.pushText(readFileSync(new URL("../../fixtures/regress/graph-grown.avtrace", import.meta.url), "utf8"));
+  const engine = engineOf(analyse(stream))!;
+  let graphs = 0;
+  for (let i = 0; i < engine.steps.length; i++) {
+    const scene = engine.sceneAt(i);
+    for (const panel of scene.panels.filter((p) => !p.hidden)) {
+      if (panel.kind === "graph") graphs++;
+      assert.ok(scene.marks.some((m) => m.panel === panel.id), `step ${i} (${engine.steps[i].sentence}): ${panel.title} is blank`);
+    }
+  }
+  assert.ok(graphs > 0, "the premise: the rows are drawn as a graph");
+});

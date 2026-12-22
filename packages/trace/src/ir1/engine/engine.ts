@@ -2061,6 +2061,8 @@ export class Engine {
         case "graph": {
           // Keep a stable coordinate system but only draw edges that exist at this seq.
           const adj = this.adj(state, oid);
+          // The list can exist before any row of it does: a blank box would not say why.
+          if (!adj.keys.length) { marks.push({ id: `empty:${p.id}`, kind: "text", panel: p.id, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" }); break; }
           // Whether there are arrows is the graph model's call, the same one the API reports.
           const model = interpretGraph(adj, this.graphForm, this.finalGraph(oid));
           // A panel holds as many vertices as stay readable; a bigger graph is the neighbourhood of what the

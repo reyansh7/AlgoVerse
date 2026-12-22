@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { IrStream } from "./stream";
 import { analyse, engineOf } from "./semantics";
+import { layoutIndexTree } from "./engine/layout";
+import { emptyState } from "./replay";
 import { recognize } from "./recognize";
 
 function load(name: string): IrStream {
@@ -103,4 +105,22 @@ test("a slot written and then set back to zero is not counted as never changed",
   // 24 slots, tree up to slot 7, slot 15 written twice: the 8 slots after it never changed.
   assert.equal(last.marks.filter((m) => m.panel === panel.id && m.id.endsWith("#row")).length, 16);
   assert.ok(last.marks.some((m) => m.label === "+8 more slots, never changed"), JSON.stringify(last.marks.filter((m) => m.panel === panel.id && m.kind === "text").map((m) => m.label)));
+});
+
+test("the note about unchanged slots is not written over the list, however short the panel", () => {
+  const state = emptyState();
+  state.objects.set(9, { oid: 9, type: { name: "list", kind: "list" }, kind: "list", items: new Array(32).fill({ t: "int", v: 0 }), entries: [] } as never);
+  const children = new Map<number, [number, number]>([[1, [2, 3]], [2, [4, 5]], [3, [6, 7]], [4, [8, 9]]]);
+  const tree = { oid: 9, children, since: new Map([...children].map(([k]) => [k, 0])), ranges: new Map(), halfOpen: false };
+  for (let h = 160; h <= 420; h += 20) {
+    const marks = layoutIndexTree({ state, ids: new Map(), hl: new Map(), panel: "p" }, 9, { x: 0, y: 0, w: 520, h }, tree, 99);
+    const note = marks.find((m) => m.id.startsWith("unused:"))!;
+    const row = marks.filter((m) => m.id.startsWith("ix:"));
+    assert.ok(note && row.length, `height ${h}: both are drawn`);
+    for (const ix of row) assert.ok(note.y - ix.y >= 12, `height ${h}: the note at ${note.y} is on the index at ${ix.y}`);
+    assert.ok(note.y <= h, `height ${h}: the note is inside the panel`);
+    const lowest = Math.max(...marks.filter((m) => m.kind === "circle").map((m) => m.y + m.h));
+    const top = Math.min(...marks.filter((m) => m.id.endsWith("#row")).map((m) => m.y));
+    if (h >= 220) assert.ok(lowest <= top, `height ${h}: the tree reaches ${lowest}, the list starts at ${top}`);
+  }
 });
