@@ -468,7 +468,7 @@ export function layoutIndexTree(ctx: Ctx, oid: number, box: Box, tree: IndexTree
     return { x: box.x + (p.slot + 0.5) * wide, y: box.y + r + 2 + p.depth * rowH };
   };
   const out: Mark[] = [];
-  for (const [k, p] of pos) {
+  for (const k of pos.keys()) {
     const parent = up.get(k);
     if (parent === undefined || !pos.has(parent) || seq < tree.since.get(parent)!) continue;
     const a = at(parent), b = at(k);
