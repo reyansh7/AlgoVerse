@@ -51,6 +51,9 @@ function reached(state: State, frame: FrameState, path: readonly string[]): numb
   return v && refOid(v);
 }
 
+/** A field that names itself the way back. */
+const BACK_LINK = /^_*(?:prev|prv|previous|back|backward)(?:_?(?:node|link|ptr))?_*$/i;
+
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean; twoWay?: boolean; tree?: IndexTree }
 
 const NOT_PROGRESS = new Set(["and", "or", "not", "in", "is", "if", "elif", "else", "while", "for", "len", "range", "True", "False", "None", "return", "max", "min", "Math", "std"]);
@@ -1055,12 +1058,14 @@ export class Engine {
       const forward = [...(forwardVotes.get(p.id) ?? [])].sort((a, b) => b[1] - a[1])[0];
       const pair = pairSeen.get(p.id);
       if (pair) {
-        // Neither the field names nor their order say which way a doubly linked list runs.
-        // The program's own walk does: the one field it advances a cursor along.
+        // Neither field order nor a walk backwards says which way a doubly linked list runs. The
+        // program's own walk does when it advances a cursor along one field, unless that field is
+        // named as the link back: then both links are drawn and no start is claimed.
         const along = pair.filter((f) => walked.has(f));
-        p.twoWay = along.length !== 1;
+        p.twoWay = along.length !== 1 || BACK_LINK.test(along[0]);
         // Both ways: the order the boxes are laid in claims nothing, so it only has to be stable.
-        const first = forward && pair.includes(forward[0]) ? forward[0] : pair[0];
+        const ahead = pair.filter((f) => !BACK_LINK.test(f));
+        const first = ahead.length === 1 ? ahead[0] : forward && pair.includes(forward[0]) ? forward[0] : pair[0];
         p.slots = p.twoWay ? [first, ...pair.filter((f) => f !== first)] : along;
       } else if (forward) p.slots = [forward[0]];
       p.caption = this.captionFor(p);
