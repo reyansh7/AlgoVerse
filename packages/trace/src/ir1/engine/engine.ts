@@ -1258,7 +1258,7 @@ export class Engine {
           // Bars hang below zero as well as standing on it: a cursor goes under the lowest the run ever draws.
           const box = boxes.get(p.id);
           const floor = box ? barBottom(box, this.range.get(p.oids[0])?.[0] ?? 0) : 0;
-          if (c) { ax = c.x + c.w / 2; ay = c.kind === "bar" ? floor + 26 : c.y + c.h + 32; aboveY = c.kind === "bar" ? undefined : c.y - 6; }
+          if (c) { ax = c.x + c.w / 2; ay = c.kind === "bar" ? floor + 26 : c.y + c.h + (p.tree && c.kind === "circle" ? 27 : 32); aboveY = c.kind === "bar" ? undefined : c.y - 6; }
         }
         if (ax === undefined || ay === undefined) continue;
         // The first cursor on a cell points up at it from below. A second points down at it from above, so

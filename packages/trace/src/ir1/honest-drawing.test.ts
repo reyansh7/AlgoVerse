@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { IrStream } from "./stream";
 import { analyse, engineOf } from "./semantics";
 import { explainBranch, explainLoopLine } from "./recognize";
@@ -411,4 +411,28 @@ test("a generator resumed inside another function is the frame running while it 
   const source = [...stream.sources.values()][0].text!.split("\n");
   const calls = engine.steps.filter((s) => /^Call numbers\b/.test(s.sentence));
   for (const s of calls) assert.match(source[s.line! - 1] ?? "", /next\(g\)/, `${s.sentence} on line ${s.line}`);
+});
+
+test("a pointer under a tree node is never written over the list under the tree", () => {
+  const dir = new URL("../../fixtures/regress/", import.meta.url);
+  let pointers = 0;
+  const wrong: string[] = [];
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".avtrace"))) {
+    const stream = new IrStream();
+    stream.pushText(readFileSync(new URL(file, dir), "utf8"));
+    const engine = engineOf(analyse(stream));
+    if (!engine?.panels.some((p) => p.tree)) continue;
+    for (let i = 0; i < engine.steps.length; i++) {
+      const marks = engine.sceneAt(i).marks;
+      const row = marks.filter((m) => m.id.endsWith("#row"));
+      for (const c of marks.filter((m) => m.id.startsWith("cur:"))) {
+        if (!row.length) continue;
+        pointers++;
+        // A pointer is centred on x, with its baseline at y.
+        if (row.some((r) => r.panel === c.panel && Math.abs(c.x - (r.x + r.w / 2)) < r.w / 2 + 16 && c.y > r.y && c.y - (c.fs ?? 12) < r.y + r.h)) wrong.push(`${file} step ${i}: ${c.id}`);
+      }
+    }
+  }
+  assert.ok(pointers > 0, "the premise: a tree with a list under it has a pointer");
+  assert.deepEqual(wrong.slice(0, 5), []);
 });
