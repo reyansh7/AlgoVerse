@@ -359,3 +359,12 @@ test("a generator that yields keeps its variables, and its caller's are the ones
   assert.equal(changes.filter((c) => c.name === "total" && c.prev === "—").length, 1, `total is new once: ${said}`);
   assert.equal(changes.filter((c) => c.name === "v").length, 3, `v changes with each value it is given: ${said}`);
 });
+
+test("buckets and query lists are drawn as lists, not as a graph", () => {
+  for (const name of ["buckets", "range-queries"]) {
+    const stream = new IrStream();
+    stream.pushText(readFileSync(new URL(`../../fixtures/regress/${name}.avtrace`, import.meta.url), "utf8"));
+    const kinds = engineOf(analyse(stream))!.panels.map((p) => p.kind);
+    assert.ok(kinds.length > 0 && !kinds.includes("graph"), `${name}: ${kinds.join(", ")}`);
+  }
+});

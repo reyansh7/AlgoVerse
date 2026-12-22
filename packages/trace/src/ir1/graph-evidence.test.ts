@@ -1,0 +1,217 @@
+/**
+ * What makes rows or records a graph: a value taken from one leads back to the
+ * same structure, or the two ends of a record are linked. Indexing some table, or
+ * going to some function, is what query lists and buckets do as well.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { recordsAreEdges, rowsAreNeighbours } from "./graph-evidence";
+
+const src = (text: string) => text.trim().split("\n");
+const rows = (name: string, text: string, calls: string[] = []) => rowsAreNeighbours(new Set([name]), src(text), new Set(calls));
+const records = (name: string, text: string, calls: string[] = []) => recordsAreEdges(new Set([name]), src(text), new Set(calls));
+
+/** name, the list, the source, the program's own functions */
+type Case = [string, string, string, string[]?];
+
+const BUCKETS: Case[] = [
+  ["a score table indexed by the bucket's items", "groups", `
+for s in groups[g]:
+    score[s] += 1`],
+  ["items handed to a function that does not read the buckets", "groups", `
+def award(s):
+    score[s] += 1
+for s in groups[g]:
+    award(s)`, ["award"]],
+  ["a flag set per item", "groups", `
+for s in groups[g]:
+    seen[s] = True`],
+  ["Java counting per item", "groups", `
+for (int s : groups.get(g)) {
+score[s]++;`],
+  ["C++ counting per item", "groups", `
+for (int s : groups[g]) score[s] += 1;`],
+  ["a bucket poured into a list and popped", "groups", `
+todo.extend(groups[g])
+x = todo.pop()
+total[x] = 1`],
+  ["grouping values by key", "byday", `
+for day, task in tasks:
+    byday[day].append(task)
+for day in byday:
+    for t in byday[day]:
+        done[t] = True`],
+  ["frequency buckets read from the top", "buckets", `
+freq[n] += 1
+buckets[c].append(n)
+for num in buckets[i]:
+    res.append(num)`],
+];
+
+const NEIGHBOURS: Case[] = [
+  ["breadth-first search with a queue", "adj", `
+u = q.popleft()
+for v in adj[u]:
+    if v not in seen:
+        seen.add(v)
+        q.append(v)`],
+  ["a search one level at a time", "adj", `
+for u in frontier:
+    for v in adj[u]:
+        nxt.append(v)
+frontier = nxt`],
+  ["recursion that renames its parameter", "graph", `
+def visit(node):
+    for nxt in graph[node]:
+        visit(nxt)`, ["visit"]],
+  ["a recursive method", "adj", `
+def dfs(self, u):
+    for v in self.adj[u]:
+        self.dfs(v)`, ["dfs"]],
+  ["a directed graph that is only built", "adj", `
+for u, v, w in roads:
+    adj[u].append((v, w))
+print([len(row) for row in adj])`],
+  ["a table read at both ends", "adj", `
+for v in adj[u]:
+    total[u] += total[v]`],
+  ["Dijkstra with a binary heap", "graph", `
+d, u = heapq.heappop(heap)
+for v, w in graph.get(u, []):
+    heapq.heappush(heap, (d + w, v))`],
+  ["an undirected graph being built", "adj", `
+for a, b in connections:
+    adj[a].append(b)
+    adj[b].append(a)`],
+  ["C++ recursion", "g", `
+void walk(int node) {
+for (int to : g[node]) walk(to);`, ["walk"]],
+  ["C++ queue", "adj", `
+int u = q.front(); q.pop();
+for (int v : adj[u]) q.push(v);`],
+  ["C++ priority queue of pairs", "adj", `
+auto [d, u] = pq.top(); pq.pop();
+for (auto [v, w] : adj[u]) {
+pq.push({d + w, v});`],
+  ["Java queue", "adj", `
+int u = q.poll();
+for (int v : adj.get(u)) {
+q.add(v);`],
+  ["Java priority queue of arrays", "adj", `
+int[] cur = pq.poll();
+int u = cur[1];
+for (int[] e : adj.get(u)) {
+int to = e[0];
+pq.add(new int[]{cur[0] + e[1], to});`],
+];
+
+const QUERIES: Case[] = [
+  ["prefix sums read at both ends", "queries", `
+for l, r in queries:
+    print(pre[r] - pre[l])`],
+  ["both ends and a table handed to one function", "queries", `
+def total(lo, hi, pre):
+    return pre[hi] - pre[lo]
+for lo, hi in queries:
+    print(total(lo, hi, pre))`, ["total"]],
+  ["one function asked about each end", "queries", `
+for l, r in queries:
+    print(query(r) - query(l))`, ["query"]],
+  ["a difference array", "updates", `
+for l, r in updates:
+    diff[l] += 1
+    diff[r] -= 1`],
+  ["swaps written as a tuple", "swaps", `
+for i, j in swaps:
+    a[i], a[j] = a[j], a[i]`],
+  ["Java swaps through a temporary", "swaps", `
+for (int[] s : swaps) {
+int i = s[0], j = s[1];
+int t = a[i];
+a[i] = a[j];
+a[j] = t;`],
+  ["a sorting network", "pairs", `
+for i, j in pairs:
+    if a[i] > a[j]:
+        a[i], a[j] = a[j], a[i]`],
+  ["a swap inside a function", "swaps", `
+def swap(i, j):
+    a[i], a[j] = a[j], a[i]
+for x, y in swaps:
+    swap(x, y)`, ["swap"]],
+  ["tasks grouped by day", "tasks", `
+for day, task in tasks:
+    byday[day].append(task)
+for t in byday[today]:
+    done[t] = True`],
+  ["characters compared at both ends", "queries", `
+for l, r in queries:
+    if s[l] == s[r]:
+        hits += 1`],
+  ["two checks that are never linked", "pairs", `
+for a, b in pairs:
+    print(check(a), check(b))`, ["check"]],
+];
+
+const EDGES: Case[] = [
+  ["both directions appended", "edges", `
+for u, v in edges:
+    adj[u].append(v)
+    adj[v].append(u)`],
+  ["one direction, then walked", "edges", `
+for a, b in edges:
+    adj[a].append(b)
+u = q.popleft()
+for v in adj[u]:
+    q.append(v)`],
+  ["a parent recorded per child", "edges", `
+for u, v in edges:
+    parent[v] = u`],
+  ["union-find on the roots", "edges", `
+for a, b in edges:
+    ra, rb = find(a), find(b)
+    if ra != rb:
+        parent[ra] = rb`, ["find"]],
+  ["union-find inside a function", "edges", `
+def union(x, y):
+    parent[find(x)] = find(y)
+for a, b in edges:
+    union(a, b)`, ["union", "find"]],
+  ["Java union-find", "edges", `
+static void union(int x, int y) {
+int rx = find(x);
+int ry = find(y);
+parent[rx] = ry;
+for (int[] e : edges) {
+union(e[0], e[1]);`, ["union", "find"]],
+  ["C++ union-find on a record", "edges", `
+for (auto& e : edges) {
+int a = find(e[0]), b = find(e[1]);
+if (a == b) { cycle = e; break; }
+par[b] = a;`, ["find"]],
+  ["relaxing distances", "edges", `
+for u, v, w in edges:
+    if dist[u] + w < dist[v]:
+        dist[v] = dist[u] + w`],
+  ["relaxing through a name", "edges", `
+for u, v, w in edges:
+    nd = dist[u] + w
+    if nd < dist[v]:
+        dist[v] = nd`],
+  ["colouring the far end", "edges", `
+for a, b in edges:
+    colour[b] = 1 - colour[a]`],
+];
+
+for (const [what, list, text, calls] of BUCKETS) {
+  test(`rows are not neighbour lists: ${what}`, () => assert.equal(rows(list, text, calls), false));
+}
+for (const [what, list, text, calls] of NEIGHBOURS) {
+  test(`rows are neighbour lists: ${what}`, () => assert.equal(rows(list, text, calls), true));
+}
+for (const [what, list, text, calls] of QUERIES) {
+  test(`records are not edges: ${what}`, () => assert.equal(records(list, text, calls), false));
+}
+for (const [what, list, text, calls] of EDGES) {
+  test(`records are edges: ${what}`, () => assert.equal(records(list, text, calls), true));
+}

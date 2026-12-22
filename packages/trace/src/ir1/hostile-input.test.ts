@@ -38,7 +38,7 @@ const quick = (what: string, ms: number, run: () => void) => {
 };
 
 test("a recorded name is text in a graph pattern, never part of the pattern", () => {
-  const lines = ["for v in adj[u]:", "    seen[v] = True", "a".repeat(28) + "?"];
+  const lines = ["for v in adj[u]:", "    seen[v] = seen[u]", "a".repeat(28) + "?"];
   for (const name of ["(", "[", "a)|(b", "(?:\\w+\\s?)+!"]) {
     quick(`the name ${name}`, 1000, () => {
       const names = new Set([name]);
@@ -47,7 +47,7 @@ test("a recorded name is text in a graph pattern, never part of the pattern", ()
   }
   // An honest name still finds its evidence, with a `$` in it too.
   assert.equal(rowsAreNeighbours(new Set(["adj"]), lines, new Set()), true);
-  assert.equal(rowsAreNeighbours(new Set(["this$0"]), ["for v in this$0[u]:", "    seen[v] = True"], new Set()), true);
+  assert.equal(rowsAreNeighbours(new Set(["this$0"]), ["for v in this$0[u]:", "    seen[v] = seen[u]"], new Set()), true);
 });
 
 test("graph evidence stays fast on long and repetitive source", () => {
@@ -101,8 +101,8 @@ test("a list length the recording merely claims does not open ten million slots"
 
 test("the limits do not drop evidence from a program with many functions", () => {
   const calls = new Set([...Array.from({ length: 200 }, (_, i) => `helper${i}`), "count"]);
-  assert.equal(rowsAreNeighbours(new Set(["adj"]), ["for v in adj[u]:", "    count(v)"], calls), true);
-  assert.equal(recordsAreEdges(new Set(["edges"]), ["for a, b in edges:", "    if find(a) != find(b):"], new Set([...calls, "find"])), true);
+  assert.equal(rowsAreNeighbours(new Set(["adj"]), ["def count(u):", "    for v in adj[u]:", "        count(v)"], calls), true);
+  assert.equal(recordsAreEdges(new Set(["edges"]), ["for a, b in edges:", "    parent[find(a)] = find(b)"], new Set([...calls, "find"])), true);
   // A call that is not one of the program's own functions is still no evidence.
   assert.equal(rowsAreNeighbours(new Set(["adj"]), ["for v in adj[u]:", "    print(v)"], calls), false);
 });

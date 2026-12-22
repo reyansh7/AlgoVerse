@@ -1468,7 +1468,9 @@ function classify(
   }
   for (const o of objs.values()) if (o.kind === "object") for (const [k, v] of o.entries) if (k.t === "str") callIt(k.v, v);
   // A recording with no line stops cannot say which lines ran; its source is all there is.
-  if (!executed.size) for (const e of events) if (e.k === "source") for (const line of (e.text ?? "").split(/\r?\n/)) executed.add(line);
+  // The whole program, for the definitions of its functions: a C++ or Java signature is never executed.
+  const written = events.flatMap((e) => (e.k === "source" ? (e.text ?? "").split(/\r?\n/) : []));
+  if (!executed.size) for (const line of written) executed.add(line);
   // An array of adjacency rows: position i holds the edges that leave i.
   // A row is a list of neighbour ids, or of pairs whose endpoint is an index of the same array.
   const adjacencyRows = (builtOnly: boolean): void => {
@@ -1497,7 +1499,7 @@ function classify(
         }
       }
       const ragged = new Set(lengths).size > 1;
-      if (edges >= 3 && hits / edges >= 0.5 && (pairs / edges >= 0.5 || ragged) && rowsAreNeighbours(calledBy.get(o.oid) ?? new Set(), [...executed], calls)) {
+      if (edges >= 3 && hits / edges >= 0.5 && (pairs / edges >= 0.5 || ragged) && rowsAreNeighbours(calledBy.get(o.oid) ?? new Set(), [...executed], calls, written)) {
         if (!best || edges > best.edges) best = { oid: o.oid, rows: rowOids, edges };
       }
     }
@@ -1524,7 +1526,7 @@ function classify(
     const n = Math.max(...ids) + 1;
     if (Math.min(...ids) < 0 || !writtenLists.some((w) => w.items.length === n)) continue;
     // Edges all have the same fields, and the program has to use two of them as ends.
-    if (new Set(recs.map((r) => vals(r!).length)).size > 1 || !recordsAreEdges(calledBy.get(o.oid) ?? new Set(), [...executed], calls)) continue;
+    if (new Set(recs.map((r) => vals(r!).length)).size > 1 || !recordsAreEdges(calledBy.get(o.oid) ?? new Set(), [...executed], calls, written)) continue;
     graphOids.push(o.oid);
     graphForm = "edge list";
     for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
