@@ -24,7 +24,7 @@ interface Scene {
   blank: boolean;
   /** pairs of drawn labels whose boxes overlap by more than a third of the smaller one */
   overlaps: string[];
-  /** drawn marks that leave the stage */
+  /** drawn marks that cross an edge of the drawing by more than 2px */
   outside: string[];
   /** a hash of everything drawn: ids, roles, positions inside the stage (not on the page), text */
   hash: string;
@@ -33,6 +33,8 @@ interface Scene {
   size: string;
   /** the playback position has reached the step: an animation between two steps is over */
   rest: boolean;
+  /** the drawing has the scene for this step: engine scenes are fetched after the step changes */
+  ready: boolean;
   /** what an empty stage says */
   empty: string;
   /** the heights of the rows around the drawing */
@@ -43,8 +45,10 @@ async function scene(page: Page): Promise<Scene> {
   return page.evaluate(() => {
     const stage = document.querySelector<HTMLElement>('[data-testid="stage"]');
     const svg = stage?.querySelector("svg");
-    const out: Scene = { step: stage?.getAttribute("data-step") ?? null, blank: true, overlaps: [], outside: [], hash: "", panels: {}, size: "", rest: false, empty: "", rows: "" };
+    const out: Scene = { step: stage?.getAttribute("data-step") ?? null, blank: true, overlaps: [], outside: [], hash: "", panels: {}, size: "", rest: false, ready: false, empty: "", rows: "" };
     if (!stage) return out;
+    const wrap = document.querySelector(".engine-wrap");
+    out.ready = !wrap || wrap.getAttribute("data-ready") === "true";
     out.empty = stage.querySelector(".engine-empty")?.textContent ?? "";
     // The height of every row of the panel beside the drawing: which row moved, when the drawing changed size.
     out.rows = [...(document.querySelector("#visualization")?.children ?? [])].map((c) => `${c.className.split(" ")[0]}=${Math.round(c.getBoundingClientRect().height)}`).join(" ");
@@ -59,10 +63,10 @@ async function scene(page: Page): Promise<Scene> {
     const parts: string[] = [];
     for (const m of marks) {
       const r = m.getBoundingClientRect();
-      parts.push(`${m.getAttribute("data-id")}|${m.getAttribute("data-role")}|${((r.x - box.x) / k).toFixed(1)},${((r.y - box.y) / k).toFixed(1)},${(r.width / k).toFixed(1)}|${m.textContent}`);
+      parts.push(`${m.getAttribute("data-id")}|${m.getAttribute("data-role")}|${((r.x - box.x) / k).toFixed(1)},${((r.y - box.y) / k).toFixed(1)},${(r.width / k).toFixed(1)},${(r.height / k).toFixed(1)}|${m.textContent}`);
       const panel = m.getAttribute("data-panel") ?? "";
       out.panels[panel] = (out.panels[panel] ?? 0) + 1;
-      if (r.width > 0 && (r.right < box.left - 2 || r.left > box.right + 2 || r.bottom < box.top - 2 || r.top > box.bottom + 2)) out.outside.push(m.getAttribute("data-id") ?? "");
+      if (r.width > 0 && (r.left < box.left - 2 || r.right > box.right + 2 || r.top < box.top - 2 || r.bottom > box.bottom + 2)) out.outside.push(m.getAttribute("data-id") ?? "");
     }
     out.hash = parts.join("\n");
     const labels = [...svg.querySelectorAll<SVGTextElement>("text")]
@@ -87,14 +91,14 @@ async function scene(page: Page): Promise<Scene> {
 /** The scene once it has stopped changing: a heavy scene renders late, and a tween ends later still. */
 async function settled(page: Page): Promise<Scene> {
   let last = await scene(page);
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 250; i++) {
     await page.waitForTimeout(60);
     const now = await scene(page);
     // A mark that keeps its place while its role changes looks settled before the animation has ended: wait for the position too.
-    if (now.hash === last.hash && now.step === last.step && now.rest) return now;
+    if (now.ready && now.hash === last.hash && now.step === last.step && now.rest) return now;
     last = now;
   }
-  return last;
+  throw new Error(`the scene at step ${last.step} did not settle: ready ${last.ready}, at rest ${last.rest}`);
 }
 
 /** Click a transport button and wait until the stage reports a different step (or the same one, at either end). */
@@ -121,7 +125,8 @@ test.describe("recorded programs in the browser", () => {
           const errors: string[] = [];
           const onError = (e: Error) => errors.push(e.message);
           page.on("pageerror", onError);
-          await page.goto(`${srv.url}/?autoplay=0&motion=${motion === "reduce" ? "reduce" : "full"}`, { waitUntil: "domcontentloaded" });
+          // Every step is checked, so the playback is step by step: Overview stops only at card ends.
+          await page.goto(`${srv.url}/?autoplay=0&detail=semantic&motion=${motion === "reduce" ? "reduce" : "full"}`, { waitUntil: "domcontentloaded" });
           await page.getByTestId("file").setInputFiles(join(DIR!, f));
           await expect(page.getByTestId("stage")).toBeVisible({ timeout: 60_000 });
           await page.getByTestId("stage").click();

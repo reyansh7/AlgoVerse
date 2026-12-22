@@ -284,6 +284,7 @@ except where the row says otherwise.
 | A container reached by pointer kept its identity after `delete` and reuse | fixed (`test_cpp_held_containers.py`) |
 | A pointer to a named container made a second object | fixed for containers read through this path (see the limitations below) |
 | A failed reread of a container showed what it held before, with no gap | fixed: opaque, with a gap |
+| Found while checking the fix above: memory deleted and reused by `make_unique`, with no `new` in the source, showed the deleted container's contents | fixed: library allocation calls count as allocations |
 | `for (p : v) delete p->next;` marked every element of `v` released | fixed: said to be untracked; same for the counted loop |
 | Pairs in maps and sets were opaque with a gap | fixed: the same text as in a sequence |
 | The live link could be waited on for twice the stall window | fixed |
@@ -291,7 +292,7 @@ except where the row says otherwise.
 | The default step-budget test inherited `ALGOVERSE_MAX_STEPS` | fixed |
 | The two-thread Java test ordered threads by sleeping | it now waits for the lock to be held and for the main thread to block |
 | Recorded playback accepted marks half outside the drawing, ignored their height, and accepted a scene not yet fetched | tightened |
-| The benchmark report carried a JVM crash log, environment included | fixed: header only; `--keep` keeps the whole log locally |
+| The benchmark report carried a JVM crash log, environment included | fixed: header only; `--keep` keeps the whole log locally. Its test had no failing run first: the report builder was not a function of its own. The compiler and "no trace" failure lines carried local paths too; both are scrubbed |
 | CHECKLIST said three graphs were unrecognised; the ledger says fixed | CHECKLIST corrected |
 | WORKLOAD_TIERS did not say that windows stop at 64 items and 24 rows and columns | corrected |
 
