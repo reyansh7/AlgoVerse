@@ -165,8 +165,17 @@ class _LiveLink:
         self.done = threading.Event()
         self.error: BaseException | None = None
         self.info = None
-        self.sent = 0  # events the hub has accepted
+        self.sent = 0
         self.thread = threading.Thread(target=self._run, name="algoverse-live", daemon=True)
+
+    @property
+    def sent(self) -> int:
+        """Events the hub has accepted."""
+        return self._sent
+
+    @sent.setter
+    def sent(self, count: int) -> None:
+        self._sent, self._sent_at = count, time.monotonic()
 
     def start(self) -> None:
         # The traced thread runs bytecode back to back; with the default 5 ms switch interval the live
@@ -186,11 +195,13 @@ class _LiveLink:
 
         Not a fixed deadline: a long trace takes longer to send than any one number allows for.
         """
+        started = time.monotonic()
         while self.thread.is_alive():
-            before = self.sent
-            self.thread.join(_LIVE_STALL_S)
-            if self.sent == before:
+            # Measured from the last accepted batch, or from here when nothing was waiting to go.
+            quiet = time.monotonic() - max(started, self._sent_at)
+            if quiet >= _LIVE_STALL_S:
                 break
+            self.thread.join(_LIVE_STALL_S - quiet)
         return not self.thread.is_alive()
 
     def _run(self) -> None:

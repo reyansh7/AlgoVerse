@@ -9,7 +9,11 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
+
+from algoverse.tracing import api
 
 PROGRAM = """
 import sys, time, webbrowser
@@ -96,3 +100,25 @@ def test_a_backlog_is_sent_in_parts_so_its_progress_can_be_seen(tmp_path: Path) 
     assert max(sizes) <= 5000, sizes[:3]
     assert events[-1]["k"] == "session.end" and events[-1]["events"] == len(events)
     assert mark.exists(), proc.stderr
+
+
+def test_the_stall_is_timed_from_the_last_batch_the_hub_accepted(monkeypatch) -> None:
+    monkeypatch.setattr(api, "_LIVE_STALL_S", 2.0)
+    link = api._LiveLink(None, False, time.perf_counter(), open_now=False)
+    release = threading.Event()
+
+    def one_batch_then_nothing() -> None:
+        release.wait(0.2)
+        link.sent = 5000
+        release.wait(30)
+
+    link.thread = threading.Thread(target=one_batch_then_nothing, daemon=True)
+    link.thread.start()
+    started = time.monotonic()
+    try:
+        assert link.drain() is False
+        waited = time.monotonic() - started
+    finally:
+        release.set()
+    # 2.2 s: the batch at 0.2 s, then the whole window. Restarting the window when it ends would give 4 s.
+    assert 2.1 <= waited < 3.2, waited
