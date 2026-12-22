@@ -215,6 +215,9 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
   return out;
 }
 
+/** Where the lowest bar of a list ends, whatever it holds at this step. */
+export const barBottom = (box: Box, lowest: number): number => box.y + box.h - 18 - (lowest < 0 ? 16 : 0);
+
 /** Numeric lists too long for cells: bars from a zero line, scaled by the run-wide lowest and highest
  * value (stable under seek). A negative value hangs below the line. */
 export function layoutBars(ctx: Ctx, oid: number, box: Box, lowest: number, highest: number): Mark[] {
@@ -228,7 +231,7 @@ export function layoutBars(ctx: Ctx, oid: number, box: Box, lowest: number, high
   const below = low < 0 ? 16 : 0; // room for the labels of hanging bars
   const usable = box.h - 40 - below;
   const scale = usable / (high - low || 1);
-  const zero = box.y + box.h - 18 - below + low * scale;
+  const zero = barBottom(box, low) + low * scale;
   const fs = Math.max(9, Math.min(16, slot * 0.34));
   const bars = items.map((v, k) => {
     const val = numeric(v) ?? 0;

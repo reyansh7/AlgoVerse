@@ -34,7 +34,34 @@ function positions(subscript: string): string[] {
     return m ? [m[1]] : [];
   });
 }
-const assignment = () => new RegExp(`^[ \\t]*${DECLARED}([A-Za-z_]\\w*)[ \\t]*(?:[-+*\\/%]|\\/\\/)?=(?!=)[ \\t]*([^\\n#]+)`, "gm");
+/** The comma-separated arguments of a call, not split inside brackets. */
+function argsOf(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0, from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "(" || c === "[") depth++;
+    else if (c === ")" || c === "]") depth--;
+    else if (c === "," && depth === 0) { out.push(text.slice(from, i)); from = i + 1; }
+  }
+  out.push(text.slice(from));
+  return out;
+}
+/**
+ * The names an assigned value takes its position from: `j + 1`, `min(lo, hi)`, the midpoint of two
+ * ends. `total - coin` is a position worked out from two names, so neither of them is one.
+ */
+function positionSources(value: string): string[] {
+  const text = value.replace(/;.*$/, "").trim();
+  const bound = /^(?:Math\.)?(?:min|max)\s*\((.*)\)$/.exec(text);
+  if (bound) return argsOf(bound[1]).flatMap(positionSources);
+  const flat = text.replace(/\s+/g, "").replace(/^(?:Math\.floor|int)\((.*)\)$/, "$1");
+  const mid = /^\(([A-Za-z_]\w*)\+([A-Za-z_]\w*)(?:\+1)?\)(?:\/\/?2|>>>?1)$/.exec(flat)
+    ?? /^([A-Za-z_]\w*)\+\(?\(([A-Za-z_]\w*)-\1(?:\+1)?\)(?:\/\/?2|>>>?1)\)?$/.exec(flat);
+  if (mid) return [mid[1], mid[2]];
+  return text.includes(":") ? [] : positions(text);
+}
+const assignment = () => new RegExp(`^[ \\t]*${DECLARED}([A-Za-z_]\\w*)[ \\t]*([-+*\\/%]|\\/\\/)?=(?!=)[ \\t]*([^\\n#]+)`, "gm");
 
 export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSource>, extraSeqMax = 0): string[] {
   const stats = new Map<string, { n: number; min: number; max: number }>();
@@ -66,12 +93,15 @@ export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSourc
     for (const [bound, iter] of loopBounds(src.text)) if (subscripted.has(iter)) subscripted.add(bound);
   }
   // One-hop derivation: `mid = (lo + hi) // 2` makes lo and hi indices when mid indexes (two hops).
-  const assigns: [string, string[]][] = [];
+  const assigns: [string, string[]][] = [], taken: [string, string[]][] = [];
   for (const src of srcs) {
     if (!src.text) continue;
-    for (const m of src.text.matchAll(assignment())) assigns.push([m[1], [...ids(rhsOf(m[2]))].map((x) => x[0])]);
+    for (const m of src.text.matchAll(assignment())) {
+      assigns.push([m[1], [...ids(rhsOf(m[3]))].map((x) => x[0])]);
+      if (!m[2]) taken.push([m[1], positionSources(rhsOf(m[3]))]); // `i += step` moves by step, not to it
+    }
   }
-  for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) if (subscripted.has(lhs)) for (const r of rhs) subscripted.add(r);
+  for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of taken) if (subscripted.has(lhs)) for (const r of rhs) subscripted.add(r);
   // A bound that did not move on this run is still a cursor when the source can
   // move it from another index (`right = mid - 1` never taken).
   const movable = (name: string) => assigns.some(([lhs, rhs]) => lhs === name && rhs.some((r) => r !== name && subscripted.has(r)));
@@ -106,7 +136,6 @@ export function cursorsAt(frames: { locals: Record<string, { t: string; v?: unkn
 export function cursorTargets(sources: Iterable<CursorSource>): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
   const add = (c: string, base: string) => { (out.get(c) ?? out.set(c, new Set()).get(c)!).add(base); };
-  const ids = (s: string) => [...s.replace(/[A-Za-z_]\w*\s*\(/g, " ").matchAll(/[A-Za-z_]\w*/g)].map((m) => m[0]);
   const assigns: [string, string[]][] = [];
   for (const src of sources) {
     if (!src.text) continue;
@@ -115,7 +144,7 @@ export function cursorTargets(sources: Iterable<CursorSource>): Map<string, Set<
     }
     for (const m of src.text.matchAll(/([A-Za-z_]\w*)\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of positions(m[2])) add(id, m[1]);
     for (const [bound, iter] of loopBounds(src.text)) { const t = out.get(iter); if (t) for (const b of t) add(bound, b); }
-    for (const m of src.text.matchAll(assignment())) assigns.push([m[1], ids(rhsOf(m[2]))]);
+    for (const m of src.text.matchAll(assignment())) if (!m[2]) assigns.push([m[1], positionSources(rhsOf(m[3]))]);
   }
   for (let hop = 0; hop < 2; hop++) for (const [lhs, rhs] of assigns) { const t = out.get(lhs); if (t) for (const r of rhs) for (const b of t) add(r, b); }
   return out;
@@ -217,12 +246,11 @@ function comparesAtBounds(text: string, array: string, lo: string, hi: string): 
  */
 function loopBounds(text: string): [string, string][] {
   const out: [string, string][] = [];
-  const ids = (s: string) => [...s.replace(/[A-Za-z_]\w*\s*\(/g, " ").matchAll(/[A-Za-z_]\w*/g)].map((m) => m[0]);
-  for (const m of text.matchAll(/for\s+([A-Za-z_]\w*)\s+in\s+range\s*\(([^)]*)\)/g)) {
-    for (const id of ids(m[2])) if (id !== m[1]) out.push([id, m[1]]);
+  for (const m of text.matchAll(/for\s+([A-Za-z_]\w*)\s+in\s+range\s*\(((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*)\)/g)) {
+    for (const id of argsOf(m[2]).flatMap(positionSources)) if (id !== m[1]) out.push([id, m[1]]);
   }
   for (const m of text.matchAll(/for\s*\([^;]{0,200}?([A-Za-z_]\w*)\s*=\s*([^;]{1,200});\s*\1\s*(?:<=|<|>=|>)\s*([^;]{1,200});/g)) {
-    for (const id of [...ids(m[2]), ...ids(m[3])]) if (id !== m[1]) out.push([id, m[1]]);
+    for (const id of [m[2], m[3]].flatMap(positionSources)) if (id !== m[1]) out.push([id, m[1]]);
   }
   return out;
 }

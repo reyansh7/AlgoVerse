@@ -33,7 +33,7 @@ import { choosePanels, describe, streamHasString } from "../structures";
 import { isActiveRole, type Mark, type PanelBox, type Primitive, type Role, type Scene } from "./marks";
 import { absorb, finishNote, snapLive, type LiveBind, type PendingChange, type StepNote, type StepRead } from "./note";
 import {
-  adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
+  adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, barBottom, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
   intValue, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, mutualSlots, nodeSlots, packStage, pointerSlots, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
@@ -977,11 +977,17 @@ export class Engine {
   }
 
   /** Slide a labelled marker under the cell each cursor currently names (same id every step: it glides). */
-  private cursorMarks(state: State, ids: Map<number, string[]>, marks: Mark[]) {
+  private cursorMarks(state: State, ids: Map<number, string[]>, marks: Mark[], boxes: ReadonlyMap<string, { x: number; y: number; w: number; h: number }>) {
     if (!this.cursors.length && !this.windows.length) return;
     const top = state.frames[state.frames.length - 1];
     if (!top) return;
     const taken = new Map<string, number>();
+    // A list held in a field goes by the field's name (`self.cells[i]`).
+    const fields = new Map<number, string[]>();
+    if (this.cursors.length) for (const o of state.objects.values()) if (o.kind === "object") for (const [k, v] of o.entries) {
+      const held = k.t === "str" ? refOid(v) : undefined;
+      if (held !== undefined) (fields.get(held) ?? fields.set(held, []).get(held)!).push((k as { v: string }).v);
+    }
     for (const name of this.cursors) {
       const v = top.locals[name];
       if (!v || v.t !== "int") continue;
@@ -989,13 +995,15 @@ export class Engine {
       if (!Number.isInteger(k) || k < 0) continue;
       for (const p of this.panels) {
         let ax: number | undefined, ay: number | undefined, aboveY: number | undefined;
-        const tg = this.fnTargets.get(top.name)?.get(name) ?? this.targets.get(name);
+        // What this function's lines index by the name; the whole program's only where it ran no lines of its own.
+        const own = this.fnTargets.get(top.name);
+        const tg = own ? own.get(name) : this.targets.get(name);
+        if (own && !tg) continue;
         // names the panel's sequence is bound to in any live frame (a helper's parameter is not the caller's variable)
         const bound = new Set<string>();
         const txt = p.kind === "string" ? this.pickStringVar(state)?.[1] : undefined;
         for (const f of state.frames) for (const [n, v] of Object.entries(f.locals)) if ((p.kind === "array" && refOid(v) === p.oids[0]) || (txt !== undefined && v.t === "str" && v.v === txt)) bound.add(n);
-        // A list held in a field goes by the field's name (`self.cells[i]`).
-        if (p.kind === "array") for (const o of state.objects.values()) if (o.kind === "object") for (const [k, v] of o.entries) if (k.t === "str" && refOid(v) === p.oids[0]) bound.add(k.v);
+        if (p.kind === "array") for (const n of fields.get(p.oids[0]) ?? []) bound.add(n);
         if (tg && ![...bound].some((n) => tg.has(n))) continue;
         if (p.kind === "string") {
           const c = marks.find((m) => m.id === `s:${k}`);
@@ -1008,8 +1016,9 @@ export class Engine {
           if (!o || k >= o.items.length || k >= CAP_CELLS * (p.bars ? 40 : 1)) continue;
           const cellId = itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], o.items.length)[k];
           const c = marks.find((m) => m.id === cellId);
-          // Bars hang below zero as well as standing on it: a cursor goes under the lowest of them.
-          const floor = c?.kind === "bar" ? Math.max(...marks.filter((m) => m.kind === "bar" && m.panel === c.panel).map((m) => m.y + m.h)) : 0;
+          // Bars hang below zero as well as standing on it: a cursor goes under the lowest the run ever draws.
+          const box = boxes.get(p.id);
+          const floor = box ? barBottom(box, this.range.get(p.oids[0])?.[0] ?? 0) : 0;
           if (c) { ax = c.x + c.w / 2; ay = c.kind === "bar" ? floor + 26 : c.y + c.h + 32; aboveY = c.kind === "bar" ? undefined : c.y - 6; }
         }
         if (ax === undefined || ay === undefined) continue;
@@ -1898,7 +1907,7 @@ export class Engine {
       panels.push({ id: p.id, kind: drawnKind, title: drawnTitle, ...box, note });
     }
     this.pointers(state, marks, panels);
-    this.cursorMarks(state, ids, marks);
+    this.cursorMarks(state, ids, marks, boxes);
     this.iterationMarks(step, state, ids, marks);
     // A label anchored below or beside its structure stays inside the panel that owns it.
     const stay = new Map(panels.map((q) => [q.id, q]));

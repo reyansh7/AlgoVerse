@@ -157,3 +157,27 @@ test("a hanging bar keeps its label under it while it moves between steps", () =
   }
   assert.ok(moving > 0, "no hanging bar moved");
 });
+
+test("a term of an index stays without a pointer when it is computed into a name first", () => {
+  const seen = pointers("cursor-derived");
+  assert.ok(seen.has("rest under 7") && seen.has("total under 7"), `${[...seen]}`);
+  assert.deepEqual([...seen].filter((s) => s.startsWith("coin ")), []);
+});
+
+test("a counter that only shares its name with another function's index gets no pointer", () => {
+  const engine = engineFor("cursor-counter");
+  let checked = 0;
+  for (let i = 0; i < engine.steps.length; i++) {
+    const fn = engine.steps[i].note?.fn;
+    const marks = engine.sceneAt(i).marks.filter((m) => m.id === "cur:i");
+    if (fn === "count") assert.deepEqual(marks.map((m) => m.label), [], `step ${i}`);
+    else checked += marks.length;
+  }
+  assert.ok(checked >= 5, `${checked} pointers seen in mark()`);
+});
+
+test("a pass counter that only shortens a loop bound gets no pointer", () => {
+  const seen = pointers("cursor-passes");
+  assert.ok(seen.has("j under 5"), `${[...seen]}`);
+  assert.deepEqual([...seen].filter((s) => !s.startsWith("j ")), []);
+});
