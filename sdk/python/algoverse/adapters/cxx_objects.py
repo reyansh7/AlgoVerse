@@ -257,6 +257,7 @@ class ObjectGraph:
         self._queue: list[tuple[str, int]] = []  # objects to expand at this stop
         self._seen: set[tuple[str, int]] = set()
         self._containers: dict[tuple, tuple[int, dict[str, Any]]] = {}
+        self._lost: set[tuple] = set()  # containers reached by pointer whose latest read failed
         self._aliases: dict[str, str | None] = {}
 
     def members(self, type_name: str) -> list[tuple[str, str, int, tuple[int, ...]]] | None:
@@ -323,6 +324,7 @@ class ObjectGraph:
         self._blocks[address] = size
         for key in [k for k in self._objects if address <= k[1] < end]:
             self._drop(key)
+        self._drop_heap(lambda at: address <= at < end)
         self._forget_range(address, end)
         self._freed = {a for a in self._freed if not address <= a < end}
 
@@ -345,6 +347,7 @@ class ObjectGraph:
         for key in [k for k in self._objects if address <= k[1] < end]:
             self._freed.add(key[1])
             self._forget_places(self._objects[key][0])
+        self._freed.update(k[1] for k in self._containers if k[0] == "heap" and address <= k[1] < end)
         self._forget_range(address, end)
         return bool(size_seen)
 
@@ -352,7 +355,14 @@ class ObjectGraph:
         """A new allocation may reuse any released address, for a different object."""
         for key in [k for k in self._objects if k[1] in self._freed]:
             self._drop(key)
+        self._drop_heap(lambda at: at in self._freed)
         self._freed.clear()
+
+    def _drop_heap(self, gone: Callable[[int], bool]) -> None:
+        """Forget the containers reached by pointer whose memory holds something else now."""
+        for key in [k for k in self._containers if k[0] == "heap" and gone(k[1])]:
+            del self._containers[key]
+            self._lost.discard(key)
 
     def _materialize(self, key: tuple, value: dict[str, Any], where: dict[str, Any]) -> dict[str, Any]:
         """Give a container member an id; ``encode`` returns it without one."""
@@ -757,11 +767,24 @@ class ObjectGraph:
         if not address:
             return {"t": "none"}
         key = ("heap", address, re.sub(r"\s|__cxx11::", "", type_name))
+        known = self._containers.get(key)
+        if address in self._freed:
+            # A dangling pointer keeps naming what was last seen there; freed memory is not read.
+            return {"t": "ref", "oid": known[0]} if known else {"t": "opaque", "type": type_name.split("<")[0]}
         lvalue = f"(*(({self._spelled(type_name)} *) {address:#x}))"
+        if known is None:
+            named = self._alias(address, type_name, lvalue, fr, loc)  # already recorded under a name of its own
+            if named is not None:
+                return named
         got = self._container(lvalue, f"type = {type_name}", fr, loc)
         if got is None:
-            known = self._containers.get(key)
-            return {"t": "ref", "oid": known[0]} if known else None
+            if known is None:
+                return None
+            if key not in self._lost:
+                self._lost.add(key)
+                self._stale(f"a {type_name.split('<')[0]} reached by pointer could not be read again", {"lane": 0, "fr": fr, "loc": loc})
+            return {"t": "opaque", "type": type_name.split("<")[0]}
+        self._lost.discard(key)
         value = self._materialize(key, self._nest(self._container_value(*got)), {"lane": 0, "fr": fr, "loc": loc})
         self._located(key, lvalue)
         return value
