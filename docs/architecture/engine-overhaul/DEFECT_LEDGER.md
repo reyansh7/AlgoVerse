@@ -252,6 +252,39 @@ Coverage on the 116 recordings both have: complete 98 before, 113 now, none lost
 |---|---|
 | A list of query tuples of different lengths is drawn as a graph. On the Circular RMQ program, `operations` (nine queries and updates) becomes an 11-node graph, one node a `-4` delta, in the largest panel. `recognize.ts` (`adjacencyRows`) accepts rows of unequal length as neighbour lists without any sign the list is indexed by a node. Also on `95fa07c` and `208e02e` | fixed: rows of unequal length are neighbours only when the program walks them by node (`rowsAreWalked`). The same recording now draws no graph |
 
+### Animation audit: every finding (2026-12-22)
+
+"Test" means an automated test that failed on the old code or, for new behaviour, fails without it. Browser
+verification of the final build is recorded separately, at the end of this section.
+
+| # | Finding | Status |
+|---|---|---|
+| C1 | A list of queries drawn as a graph | fixed (test); the original recording draws no graph |
+| C2 | Negative numbers drawn upward in bar views | fixed: bars hang below a zero line (test) |
+| C3 | A pointer under a slot nothing points at | fixed: only a name that is itself the subscript, and only under the list that call indexes (tests) |
+| C4 | A C++ stack kept showing "empty" after pushes | fixed: character containers are read exactly; a container that stops being readable is opaque with a gap (tests). Found while checking it: stale contents after `delete` and address reuse, also fixed |
+| C5 | A doubly linked list drawn backwards | fixed: direction from the field the program walks; with no walk, both links and no "start" (tests) |
+| C6 | Change chips compared two frames' locals | fixed (test) |
+| H1 | Objects named after their first number | fixed: a plain object is named by its type (test) |
+| H2 | The element read was never said | fixed (test) |
+| H3 | Writes did not say which list | fixed, including a list held in a field (test) |
+| H4 | No notion of an operation | fixed: cards by call and loop pass; Overview above 80 steps (tests) |
+| H5 | Calls and returns were half of a recursive replay | grouped, not removed: they are steps inside cards. A function that never returns a value no longer says "returns None" |
+| H6 | Every step lasted the same | fixed: pacing follows what a step does (tests) |
+| H7 | A segment tree drawn as 32 thin bars | fixed: see "Trees kept in a list" below |
+| H8 | Changes appeared under the next line's sentence | fixed: every change to the stage has a step on its line (test over every fixture) |
+| H9 | Calls went missing without a call-stack panel | fixed (test) |
+| M1 | Many steps change nothing in the drawing | partly: they pass quickly and fold into cards; they are still steps |
+| M2 | Narration restates the source line | **open**: reads and writes now name the list and slot, but no sentence says what a test decided beyond its recorded values |
+| M3 | Setup swamps the algorithm | partly: Overview folds it into cards |
+| M4 | A C++ `map[key] = value` reads as two operations | open |
+| M5 | A recursive call did not show which node it was on | fixed (test) |
+| M6 | Layout: repeated chips, overlapping labels, small call-stack text | **open**, needs a browser check |
+| M7 | A return value stayed on screen | fixed (test) |
+| M8 | Nothing between Semantic and Raw detail | partly: Overview adds a level above Semantic; Detailed is unchanged |
+| M9 | Empty stage for the first steps | no change: Studio already says no structure exists yet |
+| M10 | A back pointer narrated like a forward one | fixed: the sentence names the field (test) |
+
 ### Found by CI on `f0d213c`
 
 | Finding | Disposition |
