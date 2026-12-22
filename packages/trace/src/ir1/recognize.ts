@@ -1180,7 +1180,7 @@ export function explainLoopLine(text: string, state: State, fr?: number): string
   const held = evalCond(cond, { state, fr, reads: [] });
   if (held === null) return null;
   const flow = held ? "the loop continues" : "the loop ends";
-  return `${cond.trim()} is ${held ? "true" : "false"}, so ${flow}`;
+  return `${cond.trim()} is ${held ? "true" : "false"}${comparedIn(cond, { state, fr, reads: [] })}, so ${flow}`;
 }
 /**
  * What a recorded branch did. `held` is the condition's result after Python's
@@ -1193,7 +1193,16 @@ export function explainBranch(text: string, held: boolean, state: State, fr?: nu
   const flow = loop ? (held ? "the loop continues" : "the loop ends") : (held ? "this branch runs" : "this branch is skipped");
   const verdict = evalCond(cond, { state, fr, reads: [] });
   if (verdict === null || verdict !== held) return `The condition is ${held ? "true" : "false"}, so ${flow}`;
-  return `${cond.trim()} is ${held ? "true" : "false"}, so ${flow}`;
+  return `${cond.trim()} is ${held ? "true" : "false"}${comparedIn(cond, { state, fr, reads: [] })}, so ${flow}`;
+}
+/** ` (0 < 1)`: what the two sides of a single comparison held, when that says more than the source does. */
+function comparedIn(cond: string, ctx: Ctx): string {
+  if (splitTop(cond, "and").length + splitTop(cond, "or").length + splitTop(cond, "&&").length + splitTop(cond, "||").length > 4) return "";
+  const rel = splitRel(cond.trim());
+  const a = rel && evalFull(rel[0], ctx), b = rel && evalFull(rel[2], ctx);
+  if (!a || !b || a.kind === "ref" || b.kind === "ref" || a.kind === "none" || b.kind === "none") return "";
+  const left = showEV(a), right = showEV(b);
+  return left === rel![0].trim() && right === rel![2].trim() ? "" : ` (${left} ${rel![1]} ${right})`;
 }
 const ASSIGN_LHS = /^\s*([^=]+?)\s*(\+=|-=|\*=|\/\/=|=)(?!=)/;
 /** Subscript loads on an executed line, resolved against replayed state. */

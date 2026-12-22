@@ -275,7 +275,7 @@ verification of the final build is recorded separately, at the end of this secti
 | H8 | Changes appeared under the next line's sentence | fixed: every change to the stage has a step on its line (test over every fixture) |
 | H9 | Calls went missing without a call-stack panel | fixed (test) |
 | M1 | Many steps change nothing in the drawing | partly: they pass quickly and fold into cards; they are still steps |
-| M2 | Narration restates the source line | **open**: reads and writes now name the list and slot, but no sentence says what a test decided beyond its recorded values |
+| M2 | Narration restates the source line | partly: reads and writes name the list and slot, and a test says the values it compared ("r < row is true (0 < 1)"). No sentence interprets what a condition means: the recording does not say (test) |
 | M3 | Setup swamps the algorithm | partly: Overview folds it into cards |
 | M4 | A C++ `map[key] = value` reads as two operations | fixed: both recorded states are one insert, told where the value is (test) |
 | M5 | A recursive call did not show which node it was on | fixed (test) |

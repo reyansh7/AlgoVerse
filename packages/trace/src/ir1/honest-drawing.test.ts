@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { IrStream } from "./stream";
 import { analyse, engineOf } from "./semantics";
+import { explainBranch, explainLoopLine } from "./recognize";
 import { interpolate } from "./engine/marks";
 
 function engineFor(name: string) {
@@ -301,4 +302,14 @@ test("a key inserted empty and filled on the same line is one insert, with both 
   }
   const said = engine.steps.map((s) => s.sentence);
   assert.ok(!said.some((s) => /from (None|null) to/.test(s)), said.filter((s) => /from (None|null)/.test(s)).join(" / "));
+});
+
+test("a branch says which values the test compared", () => {
+  const int = (v: number) => ({ t: "int" as const, v });
+  const state = { seq: 0, objects: new Map(), done: false, frames: [{ fr: 1, name: "f", locals: { r: int(0), row: int(1), more: { t: "bool" as const, v: true } } }] };
+  assert.equal(explainLoopLine("for (int r = 0; r < row; r++)", state, 1), "r < row is true (0 < 1), so the loop continues");
+  assert.equal(explainBranch("if (row - 1 >= r + 2)", false, state, 1), "row - 1 >= r + 2 is false (0 >= 2), so this branch is skipped");
+  // Nothing to add when the sentence already says it, or there is no comparison.
+  assert.equal(explainBranch("if 1 < 2:", true, state, 1), "1 < 2 is true, so this branch runs");
+  assert.equal(explainBranch("if more:", true, state, 1), "more is true, so this branch runs");
 });
