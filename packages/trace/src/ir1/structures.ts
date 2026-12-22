@@ -39,7 +39,7 @@ const localNames = (locals: Record<string, Value>, oid: number) => Object.entrie
  * What the running code calls list `oid`: its one local in the current call, else a field of an object
  * that call holds (`self.tree`), else its one name in a caller. Two different names are no name.
  */
-function listName(s: State, oid: number): string | undefined {
+export function listName(s: State, oid: number): string | undefined {
   const top = s.frames.at(-1);
   if (top) {
     const own = localNames(top.locals, oid);

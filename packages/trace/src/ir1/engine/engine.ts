@@ -29,7 +29,7 @@ function scalarShown(v: Value): string {
   if (v.t === "int" || v.t === "float") return v.s;
   return "";
 }
-import { choosePanels, describe, streamHasString } from "../structures";
+import { listName, choosePanels, describe, streamHasString } from "../structures";
 import { isActiveRole, type Mark, type PanelBox, type Primitive, type Role, type Scene } from "./marks";
 import { absorb, finishNote, snapLive, type LiveBind, type PendingChange, type StepNote, type StepRead } from "./note";
 import {
@@ -120,6 +120,17 @@ const OP_ROLE: Record<string, Role> = {
   swap: "swap", compare: "compare", read: "focus", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
   insert: "write", pop: "focus", dequeue: "focus", delete: "focus", link: "link", unlink: "link", visit: "visit",
 };
+/** The one object a child map or list holds now and did not before, with the key or index it sits at. */
+function addedChild(before: State, after: State, oid: number): { at: number | Value; child: number } | undefined {
+  const was = before.objects.get(oid), now = after.objects.get(oid);
+  if (!now) return undefined;
+  const had = new Set([...(was?.items ?? []), ...(was?.entries ?? []).map(([, v]) => v)].map(refOid));
+  const added: { at: number | Value; child: number }[] = [];
+  now.items.forEach((v, i) => { const r = refOid(v); if (r !== undefined && !had.has(r)) added.push({ at: i, child: r }); });
+  for (const [k, v] of now.entries) { const r = refOid(v); if (r !== undefined && !had.has(r)) added.push({ at: k, child: r }); }
+  return added.length === 1 ? added[0] : undefined;
+}
+
 /** Objects whose type has no node in a recognised list, tree or graph, each with whether there are several of it. */
 function plainObjects(events: readonly IrEvent[], rec: Recognition): Map<number, boolean> {
   const nodes = new Set(rec.structures.filter((x) => x.kind === "linked_list" || x.kind === "tree" || x.kind === "graph").flatMap((x) => x.oids));
@@ -501,6 +512,11 @@ export class Engine {
       }
     };
 
+    // Events an operation already tells, and the containers whose other changes still need a step of their own.
+    const told = new Set([...opAt.values()].flatMap((l) => l.flatMap((o) => o.evidence)));
+    const containers = this.panels.filter((p) => p.kind !== "linked_list" && p.kind !== "tree" && p.kind !== "callstack" && p.kind !== "calltree" && p.kind !== "string");
+    let alone: EngineStep | undefined;
+
     // CR-05: reads keyed by frame:line so transfer checks do not scan every op.
     const lineStops = new Map<string, number[]>();
     for (const ev of events) {
@@ -594,11 +610,13 @@ export class Engine {
           evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: node ? [[`n:${e.oid}`, "focus"]] : [], ids: out });
       }
       // A node put into another node's child map or list is a link being made.
-      if (e.k === "obj.mut" && childMaps.has(e.oid) && e.v && nodePanelOids.has(refOid(e.v) ?? -1)) {
-        const child = refOid(e.v)!;
+      // A native map or list is often recorded as replaced whole: the child is the one it did not hold before.
+      const linkedChild = e.k !== "obj.mut" || !childMaps.has(e.oid) ? undefined : e.v ? { at: e.path?.[0], child: refOid(e.v) } : addedChild(before, state, e.oid);
+      if (e.k === "obj.mut" && linkedChild?.child !== undefined && nodePanelOids.has(linkedChild.child)) {
+        const child = linkedChild.child;
         for (const [owner, o] of state.objects) {
           const field = nodePanelOids.has(owner) ? o.entries.find(([, v]) => refOid(v) === e.oid)?.[0] : undefined;
-          const at = e.path?.[0];
+          const at = linkedChild.at;
           if (field?.t !== "str" || at === undefined) continue;
           const key = typeof at === "number" ? String(at) : short(state, at, 6);
           push({ seq: e.seq, primitive: "link", label: "Link", sentence: `Link ${o.type.name}.${field.v}[${key}] → ${state.objects.get(child)!.type.name}`,
@@ -810,6 +828,25 @@ export class Engine {
         const marks = this.opts.presentation === "generic" ? [] : hl;
         if (push({ seq: e.seq, primitive, shift, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl: marks, ids: out })) usedOps++;
       }
+      // ---- a drawn container, or one written inside it, changed and no operation will say so
+      if (e.k === "obj.mut" && e.seq > firstSeq && !told.has(e.seq) && this.steps.at(-1)?.seq !== e.seq && this.opts.presentation !== "generic") {
+        const change = this.containerChange(state, containers, e);
+        if (change) {
+          const prev = this.steps.at(-1);
+          // Several changes on one stop of one line are one step.
+          if (alone && prev === alone && prev.line === loc?.l && e.seq - prev.seq <= 4) {
+            prev.seq = e.seq;
+            anchored.add(e.seq);
+            prev.evidence.push(e.seq);
+            prev.sentence += `, ${change.sentence[0].toLowerCase()}${change.sentence.slice(1)}`;
+            prev.hl.push(...change.hl);
+          } else {
+            const out: IdOp[] = [];
+            reconcile(out);
+            if (push({ seq: e.seq, primitive: change.primitive, label: change.label, sentence: change.sentence, evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: change.hl, ids: out })) alone = this.steps.at(-1);
+          }
+        }
+      }
       // ---- run-wide facts for stable layout: heap root slot, slots, bar scale
       if (e.k === "obj.mut" || e.k === "obj.new") {
         const oid = (e as { oid: number }).oid;
@@ -976,6 +1013,41 @@ export class Engine {
     if (leaf > 140) return;
     this.tree = { nodes, leaves: Math.max(1, leaf), depth };
     this.panels.unshift({ id: "calltree", kind: "calltree", oids: [], title: TITLE.calltree, extent: nodes.length, heat: nodes.length });
+  }
+
+  /** A change to a drawn container, or to a list, set or map held in one, told from the recorded operation. */
+  private containerChange(state: State, panels: PanelSpec[], e: Extract<IrEvent, { k: "obj.mut" }>): { sentence: string; label: string; primitive: Primitive; hl: [string, Role][] } | undefined {
+    for (const p of panels) {
+      const root = p.oids[0];
+      const o = root === undefined ? undefined : state.objects.get(root);
+      if (!o) continue;
+      const hl: [string, Role][] = [];
+      let at = "";
+      if (e.oid !== root) {
+        const kind = state.objects.get(e.oid)?.kind;
+        if (kind !== "list" && kind !== "set" && kind !== "dict" && kind !== "deque") continue;
+        const index = o.items.findIndex((v) => refOid(v) === e.oid);
+        const entry = o.entries.find(([, v]) => refOid(v) === e.oid);
+        if (entry) {
+          at = `[${short(state, entry[0], 12)}]`;
+          hl.push([`o:${root}:${valueKey(entry[0])}`, "write"]);
+          if (p.kind === "graph") hl.push([`gk:${valueKey(entry[0])}`, "write"]);
+        } else if (index >= 0) {
+          at = `[${index}]`;
+          hl.push([`o:${root}:${index}`, "write"]);
+          if (p.kind === "graph") hl.push([`gk:${valueKey({ t: "int", v: index })}`, "write"]);
+        } else continue;
+      }
+      const target = (listName(state, root) ?? `the ${TITLE[p.kind].toLowerCase()}`) + at;
+      const v = e.v ? short(state, e.v, 16) : undefined;
+      const key = e.path?.[0];
+      const slot = key === undefined ? "" : `[${typeof key === "number" ? key : short(state, key, 12)}]`;
+      if ((e.op === "append" || e.op === "insert") && v !== undefined) return { sentence: `Add ${v} to ${target}`, label: "Add", primitive: "insert", hl };
+      if (e.op === "set" && v !== undefined) return { sentence: `Set ${target}${slot} to ${v}`, label: "Set", primitive: "write", hl };
+      if (e.op === "pop" || e.op === "delete") return { sentence: `Remove from ${target}`, label: "Remove", primitive: "delete", hl };
+      return { sentence: `Change ${target}`, label: "Change", primitive: "write", hl };
+    }
+    return undefined;
   }
 
   /** What each function's own lines index, by name: two functions' `i` need not walk the same list. */
