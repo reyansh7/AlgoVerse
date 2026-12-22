@@ -259,11 +259,11 @@ verification of the final build is recorded separately, at the end of this secti
 
 | # | Finding | Status |
 |---|---|---|
-| C1 | A list of queries drawn as a graph | fixed (test); the original recording draws no graph |
+| C1 | A list of queries drawn as a graph | fixed (tests); the original recording draws no graph. The review then found query and bucket lists with other shapes still drawn: see "Second review" below |
 | C2 | Negative numbers drawn upward in bar views | fixed: bars hang below a zero line (test) |
-| C3 | A pointer under a slot nothing points at | fixed: only a name that is itself the subscript, and only under the list that call indexes (tests) |
+| C3 | A pointer under a slot nothing points at | fixed: only a name that is itself the subscript, only under the list that call indexes, and for a list in a field only in the object the running frame names (tests) |
 | C4 | A C++ stack kept showing "empty" after pushes | fixed: character containers are read exactly; a container that stops being readable is opaque with a gap (tests). Found while checking it: stale contents after `delete` and address reuse, also fixed |
-| C5 | A doubly linked list drawn backwards | fixed: direction from the field the program walks; with no walk, both links and no "start" (tests) |
+| C5 | A doubly linked list drawn backwards | fixed: direction from the field the program walks, unless that field is named as the link back; otherwise both links and no "start" (tests) |
 | C6 | Change chips compared two frames' locals | fixed (test) |
 | H1 | Objects named after their first number | fixed: a plain object is named by its type (test) |
 | H2 | The element read was never said | fixed (test) |
@@ -313,7 +313,7 @@ except where the row says otherwise.
 | A C++ string growing past the 200-character capture was not a write | fixed |
 | Empty rows, a table and an unrelated work list were a graph | fixed: a row must be read at a vertex taken from a work list (fixture `unrelated-rows`) |
 | The work-list check rescanned every event for every list | fixed: snapshots are gathered once. No test: the result is unchanged |
-| A write past the captured items of a very long list was dropped | fixed, bounded at ten million |
+| A write past the captured items of a very long list was dropped | fixed up to index two million; a write beyond that is not drawn |
 | A container reached by pointer kept its identity after `delete` and reuse | fixed (`test_cpp_held_containers.py`) |
 | A pointer to a named container made a second object | fixed for containers read through this path (see the limitations below) |
 | A failed reread of a container showed what it held before, with no gap | fixed: opaque, with a gap |
@@ -355,6 +355,34 @@ Not recognised, and drawn as the list it is:
   (`if c: t[k] = ...` on one line).
 
 
+### Second review of the corrective plan (subagents of this session, read-only, 2026-12-22)
+
+Security review: seven findings about a recording handed to someone else (patterns built from recorded
+names, searches that ran long, unbounded stacks and lists, a local path in the benchmark report). All fixed
+(`hostile-input.test.ts`, each test failing before).
+
+Code review: verdict "changes required". Each row below except the seventh was reproduced by a test that
+failed first.
+
+| Finding | Disposition |
+|---|---|
+| Query and bucket lists still drawn as graphs: `pre[r]-pre[l]`, `total(lo, hi, pre)`, `for s in groups[g]: score[s] += 1` | fixed: a row's value must lead back to the rows, and a record's two ends must be linked (`graph-evidence.test.ts`, lookalikes and positives in Python, C++ and Java wording; three recordings) |
+| With two objects of a class, a pointer stayed under the first one's list | fixed: the subscript's path is resolved from the running frame (Python and Java) |
+| Overview cards were made before gap and error steps, so it stopped short of the failure | fixed: cards are made of the steps shown; a gap or error is its own card with its own sentence (engine and browser tests) |
+| After `yield`, the generator was still read as the running frame | fixed (test) |
+| The hostile-input limit kept only 32 function names, losing graphs | fixed: calls are matched, then looked up by name (test) |
+| A doubly linked list walked only by `prev` was drawn from its tail with "start" | fixed for a field named as the back link (test). A back link with another name, walked alone, still sets the direction |
+| By reading only: a freed address may show the old object before the new one is found | not reproduced. Raw `delete` followed by reuse through `reserve` and `push_back` showed the live contents. Unchanged |
+| A class statement was reported as a call: "last call Stack returned <cell>" | fixed (test) |
+
+What the graph rule still cannot tell apart, because the source does the same thing for both:
+
+- A list of lists that the program only builds from pairs, and never reads, is drawn as an adjacency list;
+  buckets built and never read look the same.
+- A list of pairs stored as `t[second] = first` is read as parents. Point updates written that way, with
+  every value below the length of `t`, look the same.
+- A graph whose edges are only counted (`deg[a] += 1; deg[b] += 1`) is now drawn as a list.
+
 ### What behaves differently after the corrective plan, and what is not covered
 
 - A recording of more than 80 steps opens in Overview. Semantic and Raw are unchanged behind the selector,
@@ -366,7 +394,7 @@ Not recognised, and drawn as the list it is:
 - Other test changes are stricter or only remove timing: the C++ pair assertion now requires `[40, 5]`, the
   two-thread Java program orders its threads by waiting instead of sleeping, the default step-budget test no
   longer inherits the caller's `ALGOVERSE_MAX_STEPS`, and recorded playback checks more.
-- A graph kept in lists is drawn only when the source takes a vertex from a work list or otherwise uses a
-  row's value as a node id (`graph-evidence.ts`). A program that does it some other way shows lists.
+- A graph kept in lists is drawn only when a value taken from a row leads back to the rows, or the two ends
+  of a record are linked (`graph-evidence.ts`). A program that does it some other way shows lists.
 - C++ containers are read from libstdc++'s layout. GCC on Windows and Linux is tested; libc++ is not, and
   macOS skips the C++ tests (no usable GDB).
