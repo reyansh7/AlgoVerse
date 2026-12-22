@@ -734,6 +734,7 @@ export function App() {
             </div>
             {(a.engine?.panels.length ?? 0) > 4 && (
               <div className="pin-row" role="group" aria-label="Other structures">
+                <span className="pin-label">Keep in view</span>
                 <input className="pin-find" value={panelQuery} placeholder="Find a structure" aria-label="Find a structure" onChange={(ev) => setPanelQuery(ev.target.value)} />
                 {pinGroups(a.engine!.panels.filter((p) => `${p.title} ${p.caption ?? ""}`.toLowerCase().includes(panelQuery.trim().toLowerCase()))).map(({ label, ids }) => {
                   const on = ids.some((id) => pinned.includes(id));

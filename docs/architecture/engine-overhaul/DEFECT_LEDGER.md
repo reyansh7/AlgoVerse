@@ -279,7 +279,7 @@ verification of the final build is recorded separately, at the end of this secti
 | M3 | Setup swamps the algorithm | partly: Overview folds it into cards |
 | M4 | A C++ `map[key] = value` reads as two operations | fixed: both recorded states are one insert, told where the value is (test) |
 | M5 | A recursive call did not show which node it was on | fixed (test) |
-| M6 | Layout: repeated chips, overlapping labels, small call-stack text | **open**, needs a browser check |
+| M6 | Layout: repeated chips, overlapping labels, small call-stack text | partly: the second row of chips is labelled "Keep in view"; a call's arguments no longer run into its name, and a tree pointer no longer sits on the list under it (tests). Call-stack text is still about 9 px at 1440×900, and the drawing still uses part of the stage width |
 | M7 | A return value stayed on screen | fixed (test) |
 | M8 | Nothing between Semantic and Raw detail | partly: Overview adds a level above Semantic; Detailed is unchanged |
 | M9 | Empty stage for the first steps | no change: Studio already says no structure exists yet |
@@ -375,6 +375,23 @@ failed first.
 | By reading only: a freed address may show the old object before the new one is found | not reproduced. Raw `delete` followed by reuse through `reserve` and `push_back` showed the live contents. Unchanged |
 | A class statement was reported as a call: "last call Stack returned <cell>" | fixed (test) |
 
+Recheck of those fixes (the same reviewer): verdict "changes required" again. Each was reproduced by a test
+that failed first, except the last.
+
+| Finding | Disposition |
+|---|---|
+| `other.cells[3 - i]` still put `i` under the other object's list: the path was followed, then matched by its last name | fixed: lines are read per definition, whole paths kept (`other-row` fixture) |
+| Rows still drawn as graphs: a loop name reused, buckets flattened under it, offline queries over a prefix table, a bound checked with no write | fixed: each loop's names are its own; a table counts only where both ends of one row key it and it is written |
+| Real graphs lost: an own call inside `max(…)`, `if (…)` or `sum(…)`, `dfs(p.first)`, `dfs(e[0])` | fixed |
+| A matrix written from edges (`d[u][v] = w`) was no longer edges | fixed when it is filled both ways or one name is used as its row and its column (`d[i][k] + d[k][j]`) |
+| A recording could make the link searches multiply | fixed: each set and their total are capped, and the program is read once per analysis |
+| A generator resumed inside another function was not the running frame | fixed (`passed-gen` fixture) |
+| A back link called `pre` still set the direction | fixed for `pre`, `prior`, `before`, `pprev` |
+
+For the seventh finding above, one more attempt: a `delete` of a released `unique_ptr` followed by a
+`reserve` that reused the block. The new pointer to it showed the new contents. A pointer left dangling keeps
+the last contents seen through it, as designed. Not reproduced.
+
 What the graph rule still cannot tell apart, because the source does the same thing for both:
 
 - A list of lists that the program only builds from pairs, and never reads, is drawn as an adjacency list;
@@ -382,6 +399,8 @@ What the graph rule still cannot tell apart, because the source does the same th
 - A list of pairs stored as `t[second] = first` is read as parents. Point updates written that way, with
   every value below the length of `t`, look the same.
 - A graph whose edges are only counted (`deg[a] += 1; deg[b] += 1`) is now drawn as a list.
+- A matrix filled one way only (`g[u][v] = 1`), with no name used as both its row and its column, is read
+  as a list of coordinates, so its edge list is drawn as a list.
 
 ### What behaves differently after the corrective plan, and what is not covered
 
