@@ -32,6 +32,9 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
 - Java: the tracer could abort the traced program while detaching (exit 134, `JVMTI_ERROR_WRONG_PHASE`);
   its debugger requests are now removed while the JVM is certainly alive.
 - Java: a JVM that was killed or crashed is recorded as incomplete (`detached`), not as a clean return.
+- A long `@trace` recording is no longer cut off at exit: the wait for live Studio to receive it was a
+  fixed 15 seconds, after which the rest was dropped and Studio was not opened. It now waits while events
+  keep arriving, and gives up after 15 seconds in which none do.
 - Python: `algoverse run` imports the modules beside the script, as `python script.py` does.
 - Trees: every node is drawn whenever the circles fit without touching (a nine-node tree showed seven),
   and a link's name no longer covers a node or another name.

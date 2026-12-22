@@ -28,6 +28,7 @@ _lock = threading.Lock()          # one sys.monitoring session per process
 _tls = threading.local()
 _live_threads: list[threading.Thread] = []
 _open_at_exit: list = []          # recordings whose Studio opens after the process prints its result
+_LIVE_STALL_S = 15.0              # at exit, give up on the live link after this long with no events delivered
 from .expect import UNSET as _UNSET  # noqa: E402
 
 _DEFAULTS = {"_script": False, "expect": _UNSET, "check": None, "open": "auto", "live": None, "detail": "auto", "scope": "function", "name": None,
@@ -164,6 +165,7 @@ class _LiveLink:
         self.done = threading.Event()
         self.error: BaseException | None = None
         self.info = None
+        self.sent = 0  # events the hub has accepted
         self.thread = threading.Thread(target=self._run, name="algoverse-live", daemon=True)
 
     def start(self) -> None:
@@ -178,6 +180,18 @@ class _LiveLink:
             self._old_switch = None
         self.thread.start()
         _live_threads.append(self.thread)
+
+    def drain(self) -> bool:
+        """Wait for the rest of the trace to reach the hub; False once nothing has for ``_LIVE_STALL_S``.
+
+        Not a fixed deadline: a long trace takes longer to send than any one number allows for.
+        """
+        while self.thread.is_alive():
+            before = self.sent
+            self.thread.join(_LIVE_STALL_S)
+            if self.sent == before:
+                break
+        return not self.thread.is_alive()
 
     def _run(self) -> None:
         try:
@@ -199,15 +213,14 @@ class _LiveLink:
             self.info = info = hub_client.ensure_hub()
             rec.timings["hub_ready_s"] = time.perf_counter() - self.t_start
             rec.url = info.studio_url(rec.session_id)
-            sent = 0
             ev = rec._log.events
             last_post = time.monotonic()
             # Publish the session header before launching the browser so Studio
             # never lands on GET /stream → 404 ("Waiting for a trace").
-            n0 = len(ev)
+            n0 = min(len(ev), 5000)  # one batch, like every post: ``drain`` watches ``sent`` for progress
             if n0:
                 hub_client.post_lines(info, rec.session_id, [dumps_line(ev[i]) for i in range(n0)])
-                sent = n0
+                self.sent = n0
                 rec.timings["first_post_s"] = time.perf_counter() - self.t_start
                 last_post = time.monotonic()
             # live=True opens while the function is still running. The default waits
@@ -217,13 +230,13 @@ class _LiveLink:
                 self._open(rec.url)
             while True:
                 n = len(ev)
-                if n > sent:
-                    hi = min(n, sent + 5000)
-                    hub_client.post_lines(info, rec.session_id, [dumps_line(ev[i]) for i in range(sent, hi)])
-                    sent = hi
+                if n > self.sent:
+                    hi = min(n, self.sent + 5000)
+                    hub_client.post_lines(info, rec.session_id, [dumps_line(ev[i]) for i in range(self.sent, hi)])
+                    self.sent = hi
                     last_post = time.monotonic()
                     continue
-                if self.done.is_set() and sent >= len(ev):
+                if self.done.is_set() and self.sent >= len(ev):
                     return
                 if time.monotonic() - last_post > 2.0:
                     hub_client.health(info)  # keeps the hub from idling out during long pauses
@@ -412,8 +425,7 @@ class _Session:
         rec.outcome = outcome
         if rec._live is not None:
             rec._live.done.set()
-            rec._live.thread.join(15.0)
-            if rec._live.thread.is_alive():
+            if not rec._live.drain():
                 _stderr("live Studio did not finish sending events before the program exited")
             elif rec.url and not getattr(rec._live, "opened", False) and _resolve_open(self.options.get("open", False)):
                 # QUIET suppresses the status line. It does not cancel a browser

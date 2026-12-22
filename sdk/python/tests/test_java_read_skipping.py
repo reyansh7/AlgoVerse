@@ -59,15 +59,25 @@ public class Main {
 }
 """
 
-# A second thread writes the array. The tracer must notice and read everything again.
+# A second thread writes the array while the main one is inside a line that makes no call (entering the lock the
+# worker holds): skipping the read there would lose the writes, so the tracer must have noticed the thread. The
+# two sleeps fix the order (the worker holds the lock before main asks, and writes after), so the writes land
+# inside that one line and not wherever the scheduler happens to run the thread.
 TWO_THREADS = """
 public class Main {
+    static final Object lock = new Object();
     public static void main(String[] args) throws Exception {
         int[] data = new int[4];
-        Thread t = new Thread(() -> { for (int i = 0; i < 4; i++) data[i] = i + 10; });
+        Thread t = new Thread(() -> {
+            synchronized (lock) {
+                try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
+                for (int i = 0; i < 4; i++) data[i] = i + 10;
+            }
+        });
         int before = data[0];
         t.start();
-        t.join();
+        Thread.sleep(1000);
+        synchronized (lock) { }
         int sum = 0;
         for (int i = 0; i < 4; i++) sum += data[i];
         System.out.println(before + " " + sum);
@@ -146,6 +156,7 @@ def test_skipping_reads_records_the_same_trace(tmp_path, name, source):
             assert len([e for e in events if e["k"] == "gap" and e.get("scope") == "lanes"]) == 1
             assert events[-1]["complete"] is False
         assert main_thread_events(full_events) == main_thread_events(skipped_events)
+        assert [e["v"]["v"] for e in skipped_events if e["k"] == "obj.mut"] == [10, 11, 12, 13]
         assert sum(1 for e in skipped_events if e["k"] in ("var.set", "obj.mut")) > 5
         return
     assert full_events == skipped_events
