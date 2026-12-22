@@ -250,7 +250,7 @@ Coverage on the 116 recordings both have: complete 98 before, 113 now, none lost
 
 | Finding | Disposition |
 |---|---|
-| A list of query tuples of different lengths is drawn as a graph. On the Circular RMQ program, `operations` (nine queries and updates) becomes an 11-node graph, one node a `-4` delta, in the largest panel. `recognize.ts` (`adjacencyRows`) accepts rows of unequal length as neighbour lists without any sign the list is indexed by a node. Also on `95fa07c` and `208e02e` | **open**, critical (the drawing states a structure the program does not have) |
+| A list of query tuples of different lengths is drawn as a graph. On the Circular RMQ program, `operations` (nine queries and updates) becomes an 11-node graph, one node a `-4` delta, in the largest panel. `recognize.ts` (`adjacencyRows`) accepts rows of unequal length as neighbour lists without any sign the list is indexed by a node. Also on `95fa07c` and `208e02e` | fixed: rows of unequal length are neighbours only when the program walks them by node (`rowsAreWalked`). The same recording now draws no graph |
 
 ### Found by CI on `f0d213c`
 
@@ -302,3 +302,22 @@ Limitations found while checking these, not fixed:
   address keeps the old object's id. Its contents are correct.
 - A `vector<T*>` whose elements point to containers is recorded by position, as nested rows, not as the
   objects pointed to.
+
+### Trees kept in a list (audit H7, 2026-12-22)
+
+A list is drawn as a tree only when the run shows it: a statement stores into slot `k` something worked out
+from two other slots of the same list, the same two every time, each child has one parent, a child was
+worked out before its parent, at least three slots are parents and at least one child is one. No name and
+no index formula is looked for (`index-tree.ts`). A node's span is shown only when the recursion passed
+`(a, m)` and `(m+1, b)`, or `(a, m)` and `(m, b)`, to the calls for its children. A link appears at the step
+that computed it. Tests: `index-tree.test.ts`, with Fibonacci, an ascending in-place
+compaction, a halves copy, a bit count on `i // 2`, coin change, a heap and an inconsistent slot as
+lookalikes; removing any one of the three link rules fails them.
+
+Not recognised, and drawn as the list it is:
+
+- A parent worked out only from returned values (`t[k] = left + right`), and Fenwick trees.
+- A node with one child or more than two read by the statement.
+- An index given by a call (`t[left(k)]`), and a store that does not begin its statement
+  (`if c: t[k] = ...` on one line).
+

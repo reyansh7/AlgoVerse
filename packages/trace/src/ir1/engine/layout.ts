@@ -7,6 +7,7 @@ import { undirectedId } from "./graphModel";
 import { display, numeric, valueKey, type ObjState, type State } from "../replay";
 import type { Value } from "../types";
 import { isActiveRole, type Mark, type Role } from "./marks";
+import type { IndexTree } from "../index-tree";
 
 export type PanelKind = "array" | "stack" | "queue" | "heap" | "matrix" | "linked_list" | "tree" | "graph" | "callstack" | "calltree" | "string" | "set" | "map";
 export interface Box { x: number; y: number; w: number; h: number }
@@ -153,10 +154,12 @@ function linkCompared(ctx: Ctx, cells: Mark[], prefix: string, ceiling: number):
 }
 
 // ------------------------------------------------------------------ lists
-export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string, string] } = {}): Mark[] {
+export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string, string]; count?: number } = {}): Mark[] {
   const ends = opt.ends;
   const o = ctx.state.objects.get(oid);
-  const items = o?.items ?? [];
+  // `count` draws only the first slots: the caller says what it left out.
+  const all = o?.items ?? [];
+  const items = opt.count === undefined ? all : all.slice(0, opt.count);
   const ids = itemIds(ctx, oid, items.length);
   const out: Mark[] = [];
   if (!Math.min(items.length, CAP_CELLS)) {
@@ -393,6 +396,107 @@ export function layoutForest(ctx: Ctx, oid: number, box: Box): Mark[] {
   }
   const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + deepest * rowH + 24);
   return out.concat(layoutRow({ ...ctx, ids: new Map([[oid, ids.map((id) => `${id}#row`)]]) }, oid, { x: box.x, y: rowY, w: box.w, h: 60 }, {}));
+}
+
+/**
+ * A tree the run kept in a list: each node is a slot of the list, holding that slot's value, and a link
+ * appears once the run has computed the parent from its children. Under a node is its span, where the
+ * recursion stated one, or else its slot number. The list stays underneath.
+ */
+export function layoutIndexTree(ctx: Ctx, oid: number, box: Box, tree: IndexTree, seq: number, written = -1): Mark[] {
+  const o = ctx.state.objects.get(oid);
+  const all = o?.items ?? [];
+  const ids = itemIds(ctx, oid, all.length);
+  const up = new Map<number, number>();
+  for (const [k, pair] of tree.children) for (const c of pair) up.set(c, k);
+  const roots = [...tree.children.keys()].filter((k) => !up.has(k)).sort((a, b) => a - b);
+  // Slots the tree reaches that this list still has.
+  const below = (k: number) => (tree.children.get(k) ?? []).filter((c) => c < all.length);
+  const fitWide = Math.max(2, Math.floor(box.w / 34)), fitDeep = Math.max(2, Math.floor((box.h - 110) / 40) + 1);
+  const span = (k: number, levels: number): { wide: number; deep: number } => {
+    const kids = levels > 1 ? below(k) : [];
+    if (!kids.length) return { wide: 1, deep: 1 };
+    const each = kids.map((c) => span(c, levels - 1));
+    return { wide: each.reduce((a, b) => a + b.wide, 0), deep: 1 + Math.max(...each.map((e) => e.deep)) };
+  };
+  // Everything, when it fits. Otherwise a window: down from the root towards the slot in use until the
+  // part under it is small enough, and no deeper than the panel can show.
+  let shown = roots.filter((k) => k < all.length);
+  let levels = 64;
+  const whole = shown.map((k) => span(k, levels));
+  const fits = whole.reduce((a, b) => a + b.wide, 0) <= fitWide && whole.every((s) => s.deep <= fitDeep);
+  let from: number | undefined;
+  if (!fits) {
+    let active: number | undefined;
+    for (const [key, role] of ctx.hl) {
+      const at = key.startsWith(`o:${oid}:`) ? Number(key.slice(`o:${oid}:`.length)) : NaN;
+      if (isActiveRole(role) && (tree.children.has(at) || up.has(at))) { active = at; break; }
+    }
+    const path: number[] = [];
+    for (let k = active; k !== undefined; k = up.get(k)) path.unshift(k);
+    let top = path[0] ?? shown[0];
+    for (let i = 1; i < path.length; i++) {
+      const s = span(top, 64);
+      if (s.wide <= fitWide && s.deep <= fitDeep) break;
+      top = path[i];
+    }
+    levels = fitDeep;
+    while (levels > 2 && span(top, levels).wide > fitWide) levels--;
+    shown = [top];
+    from = top;
+  }
+  const pos = new Map<number, { slot: number; depth: number }>();
+  let slots = 0, deepest = 0, cut = 0;
+  const place = (k: number, depth: number): number => {
+    deepest = Math.max(deepest, depth);
+    const kids = depth + 1 < levels ? below(k) : [];
+    if (!kids.length) cut += below(k).length;
+    const under = kids.map((c) => place(c, depth + 1));
+    const slot = under.length ? under.reduce((a, b) => a + b, 0) / under.length : slots++;
+    pos.set(k, { slot, depth });
+    return slot;
+  };
+  for (const k of shown) place(k, 0);
+  const rowH = Math.max(36, Math.min(72, (box.h - 110) / Math.max(1, deepest)));
+  const wide = box.w / Math.max(1, slots);
+  const r = Math.max(9, Math.min(20, rowH * 0.3, wide / 2.4));
+  const at = (k: number) => {
+    const p = pos.get(k)!;
+    return { x: box.x + (p.slot + 0.5) * wide, y: box.y + r + 2 + p.depth * rowH };
+  };
+  const out: Mark[] = [];
+  for (const [k, p] of pos) {
+    const parent = up.get(k);
+    if (parent === undefined || !pos.has(parent) || seq < tree.since.get(parent)!) continue;
+    const a = at(parent), b = at(k);
+    out.push({ id: `it:${oid}:${k}`, kind: "edge", panel: ctx.panel, x: a.x, y: a.y, x2: b.x, y2: b.y, w: 0, h: 0, role: "muted" });
+  }
+  // A span is stated once the run has combined that node or its parent.
+  const stated = (k: number) => {
+    const range = tree.ranges.get(k);
+    const when = Math.min(tree.since.get(k) ?? Infinity, tree.since.get(up.get(k) ?? -1) ?? Infinity);
+    if (!range || seq < when) return undefined;
+    return tree.halfOpen ? `[${range[0]}, ${range[1]})` : range[0] === range[1] ? `${range[0]}` : `${range[0]}–${range[1]}`;
+  };
+  for (const [k] of pos) {
+    const p = at(k);
+    const v = all[k];
+    const label = cellText(ctx.state, v, 6);
+    const range = stated(k);
+    const tip = [`slot ${k}`, range && `covers ${range}`, exactTip(ctx.state, v, label)].filter(Boolean).join(" · ");
+    out.push({ id: ids[k], kind: "circle", panel: ctx.panel, x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r, label, tip, role: roleOf(ctx, `o:${oid}:${k}`), fs: Math.max(10, Math.min(18, r * 0.8)) });
+    if (wide >= 30) out.push({ id: `itl:${oid}:${k}`, kind: "text", panel: ctx.panel, x: p.x, y: p.y + r + 11, w: 0, h: 0, label: range ?? `#${k}`, role: "muted", fs: 10, anchor: "middle" });
+  }
+  if (from !== undefined && (up.has(from) || cut || roots.length > 1)) out.push({ id: `deeper:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 6, y: box.y + box.h - 4, w: 0, h: 0, label: `the part under slot ${from}; the rest is in the list`, role: "muted", fs: 11, anchor: "end" });
+  const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + deepest * rowH + 30);
+  // The list stops after the last slot that is in the tree, was ever written, or holds something.
+  const empty = (v: Value) => v.t === "none" || (v.t === "bool" && !v.v) || numeric(v) === 0;
+  let count = all.length;
+  const last = Math.max(written, ...tree.children.keys(), ...up.keys());
+  while (count > last + 1 && empty(all[count - 1])) count--;
+  if (all.length - count < 4) count = all.length;
+  else out.push({ id: `unused:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 6, y: box.y + box.h - 4, w: 0, h: 0, label: `+${all.length - count} more slots, never written`, role: "muted", fs: 11, anchor: "start" });
+  return out.concat(layoutRow({ ...ctx, ids: new Map([[oid, ids.map((id) => `${id}#row`)]]) }, oid, { x: box.x, y: rowY, w: box.w, h: 60 }, { count }));
 }
 
 // ------------------------------------------------------------------ table

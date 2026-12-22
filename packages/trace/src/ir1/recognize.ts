@@ -20,6 +20,7 @@
 import { recordsAreEdges, rowsAreNeighbours, rowsAreWalked } from "./graph-evidence";
 import type { IrStream } from "./stream";
 import { loopHeader } from "./engine/loops";
+import { IndexTreeEvidence, type IndexTree } from "./index-tree";
 import { apply, emptyState, numeric, valueKey, type ObjState, type State } from "./replay";
 import type { IrEvent, SemanticOp, SemanticOpKind, SemanticStructureKind, Value } from "./types";
 
@@ -75,6 +76,8 @@ export interface StructureLabel {
 export interface Recognition {
   structures: StructureLabel[];
   ops: SemanticOpV1[];
+  /** lists the run used as trees, parent and children named by position */
+  indexTrees?: IndexTree[];
 }
 
 // ---------------------------------------------------------------- facts
@@ -526,6 +529,23 @@ export function recognize(stream: IrStream): Recognition {
   // Built once (CR-05) so selection checks do not rescan the recording per line.
   const nextStoreAfter = buildNextStoreIndex(events);
   const ran = completedLines(events);
+  const indexTrees = new IndexTreeEvidence((fid) => {
+    const source = stream.sources.get(fid);
+    return source?.text ? { text: source.text, hash: /^py/i.test(source.lang ?? "") || /\.py$/i.test(source.path) } : null;
+  });
+  // What a name holds in one frame. A member may be named without `this.` in C++ and Java, and a Python
+  // function reads the module's names; neither is assumed when the frame has its own.
+  const holds = (fr: number) => (path: string) => {
+    const ctx = { state, fr, reads: [] };
+    const frame = state.frames.find((f) => f.fr === fr);
+    const head = path.split(".")[0];
+    let v = evalFull(path, ctx);
+    if (!v && frame && !(head in frame.locals)) {
+      if ("this" in frame.locals) v = evalFull(`this.${path}`, ctx);
+      else if (state.frames[0]?.name === "<module>") v = evalFull(path, { state, fr: state.frames[0].fr, reads: [] });
+    }
+    return v?.kind === "num" ? { num: v.v } : v?.kind === "ref" ? { oid: v.oid } : null;
+  };
   for (const e of events) {
     const here = at++;
     if (e.k !== "obj.mut") flush();
@@ -536,6 +556,7 @@ export function recognize(stream: IrStream): Recognition {
         const onStack = state.frames.some((f) => fnKey.get(f.fr) === key && !f.suspended);
         if (onStack) recursion.push(e.seq);
         derived.set(e.fr, new Set());
+        indexTrees.enter(e);
         break;
       }
       case "frame.exit": {
@@ -677,6 +698,7 @@ export function recognize(stream: IrStream): Recognition {
       }
       case "line": {
         lastLine.set(e.fr, { line: e.loc.l, seq: e.seq });
+        if (e.fr !== undefined) indexTrees.line(e, state, holds(e.fr));
         let text = lineText(e.loc.f, e.loc.l);
         if (text) {
           // A debugger often reports only the first line of a compound condition.
@@ -793,7 +815,11 @@ export function recognize(stream: IrStream): Recognition {
   flush();
   for (const f of lineFacts) if (!branched.has(f.seq)) compares.push(f);
   const native = nativeRoles(events);
-  return classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin, native.heap, native.queue, native.lookup, events, heapCalls, native.set, lineText);
+  const found = classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin, native.heap, native.queue, native.lookup, events, heapCalls, native.set, lineText);
+  // A list already known as something else (a heap, a graph's rows, a table) keeps that reading.
+  const taken = new Set(found.structures.filter((s) => s.kind !== "array").flatMap((s) => s.oids));
+  const trees = indexTrees.trees().filter((t) => !taken.has(t.oid) && !state.objects.get(t.oid)?.trunc);
+  return trees.length ? { ...found, indexTrees: trees } : found;
 }
 
 interface LookupFact { oid: number; seq: number; fr: number }
