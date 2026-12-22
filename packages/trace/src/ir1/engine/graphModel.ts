@@ -54,22 +54,23 @@ export function undirectedId(a: string, b: string): string {
 export interface KnownDirection { directed: boolean; directionKnown: boolean }
 
 export function interpretGraph(adj: AdjacencyReading, form: GraphForm, known?: KnownDirection): GraphModel {
+  // Vertex keys are program values and may contain any character: the ends are kept, never parsed back.
+  const pair = (a: string, b: string) => JSON.stringify([a, b]);
   const count = new Map<string, number>();
   const weight = new Map<string, string[]>();
+  const ends = new Map<string, [string, string]>();
   for (const [a, b, w] of adj.edges) {
-    const k = `${a}>${b}`;
+    const k = pair(a, b);
+    ends.set(k, [a, b]);
     count.set(k, (count.get(k) ?? 0) + 1);
     if (w !== undefined) weight.set(k, [...(weight.get(k) ?? []), w]);
   }
   const uncertain = [...(adj.omitted ?? [])];
   // An edge list says "u, v" once per edge; nothing in it says whether v may reach u.
   const listed = form === "records";
-  const oneWay = [...count.keys()].some((k) => {
-    const [a, b] = k.split(">");
-    return a !== b && !count.has(`${b}>${a}`);
-  });
-  const loops = [...count.keys()].filter((k) => k.split(">")[0] === k.split(">")[1]);
-  const links = [...count.keys()].some((k) => k.split(">")[0] !== k.split(">")[1]);
+  const oneWay = [...ends.values()].some(([a, b]) => a !== b && !count.has(pair(b, a)));
+  const loops = [...ends.values()].filter(([a, b]) => a === b);
+  const links = [...ends.values()].some(([a, b]) => a !== b);
   const final = known && known.directionKnown ? known : undefined;
   const directed = !listed && (final ? final.directed : oneWay);
   const directionKnown = !listed && (final ? true : links);
@@ -79,7 +80,7 @@ export function interpretGraph(adj: AdjacencyReading, form: GraphForm, known?: K
   const edges: LogicalEdge[] = [];
   const seen = new Set<string>();
   for (const [k, n] of count) {
-    const [a, b] = k.split(">");
+    const [a, b] = ends.get(k)!;
     if (a === b) {
       edges.push({ id: `${a}>${a}`, a, b, times: n, weights: weight.get(k) ?? [] });
       // In undirected rows a loop may be written once per loop or twice (once for each end).
@@ -87,13 +88,13 @@ export function interpretGraph(adj: AdjacencyReading, form: GraphForm, known?: K
       continue;
     }
     if (directed) {
-      edges.push({ id: k, a, b, times: n, weights: weight.get(k) ?? [] });
+      edges.push({ id: `${a}>${b}`, a, b, times: n, weights: weight.get(k) ?? [] });
       continue;
     }
     const id = undirectedId(a, b);
     if (seen.has(id)) continue;
     seen.add(id);
-    const back = `${b}>${a}`;
+    const back = pair(b, a);
     const other = count.get(back) ?? 0;
     // Rows write each link at both ends; a list writes it once, in whichever order.
     const times = listed ? n + other : Math.max(n, other);

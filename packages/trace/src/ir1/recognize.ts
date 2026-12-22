@@ -17,7 +17,7 @@
  * downgraded to "reconstructed" when a value was read from replayed state. No
  * op is ever stamped "observed".
  */
-import { recordsAreEdges, rowsAreNeighbours } from "./graph-evidence";
+import { recordsAreEdges, rowsAreNeighbours, rowsAreWalked } from "./graph-evidence";
 import type { IrStream } from "./stream";
 import { loopHeader } from "./engine/loops";
 import { apply, emptyState, numeric, valueKey, type ObjState, type State } from "./replay";
@@ -427,6 +427,13 @@ function showEV(v: EV): string {
   return "?";
 }
 
+/** The same value as far as it was captured: a longer string with the same recorded prefix is another value. */
+function sameCaptured(a: Value, b: Value): boolean {
+  if (valueKey(a) !== valueKey(b)) return false;
+  const x = a as { len?: number; trunc?: boolean }, y = b as { len?: number; trunc?: boolean };
+  return x.len === y.len && x.trunc === y.trunc;
+}
+
 export function recognize(stream: IrStream): Recognition {
   const events = stream.events;
   const srcLines = new Map<number, string[]>();
@@ -585,7 +592,7 @@ export function recognize(stream: IrStream): Recognition {
         // one-slot-different snapshot a statement that ran elsewhere rather than the operation itself.
         const wholeVectors = ["c", "cpp", "c++"].includes((stream.sources.get(e.loc?.f ?? -1)?.lang ?? stream.header?.producer?.lang ?? "").toLowerCase());
         if (wholeVectors && e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" && !e.snap.trunc && e.snap.items?.length === o.items.length
-            && o.items.every((v, i) => valueKey(v) === valueKey(e.snap!.items![i]))) break;
+            && o.items.every((v, i) => sameCaptured(v, e.snap!.items![i]))) break;
         let k0 = e.path?.[0];
         // Whole-list replace that is really an append (JDI / some adapters).
         if (e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" &&
@@ -605,7 +612,7 @@ export function recognize(stream: IrStream): Recognition {
         let wholeSet: { v: Value; old: Value } | undefined;
         if (wholeVectors && k0 === undefined && e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" && !e.snap.trunc && e.snap.items?.length === o.items.length) {
           let at = -1, changed = 0;
-          for (let i = 0; i < o.items.length && changed < 2; i++) if (valueKey(o.items[i]) !== valueKey(e.snap.items[i])) { at = i; changed++; }
+          for (let i = 0; i < o.items.length && changed < 2; i++) if (!sameCaptured(o.items[i], e.snap.items[i])) { at = i; changed++; }
           if (changed === 1) { k0 = at; wholeSet = { v: e.snap.items[at], old: o.items[at] }; }
         }
         const atFront = o?.kind === "list" && !o.trunc
@@ -1501,20 +1508,35 @@ function classify(
   // n empty rows, a table of the same size that the program writes, and a work list that has vertex
   // numbers removed from it. That is a traversal of a graph with vertices and no edges.
   if (!graphOids.length) {
+    let snapshots: Map<number, Value[]> | undefined;
+    /** Every item any snapshot of a list recorded, gathered once however many lists are asked about. */
+    const everHeld = (id: number): Value[] => {
+      if (!snapshots) {
+        snapshots = new Map();
+        for (const e of events) {
+          if (!((e.k === "obj.new" || e.k === "obj.mut") && e.snap?.items)) continue;
+          let all = snapshots.get(e.oid);
+          if (!all) snapshots.set(e.oid, (all = []));
+          for (const v of e.snap.items) all.push(v);
+        }
+      }
+      return snapshots.get(id) ?? [];
+    };
     for (const o of objs.values()) {
       if (o.kind !== "list" || o.items.length < 2 || !o.items.every(isRef) || childLists.has(o.oid) || rowOf.has(o.oid)) continue;
       const n = o.items.length;
       const rows = o.items.map((v) => objs.get((v as { oid: number }).oid));
       if (!rows.every((r) => r && r.kind === "list" && r.items.length === 0 && !(mutsBy.get(r.oid) ?? []).length)) continue;
       if (!writtenLists.some((w) => w.oid !== o.oid && w.items.length === n && !w.items.some(isRef))) continue;
+      // And the program reads one of these rows at a vertex it took: without that the three are unrelated.
+      if (!rowsAreWalked(calledBy.get(o.oid) ?? new Set(), [...executed])) continue;
       const worklist = [...mutsBy].some(([id, ms]) => {
         const f = objs.get(id);
         if (!f || f.kind !== "list" || id === o.oid || f.items.some(isRef)) return false;
         const removed = ms.filter((m) => (m.lenAfter ?? Infinity) < m.lenBefore || m.op === "pop" || m.op === "delete");
         if (!removed.length) return false;
         // What it ever held: a whole-list replacement records the list after it, not the element it moved.
-        const snapped = events.flatMap((e) => ((e.k === "obj.new" || e.k === "obj.mut") && e.oid === id ? e.snap?.items ?? [] : []));
-        const held = [...f.items, ...snapped, ...ms.flatMap((m) => [m.v, m.old])].filter((x): x is Value => !!x && typeof x === "object" && "t" in x).map((x) => num(x));
+        const held = [...f.items, ...everHeld(id), ...ms.flatMap((m) => [m.v, m.old])].filter((x): x is Value => !!x && typeof x === "object" && "t" in x).map((x) => num(x));
         return held.length > 0 && held.every((x) => x !== null && Number.isInteger(x) && x >= 0 && x < n);
       });
       if (!worklist) continue;

@@ -187,7 +187,7 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
   // 24 or fewer cells is drawn with the wider gap, so the room is counted with that one.
   let capacity = Math.floor((room + gapFor(upTo)) / (MIN_CELL + gapFor(upTo)));
   if (capacity <= 24) capacity = Math.floor((room + gapFor(24)) / (MIN_CELL + gapFor(24)));
-  capacity = Math.max(3, capacity);
+  capacity = Math.max(1, capacity); // a narrow panel shows fewer and counts the rest; it never draws past its edge
   const n = Math.min(upTo, capacity);
   let start = 0;
   if (n < upTo) {
@@ -755,11 +755,11 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     for (const top of chain) {
       for (let depth = maxRows - 1; depth >= 1 && !fitted; depth--) {
         build([top], depth);
-        fitted = fitsAcross();
+        fitted = pos.has(active) && fitsAcross();
       }
       if (fitted) break;
     }
-    if (!fitted) build([chain[0] ?? active], 1);
+    if (!fitted) build([active], 1);
   }
   const maxX = Math.max(0, ...[...pos.values()].map((p) => p.x));
   const maxY = Math.max(0, ...[...pos.values()].map((p) => p.y));
@@ -930,7 +930,7 @@ export function adjacency(state: State, oid: number, form: GraphForm = "rows", e
     // (``zeroUsed`` is the run's whole history; without it, this state's edges) while
     // some other vertex has one, and the omission is reported, never silent.
     const touched = new Set(edges.flatMap(([a, b]) => [a, b]));
-    const named = zeroUsed ?? touched.has("i:0");
+    const named = zeroUsed || touched.has("i:0");
     if (n > 2 && !named && keys.slice(1).some((k) => touched.has(k))) {
       keys.shift();
       labels.delete("i:0");

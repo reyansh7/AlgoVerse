@@ -99,6 +99,22 @@ export function rowsAreNeighbours(names: Set<string>, lines: string[], calls: Se
 }
 
 /**
+ * Whether a row of the lists called `names` is read at a value taken from a work
+ * list (`u = q.pop()` … `adj[u]`). Rows that stay empty exchange no values, so
+ * this is all that can tie them to a traversal.
+ */
+export function rowsAreWalked(names: Set<string>, lines: string[]): boolean {
+  if (!names.size) return false;
+  const text = lines.join("\n");
+  const listed = [...names].join("|");
+  const at = new RegExp(String.raw`(?<![\w$])(?:${listed})\s*(?:\[\s*([A-Za-z_]\w*)\s*\]|(?:\.|->)\s*(?:get|at)\s*\(\s*([A-Za-z_]\w*)\s*\))`, "g");
+  return [...text.matchAll(at)].some((m) => {
+    const index = m[1] ?? m[2];
+    return new RegExp(String.raw`(?<![\w$.])${index}(?![\w$])[^=\n;]*=(?!=)[^\n;]*(?:(?:\.|->)\s*(?:${TAKE})\b|\bheappop\b)`).test(text);
+  });
+}
+
+/**
  * Whether a list of records is read as edges: the two leading fields of a record
  * meet in one table, or both go to the program's own functions.
  */

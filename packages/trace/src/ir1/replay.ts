@@ -14,6 +14,8 @@ export interface ObjState {
   items: Value[]; // list/tuple/set items
   entries: [Value, Value][]; // dict entries in iteration order
   trunc?: boolean;
+  /** the length the snapshot recorded, which can be more than the items it captured */
+  len?: number;
 }
 
 export interface FrameState {
@@ -144,6 +146,7 @@ function objFromSnap(oid: number, type: TypeRef, snap: Snapshot): ObjState {
       ? Object.entries(snap.attrs ?? {}).map(([k, v]) => [{ t: "str", v: k, len: k.length } as Value, v] as [Value, Value])
       : (snap.entries ?? []).map((e) => [e[0], e[1]] as [Value, Value]),
     trunc: snap.trunc,
+    len: snap.len,
   };
 }
 
@@ -191,7 +194,7 @@ export function apply(s: State, e: IrEvent): void {
         switch (e.op) {
           case "set":
             // An index far beyond the list is a malformed recording, not a list of billions of holes.
-            if (Number.isInteger(i) && i >= 0 && i <= Math.max(o.items.length, 1_000_000)) o.items[i] = e.v as Value;
+            if (Number.isInteger(i) && i >= 0 && i <= Math.max(o.items.length, Math.min(o.len ?? 0, 10_000_000), 1_000_000)) o.items[i] = e.v as Value;
             break;
           case "insert":
           case "append":

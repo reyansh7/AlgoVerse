@@ -2079,8 +2079,11 @@ export class Engine {
         case "callstack": marks.push(...layoutCallStack(ctx, box)); break;
         case "calltree": if (this.tree) marks.push(...layoutCallTree(ctx, this.tree.nodes, this.tree.leaves, this.tree.depth, step.seq, box)); break;
         case "string": {
-          marks.push(...layoutString(ctx, text, box, this.stringFocus(hl)));
-          if (text.length > CAP_CELLS) note = `${text.length} characters, first ${CAP_CELLS} drawn`;
+          const cells = layoutString(ctx, text, box, this.stringFocus(hl));
+          marks.push(...cells);
+          // The row is a window that moves with the active character: say which characters are in it.
+          const drawn = cells.flatMap((m) => (m.kind === "rect" && m.id.startsWith("s:") ? [Number(m.id.slice(2))] : []));
+          if (drawn.length && drawn.length < text.length) note = `${text.length} characters, ${drawn[0] ? `${drawn[0] + 1}–${drawn[drawn.length - 1] + 1}` : `first ${drawn.length}`} drawn`;
           break;
         }
         case "set": marks.push(...layoutSet(ctx, oid, box)); break;
@@ -2180,6 +2183,7 @@ export class Engine {
     const taken = new Map<number, { at: number; key: string }[]>();
     const marks = new Map<number, Map<string, { at: number; fr: number; raised: boolean; added?: boolean }[]>>();
     const recent: { oid: number; key: string; at: number; fr: number }[] = [];
+    const lately: { key: string; at: number; fr: number }[] = []; // vertices just put on a work list or called with
     // The vertices a value names: itself, or the numbers and names a record (a queued pair) holds.
     const held = new Map<number, Value[]>();
     const vertices = (v: Value | undefined): Value[] => {
@@ -2214,6 +2218,8 @@ export class Engine {
       for (const x of vertices(v)) {
         const key = valueKey(x);
         for (const r of recent) if (r.fr === fr && r.key === key && at - r.at <= 16) { const m = marks.get(r.oid)?.get(r.key)?.find((w) => w.at === r.at); if (m) m.added = true; }
+        lately.push({ key, at, fr });
+        if (lately.length > 64) lately.shift();
       }
     };
     let atFr: number | undefined;
@@ -2224,7 +2230,9 @@ export class Engine {
       let per = marks.get(oid);
       if (!per) marks.set(oid, per = new Map());
       const list = per.get(key) ?? [];
-      list.push({ at, fr: atFr, raised: !!v && truthy(v) });
+      const raisedNow = !!v && truthy(v);
+      // The start vertex is often queued first and flagged on the next line.
+      list.push({ at, fr: atFr, raised: raisedNow, added: raisedNow && lately.some((q) => q.fr === atFr && q.key === key && at - q.at <= 16) });
       per.set(key, list);
       recent.push({ oid, key, at, fr: atFr });
       if (recent.length > 64) recent.shift();
