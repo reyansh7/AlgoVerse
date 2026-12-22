@@ -31,6 +31,7 @@ function scalarShown(v: Value): string {
 }
 import { listName, choosePanels, describe, streamHasString } from "../structures";
 import { isActiveRole, type Mark, type PanelBox, type Primitive, type Role, type Scene } from "./marks";
+import { ScopeTracker, type Scope } from "./scope";
 import { absorb, finishNote, snapLive, type LiveBind, type PendingChange, type StepNote, type StepRead } from "./note";
 import {
   adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, barBottom, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
@@ -76,6 +77,10 @@ export interface EngineStep {
   note?: StepNote;
   /** `for` loops this step runs inside: the item each one is on. */
   iters?: Iteration[];
+  /** The calls and loop passes this step ran inside, outermost first. */
+  scope?: Scope[];
+  /** The step shows a variable or object that changed. */
+  drew?: boolean;
 }
 
 export interface EngineOptions {
@@ -120,14 +125,17 @@ const OP_ROLE: Record<string, Role> = {
   swap: "swap", compare: "compare", read: "focus", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
   insert: "write", pop: "focus", dequeue: "focus", delete: "focus", link: "link", unlink: "link", visit: "visit",
 };
-/** Functions that handed back a value at least once: for them "returns None" says something. */
-function returning(events: readonly IrEvent[]): Set<string> {
-  const fn = new Map<number, string>(), out = new Set<string>();
+/**
+ * Frames of functions that handed back a value at least once: for them "returns None"
+ * says something. A function is where it is defined, so two with one name stay apart.
+ */
+function returning(events: readonly IrEvent[]): Set<number> {
+  const defined = new Map<number, string>(), gave = new Set<string>();
   for (const e of events) {
-    if (e.k === "frame.enter") fn.set(e.fr!, e.fn.name);
-    else if (e.k === "frame.exit" && e.v && e.v.t !== "none") out.add(fn.get(e.fr!) ?? "");
+    if (e.k === "frame.enter") defined.set(e.fr!, `${e.fn.fid}:${e.fn.line}:${e.fn.qualname}`);
+    else if (e.k === "frame.exit" && e.v && e.v.t !== "none") gave.add(defined.get(e.fr!) ?? "");
   }
-  return out;
+  return new Set([...defined].flatMap(([fr, at]) => (gave.has(at) ? [fr] : [])));
 }
 
 /** What a finished constructor made: `Node 3`, or just the type for an object that is no node. */
@@ -152,6 +160,9 @@ function findRow<T>(list: readonly T[], is: (x: T) => boolean, last: number | un
   for (const at of [last, list.length - 1]) if (at !== undefined && at >= 0 && at < list.length && is(list[at])) return at;
   return list.findIndex(is);
 }
+
+/** Primitives that change what is drawn even when no variable did. */
+const CHANGES = new Set<Primitive>(["create", "remove", "move", "swap", "write", "link", "unlink", "push", "pop", "enqueue", "dequeue", "insert", "delete", "allocate", "release", "cell-update"]);
 
 // How Python spells the two frames that are not calls. Only Python marks a receiver or runs a class body.
 const CONSTRUCTOR = /^\s*def\s+__init__\s*\(/;
@@ -489,6 +500,12 @@ export class Engine {
     );
     const from = this.opts.from ?? 0;
     let sawInput = false;
+    const scopes = new ScopeTracker(
+      (f, l) => this.lineOf(f, l),
+      (f) => { this.lineOf(f, 1); return this.sourceLines.get(f) ?? []; },
+    );
+    // Where the event being planned ran. A return has left the stack, so it is read from just before.
+    let ran: { at: State; fr: number | undefined } = { at: state, fr: undefined };
     // Steps before the page are planned, for what later steps build on, and then
     // let go of a whole identity checkpoint at a time.
     const drop = () => {
@@ -509,7 +526,9 @@ export class Engine {
       const running = loops.current(state);
       const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, resultText,
         this.standing(state, running, s.label === "Done"));
-      this.steps.push({ ...s, note, i: this.steps.length, ...(running.length ? { iters: running.slice() } : {}) });
+      const scope = s.label === "Done" ? [] : scopes.path(ran.at, ran.fr);
+      const drew = !!note?.changes.length || CHANGES.has(s.primitive);
+      this.steps.push({ ...s, note, i: this.steps.length, scope, drew, ...(running.length ? { iters: running.slice() } : {}) });
       anchored.add(s.seq);
       for (const op of s.ids) applyId(ids, op);
       drop();
@@ -570,6 +589,22 @@ export class Engine {
       const e = events[q];
       while (bi < events.length && events[bi].seq < e.seq) apply(before, events[bi++]);
       apply(state, e);
+      const fr = (e as { fr?: number }).fr;
+      ran = { at: e.k === "frame.exit" ? before : state, fr };
+      if (e.k === "frame.enter") {
+        const given = (e.args ?? []).filter((a) => !a.receiver);
+        scopes.call(e.fr!, e.fn.name, !!e.fn.implicit || this.definedAt(e.fn.fid, e.fn.line, CLASS)).args = given.slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 12)}`).join(", ") + (given.length > 3 ? ", …" : "");
+      } else if (e.k === "frame.exit") {
+        const left = before.frames.find((f) => f.fr === e.fr);
+        const call = left && scopes.call(left.fr, left.name, !!left.implicit);
+        if (call && e.how === "unwind") call.unwound = true;
+        else if (call && e.how === "return" && e.v && (e.v.t !== "none" || returnsValue.has(e.fr!))) call.result = short(state, e.v, 16);
+      } else if (e.k === "line" && fr !== undefined) {
+        scopes.step(fr, e.loc.f, e.loc.l, (name) => {
+          const v = state.frames.find((f) => f.fr === fr)?.locals[name];
+          return v && short(state, v, 16);
+        });
+      }
       if (e.k === "frame.exit" && e.how === "return" && e.v && e.v.t !== "none") {
         const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "";
         if (name && !name.startsWith("<")) {
@@ -605,7 +640,7 @@ export class Engine {
         reconcile(out);
         push({ seq: e.seq, primitive: "none", label: "Start", sentence: "Start", evidence: [], fid: loc?.f, line: loc?.l, hl: [], ids: out });
       }
-      if (deferInput && !sawLine && e.k === "frame.enter" && !sawInput) {
+      if (deferInput && !sawLine && e.k === "frame.enter" && !e.fn.implicit && !sawInput) {
         const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
         const out: IdOp[] = [];
         reconcile(out);
@@ -740,7 +775,7 @@ export class Engine {
             const object = made === undefined ? undefined : state.objects.get(made);
             const out = e.how === "unwind" ? leftEarly(name, e)
               : object && nothing ? `${builtName(state, object)} is ready`
-              : nothing && (!e.v || !returnsValue.has(name)) ? `Return from ${name}`
+              : nothing && (!e.v || !returnsValue.has(e.fr!)) ? `Return from ${name}`
               : `${name} returns ${short(state, e.v, hasFrames ? 12 : 16)}`;
             push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
               evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
@@ -1016,7 +1051,7 @@ export class Engine {
       // takes the last slot of the budget and shows the last recorded state.
       const cut = this.steps.length >= maxSteps ? this.steps.pop()! : this.steps.at(-1)!;
       if (this.steps.at(-1) !== cut) omitted += 1;
-      this.steps.push({ ...cut, i: this.steps.length, seq: events.at(-1)?.seq ?? cut.seq, primitive: "none", label: "More", evidence: [], hl: [], ids: [], op: undefined, note: undefined,
+      this.steps.push({ ...cut, i: this.steps.length, seq: events.at(-1)?.seq ?? cut.seq, primitive: "none", label: "More", evidence: [], hl: [], ids: [], op: undefined, note: undefined, scope: [], drew: false,
         sentence: `${omitted} further steps are not drawn (step cap). This is the last recorded state; the events and inspector have the rest` });
     }
     this.steps.forEach((s, i) => { s.i = i; });

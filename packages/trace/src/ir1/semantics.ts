@@ -30,6 +30,7 @@ import { opRef, streamHasString, wantsStructureScene, choosePanels, type OpRef }
 import { Engine, type EngineStep } from "./engine/engine";
 import type { StepNote } from "./engine/note";
 import { discoverCursors, discoverWindows } from "./cursors";
+import { outline, type Card } from "./engine/outline";
 
 export type StepProvenance = "observed" | "reconstructed" | "inferred";
 export type SceneKind = "array" | "graph" | "structures" | "generic";
@@ -105,6 +106,8 @@ export interface StructureStep extends StepBase {
   label?: string;
   /** Replay-derived values for this step. Empty when the frame had no bindings. */
   note?: StepNote;
+  /** The step changes something drawn: playback gives it time, unchanged steps pass quickly. */
+  drew?: boolean;
 }
 
 export type Step = ArrayStep | GraphStep | StructureStep | GenericStep;
@@ -202,6 +205,8 @@ export interface Analysis {
   engine?: { panels: { id: string; kind: string; title: string; caption?: string }[]; width: number; height: number; steps: number };
   /** structure scene only: recognised ops not turned into steps because of the step cap */
   omitted?: number;
+  /** The steps grouped into calls and loop passes, for Overview playback. */
+  outline?: Card[];
   /** Set when `steps` is one page of a longer plan: `first` steps come before it. */
   page?: { first: number; next?: number };
   /** Present when this Analysis was reduced from a legacy v0.x document, not IR v1 events. */
@@ -663,18 +668,18 @@ function genericScene(stream: IrStream, opts: AnalyseOptions): Pick<Analysis, "s
   return { steps, page: pageOf(page) };
 }
 
-function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; arrayOid?: number; callStack?: boolean; grain?: AnalyseOptions["grain"]; from?: AnalyseOptions["from"] }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted" | "graph" | "page"> | null {
+function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; arrayOid?: number; callStack?: boolean; grain?: AnalyseOptions["grain"]; from?: AnalyseOptions["from"] }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted" | "outline" | "graph" | "page"> | null {
   // end.complete is the honesty flag; stream.complete only means session.end arrived.
   const done = stream.end?.complete === true && stream.end?.outcome === "return";
   const engine = new Engine(stream, rec, { ...opts, done });
   if ((engine.steps.length < 2 && !engine.first) || !engine.panels.length) return null;
   const steps: StructureStep[] = engine.steps.map((e: EngineStep) => ({
     i: e.i, scene: "structures", es: e.i, primitive: e.primitive, tone: PRIM_TONE[e.primitive] ?? "structure", p: "inferred", confidence: e.op?.confidence ?? 1,
-    evidence: e.evidence.slice(), seq: e.seq, fr: e.op?.fr, fid: e.fid, line: e.line, sentence: e.sentence, label: e.label, note: e.note, ops: e.op ? [opRef(e.op)] : undefined,
+    evidence: e.evidence.slice(), seq: e.seq, fr: e.op?.fr, fid: e.fid, line: e.line, sentence: e.sentence, label: e.label, note: e.note, ops: e.op ? [opRef(e.op)] : undefined, drew: e.drew,
   }));
   if (engine.omitted) steps[steps.length - 1].tone = "gap";
   ENGINES.set(steps, engine);
-  return { scene: "structures", steps, omitted: engine.omitted || undefined, page: pageOf(engine),
+  return { scene: "structures", steps, outline: outline(engine.steps), omitted: engine.omitted || undefined, page: pageOf(engine),
     graph: engine.graphMeta(),
     engine: { panels: engine.panels.map((p) => ({ id: p.id, kind: p.kind, title: p.title, caption: p.caption })), width: engine.width, height: engine.height, steps: engine.steps.length } };
 }
