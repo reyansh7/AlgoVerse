@@ -38,9 +38,9 @@ export interface State {
   done: boolean;
   /** A negative index counts from the end: true of Python, of no other release language. */
   wraps?: boolean;
-  /** Presentation only: object types that are not nodes of a drawn structure, and whether the run made
-   *  several of one. Such an object is named by its type, not by whichever scalar it holds first. */
-  plain?: ReadonlyMap<string, boolean>;
+  /** Presentation only: the objects that are not nodes of a drawn structure, each with whether the run
+   *  made several of its type. Such an object is named by its type, not by the scalar it holds first. */
+  plain?: ReadonlyMap<number, boolean>;
 }
 
 export function emptyState(): State {

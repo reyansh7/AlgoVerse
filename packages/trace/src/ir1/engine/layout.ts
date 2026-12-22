@@ -86,7 +86,7 @@ export function cellText(state: State, v: Value | undefined, max: number): strin
 }
 /** A node's caption: its first scalar field, in attribute order. */
 export function nodeLabel(state: State, o: ObjState): string {
-  const several = state.plain?.get(o.type.name);
+  const several = state.plain?.get(o.oid);
   if (several === undefined) return scalarLabel(state, o);
   const own = several ? scalarLabel(state, o) : o.type.name;
   return own === o.type.name ? own : `${o.type.name} ${own}`;
@@ -95,7 +95,7 @@ export function nodeLabel(state: State, o: ObjState): string {
 export function entryText(state: State, v: Value, max: number): string {
   const o = v.t === "ref" ? state.objects.get(v.oid) : undefined;
   const text = cellText(state, v, max);
-  return o?.kind === "object" && state.plain && !state.plain.has(o.type.name) && text !== o.type.name ? `node ${text}` : text;
+  return o?.kind === "object" && state.plain && !state.plain.has(o.oid) && text !== o.type.name ? `node ${text}` : text;
 }
 function scalarLabel(state: State, o: ObjState): string {
   // A flag says little about which node this is, so it never names one.

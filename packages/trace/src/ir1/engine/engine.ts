@@ -120,16 +120,17 @@ const OP_ROLE: Record<string, Role> = {
   swap: "swap", compare: "compare", read: "focus", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
   insert: "write", pop: "focus", dequeue: "focus", delete: "focus", link: "link", unlink: "link", visit: "visit",
 };
-/** Object types that are no node of a recognised list, tree or graph, each with whether the run made several. */
-function plainTypes(events: readonly IrEvent[], rec: Recognition): Map<string, boolean> {
+/** Objects whose type has no node in a recognised list, tree or graph, each with whether there are several of it. */
+function plainObjects(events: readonly IrEvent[], rec: Recognition): Map<number, boolean> {
   const nodes = new Set(rec.structures.filter((x) => x.kind === "linked_list" || x.kind === "tree" || x.kind === "graph").flatMap((x) => x.oids));
-  const made = new Map<string, number>(), nodeTypes = new Set<string>();
+  const byType = new Map<string, number[]>();
   for (const e of events) {
     if (e.k !== "obj.new" || e.snap.kind !== "object") continue;
-    made.set(e.type.name, (made.get(e.type.name) ?? 0) + 1);
-    if (nodes.has(e.oid)) nodeTypes.add(e.type.name);
+    (byType.get(e.type.name) ?? byType.set(e.type.name, []).get(e.type.name)!).push(e.oid);
   }
-  return new Map([...made].filter(([name]) => !nodeTypes.has(name)).map(([name, n]) => [name, n > 1]));
+  const out = new Map<number, boolean>();
+  for (const oids of byType.values()) if (!oids.some((oid) => nodes.has(oid))) for (const oid of oids) out.set(oid, oids.length > 1);
+  return out;
 }
 
 const TITLE: Record<PanelKind, string> = { array: "List", stack: "Stack", queue: "Queue", heap: "Heap", matrix: "Table", linked_list: "Linked list", tree: "Tree", graph: "Graph", callstack: "Call stack", calltree: "Call tree", string: "Text", set: "Set", map: "Map" };
@@ -217,12 +218,12 @@ export class Engine {
   /** First heapq or priority-queue call for a list. Earlier steps are still an array. */
   private heapFrom = new Map<number, number>();
 
-  private plain: ReadonlyMap<string, boolean>;
+  private plain: ReadonlyMap<number, boolean>;
   constructor(private stream: IrStream, private rec: Recognition, private opts: EngineOptions = {}) {
     this.width = opts.width ?? 1000;
     this.height = opts.height ?? 560;
     this.replay = new Replay(stream.events, opts.checkpointEvery ?? 2048);
-    this.plain = plainTypes(stream.events, rec);
+    this.plain = plainObjects(stream.events, rec);
     for (const e of stream.events) {
       if (e.k !== "call.native" || !(e.fn.startsWith("heapq.heap") || e.fn.startsWith("std.priority_queue."))) continue;
       const a = e.args?.[0];

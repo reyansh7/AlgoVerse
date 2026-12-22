@@ -56,7 +56,7 @@ function listName(s: State, oid: number): string | undefined {
 }
 /** `self` for a plain object the current call holds under one name; a node keeps its value label. */
 function ownerName(s: State, oid: number, owner: ObjState): string {
-  const own = s.plain?.has(owner.type.name) ? localNames(s.frames.at(-1)?.locals ?? {}, oid) : [];
+  const own = s.plain?.has(oid) ? localNames(s.frames.at(-1)?.locals ?? {}, oid) : [];
   return own.length === 1 ? own[0] : nodeLabel(s, owner);
 }
 
