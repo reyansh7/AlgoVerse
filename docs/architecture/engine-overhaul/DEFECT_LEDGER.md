@@ -354,3 +354,19 @@ Not recognised, and drawn as the list it is:
 - An index given by a call (`t[left(k)]`), and a store that does not begin its statement
   (`if c: t[k] = ...` on one line).
 
+
+### What behaves differently after the corrective plan, and what is not covered
+
+- A recording of more than 80 steps opens in Overview. Semantic and Raw are unchanged behind the selector,
+  and `?detail=semantic` asks for the old default.
+- A doubly linked list the program never walks is drawn with both links and no "start". One assertion in
+  `structure-evidence.test.ts` changed to say so: the old one claimed a direction the recording does not show.
+- Sentences changed: reads and writes name the list and slot, links name the field, a test says the values
+  it compared, a returned value is said once. Anything that matched the old wording will not match.
+- Other test changes are stricter or only remove timing: the C++ pair assertion now requires `[40, 5]`, the
+  two-thread Java program orders its threads by waiting instead of sleeping, the default step-budget test no
+  longer inherits the caller's `ALGOVERSE_MAX_STEPS`, and recorded playback checks more.
+- A graph kept in lists is drawn only when the source takes a vertex from a work list or otherwise uses a
+  row's value as a node id (`graph-evidence.ts`). A program that does it some other way shows lists.
+- C++ containers are read from libstdc++'s layout. GCC on Windows and Linux is tested; libc++ is not, and
+  macOS skips the C++ tests (no usable GDB).
