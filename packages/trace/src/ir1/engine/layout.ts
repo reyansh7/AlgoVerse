@@ -215,22 +215,29 @@ export function layoutRow(ctx: Ctx, oid: number, box: Box, opt: { ends?: [string
   return out;
 }
 
-/** Numeric lists too long for cells: bars, scaled by the run-wide max |value| (stable under seek). */
-export function layoutBars(ctx: Ctx, oid: number, box: Box, maxAbs: number): Mark[] {
+/** Numeric lists too long for cells: bars from a zero line, scaled by the run-wide lowest and highest
+ * value (stable under seek). A negative value hangs below the line. */
+export function layoutBars(ctx: Ctx, oid: number, box: Box, lowest: number, highest: number): Mark[] {
   const o = ctx.state.objects.get(oid);
   const items = (o?.items ?? []).slice(0, CAP_BARS);
   const ids = itemIds(ctx, oid, items.length);
   const n = Math.max(1, items.length);
   const slot = box.w / n;
   const bw = Math.max(1, slot * 0.72);
-  const base = box.y + box.h - 18;
-  const usable = box.h - 40;
+  const low = Math.min(0, lowest), high = Math.max(0, highest);
+  const below = low < 0 ? 16 : 0; // room for the labels of hanging bars
+  const usable = box.h - 40 - below;
+  const scale = usable / (high - low || 1);
+  const zero = box.y + box.h - 18 - below + low * scale;
+  const fs = Math.max(9, Math.min(16, slot * 0.34));
   const bars = items.map((v, k) => {
     const val = numeric(v) ?? 0;
-    const bh = Math.max(3, (Math.abs(val) / (maxAbs || 1)) * usable);
-    return { id: ids[k], kind: "bar", panel: ctx.panel, x: box.x + k * slot + (slot - bw) / 2, y: base - bh, w: bw, h: bh, label: slot >= 22 ? cellText(ctx.state, v, 5) : undefined, tip: exactTip(ctx.state, v, slot >= 22 ? cellText(ctx.state, v, 5) : undefined), role: roleOf(ctx, `o:${oid}:${k}`), fs: Math.max(9, Math.min(16, slot * 0.34)) } as Mark;
+    const bh = Math.max(3, Math.abs(val) * scale);
+    const label = slot >= 22 ? cellText(ctx.state, v, 5) : undefined;
+    return { id: ids[k], kind: "bar", panel: ctx.panel, x: box.x + k * slot + (slot - bw) / 2, y: val < 0 ? zero : zero - bh, w: bw, h: bh, label, ...(val < 0 ? { labelY: zero + bh + fs + 3 } : {}), tip: exactTip(ctx.state, v, label), role: roleOf(ctx, `o:${oid}:${k}`), fs } as Mark;
   });
-  return [...bars, ...linkCompared(ctx, bars, `arc:${oid}:`, box.y + 8)];
+  const line: Mark[] = low < 0 ? [{ id: `zero:${oid}`, kind: "edge", panel: ctx.panel, x: box.x, y: zero, x2: box.x + box.w, y2: zero, w: 0, h: 0, role: "muted" }] : [];
+  return [...line, ...bars, ...linkCompared(ctx, bars, `arc:${oid}:`, box.y + 8)];
 }
 
 export function layoutStack(ctx: Ctx, oid: number, box: Box, topIsFirst = false): Mark[] {
@@ -452,8 +459,8 @@ function links(state: State, oid: number, slots: string[], nodes: Set<number>): 
 
 const childList = (state: State, oid: number, slots: string[], nodes: Set<number>): (number | null)[] => links(state, oid, slots, nodes).map((c) => c.to);
 
-/** Attributes that hold node references, first-seen order; back-pointers (child.parent) removed. */
-export function nodeSlots(state: State, nodes: Set<number>): string[] {
+/** Every attribute that holds a node reference, directly or inside a list or map, first-seen order. */
+export function pointerSlots(state: State, nodes: Set<number>): string[] {
   const slots: string[] = [];
   for (const oid of nodes) {
     for (const [k, v] of state.objects.get(oid)?.entries ?? []) {
@@ -465,6 +472,20 @@ export function nodeSlots(state: State, nodes: Set<number>): string[] {
       if (nodes.has(r) || inside.some((x) => nodes.has(refOid(x) ?? -1))) slots.push(k.v);
     }
   }
+  return slots;
+}
+
+/** Whether some node's `a` leads to a node whose `b` leads back: the two fields of a doubly linked list. */
+export function mutualSlots(state: State, nodes: Set<number>, a: string, b: string): boolean {
+  return [...nodes].some((oid) => {
+    const y = childList(state, oid, [a], nodes)[0];
+    return y !== null && y !== oid && childList(state, y, [b], nodes).includes(oid);
+  });
+}
+
+/** Attributes that hold node references, first-seen order; back-pointers (child.parent) removed. */
+export function nodeSlots(state: State, nodes: Set<number>): string[] {
+  const slots = pointerSlots(state, nodes);
   const fanIn = (slot: string) => {
     const c = new Map<number, number>();
     for (const oid of nodes) { const y = childList(state, oid, [slot], nodes)[0]; if (y !== null) c.set(y, (c.get(y) ?? 0) + 1); }
@@ -532,7 +553,9 @@ const nodeRole = (ctx: Ctx, oid: number): Role => {
   return "idle";
 };
 
-export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string[]): Mark[] {
+/** `twoWay`: nothing says which of a doubly linked list's two fields leads forward, so both are
+ * drawn as recorded and neither end is called the start. */
+export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string[], twoWay = false): Mark[] {
   const state = ctx.state;
   const nodes = liveNodes(state, new Set(oids.filter((x) => state.objects.has(x))));
   const out: Mark[] = [];
@@ -609,30 +632,37 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     return { x: box.x + 20 + col * sx + (per === 1 ? (box.w - w) / 2 - 20 : 0), y: box.y + (usable / (rowsN + 1)) * (row + 1) - h / 2 };
   };
   const cellAt = ([r, c]: [number, number]) => ({ x: box.x + 20 + c * sx, y: box.y + (usable / (rowsN + 1)) * (r + 1) - h / 2 });
+  /** The arrow for one recorded link from node `a` drawn at `from` to node `b` drawn at `to`. */
+  const link = (a: number, b: number, from: { x: number; y: number }, to: { x: number; y: number }, shift: number): Mark => {
+    const base = { id: `ne:${a}>${b}`, kind: "edge" as const, panel: ctx.panel, w: 0, h: 0, role: roleOf(ctx, `e:${a}>${b}`, "muted"), arrow: true };
+    if (Math.abs(from.y - to.y) < 1) {
+      const right = to.x >= from.x;
+      return { ...base, x: right ? from.x + w : from.x, y: from.y + h / 2 + shift, x2: right ? to.x - 4 : to.x + w + 4, y2: to.y + h / 2 + shift };
+    }
+    const down = to.y > from.y;
+    return { ...base, x: from.x + w / 2 + shift, y: down ? from.y + h : from.y, x2: to.x + w / 2 + shift, y2: down ? to.y - 4 : to.y + h + 4 };
+  };
+  /** Neighbours in a chain: the link that ordered them, or with no known direction each link either holds. */
+  const links2 = (a: number, b: number, pa: { x: number; y: number }, pb: { x: number; y: number }): Mark[] => {
+    if (!twoWay) return [link(a, b, pa, pb, 0)];
+    const points = (x: number, y: number) => childList(state, x, slots, nodes).includes(y);
+    return [...(points(a, b) ? [link(a, b, pa, pb, -5)] : []), ...(points(b, a) ? [link(b, a, pb, pa, 5)] : [])];
+  };
   for (const chain of rest) {
     chain.forEach((id, q) => {
       const p = cellAt(cells.get(id)!);
       out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeCaption(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
       const next = chain[q + 1];
       if (next === undefined || cells.get(next)![0] !== cells.get(id)![0]) return;
-      const b = cellAt(cells.get(next)!);
-      out.push({ id: `ne:${id}>${next}`, kind: "edge", panel: ctx.panel, x: p.x + w, y: p.y + h / 2, x2: b.x - 4, y2: b.y + h / 2, w: 0, h: 0, role: roleOf(ctx, `e:${id}>${next}`, "muted"), arrow: true });
+      out.push(...links2(id, next, p, cellAt(cells.get(next)!)));
     });
   }
   shown.forEach((id, q) => {
     const p = at(q);
     out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeCaption(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
   });
-  for (let q = 0; q + 1 < shown.length; q++) {
-    const a = at(q), b = at(q + 1);
-    const sameRow = Math.abs(a.y - b.y) < 1;
-    const dir = Math.sign(b.x - a.x) || 1;
-    const e: Mark = sameRow
-      ? { id: `ne:${shown[q]}>${shown[q + 1]}`, kind: "edge", panel: ctx.panel, x: dir > 0 ? a.x + w : a.x, y: a.y + h / 2, x2: dir > 0 ? b.x - 4 : b.x + w + 4, y2: b.y + h / 2, w: 0, h: 0, role: roleOf(ctx, `e:${shown[q]}>${shown[q + 1]}`, "muted"), arrow: true }
-      : { id: `ne:${shown[q]}>${shown[q + 1]}`, kind: "edge", panel: ctx.panel, x: a.x + w / 2, y: a.y + h, x2: b.x + w / 2, y2: b.y - 4, w: 0, h: 0, role: roleOf(ctx, `e:${shown[q]}>${shown[q + 1]}`, "muted"), arrow: true };
-    out.push(e);
-  }
-  if (best.length) out.push({ id: `head:${ctx.panel}`, kind: "text", panel: ctx.panel, x: at(0).x + w / 2, y: at(0).y - 10, w: 0, h: 0, label: "start", role: "muted", fs: 11, anchor: "middle" });
+  for (let q = 0; q + 1 < shown.length; q++) out.push(...links2(shown[q], shown[q + 1], at(q), at(q + 1)));
+  if (best.length && !twoWay) out.push({ id: `head:${ctx.panel}`, kind: "text", panel: ctx.panel, x: at(0).x + w / 2, y: at(0).y - 10, w: 0, h: 0, label: "start", role: "muted", fs: 11, anchor: "middle" });
   const hidden = nodes.size - placed.size + dropped;
   if (best.length > shown.length) out.push({ id: `view:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 4, w: 0, h: 0, label: `${shown.length} of ${best.length} nodes, around the active one`, role: "muted", fs: 11, anchor: "start" });
   // Bottom-right inside the card (baseline needs ~12px clearance).

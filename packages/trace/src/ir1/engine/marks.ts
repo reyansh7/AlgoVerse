@@ -37,6 +37,8 @@ export interface Mark {
   /** font size for text/labels */
   fs?: number;
   anchor?: "start" | "middle" | "end";
+  /** A bar's label baseline, when it is not above the bar. */
+  labelY?: number;
 }
 
 /** Roles of marks something is happening to: a view that follows the action centres on the first of these. */

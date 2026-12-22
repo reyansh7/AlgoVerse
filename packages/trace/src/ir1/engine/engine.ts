@@ -15,7 +15,7 @@
 import { interpretGraph } from "./graphModel";
 import type { GraphMeta } from "../semantics";
 import type { IrStream } from "../stream";
-import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex } from "../cursors";
+import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex, walkedFields } from "../cursors";
 import { apply, emptyState, numeric, Replay, valueKey, type State, exitStatus } from "../replay";
 import type { IrEvent, Value } from "../types";
 import { evaluateIn, explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
@@ -31,13 +31,13 @@ function scalarShown(v: Value): string {
 }
 import { choosePanels, describe, streamHasString } from "../structures";
 import { isActiveRole, type Mark, type PanelBox, type Primitive, type Role, type Scene } from "./marks";
-import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote, type StepRead } from "./note";
+import { absorb, finishNote, snapLive, type LiveBind, type PendingChange, type StepNote, type StepRead } from "./note";
 import {
   adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
-  intValue, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
+  intValue, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, mutualSlots, nodeSlots, packStage, pointerSlots, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
-export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean }
+export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean; twoWay?: boolean }
 
 const NOT_PROGRESS = new Set(["and", "or", "not", "in", "is", "if", "elif", "else", "while", "for", "len", "range", "True", "False", "None", "return", "max", "min", "Math", "std"]);
 const code = (line: string) => line.replace(/\/\/.*$/, "").replace(/#.*$/, "");
@@ -178,6 +178,8 @@ export class Engine {
   private graphEndAssumed = false;
   private frontStacks = new Set<number>();
   private maxAbs = new Map<number, number>();
+  /** Lowest and highest value each list ever held, zero included: the bar scale. */
+  private range = new Map<number, [number, number]>();
   private matrixCells = new Map<number, number>();
   private sourceLines = new Map<number, string[]>();
   private rowOf = new Map<number, [number, number]>();
@@ -188,6 +190,7 @@ export class Engine {
   /** matrix cell key -> seq of its first observed write, so computed cells stay distinct from the initial fill */
   private cellWritten = new Map<string, number>();
   private targets = new Map<string, Set<string>>();
+  private fnTargets = new Map<string, Map<string, Set<string>>>();
   private inclusive = new Set<string>();
   private accumulated = new Set<string>();
   private totals = new Map<string, string>();
@@ -399,6 +402,8 @@ export class Engine {
     const heapVotes = new Map<number, [number, number]>();
     const slotSeen = new Map<string, string[]>();
     const forwardVotes = new Map<string, Map<string, number>>();
+    const pairSeen = new Map<string, string[]>();
+    const walked = walkedFields(events.flatMap((e) => (e.k === "line" ? [this.lineOf(e.loc.f, e.loc.l) ?? ""] : [])));
     const created = new Set<number>();
     let sawLine = false;
     const linked = new Set<number>(); // nodes that have been part of the structure (a pointer in or out)
@@ -417,8 +422,8 @@ export class Engine {
     let capped = false;
     let resultText = "";
     let resultSeq: number | undefined;
-    const liveBinds: Map<string, LiveBind> = new Map();
-    const pending: Map<string, StepChange> = new Map();
+    const liveBinds: Map<number, Map<string, LiveBind>> = new Map();
+    const pending: Map<string, PendingChange> = new Map();
 
     const grain = this.opts.grain ?? "semantic";
     const cursors = new Set(discoverCursors(events, this.stream.sources.values()));
@@ -510,6 +515,7 @@ export class Engine {
           resultSeq = e.seq;
         }
       }
+      if (e.k === "frame.exit" && e.fr !== undefined) liveBinds.delete(e.fr);
       absorb(liveBinds, pending, snapLive(state));
       this.track(e, state, panelOids, maxLen);
       if (hasFrames) this.noteCall(e, state);
@@ -800,10 +806,21 @@ export class Engine {
         }
         if (spec && (spec.kind === "array" || spec.kind === "stack" || spec.kind === "queue")) {
           const items = state.objects.get(oid)?.items ?? [];
-          for (const v of items) { const n = numeric(v); if (n !== null) this.maxAbs.set(oid, Math.max(this.maxAbs.get(oid) ?? 0, Math.abs(n))); }
+          for (const v of items) {
+            const n = numeric(v);
+            if (n === null) continue;
+            this.maxAbs.set(oid, Math.max(this.maxAbs.get(oid) ?? 0, Math.abs(n)));
+            const [low, high] = this.range.get(oid) ?? [0, 0];
+            this.range.set(oid, [Math.min(low, n), Math.max(high, n)]);
+          }
         }
         if (spec && (spec.kind === "linked_list" || spec.kind === "tree")) {
           const nodes = new Set(spec.oids.filter((x) => state.objects.has(x)));
+          if (spec.kind === "linked_list") {
+            const fields = pointerSlots(state, nodes);
+            const pair = pairSeen.get(spec.id);
+            if (!pair && fields.length === 2 && mutualSlots(state, nodes, fields[0], fields[1])) pairSeen.set(spec.id, fields);
+          }
           const s = nodeSlots(state, spec.kind === "linked_list" ? liveNodes(state, nodes) : nodes);
           if (spec.kind === "linked_list" && s.length === 1) {
             // Settled states agree on the forward field; a half-rewired one offers both.
@@ -862,6 +879,7 @@ export class Engine {
     if (this.panels.some((p) => p.kind === "array" || p.kind === "string")) {
       this.cursors = discoverCursors(events, this.stream.sources.values());
       this.targets = cursorTargets(this.stream.sources.values());
+      this.fnTargets = this.targetsByFunction(events);
       this.windows = discoverWindows(this.stream.sources.values());
       this.inclusive = inclusiveWindows(this.stream.sources.values());
     }
@@ -870,7 +888,16 @@ export class Engine {
       if (p.kind === "array") p.bars = (maxLen.get(p.oids[0]) ?? 0) > 24 && (this.maxAbs.get(p.oids[0]) ?? 0) > 0;
       if (p.kind === "linked_list" || p.kind === "tree") p.slots = slotSeen.get(p.id) ?? [];
       const forward = [...(forwardVotes.get(p.id) ?? [])].sort((a, b) => b[1] - a[1])[0];
-      if (forward) p.slots = [forward[0]];
+      const pair = pairSeen.get(p.id);
+      if (pair) {
+        // Neither the field names nor their order say which way a doubly linked list runs.
+        // The program's own walk does: the one field it advances a cursor along.
+        const along = pair.filter((f) => walked.has(f));
+        p.twoWay = along.length !== 1;
+        // Both ways: the order the boxes are laid in claims nothing, so it only has to be stable.
+        const first = forward && pair.includes(forward[0]) ? forward[0] : pair[0];
+        p.slots = p.twoWay ? [first, ...pair.filter((f) => f !== first)] : along;
+      } else if (forward) p.slots = [forward[0]];
       p.caption = this.captionFor(p);
     }
     if (graphPanel) {
@@ -935,6 +962,20 @@ export class Engine {
     this.panels.unshift({ id: "calltree", kind: "calltree", oids: [], title: TITLE.calltree, extent: nodes.length, heat: nodes.length });
   }
 
+  /** What each function's own lines index, by name: two functions' `i` need not walk the same list. */
+  private targetsByFunction(events: readonly IrEvent[]): Map<string, Map<string, Set<string>>> {
+    const fn = new Map<number, string>();
+    const lines = new Map<string, Set<string>>();
+    for (const e of events) {
+      if (e.k === "frame.enter") fn.set(e.fr!, e.fn.name);
+      else if (e.k === "line" && e.fr !== undefined) {
+        const name = fn.get(e.fr);
+        if (name !== undefined) (lines.get(name) ?? lines.set(name, new Set()).get(name)!).add(this.lineOf(e.loc.f, e.loc.l) ?? "");
+      }
+    }
+    return new Map([...lines].map(([name, own]) => [name, cursorTargets([{ text: [...own].join("\n") }])]));
+  }
+
   /** Slide a labelled marker under the cell each cursor currently names (same id every step: it glides). */
   private cursorMarks(state: State, ids: Map<number, string[]>, marks: Mark[]) {
     if (!this.cursors.length && !this.windows.length) return;
@@ -948,12 +989,14 @@ export class Engine {
       if (!Number.isInteger(k) || k < 0) continue;
       for (const p of this.panels) {
         let ax: number | undefined, ay: number | undefined, aboveY: number | undefined;
-        const tg = this.targets.get(name);
+        const tg = this.fnTargets.get(top.name)?.get(name) ?? this.targets.get(name);
         // names the panel's sequence is bound to in any live frame (a helper's parameter is not the caller's variable)
         const bound = new Set<string>();
         const txt = p.kind === "string" ? this.pickStringVar(state)?.[1] : undefined;
         for (const f of state.frames) for (const [n, v] of Object.entries(f.locals)) if ((p.kind === "array" && refOid(v) === p.oids[0]) || (txt !== undefined && v.t === "str" && v.v === txt)) bound.add(n);
-        if (tg && bound.size && ![...bound].some((n) => tg.has(n))) continue;
+        // A list held in a field goes by the field's name (`self.cells[i]`).
+        if (p.kind === "array") for (const o of state.objects.values()) if (o.kind === "object") for (const [k, v] of o.entries) if (k.t === "str" && refOid(v) === p.oids[0]) bound.add(k.v);
+        if (tg && ![...bound].some((n) => tg.has(n))) continue;
         if (p.kind === "string") {
           const c = marks.find((m) => m.id === `s:${k}`);
           if (c) {
@@ -965,7 +1008,9 @@ export class Engine {
           if (!o || k >= o.items.length || k >= CAP_CELLS * (p.bars ? 40 : 1)) continue;
           const cellId = itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], o.items.length)[k];
           const c = marks.find((m) => m.id === cellId);
-          if (c) { ax = c.x + c.w / 2; ay = c.kind === "bar" ? c.y + c.h + 26 : c.y + c.h + 32; aboveY = c.kind === "bar" ? undefined : c.y - 6; }
+          // Bars hang below zero as well as standing on it: a cursor goes under the lowest of them.
+          const floor = c?.kind === "bar" ? Math.max(...marks.filter((m) => m.kind === "bar" && m.panel === c.panel).map((m) => m.y + m.h)) : 0;
+          if (c) { ax = c.x + c.w / 2; ay = c.kind === "bar" ? floor + 26 : c.y + c.h + 32; aboveY = c.kind === "bar" ? undefined : c.y - 6; }
         }
         if (ax === undefined || ay === undefined) continue;
         // The first cursor on a cell points up at it from below. A second points down at it from above, so
@@ -1780,7 +1825,7 @@ export class Engine {
       const ctx: Ctx = { state, ids, hl, panel: p.id };
       let note: string | undefined;
       switch (p.kind) {
-        case "array": marks.push(...(p.links ? layoutForest(ctx, oid, box) : p.bars ? layoutBars(ctx, oid, box, this.maxAbs.get(oid) ?? 1) : layoutRow(ctx, oid, box))); break;
+        case "array": marks.push(...(p.links ? layoutForest(ctx, oid, box) : p.bars ? layoutBars(ctx, oid, box, ...(this.range.get(oid) ?? [0, 1])) : layoutRow(ctx, oid, box))); break;
         case "queue": marks.push(...layoutRow(ctx, oid, box, { ends: ["front", "back"] })); break;
         case "stack": marks.push(...layoutStack(ctx, oid, box, this.frontStacks.has(oid))); break;
         case "heap": {
@@ -1789,7 +1834,7 @@ export class Engine {
           break;
         }
         case "matrix": marks.push(...layoutMatrix(ctx, oid, box)); break;
-        case "linked_list": marks.push(...layoutList(ctx, p.oids, box, p.slots ?? [])); break;
+        case "linked_list": marks.push(...layoutList(ctx, p.oids, box, p.slots ?? [], p.twoWay)); break;
         case "tree": marks.push(...layoutTree(ctx, p.oids, box, p.slots ?? [])); break;
         case "graph": {
           // Keep a stable coordinate system but only draw edges that exist at this seq.

@@ -17,6 +17,7 @@
  * downgraded to "reconstructed" when a value was read from replayed state. No
  * op is ever stamped "observed".
  */
+import { recordsAreEdges, rowsAreNeighbours } from "./graph-evidence";
 import type { IrStream } from "./stream";
 import { loopHeader } from "./engine/loops";
 import { apply, emptyState, numeric, valueKey, type ObjState, type State } from "./replay";
@@ -785,7 +786,7 @@ export function recognize(stream: IrStream): Recognition {
   flush();
   for (const f of lineFacts) if (!branched.has(f.seq)) compares.push(f);
   const native = nativeRoles(events);
-  return classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin, native.heap, native.queue, native.lookup, events, heapCalls, native.set);
+  return classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin, native.heap, native.queue, native.lookup, events, heapCalls, native.set, lineText);
 }
 
 interface LookupFact { oid: number; seq: number; fr: number }
@@ -1220,6 +1221,7 @@ function classify(
   recursion: number[], strIter: { seq: number }[], strRead: number[], selfRefAttrs: Map<string, Set<string>>, typeKey: (o?: ObjState) => string,
   touchedOids: Set<number>, rowJoin: Map<number, number>, nativeHeap: Set<number>, nativeQueue: Set<number>, nativeLookup: LookupFact[],
   events: IrEvent[], heapCalls: HeapNative[] = [], nativeSet: Set<number> = new Set(),
+  lineText: (fid?: number, l?: number) => string | null = () => null,
 ): Recognition {
   const structures: StructureLabel[] = [];
   const ops: SemanticOpV1[] = [];
@@ -1406,6 +1408,22 @@ function classify(
   }
   if (treeDicts.length) label("tree", treeDicts, 0.7, [], "reconstructed", "a dict maps each node to at most two children; every child has one parent");
   let graphForm: "edge list" | "adjacency matrix" | undefined;
+  // What the program calls each object, and the source it ran: rows are neighbours only if used so.
+  const calledBy = new Map<number, Set<string>>();
+  const calls = new Set<string>();
+  const executed = new Set<string>();
+  const callIt = (name: string, v: Value) => {
+    if (!isRef(v)) return;
+    (calledBy.get(v.oid) ?? calledBy.set(v.oid, new Set()).get(v.oid)!).add(name);
+  };
+  for (const e of events) {
+    if (e.k === "var.set") callIt(e.name, e.v);
+    else if (e.k === "frame.enter") { calls.add(e.fn.name); for (const a of e.args ?? []) callIt(a.name, a.v); }
+    else if (e.k === "line") executed.add(lineText(e.loc.f, e.loc.l) ?? "");
+  }
+  for (const o of objs.values()) if (o.kind === "object") for (const [k, v] of o.entries) if (k.t === "str") callIt(k.v, v);
+  // A recording with no line stops cannot say which lines ran; its source is all there is.
+  if (!executed.size) for (const e of events) if (e.k === "source") for (const line of (e.text ?? "").split(/\r?\n/)) executed.add(line);
   // An array of adjacency rows: position i holds the edges that leave i.
   // A row is a list of neighbour ids, or of pairs whose endpoint is an index of the same array.
   const adjacencyRows = (builtOnly: boolean): void => {
@@ -1434,7 +1452,7 @@ function classify(
         }
       }
       const ragged = new Set(lengths).size > 1;
-      if (edges >= 3 && hits / edges >= 0.5 && (pairs / edges >= 0.5 || ragged)) {
+      if (edges >= 3 && hits / edges >= 0.5 && (pairs / edges >= 0.5 || ragged) && rowsAreNeighbours(calledBy.get(o.oid) ?? new Set(), [...executed], calls)) {
         if (!best || edges > best.edges) best = { oid: o.oid, rows: rowOids, edges };
       }
     }
@@ -1460,6 +1478,8 @@ function classify(
     const ids = ends.flat().map((x) => num(x)!);
     const n = Math.max(...ids) + 1;
     if (Math.min(...ids) < 0 || !writtenLists.some((w) => w.items.length === n)) continue;
+    // Edges all have the same fields, and the program has to use two of them as ends.
+    if (new Set(recs.map((r) => vals(r!).length)).size > 1 || !recordsAreEdges(calledBy.get(o.oid) ?? new Set(), [...executed], calls)) continue;
     graphOids.push(o.oid);
     graphForm = "edge list";
     for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);

@@ -61,31 +61,43 @@ function shown(state: State, v: Value): string {
   return short(state, v, 18);
 }
 
-/** Bindings of the active frame, keyed by local name. */
-export function snapLive(state: State): Map<string, LiveBind> {
-  const out = new Map<string, LiveBind>();
-  const f = frame(state);
-  if (!f) return out;
-  for (const [bound, v] of Object.entries(f.locals)) {
-    if (bound === "self") continue;
-    out.set(bound, { text: shown(state, v), oid: refOid(v), len: lengthOf(state, v) });
-  }
-  return out;
+/** One activation's bindings. Two calls of one function share names, never values. */
+export interface LiveFrame {
+  fr: number;
+  fn: string;
+  binds: Map<string, LiveBind>;
 }
 
-/** Changes since the previous step. A name written twice keeps the value just before the latest write.
- * A name leaving scope when its frame returns is not a change; the return value is recorded separately. */
-export function absorb(live: Map<string, LiveBind>, pending: Map<string, StepChange>, now: Map<string, LiveBind>): void {
-  for (const [name, b] of now) {
-    const old = live.get(name);
+/** A change and the activation it happened in. */
+export type PendingChange = StepChange & { fr: number; fn: string };
+
+/** Bindings of the active frame, keyed by local name. */
+export function snapLive(state: State): LiveFrame | undefined {
+  const f = frame(state);
+  if (!f) return undefined;
+  const binds = new Map<string, LiveBind>();
+  for (const [bound, v] of Object.entries(f.locals)) {
+    if (bound === "self") continue;
+    binds.set(bound, { text: shown(state, v), oid: refOid(v), len: lengthOf(state, v) });
+  }
+  return { fr: f.fr, fn: f.name, binds };
+}
+
+/** Changes since the previous step, each activation compared only with its own earlier values.
+ * A name written twice keeps the value just before the latest write. A name leaving scope when
+ * its frame returns is not a change; the return value is recorded separately. */
+export function absorb(live: Map<number, Map<string, LiveBind>>, pending: Map<string, PendingChange>, now: LiveFrame | undefined): void {
+  if (!now) return;
+  const own = live.get(now.fr);
+  for (const [name, b] of now.binds) {
+    const old = own?.get(name);
     if (old && old.text === b.text) continue;
     if (b.text.startsWith("<")) continue;
     // A container is shown as its size, and the label has to say so.
     const label = b.len !== undefined ? `len(${name})` : name;
-    pending.set(label, { name: label, prev: old?.text ?? "—", next: b.text });
+    pending.set(`${now.fr}:${label}`, { name: label, prev: old?.text ?? "—", next: b.text, fr: now.fr, fn: now.fn });
   }
-  live.clear();
-  for (const [name, b] of now) live.set(name, b);
+  live.set(now.fr, now.binds);
 }
 
 function mentioned(expr: string): string[] {
@@ -108,10 +120,13 @@ function negation(expr: string, changes: StepChange[], sentence: string): string
   return `-(${want}) = ${wrote.next}`;
 }
 
-export function finishNote(pending: Map<string, StepChange>, after: State, expr: string | undefined, sentence: string, result: string | undefined, standing: StepRead[] = []): StepNote | undefined {
-  const changes = [...pending.values()].slice(0, MAX);
-  pending.clear();
+export function finishNote(pending: Map<string, PendingChange>, after: State, expr: string | undefined, sentence: string, result: string | undefined, standing: StepRead[] = []): StepNote | undefined {
   const f = frame(after);
+  // The running call's changes first; a change made in another activation names its function.
+  const all = [...pending.values()].sort((a, b) => Number(b.fr === f?.fr) - Number(a.fr === f?.fr));
+  const changes: StepChange[] = all.slice(0, MAX).map(({ name, prev, next, fr, fn }) =>
+    ({ name: fr === f?.fr || fn.startsWith("<") ? name : `${name} (${fn})`, prev, next }));
+  pending.clear();
   const reads: StepRead[] = [];
   const text = expr?.trim();
   const changed = new Set(changes.map((c) => c.name.replace(/^len\((.*)\)$/, "$1")));

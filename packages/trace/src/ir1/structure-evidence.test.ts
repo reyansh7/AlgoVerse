@@ -182,13 +182,15 @@ test("a doubly linked list stays a list after evicted nodes keep stale pointers"
   assert.ok(kinds.includes("linked_list") && !kinds.includes("tree"), kinds.join());
 });
 
-test("a doubly linked list is drawn forward, without the nodes the program dropped", () => {
+test("a doubly linked list never walked is drawn with both links, without the nodes the program dropped", () => {
   const engine = engineOf(analysed("lru-evictions"))!;
   const marks = engine.sceneAt(engine.steps.length - 1).marks;
   const boxes = marks.filter((m) => m.id.startsWith("n:")).sort((a, b) => a.y - b.y || a.x - b.x);
   assert.deepEqual(boxes.map((m) => m.label), ["0", "4", "3", "0"]);
+  // lru.py never traverses its list, so nothing says which field leads forward.
   const edges = marks.filter((m) => m.id.startsWith("ne:")).map((m) => m.id.slice(3).split(">").map((oid) => `n:${oid}`));
-  assert.deepEqual(edges, boxes.slice(0, -1).map((m, i) => [m.id, boxes[i + 1].id]));
+  assert.deepEqual(edges, boxes.slice(0, -1).flatMap((m, i) => [[m.id, boxes[i + 1].id], [boxes[i + 1].id, m.id]]));
+  assert.equal(marks.filter((m) => m.id.startsWith("head:")).length, 0);
 });
 
 test("an analysis is complete only when the recording says it is", () => {

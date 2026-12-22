@@ -1,0 +1,139 @@
+/**
+ * A drawing states facts about the run. Each test here is a class of drawing that
+ * once stated something the recorded values did not.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { IrStream } from "./stream";
+import { analyse, engineOf } from "./semantics";
+
+function engineFor(name: string) {
+  const stream = new IrStream();
+  stream.pushText(readFileSync(new URL(`../../fixtures/regress/${name}.avtrace`, import.meta.url), "utf8"));
+  return engineOf(analyse(stream))!;
+}
+
+/** The linked list of one step, by node value: where "start" sits and which arrows are drawn. */
+function list(engine: ReturnType<typeof engineFor>, i: number) {
+  const marks = engine.sceneAt(i).marks;
+  const nodes = marks.filter((m) => m.kind === "rect" && m.id.startsWith("n:"));
+  const label = new Map(nodes.map((m) => [m.id.slice(2), m.label!]));
+  const head = marks.find((m) => m.id.startsWith("head:"));
+  const start = head && nodes.find((m) => Math.abs(m.x + m.w / 2 - head.x) < 1 && m.y > head.y && m.y - head.y < 30)?.label;
+  const edges = marks.filter((m) => m.kind === "edge" && m.id.startsWith("ne:")).map((m) => {
+    const [a, b] = m.id.slice(3).split(">");
+    return `${label.get(a)}>${label.get(b)}`;
+  });
+  return { start, edges: edges.sort() };
+}
+
+for (const [name, order] of [["dll-push-front", "prev is declared first"], ["dll-next-first", "next is declared first"]] as const) {
+  test(`a doubly linked list is drawn the way the program walks it, whether ${order}`, () => {
+    const engine = engineFor(name);
+    assert.deepEqual(list(engine, engine.steps.length - 1), { start: "3", edges: ["3>2", "2>1"].sort() });
+    // 1.next is never 2 and 2.next is never 3: no step may draw either.
+    for (let i = 0; i < engine.steps.length; i++) {
+      assert.ok(!list(engine, i).edges.some((e) => e === "1>2" || e === "2>3"), `step ${i}: ${list(engine, i).edges}`);
+    }
+  });
+}
+
+for (const [name, why] of [["dll-no-walk", "the program never walks it"], ["dll-both-ways", "the program walks it both ways"]] as const) {
+  test(`a doubly linked list has no start and both links when ${why}`, () => {
+    const engine = engineFor(name);
+    assert.deepEqual(list(engine, engine.steps.length - 1), { start: undefined, edges: ["1>2", "2>1", "2>3", "3>2"] });
+  });
+}
+
+test("a change chip never compares one call's local with another call's", () => {
+  const engine = engineFor("frame-chips");
+  const changes = engine.steps.flatMap((s) => (s.note?.changes ?? []).map((c) => ({ ...c, at: `${s.i} ${s.sentence}` })));
+  const bare = (name: string) => name.replace(/ \(.*\)$/, "");
+  // `row` is never assigned again inside a call, so it can only appear as new.
+  for (const c of changes.filter((c) => bare(c.name) === "row")) assert.equal(c.prev, "—", `${c.at}: row ${c.prev} → ${c.next}`);
+  // `c` is only ever incremented.
+  for (const c of changes.filter((c) => bare(c.name) === "c" && c.prev !== "—")) {
+    assert.equal(Number(c.next), Number(c.prev) + 1, `${c.at}: c ${c.prev} → ${c.next}`);
+  }
+  assert.ok(changes.some((c) => bare(c.name) === "c" && c.prev !== "—"), "the increment itself is still shown");
+  for (const c of changes.filter((c) => bare(c.name) === "root")) {
+    assert.ok((c.prev === "—" && c.next === "50") || (c.prev === "50" && c.next === "1"), `${c.at}: root ${c.prev} → ${c.next}`);
+  }
+});
+
+// A run with no engine has nothing to draw at all, so no graph either.
+const drawsGraph = (name: string) => engineFor(name)?.panels.some((p) => p.kind === "graph") ?? false;
+
+// Rows of different lengths holding small numbers are common; only the program's use of them makes them neighbours.
+for (const name of ["rows-queries-indexed", "rows-queries-unpacked", "rows-buckets", "rows-triangle"]) {
+  test(`${name}: rows the program never uses as neighbour lists are not drawn as a graph`, () => {
+    assert.equal(drawsGraph(name), false);
+  });
+}
+
+for (const name of ["graph-dfs", "graph-bfs-set", "graph-built", "graph-weighted"]) {
+  test(`${name}: neighbour lists are drawn as a graph`, () => {
+    assert.equal(drawsGraph(name), true);
+  });
+}
+
+test("a negative value is drawn below the zero line, with a scale that does not move between steps", () => {
+  const engine = engineFor("bars-signed");
+  const zeroAt = new Set<number>();
+  for (let i = 0; i < engine.steps.length; i++) {
+    const marks = engine.sceneAt(i).marks;
+    const bars = marks.filter((m) => m.kind === "bar");
+    if (!bars.length) continue;
+    const zero = marks.find((m) => m.id.startsWith("zero:"))!;
+    assert.ok(zero, `step ${i} has no zero line`);
+    zeroAt.add(Math.round(zero.y));
+    for (const bar of bars) {
+      const value = Number(bar.tip ?? bar.label);
+      if (value < 0) assert.ok(Math.abs(bar.y - zero.y) < 1 && bar.h > 0, `step ${i}: ${value} should hang from zero`);
+      if (value > 0) assert.ok(Math.abs(bar.y + bar.h - zero.y) < 1, `step ${i}: ${value} should stand on zero`);
+      if (value < 0 && bar.label !== undefined) assert.ok(bar.labelY! > bar.y + bar.h, `step ${i}: the label of ${value} sits under its bar`);
+    }
+  }
+  assert.equal(zeroAt.size, 1, `the zero line moved: ${[...zeroAt]}`);
+});
+
+/** Every pointer drawn over a whole run, with how many cells the list it sits under has. */
+function pointers(name: string) {
+  const engine = engineFor(name);
+  const seen = new Set<string>();
+  for (let i = 0; i < engine.steps.length; i++) {
+    const marks = engine.sceneAt(i).marks;
+    for (const m of marks.filter((x) => x.id.startsWith("cur:"))) {
+      seen.add(`${m.id.slice(4)} under ${marks.filter((x) => x.panel === m.panel && x.kind === "rect").length}`);
+    }
+  }
+  return seen;
+}
+
+test("a name that is only part of a bigger index gets no pointer", () => {
+  const seen = pointers("cursor-coin");
+  assert.ok(seen.has("total under 7"), `${[...seen]}`);
+  assert.deepEqual([...seen].filter((s) => s.startsWith("coin under 7")), []);
+});
+
+test("a pointer sits only under a list its name indexes, including a list held in a field", () => {
+  const seen = pointers("cursor-field");
+  assert.deepEqual([...seen].sort(), ["offset under 3", "slot under 6"]);
+});
+
+test("the same name in two functions points only at the list that function indexes", () => {
+  const engine = engineFor("cursor-two-functions");
+  let checked = 0;
+  for (let i = 0; i < engine.steps.length; i++) {
+    const fn = engine.steps[i].note?.fn;
+    if (fn !== "fill_first" && fn !== "fill_second") continue;
+    const marks = engine.sceneAt(i).marks;
+    for (const m of marks.filter((x) => x.id === "cur:i")) {
+      const cells = marks.filter((x) => x.panel === m.panel && x.kind === "rect").length;
+      assert.equal(cells, fn === "fill_first" ? 4 : 6, `step ${i} in ${fn}`);
+      checked++;
+    }
+  }
+  assert.ok(checked >= 8, `${checked} pointers seen`);
+});

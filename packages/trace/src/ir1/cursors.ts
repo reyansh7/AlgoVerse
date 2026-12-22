@@ -24,6 +24,16 @@ function rhsOf(text: string): string {
   }
   return text;
 }
+/**
+ * Names that are themselves a position in a subscript: `i`, `i + 1`, `lo` and `hi` in `lo:hi`.
+ * A name that is only a term of a larger index (`total - coin`, `node * 2`) points at no slot.
+ */
+function positions(subscript: string): string[] {
+  return subscript.split(":").flatMap((part) => {
+    const m = /^\s*(?:\+\+|--)?\s*([A-Za-z_]\w*)\s*(?:\+\+|--|[+-]\s*\d+)?\s*$/.exec(part) ?? /^\s*\d+\s*\+\s*([A-Za-z_]\w*)\s*$/.exec(part);
+    return m ? [m[1]] : [];
+  });
+}
 const assignment = () => new RegExp(`^[ \\t]*${DECLARED}([A-Za-z_]\\w*)[ \\t]*(?:[-+*\\/%]|\\/\\/)?=(?!=)[ \\t]*([^\\n#]+)`, "gm");
 
 export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSource>, extraSeqMax = 0): string[] {
@@ -51,8 +61,8 @@ export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSourc
   const ids = (s: string) => s.replace(/[A-Za-z_]\w*\s*\(/g, " ").matchAll(/[A-Za-z_]\w*/g);
   for (const src of srcs) {
     if (!src.text) continue;
-    for (const m of src.text.matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of ids(m[1])) subscripted.add(id[0]);
-    for (const m of src.text.matchAll(/\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of ids(m[1])) subscripted.add(id[0]);
+    for (const m of src.text.matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of positions(m[1])) subscripted.add(id);
+    for (const m of src.text.matchAll(/\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of positions(m[1])) subscripted.add(id);
     for (const [bound, iter] of loopBounds(src.text)) if (subscripted.has(iter)) subscripted.add(bound);
   }
   // One-hop derivation: `mid = (lo + hi) // 2` makes lo and hi indices when mid indexes (two hops).
@@ -101,9 +111,9 @@ export function cursorTargets(sources: Iterable<CursorSource>): Map<string, Set<
   for (const src of sources) {
     if (!src.text) continue;
     for (const m of src.text.matchAll(/([A-Za-z_]\w*)((?:[ \t]*\[[^\[\]\n]+\])+)/g)) {
-      for (const sub of m[2].matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of ids(sub[1])) add(id, m[1]);
+      for (const sub of m[2].matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of positions(sub[1])) add(id, m[1]);
     }
-    for (const m of src.text.matchAll(/([A-Za-z_]\w*)\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of ids(m[2])) add(id, m[1]);
+    for (const m of src.text.matchAll(/([A-Za-z_]\w*)\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of positions(m[2])) add(id, m[1]);
     for (const [bound, iter] of loopBounds(src.text)) { const t = out.get(iter); if (t) for (const b of t) add(bound, b); }
     for (const m of src.text.matchAll(assignment())) assigns.push([m[1], ids(rhsOf(m[2]))]);
   }
@@ -213,6 +223,20 @@ function loopBounds(text: string): [string, string][] {
   }
   for (const m of text.matchAll(/for\s*\([^;]{0,200}?([A-Za-z_]\w*)\s*=\s*([^;]{1,200});\s*\1\s*(?:<=|<|>=|>)\s*([^;]{1,200});/g)) {
     for (const id of [...ids(m[2]), ...ids(m[3])]) if (id !== m[1]) out.push([id, m[1]]);
+  }
+  return out;
+}
+
+/**
+ * Fields a cursor is advanced along by these lines: `x = x.next`, `x = x->next`.
+ * Reading a field once (`n = x.next`) is not walking: rewiring does that both ways.
+ */
+export function walkedFields(lines: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const line of new Set(lines)) {
+    for (const m of line.matchAll(/\b([A-Za-z_]\w*(?:(?:\.|->)\w+)*)\s*=\s*\1((?:\s*(?:\.|->)\s*[A-Za-z_]\w*)+)(?![\w(\[])/g)) {
+      for (const field of m[2].split(/\.|->/)) if (field.trim()) out.add(field.trim());
+    }
   }
   return out;
 }
