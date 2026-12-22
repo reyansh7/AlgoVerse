@@ -71,3 +71,10 @@ test("slots the run never wrote, past the tree, are counted instead of drawn", (
   assert.equal(cells.length, 14);
   assert.ok(last.marks.some((m) => m.label === "+10 more slots, never written"), JSON.stringify(last.marks.filter((m) => m.panel === panel.id && m.kind === "text").map((m) => m.label)));
 });
+
+test("a function building a list kept at module level", () => {
+  const [tree, ...rest] = trees("itree-global");
+  assert.equal(rest.length, 0);
+  assert.deepEqual(links(tree), { 1: [2, 3], 2: [4, 5], 3: [6, 7] });
+  assert.deepEqual(ranges(tree)[2], [0, 1]);
+});
