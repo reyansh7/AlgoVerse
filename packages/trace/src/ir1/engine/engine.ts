@@ -120,12 +120,6 @@ const OP_ROLE: Record<string, Role> = {
   swap: "swap", compare: "compare", read: "focus", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
   insert: "write", pop: "focus", dequeue: "focus", delete: "focus", link: "link", unlink: "link", visit: "visit",
 };
-/** The objects one holds directly. */
-function heldBy(o: ObjState | undefined): number[] {
-  if (!o) return [];
-  return [...o.items, ...o.entries.map(([, v]) => v)].flatMap((v) => (v.t === "ref" ? [v.oid] : []));
-}
-
 /** Functions that handed back a value at least once: for them "returns None" says something. */
 function returning(events: readonly IrEvent[]): Set<string> {
   const fn = new Map<number, string>(), out = new Set<string>();
@@ -152,6 +146,16 @@ function addedChild(before: State, after: State, oid: number): { at: number | Va
   for (const [k, v] of now.entries) { const r = refOid(v); if (r !== undefined && !had.has(r)) added.push({ at: k, child: r }); }
   return added.length === 1 ? added[0] : undefined;
 }
+
+/** Where a row is in its container: usually where it was last, or newest, so looking there keeps a build of many rows linear. */
+function findRow<T>(list: readonly T[], is: (x: T) => boolean, last: number | undefined): number {
+  for (const at of [last, list.length - 1]) if (at !== undefined && at >= 0 && at < list.length && is(list[at])) return at;
+  return list.findIndex(is);
+}
+
+// How Python spells the two frames that are not calls. Only Python marks a receiver or runs a class body.
+const CONSTRUCTOR = /^\s*def\s+__init__\s*\(/;
+const CLASS = /^\s*class\s/;
 
 /** Objects whose type has no node in a recognised list, tree or graph, each with whether there are several of it. */
 function plainObjects(events: readonly IrEvent[], rec: Recognition): Map<number, boolean> {
@@ -534,7 +538,7 @@ export class Engine {
       }
     };
 
-    const named = new Set<number>();
+    const rowAt = new Map<number, number>(); // where a row was last found in its container
     const building = new Map<number, number>(); // constructing frame -> the object it makes
     const classes = new Set<number>(); // frames that are a class statement running, not a call
     const returnsValue = returning(events);
@@ -702,18 +706,15 @@ export class Engine {
         if (r !== undefined && nodePanelOids.has(r)) { linked.add(e.oid); linked.add(r); }
       }
       // ---- frames
-      // Which objects a variable or another object has ever held: a method of one that none holds is building it.
-      if (e.k === "var.set") { const r = refOid(e.v); if (r !== undefined) named.add(r); }
-      else if (e.k === "obj.new" || e.k === "obj.mut") for (const v of heldBy(state.objects.get(e.oid))) named.add(v);
       if (e.seq > firstSeq && (e.k === "frame.enter" || (e.k === "frame.exit" && e.how !== "yield"))) {
         const depth = state.frames.length;
         if (e.k === "frame.enter") {
           const self = refOid(e.args?.find((a) => a.receiver)?.v);
-          if (self !== undefined && !named.has(self)) building.set(e.fr!, self);
+          if (self !== undefined && this.definedAt(e.fn.fid, e.fn.line, CONSTRUCTOR)) building.set(e.fr!, self);
           const cs = this.panels.find((p) => p.kind === "callstack");
           // Without a call-stack panel a call still says why the locals change. Making an object is told by
           // its allocation, the outermost call by Start, and an input's call by its own step.
-          if (this.classStatement(e.fn.fid, e.fn.line)) classes.add(e.fr!);
+          if (this.definedAt(e.fn.fid, e.fn.line, CLASS)) classes.add(e.fr!);
           const shown = cs ? true : depth > 1 && !e.fn.implicit && !classes.has(e.fr!) && !building.has(e.fr!) && !this.steps.at(-1)?.evidence.includes(e.seq);
           if (shown) {
             if (cs) cs.heat = (cs.heat ?? 0) + 1;
@@ -874,7 +875,7 @@ export class Engine {
       }
       // ---- a drawn container, or one written inside it, changed and no operation will say so
       if (e.k === "obj.mut" && e.seq > firstSeq && !told.has(e.seq) && this.steps.at(-1)?.seq !== e.seq && this.opts.presentation !== "generic") {
-        const change = this.containerChange(state, containers, e);
+        const change = this.containerChange(state, containers, e, rowAt);
         if (change) {
           const prev = this.steps.at(-1);
           // Several changes on one stop of one line are one step.
@@ -1059,16 +1060,16 @@ export class Engine {
     this.panels.unshift({ id: "calltree", kind: "calltree", oids: [], title: TITLE.calltree, extent: nodes.length, heat: nodes.length });
   }
 
-  /** Whether a frame starts at a `class` statement (Python runs a class body as a frame of its own). */
-  private classStatement(fid: number | undefined, line: number | undefined): boolean {
+  /** Whether the source line a frame starts at, past any decorators, is of this form. */
+  private definedAt(fid: number | undefined, line: number | undefined, form: RegExp): boolean {
     if (fid === undefined || line === undefined) return false;
     let at = line;
     while (/^\s*@/.test(this.lineOf(fid, at) ?? "")) at++;
-    return /^\s*class\s/.test(this.lineOf(fid, at) ?? "");
+    return form.test(this.lineOf(fid, at) ?? "");
   }
 
   /** A change to a drawn container, or to a list, set or map held in one, told from the recorded operation. */
-  private containerChange(state: State, panels: PanelSpec[], e: Extract<IrEvent, { k: "obj.mut" }>): { sentence: string; label: string; primitive: Primitive; hl: [string, Role][] } | undefined {
+  private containerChange(state: State, panels: PanelSpec[], e: Extract<IrEvent, { k: "obj.mut" }>, rowAt: Map<number, number>): { sentence: string; label: string; primitive: Primitive; hl: [string, Role][] } | undefined {
     for (const p of panels) {
       const root = p.oids[0];
       const o = root === undefined ? undefined : state.objects.get(root);
@@ -1078,8 +1079,10 @@ export class Engine {
       if (e.oid !== root) {
         const kind = state.objects.get(e.oid)?.kind;
         if (kind !== "list" && kind !== "set" && kind !== "dict" && kind !== "deque") continue;
-        const index = o.items.findIndex((v) => refOid(v) === e.oid);
-        const entry = o.entries.find(([, v]) => refOid(v) === e.oid);
+        const index = findRow(o.items, (v) => refOid(v) === e.oid, rowAt.get(e.oid));
+        const slot0 = findRow(o.entries, ([, v]) => refOid(v) === e.oid, rowAt.get(e.oid));
+        const entry = o.entries[slot0];
+        if (index >= 0 || slot0 >= 0) rowAt.set(e.oid, index >= 0 ? index : slot0);
         if (entry) {
           at = `[${short(state, entry[0], 12)}]`;
           hl.push([`o:${root}:${valueKey(entry[0])}`, "write"]);

@@ -31,15 +31,16 @@ function strays(name: string) {
   if (!engine) return [];
   const panels = new Set(engine.panels.flatMap((p) => p.oids));
   const state = emptyState();
-  // An object's own fields filled in while it is being made are told by its making: either by a
-  // constructor (a method of an object no variable names yet) or by the line that allocates it.
+  // An object's own fields filled in while it is being made are told by its making: either by its
+  // constructor or by the line that allocates it.
   const building = new Map<number, number>(); // oid -> the seq its construction ends
-  const named = new Set<number>(), fresh = new Set<number>(), open = new Map<number, number>();
+  const fresh = new Set<number>(), open = new Map<number, number>();
+  const sources = new Map([...stream.sources].map(([fid, s]) => [fid, (s.text ?? "").split("\n")]));
+  const constructs = (fid: number, line: number) => /^\s*def\s+__init__\s*\(/.test(sources.get(fid)?.[line - 1] ?? "");
   for (const e of stream.events) {
-    if (e.k === "var.set" && e.v.t === "ref") named.add(e.v.oid);
     if (e.k === "obj.new") fresh.add(e.oid);
     if (e.k === "line") fresh.clear();
-    if (e.k === "frame.enter") for (const a of e.args ?? []) if (a.receiver && a.v.t === "ref" && !named.has(a.v.oid)) open.set(e.fr!, a.v.oid);
+    if (e.k === "frame.enter" && constructs(e.fn.fid!, e.fn.line!)) for (const a of e.args ?? []) if (a.receiver && a.v.t === "ref") open.set(e.fr!, a.v.oid);
     if (e.k === "frame.exit" && open.has(e.fr!)) building.set(open.get(e.fr!)!, e.seq);
     if (e.k === "obj.mut" && fresh.has(e.oid) && !building.has(e.oid)) building.set(e.oid, -e.seq);
   }

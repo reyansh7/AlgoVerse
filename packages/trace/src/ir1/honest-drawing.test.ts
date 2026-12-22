@@ -246,3 +246,12 @@ test("a class statement running is not told as a call", () => {
   const said = engineFor("names-nodes").steps.map((s) => s.sentence);
   assert.deepEqual(said.filter((s) => /^(Call (Node|Recent)\(|Return from (Node|Recent)$)/.test(s)), []);
 });
+
+test("only a constructor builds: a helper it calls, and a method on an unnamed object, are calls", () => {
+  const owner = engineFor("names-owner").steps.map((s) => s.sentence);
+  assert.equal(owner.filter((s) => s === "RangeSum is ready").length, 1, owner.filter((s) => /ready|add/.test(s)).join(" | "));
+  assert.equal(owner.filter((s) => s.startsWith("Call add(")).length, 9);
+  const unbound = engineFor("calls-unbound").steps.map((s) => s.sentence);
+  assert.ok(unbound.some((s) => s.startsWith("Call rotate(")), unbound.join(" | "));
+  assert.deepEqual(unbound.filter((s) => s.endsWith("is ready")), []);
+});
