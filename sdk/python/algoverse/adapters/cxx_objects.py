@@ -248,6 +248,8 @@ class ObjectGraph:
         # Members whose latest read failed. An object read while its constructor
         # runs is not lost, so these become gaps only if they are never read.
         self._unread: dict[tuple[int, str], str] = {}
+        #: whether ``name`` is being declared on ``line``, so it holds nothing yet
+        self.declaring: Callable[[str, int], bool] = lambda name, line: False
         self.handles_skipped = False
         self._tags: set[str] = set()  # C structs without a typedef: ``struct X``
         self._freed: set[int] = set()  # released addresses: their memory is no longer the object
@@ -536,8 +538,14 @@ class ObjectGraph:
                 referred = aliased(lvalue, type_text) if reference and held is None else None
                 found = referred or read(lvalue, type_text.strip().rstrip("&").strip())
                 if found is None:
-                    if key in self._bound:  # what is recorded may be stale now
+                    before = self._bound.get((owner, name))
+                    declaring = scope == "local" and self.declaring(name, int(loc.get("l") or 0))
+                    if before is not None and before.get("t") == "ref" and not declaring:  # its old contents are not its value
                         self._unread[key] = f"the contents of {name} could not be read"
+                        lost = {"t": "opaque", "type": type_text.split("<")[0]}
+                        self._bound[(owner, name)] = lost
+                        self._log.add("var.set", "observed", {**where, "scope": scope, "name": name, "v": lost})
+                        self._stale(self._unread[key], where)
                     continue  # otherwise reported at the end if the name is never bound
                 self._unread.pop(key, None)
                 value = referred or self._materialize(key, found, where)
@@ -630,6 +638,17 @@ class ObjectGraph:
                     **where, "oid": oid, "op": "attr.set", "path": [{"t": "str", "v": name}], "v": value,
                     **({"old": old} if old is not None else {}),
                 })
+            # A member recorded before and unreadable now must not keep showing what it held.
+            for name, member_type, _, _ in self.members(type_name) or []:
+                old = known.get(name)
+                if (oid, name) not in self._unread or old is None or old.get("t") != "ref":
+                    continue
+                known[name] = {"t": "opaque", "type": member_type.split("<")[0]}
+                self._log.add("obj.mut", "reconstructed", {
+                    **where, "oid": oid, "op": "attr.set", "path": [{"t": "str", "v": name}],
+                    "v": known[name], "old": old,
+                })
+                self._stale(f"the member {name} of {type_name} could not be read", where)
         self._queue.clear()
         self._seen.clear()
 
@@ -811,6 +830,13 @@ class ObjectGraph:
             self._log.add("gap", "observed", {
                 "lane": 0, "reason": "unsupported", "scope": "objects", "detail": detail,
             })
+
+    def _stale(self, detail: str, where: dict[str, Any]) -> None:
+        """A value recorded earlier cannot be read now: say so where it happened."""
+        self._log.add("gap", "observed", {
+            **where, "reason": "unsupported", "scope": "values",
+            "detail": f"{detail} on line {where['loc'].get('l')}; it is shown as unknown until it can be read again",
+        })
 
     def _opaque(self, type_name: str, where: dict[str, Any]) -> dict[str, Any]:
         self._incomplete("some objects were not expanded (limit reached)")

@@ -1889,6 +1889,9 @@ def trace_native(
         asked: dict[str, None] = {}
         history: dict[str, dict[str, None]] = {}
         never_read: set[tuple[int, str]] = set()  # standard containers no stop could read
+        named: dict[tuple[int, str], int] = {}  # (frame, or 0 for a global, name) -> the container recorded for it
+        named_as: dict[tuple[int, str], str] = {}  # ... and the type it was declared with then
+        lost: dict[tuple[int, str], int] = {}  # names whose recorded container cannot be read now
         reported_shadows: set[str] = set()
         previous_line = [""]  # the source line of the last user stop
         unwinding = [False]  # an exception was thrown and has not been caught
@@ -1910,6 +1913,14 @@ def trace_native(
             start = function_start(src_lines, scope[0], line)
             own = [n for n in declared[name] if n >= start]
             return not own or line > own[0]
+        def declaring(name: str, line: int) -> bool:
+            """Whether ``line`` declares ``name``, so a stop on it can find no value yet."""
+            if line in declared.get(name, ()):
+                return True
+            # A range-for header declares its variable again on every turn.
+            text = src_lines[line - 1] if 0 < line <= len(src_lines) else ""
+            return bool(re.search(rf"\bfor\s*\([^;]*\b{re.escape(name)}\b[^;:]*:(?!:)", text))
+
         objects: dict[str, dict[str, Any]] = {}  # key -> {oid, items}
         next_oid = 1
         # C++: storage address of each observed container -> its key in
@@ -2474,6 +2485,7 @@ def trace_native(
                         # A name the debugger cannot see from here is read at the next
                         # stop that can see it, not reported as unreadable.
                         never_read.add((fr_id, name))
+                        lose_contents(fr_id, name, _type_text(name), fr_id, loc)
                     if got:
                         items, storage = got
                         if storage in {"map", "set"}:
@@ -2542,6 +2554,11 @@ def trace_native(
                 publish(fr_id, loc, key, items, storage, name)
             for key, name in own:
                 register_owner(key, name)
+                if key in objects:
+                    named[fr_id, name] = objects[key]["oid"]
+                    named_as[fr_id, name] = _type_text(name).removeprefix("type = ")
+            for name, _, _ in arrays:
+                shown_again(fr_id, name, fr_id, loc)
             if lang not in {"c", "cpp"}:
                 return
             if not globals_listed[0]:
@@ -2553,6 +2570,7 @@ def trace_native(
                     got = field_items(expr, f"type = {element}", fr_id, loc)
                     if got is None:
                         never_read.add((0, name))
+                        lose_contents(0, name, element, fr_id, loc)
                         continue
                     never_read.discard((0, name))
                     items, storage = got
@@ -2563,6 +2581,9 @@ def trace_native(
                     else:
                         publish(fr_id, loc, f"g:{name}", items, _storage_kind(name, storage), name)
                     register_owner(f"g:{name}", expr)
+                    if f"g:{name}" in objects:
+                        named[0, name] = objects[f"g:{name}"]["oid"]
+                    shown_again(0, name, fr_id, loc)
                     continue
                 if not kind:
                     if len(dims) == 1 and dims[0] <= 32 and element.startswith("std::"):
@@ -2655,7 +2676,44 @@ def trace_native(
             if lang == "cpp" and key in objects:
                 register_place(key, name)
 
+        def lose_contents(owner: int, name: str, type_text: str, fr: int, loc: dict[str, int]) -> None:
+            """A container recorded earlier cannot be read: its old contents are not its value.
+
+            Every name that shows it is rebound to an opaque value, so nothing
+            draws the stale elements, and the gap is placed where it happened.
+            """
+            oid = named.get((owner, name)) or bound_aliases.get((owner, name))
+            if oid is None or (owner, name) in lost:
+                return  # never read: reported when the recording ends
+            type_text = type_text.removeprefix("type = ")
+            if named_as.get((owner, name), type_text) != type_text:
+                return  # another declaration reusing the name, not the container read before
+            if owner and declaring(name, int(loc.get("l") or 0)):
+                return  # on its declaration line the name does not hold its value yet
+            live = {0, *frames_open.values()}
+            holders = [k for k, seen in {**named, **bound_aliases}.items() if seen == oid and k[0] in live]
+            for held, bound in holders:
+                lost[held, bound] = oid
+                log.add("var.set", "observed", {
+                    "lane": 0, "fr": held or fr, "loc": loc, "scope": "local" if held else "global",
+                    "name": bound, "v": {"t": "opaque", "type": type_text.split("<")[0]},
+                })
+            log.add("gap", "observed", {
+                "lane": 0, "fr": fr, "loc": loc, "reason": "unsupported", "scope": "values",
+                "detail": f"the contents of {name} could not be read on line {loc.get('l')}; "
+                          "it is shown as unknown until it can be read again",
+            })
+
+        def shown_again(owner: int, name: str, fr: int, loc: dict[str, int]) -> None:
+            oid = lost.pop((owner, name), None)
+            if oid is not None:
+                log.add("var.set", "observed", {
+                    "lane": 0, "fr": fr, "loc": loc, "scope": "local" if owner else "global",
+                    "name": name, "v": {"t": "ref", "oid": oid},
+                })
+
         def bind_alias(fr_id: int, name: str, value: dict[str, Any], loc: dict[str, int]) -> None:
+            named_as[fr_id, name] = _type_text(name).removeprefix("type = ")
             if bound_aliases.get((fr_id, name)) != value["oid"]:
                 bound_aliases[fr_id, name] = value["oid"]
                 log.add("var.set", "observed", {
@@ -2965,6 +3023,7 @@ def trace_native(
         book = TypeBook(members_text)
         graph = ObjectGraph(log, evaluate, members_text, field_items, enc_value, new_object_id, book, string_text,
                             register_place, shared_container, forget_places, forget_range)
+        graph.declaring = declaring
         # C/C++: every local that should be in the recording, by (frame, name).
         # Whatever is still unbound at the end is reported as missing.
         locals_seen: dict[tuple[int, str], str] = {}
@@ -4028,6 +4087,26 @@ def _whole_vector(evaluate, start: str, size: int) -> bool:
     return (room is None or room >= size) and evaluate(f"*(({start})+{size - 1})") is not None
 
 
+# How GDB starts a run of any character type: one string literal, not a list.
+_STRING_LITERAL = ('"', "'", 'L"', "L'", 'u"', "u'", 'U"', "U'", 'u8"', "u8'")
+
+
+def _read_run(evaluate, pointer: str, count: int) -> tuple[str, list[Any]] | None:
+    """(printed, values) of ``count`` elements from ``pointer``, or None when they cannot all be read.
+
+    A string literal drops a trailing NUL and can mangle bytes above 127, so a
+    run printed as one is read again as numbers. The element's declared type
+    turns them back into characters.
+    """
+    raw = evaluate(f"*({pointer})@{count}")
+    if raw and raw.lstrip().startswith(_STRING_LITERAL):
+        raw = evaluate("{" + ",".join(f"(int)(({pointer})[{i}])" for i in range(count)) + "}")
+    parsed = parse_gdb_value(raw) if raw else None
+    if count == 1 and isinstance(parsed, (int, float)):
+        parsed = [parsed]
+    return (raw, parsed) if isinstance(parsed, list) and len(parsed) == count else None
+
+
 def _cxx_vector(evaluate, expr: str) -> list[Any] | None:
     """Read a libstdc++ or libc++ vector's live storage. No inferior call.
 
@@ -4048,12 +4127,10 @@ def _cxx_vector(evaluate, expr: str) -> list[Any] | None:
         if size > MAX_ITEMS and not _whole_vector(evaluate, start, size):
             continue  # a half-built or destroyed object, not a long vector
         count = _clip(size)
-        raw = evaluate(f"*({start})@{count}")
-        parsed = parse_gdb_value(raw) if raw else None
-        if isinstance(parsed, str) and raw.startswith('"') and len(parsed) == count:
-            return list(parsed)  # a vector of characters
-        if not isinstance(parsed, list) or len(parsed) != count:
+        run = _read_run(evaluate, start, count)
+        if run is None:
             continue
+        raw, parsed = run
         items: list[Any] = []
         # Strings are real elements; other text may be uninitialised memory.
         usable = raw.startswith('{"') or all(
@@ -4312,11 +4389,10 @@ def _cxx_deque(evaluate, expr: str) -> list[Any] | None:
             return None
         if count == 0:
             return []
-        raw = evaluate(f"*({start}._M_cur)@{_clip(count)}")
-        parsed = parse_gdb_value(raw) if raw else None
-        if not isinstance(parsed, list):
+        run = _read_run(evaluate, f"{start}._M_cur", _clip(count))
+        if run is None:
             return None
-        return [_cxx_cell(item) if not isinstance(item, (int, float)) else item for item in parsed]
+        return [_cxx_cell(item) if not isinstance(item, (int, float)) else item for item in run[1]]
     nodes = _eval_int(evaluate, f"({finish}._M_node)-({start}._M_node)")
     buf = _eval_int(evaluate, f"({start}._M_last)-({start}._M_first)")
     head = _eval_int(evaluate, f"({start}._M_last)-({start}._M_cur)")
@@ -4330,32 +4406,30 @@ def _cxx_deque(evaluate, expr: str) -> list[Any] | None:
         return None
     items: list[Any] = []
 
-    def take(raw: str | None, count: int) -> bool:
-        parsed = parse_gdb_value(raw) if raw else None
-        if count == 1 and isinstance(parsed, (int, float)):
-            parsed = [parsed]
-        if not isinstance(parsed, list) or len(parsed) != count:
+    def take(pointer: str, count: int) -> bool:
+        run = _read_run(evaluate, pointer, count)
+        if run is None:
             return False
-        for item in parsed:
+        for item in run[1]:
             items.append(item if isinstance(item, (int, float)) else _cxx_cell(item))
         return True
 
     room = MAX_ITEMS
     if head and room:
         n = min(head, room)
-        if not take(evaluate(f"*({start}._M_cur)@{n}"), n):
+        if not take(f"{start}._M_cur", n):
             return None
         room -= n
     for i in range(1, nodes):
         if room <= 0:
             break
         n = min(buf, room)
-        if not take(evaluate(f"*(({start}._M_node)[{i}])@{n}"), n):
+        if not take(f"({start}._M_node)[{i}]", n):
             return None
         room -= n
     if room and tail:
         n = min(tail, room)
-        if not take(evaluate(f"*({finish}._M_first)@{n}"), n):
+        if not take(f"{finish}._M_first", n):
             return None
     return items
 
@@ -4533,10 +4607,15 @@ def _std_array(evaluate, expr: str, args: list[str]) -> tuple[list[Any], str] | 
         return None
     if not int(size[1]):
         return [], "array"
-    parsed = parse_gdb_value(evaluate(f"({expr})._M_elems") or "")
+    raw = evaluate(f"({expr})._M_elems") or ""
+    wanted = _clip(int(size[1]))  # a longer array is cut, and the recording says so
+    if raw.lstrip().startswith(_STRING_LITERAL):
+        run = _read_run(evaluate, f"({expr})._M_elems", wanted)
+        parsed = None if run is None else run[1]
+    else:
+        parsed = parse_gdb_value(raw)
     if not isinstance(parsed, list):
         return None
-    wanted = _clip(int(size[1]))  # a longer array is cut, and the recording says so
     items = [_cxx_cell(item) for item in parsed[:wanted]]
     if len(items) != wanted:
         return None
