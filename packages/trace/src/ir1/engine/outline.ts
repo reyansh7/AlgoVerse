@@ -16,6 +16,8 @@ export interface OutlineStep {
   scope?: Scope[];
   /** the step shows a variable or object that changed */
   drew?: boolean;
+  /** says the recording is incomplete or the program failed: never folded into a card with other steps */
+  alone?: boolean;
 }
 
 export interface Card {
@@ -32,6 +34,8 @@ export interface Card {
   cards?: Card[];
   /** shown as its smaller cards unless the reader closes it */
   split: boolean;
+  /** has a step inside that must be seen */
+  holds?: boolean;
 }
 
 export function outline(steps: readonly OutlineStep[]): Card[] {
@@ -50,13 +54,18 @@ export function outline(steps: readonly OutlineStep[]): Card[] {
     return out;
   };
 
+  const alone = [0]; // alone[i] = how many such steps there are before step i
+  for (const s of steps) alone.push(alone[alone.length - 1] + (s.alone ? 1 : 0));
+
   const card = (from: number, to: number, key: string, title: string, cards?: Card[]): Card => {
     const all = changed(from, to);
     const smaller = cards && cards.length > 1 ? cards : undefined;
+    const holds = alone[to + 1] > alone[from];
     return {
       key: unique(key), from, to, title, changes: all.length, lines: all.slice(0, SHOWN), cards: smaller,
-      // Splitting is only worth it when a smaller card still gathers something.
-      split: !!smaller && all.length > CARD_CHANGES && smaller.some((c) => c.changes > 1 && c.to > c.from),
+      // Splitting is only worth it when a smaller card still gathers something, or to bring out a failure.
+      split: !!smaller && (holds || (all.length > CARD_CHANGES && smaller.some((c) => c.changes > 1 && c.to > c.from))),
+      ...(holds ? { holds } : {}),
     };
   };
 
@@ -69,7 +78,7 @@ export function outline(steps: readonly OutlineStep[]): Card[] {
     let changes = 0;
     for (let i = from; i <= to; i++) {
       if (steps[i].drew) changes++;
-      if (i < to && changes < CARD_CHANGES) continue;
+      if (i < to && changes < CARD_CHANGES && !steps[i].alone && !steps[i + 1].alone) continue;
       if (i === start) out.push(single(i));
       else {
         const lines = steps.slice(start, i + 1).flatMap((s) => (s.line ? [s.line] : []));
@@ -94,7 +103,7 @@ export function outline(steps: readonly OutlineStep[]): Card[] {
   /** Steps that change nothing are not an operation of their own: they close the card before them. */
   const add = (out: Card[], next: Card) => {
     const last = out.at(-1);
-    if (!last || next.changes) { out.push(next); return; }
+    if (!last || next.changes || next.holds || (last.holds && !last.cards)) { out.push(next); return; }
     if (last.cards) last.cards.push(...(next.cards ?? [next]));
     last.to = next.to;
   };
@@ -121,7 +130,7 @@ export function outline(steps: readonly OutlineStep[]): Card[] {
           // One smaller card over the same steps says everything this one would.
           const next = card(i, j, scope.key, titleOf(scope), inner.length === 1 && inner[0].cards ? inner[0].cards : inner);
           // A call inside itself stays closed: opening every level of a recursion is the step list again.
-          if (name !== undefined && calling.has(name)) next.split = false;
+          if (name !== undefined && calling.has(name) && !next.holds) next.split = false;
           add(out, next);
         }
       }

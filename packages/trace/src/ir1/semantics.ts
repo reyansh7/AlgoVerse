@@ -480,6 +480,12 @@ export function analyse(stream: IrStream, opts: AnalyseOptions = {}): Analysis {
   const a = analyseScenes(stream, rec, opts);
   terminalSteps(stream, a.steps, a.page?.first ? a.steps[0]?.seq : undefined);
   assignProvenance(stream, a.steps);
+  // Cards are made of the steps as shown, so the ones added above for a gap or a failure are among them.
+  const engine = ENGINES.get(a.steps);
+  if (engine) a.outline = outline((a.steps as StructureStep[]).map((s) => {
+    const alone = s.tone === "gap" || s.tone === "error";
+    return { sentence: s.sentence, line: s.line, scope: engine.steps[s.es]?.scope, drew: !alone && s.drew, alone };
+  }));
   if (rec) {
     attachOps(a.steps, rec);
     a.recognition = { structures: rec.structures.map((x) => ({ kind: x.kind, oids: x.oids, confidence: x.confidence, basis: x.basis, why: x.why })), ops: rec.ops.length };
@@ -668,7 +674,7 @@ function genericScene(stream: IrStream, opts: AnalyseOptions): Pick<Analysis, "s
   return { steps, page: pageOf(page) };
 }
 
-function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; arrayOid?: number; callStack?: boolean; grain?: AnalyseOptions["grain"]; from?: AnalyseOptions["from"] }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted" | "outline" | "graph" | "page"> | null {
+function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: number; arrayOid?: number; callStack?: boolean; grain?: AnalyseOptions["grain"]; from?: AnalyseOptions["from"] }): Pick<Analysis, "scene" | "steps" | "engine" | "omitted" | "graph" | "page"> | null {
   // end.complete is the honesty flag; stream.complete only means session.end arrived.
   const done = stream.end?.complete === true && stream.end?.outcome === "return";
   const engine = new Engine(stream, rec, { ...opts, done });
@@ -679,7 +685,7 @@ function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: numb
   }));
   if (engine.omitted) steps[steps.length - 1].tone = "gap";
   ENGINES.set(steps, engine);
-  return { scene: "structures", steps, outline: outline(engine.steps), omitted: engine.omitted || undefined, page: pageOf(engine),
+  return { scene: "structures", steps, omitted: engine.omitted || undefined, page: pageOf(engine),
     graph: engine.graphMeta(),
     engine: { panels: engine.panels.map((p) => ({ id: p.id, kind: p.kind, title: p.title, caption: p.caption })), width: engine.width, height: engine.height, steps: engine.steps.length } };
 }

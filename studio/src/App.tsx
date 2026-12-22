@@ -418,8 +418,9 @@ export function App() {
     pb.pause();
     pb.seek(opening && tree ? visibleCards([c], next)[0].to : c.to);
   };
-  // A card's title stands for it while it plays; a failure is said in the step's own words.
-  const said = card && step?.tone !== "error" ? card.title : step?.sentence;
+  // A card's title stands for it while it plays; a failure or a gap is said in the step's own words.
+  const own = step?.tone === "error" || step?.tone === "gap";
+  const said = card && !own ? card.title : step?.sentence;
 
   const frame = useMemo(() => (timeline && n ? frameAt(timeline, pb.p) : null), [timeline, n, pb.p]);
   // Reduced motion shows the narrated step (si), not Math.floor(p), so the
@@ -770,7 +771,7 @@ export function App() {
                     {card.cards && <button type="button" className="call-frame on" data-testid="card-open" onClick={() => toggleCard(card, true)}>Open {card.cards.length} parts ▾</button>}
                   </div>
                 )}
-                {card && step?.tone !== "error" ? (
+                {card && !own ? (
                   <ul className="card-lines" data-testid="card-lines">
                     {card.lines.filter((line) => line !== card.title).map((line, q) => <li key={q}>{line}</li>)}
                     {card.changes > card.lines.length && <li className="muted">and {card.changes - card.lines.length} more changes</li>}

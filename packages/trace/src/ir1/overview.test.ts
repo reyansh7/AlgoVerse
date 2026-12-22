@@ -35,7 +35,8 @@ test("over every fixture, cards cover every step once at every level", () => {
     const { analysis, engine } = load(name);
     if (!engine) continue;
     planned++;
-    const steps = engine.steps, cards = analysis.outline!;
+    // The steps Studio shows: the engine's, with those added for a gap or a failure.
+    const steps = analysis.steps, cards = analysis.outline!;
     covers(cards, 0, steps.length - 1, name);
     const shown = visibleCards(cards);
     covers(shown.map((c) => ({ ...c, cards: undefined })), 0, steps.length - 1, `${name} (shown)`);
@@ -45,7 +46,7 @@ test("over every fixture, cards cover every step once at every level", () => {
       assert.ok(c.from <= i && i <= c.to, `${name}: cardAt(${i})`);
     }
     // Every step that changes something is counted by exactly one shown card.
-    assert.equal(shown.reduce((n, c) => n + c.changes, 0), steps.filter((s) => s.drew).length, `${name}: changes counted`);
+    assert.equal(shown.reduce((n, c) => n + c.changes, 0), steps.filter((s) => s.drew && s.tone !== "gap" && s.tone !== "error").length, `${name}: changes counted`);
   }
   assert.ok(planned > 20, `${planned} fixtures planned`);
 });
@@ -91,4 +92,45 @@ test("steps that change nothing close the card before them", () => {
 test("a stretch with one change is named by it", () => {
   const cards = outline([{ sentence: "Is it empty? No", line: 3 }, { sentence: "Set a[0] to 1", line: 4, drew: true }]);
   assert.deepEqual(cards.map((c) => c.title), ["Set a[0] to 1"]);
+});
+
+/**
+ * Cards as Studio gets them: from the analysis, after the steps for gaps and errors have been added. A step
+ * that says the recording is incomplete or the program failed must be a card of its own as they first open.
+ */
+function cardsReachEverything(analysis: ReturnType<typeof analyse>, where: string): void {
+  if (!analysis.outline) return;
+  covers(analysis.outline, 0, analysis.steps.length - 1, where);
+  const open = visibleCards(analysis.outline);
+  for (const step of analysis.steps) {
+    if (step.tone !== "gap" && step.tone !== "error") continue;
+    const card = open[cardAt(open, step.i)];
+    assert.deepEqual([card.from, card.to], [step.i, step.i], `${where}: step ${step.i} (${step.sentence}) is inside "${card.title}"`);
+  }
+}
+
+test("over every fixture, the cards cover the steps Studio shows, errors and gaps included", () => {
+  for (const name of NAMES) cardsReachEverything(load(name).analysis, name);
+});
+
+test("a program that fails late ends Overview on its error", () => {
+  const { analysis } = load("fails-late");
+  assert.equal(analysis.steps.at(-1)!.tone, "error");
+  assert.ok(analysis.outline, "the premise: this recording has cards");
+  cardsReachEverything(analysis, "fails-late");
+});
+
+test("a gap in the middle of a recording is its own card and does not shift the ones after it", () => {
+  const lines = readFileSync(new URL("board-list.avtrace", DIR), "utf8").split("\n").filter(Boolean);
+  const at = Math.floor(lines.length / 2);
+  const before = JSON.parse(lines[at - 1]) as { seq: number; t: number };
+  // Sequence numbers are contiguous, so everything after the gap moves up by one.
+  const later = lines.splice(at).map((line) => { const e = JSON.parse(line) as { seq: number }; return JSON.stringify({ ...e, seq: e.seq + 1 }); });
+  lines.push(JSON.stringify({ seq: before.seq + 1, k: "gap", t: before.t, p: "observed", reason: "output_limit", scope: "stdout" }), ...later);
+  const stream = new IrStream();
+  stream.pushText(`${lines.join("\n")}\n`);
+  const analysis = analyse(stream);
+  const gap = analysis.steps.find((s) => s.tone === "gap" && s.i < analysis.steps.length - 5);
+  assert.ok(gap, "the premise: a step for the gap, in the middle");
+  cardsReachEverything(analysis, "injected gap");
 });

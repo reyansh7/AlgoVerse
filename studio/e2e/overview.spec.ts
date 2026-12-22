@@ -80,3 +80,21 @@ test("Overview plays card by card, reverses exactly, opens a card and seeks", as
     await srv.close();
   }
 });
+
+/** A program that raises part-way through its loop: the step that says so was added after the engine's own. */
+const FAILING = join(root, "packages", "trace", "fixtures", "regress", "fails-late.avtrace");
+
+test("Overview reaches the step where the program failed, and says it in that step's words", async ({ page }) => {
+  test.setTimeout(120_000);
+  const srv = await serveStudio();
+  try {
+    await page.goto(`${srv.url}/?autoplay=0&motion=reduce&detail=overview`, { waitUntil: "domcontentloaded" });
+    await page.getByTestId("file").setInputFiles(FAILING);
+    await expect(page.getByTestId("grain")).toHaveValue("overview", { timeout: 60_000 });
+    await page.getByRole("button", { name: "Last step" }).click();
+    await expect(page.getByTestId("sentence")).toContainText("IndexError");
+    await expect(page.getByTestId("counter")).toContainText(/Part (\d+) \/ \1$/);
+  } finally {
+    await srv.close();
+  }
+});
