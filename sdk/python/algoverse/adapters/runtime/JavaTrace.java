@@ -531,15 +531,27 @@ public class JavaTrace {
         for (StepRequest old : new ArrayList<>(erm.stepRequests())) old.disable();
         // Step into the user's own methods so a comparison inside a helper is
         // recorded. JDK frames stay out via the exclusion filters below.
-        StepRequest sr = erm.createStepRequest(thread, StepRequest.STEP_LINE, StepRequest.STEP_INTO);
+        fineLines = oneLineLoops(sourceText);
+        repeatingLines = repeatingLines(sourceText);
+        fineLines.addAll(repeatingLines);
+        // A program that starts on a shared line may never leave it, and a line step would not stop again.
+        int size = StepRequest.STEP_LINE;
+        try {
+            Location start = thread.frame(0).location();
+            if (fineLines.contains(start.lineNumber())) {
+                size = StepRequest.STEP_MIN;
+                onLoopLine.put(thread.frameCount(), start);
+                inScope.put(thread.frameCount(), variablesInScope(thread));
+            }
+        } catch (Exception e) {
+            unrecorded("the location of the first statement");
+        }
+        StepRequest sr = erm.createStepRequest(thread, size, StepRequest.STEP_INTO);
         // JDI patterns need the wildcard: a bare "java." excludes nothing.
         for (String p : JDK_PREFIXES) sr.addClassExclusionFilter(p + "*");
         sr.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
         sr.enable();
         stepping = sr;
-        fineLines = oneLineLoops(sourceText);
-        repeatingLines = repeatingLines(sourceText);
-        fineLines.addAll(repeatingLines);
     }
 
     /** System.exit ends the program under its open frames, so it is watched for. */
