@@ -1298,6 +1298,9 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
 }
 
 // ------------------------------------------------------------------ call stack
+/** What a scope holds that is code, not a value of the run: imports, functions, classes. */
+const CODE_TYPES = new Set(["module", "function", "type", "builtin_function_or_method", "method"]);
+
 export function layoutCallStack(ctx: Ctx, box: Box): Mark[] {
   // implicit scopes (<genexpr>, <listcomp>, <module>) are plumbing, not calls the reader made
   const all = ctx.state.frames;
@@ -1311,7 +1314,8 @@ export function layoutCallStack(ctx: Ctx, box: Box): Mark[] {
   show.slice().reverse().forEach((f, q) => {
     // newest frame on top; arguments are the first locals that say something on their own, shown as
     // recorded: a scalar, or the node a call is working on. The object a method belongs to is not one.
-    const says = ([k, v]: [string, Value]) => !f.receivers?.includes(k) && (v.t !== "ref" || ctx.state.objects.get(v.oid)?.kind === "object");
+    const says = ([k, v]: [string, Value]) => !f.receivers?.includes(k) && (v.t !== "ref" || ctx.state.objects.get(v.oid)?.kind === "object")
+      && !(v.t === "opaque" && CODE_TYPES.has(v.type ?? ""));
     const args = Object.entries(f.locals).filter(says).slice(0, 2).map(([k, v]) => `${k}=${v.t === "ref" ? entryText(ctx.state, v, 6) : short(ctx.state, v, 6)}`);
     // The name comes first; the arguments take what it leaves (monospaced, 0.6 of the size per character).
     const clip = (text: string, most: number) => (text.length <= most ? text : most > 0 ? `${text.slice(0, most - 1)}…` : "");

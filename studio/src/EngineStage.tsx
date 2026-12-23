@@ -116,6 +116,8 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
         <SvgMarks frame={drawn} label={label} panelId={focus ?? undefined} />
       </div>
     );
+  // The first statements build nothing to draw: say so rather than leave the stage blank.
+  const bare = visible.length > 0 && visible.every((p) => p.kind === "callstack");
   return (
     <div
       className="engine-wrap"
@@ -150,6 +152,7 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
         ))}
       </div>
       {surface}
+      {bare && <p className="engine-hint">Only the call stack to draw at this step.</p>}
     </div>
   );
 }

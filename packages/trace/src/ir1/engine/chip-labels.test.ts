@@ -48,3 +48,8 @@ test("a list drawn as a tree never reports none of its items in view", () => {
     }
   }
 });
+
+test("a narrow chip keeps the variable's name over the kind of structure", () => {
+  assert.equal(chipLabel("List · rows", 9, 90), "rows · 9");
+  assert.equal(chipLabel("Tree in a list · tg", 20, 110), "tg · 20");
+});

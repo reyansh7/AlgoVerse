@@ -138,6 +138,9 @@ export function chipLabel(title: string, count: number, width: number): string {
   const room = Math.floor((width - 16) / (13 * 0.6));
   const tail = ` · ${count}`;
   if (title.length + tail.length <= room) return title + tail;
+  // The variable's name says more than the kind of structure does: the kind gives way first.
+  const at = title.indexOf(" · ");
+  if (at >= 0) return chipLabel(title.slice(at + 3), count, width);
   const keep = room - tail.length - 1;
   return keep >= 0 ? `${title.slice(0, keep).trimEnd()}…${tail}` : String(count);
 }
