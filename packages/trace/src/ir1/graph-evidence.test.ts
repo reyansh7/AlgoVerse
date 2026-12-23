@@ -16,16 +16,24 @@ const records = (name: string, text: string, calls: string[] = []) => recordsAre
 type Case = [string, string, string, string[]?];
 
 const BUCKETS: Case[] = [
+  ["records grouped one way from a C++ pair, never read", "adj", `
+for (auto& e : edges) adj[e.first].push_back(e.second);`],
+  ["records grouped one way from three fields, never read", "adj", `
+for (int[] e : roads) {
+adj.get(e[0]).add(new int[]{e[1], e[2]});`],
+  ["scores grouped from two fields, added up over an enumeration", "by_team", `
+for rec in records:
+    by_team[rec[0]].append(rec[1])
+for t, scores in enumerate(by_team):
+    print(t, sum(scores))`],
+  ["C++ scores grouped from two fields, added up row by row", "by_team", `
+for (auto& r : records) by_team[r.first].push_back(r.second);
+for (auto& s : by_team) total += accumulate(s.begin(), s.end(), 0);`],
   ["scores grouped from two fields of a record, then added up", "by_team", `
 for rec in records:
     by_team[rec[0]].append(rec[1])
 for t in by_team:
     print(t, sum(by_team[t]))`],
-  ["scores grouped from unpacked records, ranked over items", "by_team", `
-for team, score in records:
-    by_team[team].append(score)
-for team, scores in by_team.items():
-    print(team, max(scores))`],
   ["amounts grouped from pairs, ranked over values", "by_day", `
 for sale in sales:
     by_day[sale[0]].append(sale[1])
@@ -179,11 +187,29 @@ u = q.front();`],
   ["only built, from the two ends of each record", "adj", `
 for (int[] e : edges) { adj[e[0]].add(e[1]); adj[e[1]].add(e[0]); }
 System.out.println(adj[1].size());`],
-  ["only built, from a C++ pair", "adj", `
-for (auto& e : edges) adj[e.first].push_back(e.second);`],
-  ["only built, with a weight, from a Java record", "adj", `
-for (int[] e : roads) {
-adj.get(e[0]).add(new int[]{e[1], e[2]});`],
+  ["only built, both ways on separate lines", "adj", `
+for e in edges:
+    adj[e[0]].append(e[1])
+    adj[e[1]].append(e[0])`],
+  ["only built, both ways in a C++ pair", "adj", `
+for (auto& e : edges) {
+adj[e.first].push_back(e.second);
+adj[e.second].push_back(e.first);`],
+  ["smallest neighbour taken out as it is walked", "adj", `
+for a, b in tickets:
+    adj[a].append(b)
+while stack:
+    u = stack[-1]
+    if adj[u]:
+        v = min(adj[u])
+        adj[u].remove(v)
+        stack.append(v)`],
+  ["Java degrees compared while building both ways", "adj", `
+for (int[] e : edges) {
+adj.get(e[0]).add(e[1]);
+adj.get(e[1]).add(e[0]);
+}
+for (int i = 0; i < n; i++) best = Math.max(best, adj.get(i).size());`],
 ];
 
 const QUERIES: Case[] = [

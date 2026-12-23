@@ -366,33 +366,32 @@ function leadsBack(values: Iterable<string>, names: Set<string>, listed: string,
 
 /** `for a, b in edges: adj[a].append(b)`: the row's index and its value are the two ends of one record. */
 function builtFromPairs(listed: string, lines: string[], text: string): boolean {
-  const built = new RegExp(String.raw`${row(listed)}\s*(?:\.|->)\s*(?:${PUSH})\s*\(\s*(?:new\s+[\w\[\]<>]+\s*)?[\(\[\{]?\s*(${ID})`);
+  const built = new RegExp(String.raw`${row(listed)}\s*(?:\.|->)\s*(?:${PUSH})\s*\(\s*(?:new\s+[\w\[\]<>]+\s*)?[\(\[\{]?\s*(${ID})`, "g");
   const picked = new RegExp(String.raw`(?:\[\s*(${ID})\s*\]|(?:\.|->)\s*get\s*\(\s*(${ID})\s*\))\s*(?:\.|->)\s*(?:${PUSH})`);
   /** `e[0]` or `e.first`: the record and which of its fields. */
   const field = (end: string) => /^(.+?)(\[\d\]|(?:\.|->)(?:first|second))$/.exec(end);
   const tried = new Set<string>();
+  /** Rows filled from two fields of one record, as `record, field that picks the row, field put in it`. */
+  const fields = new Set<string>();
   for (const line of lines) {
-    const m = built.exec(line);
-    const index = m && picked.exec(m[0]);
-    if (!m || !index) continue;
-    const at = index[1] ?? index[2];
-    // Two fields of one record: its two ends.
-    const x = field(at), y = field(m[1]);
-    if (x && y && x[1] === y[1] && x[2] !== y[2]) return true;
-    const pair = String.raw`(?<![\w$])${literal(at)}\s*,\s*${literal(m[1])}(?![\w$])|(?<![\w$])${literal(m[1])}\s*,\s*${literal(at)}(?![\w$])`;
-    if (tried.size >= MAX_SIDE || tried.has(pair)) continue;
-    tried.add(pair);
-    if (new RegExp(String.raw`\bfor\b[^:\n]{0,120}?(?:${pair})|(?:${pair})[\w ,]{0,80}=(?!=)`).test(text)) return true;
+    for (const m of line.matchAll(built)) {
+      const index = picked.exec(m[0]);
+      if (!index) continue;
+      const at = index[1] ?? index[2];
+      const x = field(at), y = field(m[1]);
+      if (x && y && x[1] === y[1] && x[2] !== y[2]) {
+        // Linked both ways, the fields are two ends. One way, it reads the same as grouping amounts by a key.
+        if (fields.has(`${x[1]} ${y[2]} ${x[2]}`)) return true;
+        if (fields.size < MAX_VALUES) fields.add(`${x[1]} ${x[2]} ${y[2]}`);
+        continue;
+      }
+      const pair = String.raw`(?<![\w$])${literal(at)}\s*,\s*${literal(m[1])}(?![\w$])|(?<![\w$])${literal(m[1])}\s*,\s*${literal(at)}(?![\w$])`;
+      if (tried.size >= MAX_SIDE || tried.has(pair)) continue;
+      tried.add(pair);
+      if (new RegExp(String.raw`\bfor\b[^:\n]{0,120}?(?:${pair})|(?:${pair})[\w ,]{0,80}=(?!=)`).test(text)) return true;
+    }
   }
   return false;
-}
-
-/** Whether a whole row is added up, ranked or joined (`sum(by_team[t])`): neighbours are not amounts. */
-function rowsAreAmounts(listed: string, text: string): boolean {
-  // The names a loop gives a row: `for t, scores in by_team.items()`, `for scores in by_team.values()`.
-  const bound = new RegExp(String.raw`\bfor\s+\(?(?:\w+\s*,\s*)?([A-Za-z_]\w*)\)?\s+in\s+(?:${listed})(?:\s*\.\s*(?:items|values)\s*\(\s*\))?(?![\w$.\[(])`, "g");
-  const whole = [row(listed), ...some([...text.matchAll(bound)].map((m) => literal(m[1]) + END_WORD), MAX_SIDE)].join("|");
-  return new RegExp(String.raw`(?<![\w$])(?:sum|fsum|max|min|mean|accumulate|reduce|max_element|min_element|join)\s*\((?:[^()\n]{0,40},)?\s*(?:${whole})`).test(text);
 }
 
 /** Whether the program uses a value exchanged with a row of the lists called `names` as a vertex. */
@@ -407,7 +406,7 @@ export function rowsAreNeighbours(names: Set<string>, program: Program): boolean
   for (const list of some([...text.matchAll(spread)].map((m) => m[1]), MAX_SIDE)) for (const v of takenAs(list, text, followed)) { values.add(v); read.add(v); }
   // Rows the program only builds, one record's field into the list the other picks, are read no
   // other way: that is how an adjacency list is made. Once values are taken out, their use decides.
-  if (!read.size && !rowsAreAmounts(listed, text) && builtFromPairs(listed, lines, text)) return true;
+  if (!read.size && builtFromPairs(listed, lines, text)) return true;
   for (const value of some(values, MAX_VALUES)) {
     const alias = new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}${END}?(?![\w\[.(])`, "g");
     for (const m of text.matchAll(alias)) values.add(m[1]);

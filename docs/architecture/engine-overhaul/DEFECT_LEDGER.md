@@ -401,7 +401,7 @@ Third recheck: "changes required". Each was reproduced by a test that failed fir
 | A comment at the margin, an unindented string, or a `}` in a comment or a literal ended a loop's scope; a list bound by an outer loop lost its name | fixed; each case in `graph-evidence.test.ts` is also run with these changes and keeps its verdict |
 | `a[k]>a[best]` gave `best` no pointer | fixed |
 | A cut call-stack tooltip put commas inside a quoted argument | fixed |
-| Found while comparing drawings: adjacency rows built as `adj[e[0]].add(e[1])` had become four loose lists (introduced by the first graph fix) | fixed: two fields of one record are its two ends |
+| Found while comparing drawings: adjacency rows built as `adj[e[0]].add(e[1])` had become four loose lists (introduced by the first graph fix) | fixed: two fields of one record are its two ends when linked both ways (see the recheck of the last fix) |
 
 Not changed: `self.rows[r].cells[k]` gives `k` no pointer.
 
@@ -410,7 +410,7 @@ Final review of those fixes: "changes required". Each was reproduced by a test t
 | Finding | Disposition |
 |---|---|
 | A 50,000-character string literal, a long word, or a long run of blanks after `while` or `charAt(` held analysis for seconds to minutes. The patterns predate this branch | fixed: the pointer searches read one blank for a run, no blank lines and at most 400 characters of a line; three patterns got a left boundary. Pointers and panels are unchanged on the 116 recordings compared |
-| `by_team[rec[0]].append(rec[1])` followed by `sum(by_team[t])` was drawn as a graph | fixed: rows that are added up, ranked or joined are amounts |
+| `by_team[rec[0]].append(rec[1])` followed by `sum(by_team[t])` was drawn as a graph | fixed, second form. The first form (rows that are added up are amounts) missed `enumerate` and C++ range loops and lost a graph walked with `min`; it is removed. Two fields of one record now count only when linked both ways, which is what `b4dfee2` drew |
 
 Also found, unchanged from `b4dfee2`: that program draws a separate panel for each `rec` it loops over.
 
@@ -421,7 +421,12 @@ What the graph rule still cannot tell apart, because the source does the same th
 - A list of pairs stored as `t[second] = first` is read as parents. Point updates written that way, with
   every value below the length of `t`, look the same.
 - A graph whose edges are only counted (`deg[a] += 1; deg[b] += 1`) is now drawn as a list.
-- A one-way adjacency list built as `adj[edges[i][0]].add(edges[i][1])` and never read is drawn as lists.
+- A one-way adjacency list built from two fields of a record (`adj[e.first].push_back(e.second)`,
+  `adj[edges[i][0]].add(edges[i][1])`) is drawn as lists unless the program's own reads show the graph.
+- The same grouping written with unpacked names (`for team, score in records`) is drawn as a graph, even
+  when the rows are then added up. It was so at `b4dfee2`; the source does not tell it from an edge list.
+- A source with carriage-return-only line endings is read as one line by the pointer searches, so only its
+  first 400 characters give pointers.
 - A matrix whose indices are fields (`d[e[0]][e[1]] = e[2]`) is not read as edges, even with Floyd-Warshall after it.
 - A matrix filled one way only (`g[u][v] = 1`) and never closed over a middle vertex in one statement is
   read as a list of coordinates, so its edge list is drawn as a list.
