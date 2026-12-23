@@ -73,7 +73,7 @@ def _var_delete(sess: GdbSession, var_name: str | None) -> None:
         return
     try:
         sess.cmd(f"-var-delete {var_name}")
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110 - frees debugger memory only; a dead session shows at the next command
         pass
 
 
@@ -698,7 +698,7 @@ def trace_csharp(
             if timed_out and sess.proc is not None:  # the debuggee is netcoredbg's child
                 kill_tree(sess.proc)
             sess.close()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110 - teardown: the outcome is decided and the recording is still to be written
             pass
         copy_errors()
     if unhandled and exit_code == 0 and not timed_out:

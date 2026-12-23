@@ -16,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from algoverse.notice import notice as _stderr
 from algoverse.diagnostics import format_location
 
 from .gdbmi import MAX_ITEMS, MAX_STEPS, EventLog, enc_value
@@ -35,13 +36,6 @@ def find_go() -> str | None:
 
 def find_dlv() -> str | None:
     return which("dlv", env_var="ALGOVERSE_DLV")
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def replay_captured(path: Path, stream: BinaryIO) -> bytes:
@@ -724,7 +718,7 @@ def trace_go(
         if rpc is not None:
             try:
                 rpc.call("RPCServer.Detach", [{"Kill": True}])
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - kill_tree below ends Delve whether or not it answered
                 pass
             try:
                 rpc.sock.close()
@@ -733,7 +727,7 @@ def trace_go(
         try:
             kill_tree(proc)  # the debuggee is Delve's child
             proc.wait(timeout=3)
-        except Exception:  # noqa: BLE001
+        except (OSError, subprocess.TimeoutExpired):  # already gone, or slow to die after the kill
             pass
         # Replay captured inferior IO to the user
         replay_captured(stdout_f, sys.stdout.buffer)

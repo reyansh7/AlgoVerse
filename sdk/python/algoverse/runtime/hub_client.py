@@ -158,7 +158,7 @@ def ensure_hub(home: Path | None = None, idle: float | None = None, timeout: flo
     def _read():
         try:
             line.append(stdout.readline())
-        except Exception:  # noqa: BLE001
+        except (OSError, ValueError):  # no line is read; the caller reports that the hub did not start
             pass
 
     reader = threading.Thread(target=_read, daemon=True)
@@ -166,12 +166,12 @@ def ensure_hub(home: Path | None = None, idle: float | None = None, timeout: flo
     reader.join(timeout)
     try:
         stdout.close()
-    except Exception:  # noqa: BLE001
+    except OSError:  # nothing more is read from it
         pass
     if not line or not line[0]:
         try:
             proc.kill()
-        except Exception:  # noqa: BLE001
+        except OSError:  # it has already exited
             pass
         raise RuntimeError("hub did not become ready")
     d = json.loads(line[0].decode("utf-8"))

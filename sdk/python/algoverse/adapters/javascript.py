@@ -8,6 +8,7 @@ import sys
 import threading
 from pathlib import Path
 
+from algoverse.notice import notice as _stderr
 from algoverse.diagnostics import format_location
 
 from . import runtime_js_trace
@@ -19,13 +20,6 @@ _SYNTAX_AT = re.compile(r"^(?P<file>.+):(?P<line>\d+)(?::(?P<col>\d+))?\s*$")
 
 def find_node() -> str | None:
     return which("node", env_var="ALGOVERSE_NODE")
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def syntax_check(node: str, script: Path) -> tuple[bool, list[str]]:

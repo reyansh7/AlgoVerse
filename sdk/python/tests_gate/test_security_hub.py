@@ -305,7 +305,7 @@ def test_open_stream_outlives_idle_then_hub_exits(tmp_path):
     finally:
         try:
             conn.close()
-        except Exception:
+        except Exception:  # noqa: S110 - the test is over; the hub process is killed below
             pass
         if proc.poll() is None:
             proc.kill()

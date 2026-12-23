@@ -10,6 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from algoverse.notice import notice as _stderr
 from algoverse.diagnostics import format_location
 
 from .tools import pe_is_64bit, toolchain_dirs, which, which_all
@@ -64,13 +65,6 @@ def _merge_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     if extra:
         env.update(extra)
     return env
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def _runtime_banner(rustc: str) -> str:

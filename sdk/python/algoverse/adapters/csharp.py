@@ -6,10 +6,10 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
+from algoverse.notice import notice as _stderr
 from algoverse.diagnostics import format_location
 
 from .tools import first_working, which
@@ -38,13 +38,6 @@ def dotnet_env() -> dict[str, str]:
         env["DOTNET_ROOT"] = home
         env["PATH"] = home + os.pathsep + env.get("PATH", "")
     return env
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def _runtime_banner(dotnet: str) -> str:

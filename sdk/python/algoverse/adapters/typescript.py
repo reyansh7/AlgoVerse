@@ -4,10 +4,10 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
+from algoverse.notice import notice as _stderr
 from algoverse.diagnostics import format_location
 
 from .javascript import run_javascript
@@ -30,13 +30,6 @@ _TSC_FLAGS = (
 
 def find_tsc() -> str | None:
     return which("tsc", env_var="ALGOVERSE_TSC")
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def compile_report(script: Path, blob: str) -> list[str]:
