@@ -446,3 +446,23 @@ What the graph rule still cannot tell apart, because the source does the same th
   of a record are linked (`graph-evidence.ts`). A program that does it some other way shows lists.
 - C++ containers are read from libstdc++'s layout. GCC on Windows and Linux is tested; libc++ is not, and
   macOS skips the C++ tests (no usable GDB).
+- A long list of numbers is drawn as bars. While every value is zero the bars are 3 px high and the panel
+  reads as a dashed line (`st.lazy` in the `circular_rmq` recording).
+- The browser specs that count single steps ask for `detail=semantic`. Their first full run after Overview
+  became the default failed 17 tests on the step counter and card-sized moves. Later assertions in them then
+  ran and passed. `paused-start` keeps the default address, and breakpoints run in both views.
+
+### Local verification of the final code (2026-12-23, Windows, toolchain GDB 18.1)
+
+| Check | Result |
+|---|---|
+| Engine tests | 1106 passed |
+| Studio tests, typecheck, build | 845 passed; clean |
+| Browser suite, latency workloads included | 54 passed, 2 skipped |
+| Recorded playback, nine Python, Java and C++ recordings, both motion settings | 0 reverse mismatches, 0 overlapping labels, 0 page errors; `java_medium` three more times, the same |
+| `tests_gate` | 296 passed, 1 skipped, 6 expected failures |
+| Unseen programs | 150/150 |
+| Lint, algorithm-name gate, import-latency gate | pass |
+| Python tests | 1096 passed, 1 failed, 9 skipped, 6 expected failures. The failure picks an old `C:\MinGW` GDB from `PATH`, which the tracer refuses by design; it passes with the toolchain GDB. Run before the engine-only commits that followed |
+
+CI results belong to the commit they ran on and are on the pull request.
