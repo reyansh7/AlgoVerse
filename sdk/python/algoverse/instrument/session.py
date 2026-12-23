@@ -409,8 +409,12 @@ class InstrumentationSession:
             )
         except TimeoutError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001 - recording a failure must not replace it
+            self._mark_incomplete(exc)
+
+    def _mark_incomplete(self, exc: BaseException) -> None:
+        """Say in the recording that the tracer failed, so no reader takes it for the whole run."""
+        self._trace.metadata.setdefault("incomplete", f"tracer error: {type(exc).__name__}: {exc}"[:500])
 
     def __enter__(self) -> "InstrumentationSession":
         return self
@@ -453,8 +457,9 @@ class InstrumentationSession:
             return self._on_trace_inner(frame, event, arg)
         except (TimeoutError, KeyboardInterrupt, SystemExit):
             raise
-        except Exception:
+        except Exception as exc:  # noqa: BLE001
             # Fail open: a tracer bug must not change the program's outcome.
+            self._mark_incomplete(exc)
             return self._on_trace if self._active else None
 
     def _on_trace_inner(

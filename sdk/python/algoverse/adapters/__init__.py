@@ -70,16 +70,20 @@ def spool_piped_stdin(stdin_path: Path | None) -> Path | None:
     notice.start()
     try:
         data = stream.buffer.read()
-    except Exception:  # noqa: BLE001
+    except (AttributeError, ValueError):  # no byte stream behind sys.stdin, so nothing was piped to it
         return None
+    except OSError as exc:
+        # Returning None would hand the program the debugger's command pipe.
+        sys.stderr.write(f"algoverse: could not read piped input ({exc}); the program sees an empty stdin\n")
+        data = b""
     finally:
         done.set()
         notice.join()
     # Empty input still becomes a file: the program must see end of file, not
     # inherit the debugger's own command pipe.
     fd, name = tempfile.mkstemp(prefix="algoverse-stdin-", suffix=".txt")
-    os.write(fd, data)
-    os.close(fd)
+    with os.fdopen(fd, "wb") as out:  # os.write may stop short of a large input
+        out.write(data)
     return Path(name)
 
 
