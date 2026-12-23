@@ -1172,7 +1172,7 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   // Layers run down the panel, or across it when that leaves the nodes more room.
   const radius = (across: number, down: number) => Math.min(36, box.w / (across * 2.35), box.h / (down * 2.5));
   const sideways = radius(rowsN, widest) > radius(widest, rowsN);
-  const r = Math.max(16, sideways ? radius(rowsN, widest) : radius(widest, rowsN));
+  let r = Math.max(16, sideways ? radius(rowsN, widest) : radius(widest, rowsN));
   const xy = (k: string) => {
     const p = g.pos.get(k)!;
     const [u, v] = sideways ? [p.y, p.x] : [p.x, p.y];
@@ -1182,6 +1182,10 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     const below = order && order.size ? 20 : m;
     return { x: box.x + r + m + u * Math.max(0, box.w - 2 * r - 2 * m), y: box.y + r + m + v * Math.max(0, box.h - 2 * r - m - below) };
   };
+  // In a crowded panel that floor would draw one vertex over another: shrink to what the closest pair leaves.
+  const centres = g.keys.slice(0, 200).filter((k) => g.pos.has(k)).map(xy);
+  const closest = centres.reduce((least, a, i) => centres.slice(i + 1).reduce((m, b) => Math.min(m, Math.hypot(a.x - b.x, a.y - b.y)), least), Infinity);
+  if (closest < 2 * r + 2) r = Math.max(4, (closest - 2) / 2);
   const pair = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
   // Direction is decided once, by the graph model, and only read here: an undirected graph
   // is one line and no heads whatever the shape of its loops; a directed one is arrows, and
@@ -1289,7 +1293,7 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   }
   for (const k of g.keys.slice(0, 200)) {
     const c = xy(k);
-    out.push({ id: `g:${oid}:${k}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: g.labels.get(k), role: roles.get(k) ?? "idle", fs: Math.max(10, Math.min(16, r * 0.7)) });
+    out.push({ id: `g:${oid}:${k}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: g.labels.get(k), role: roles.get(k) ?? "idle", fs: Math.max(Math.min(10, r), Math.min(16, r * 0.7)) });
     const nOrd = order?.get(k);
     if (nOrd) out.push({ id: `go:${oid}:${k}`, kind: "text", panel: ctx.panel, x: c.x, y: c.y + r + 14, w: 0, h: 0, label: String(nOrd), role: "index", fs: 11, anchor: "middle" });
   }
