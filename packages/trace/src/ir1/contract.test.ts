@@ -14,7 +14,10 @@ const types = read("./types.ts");
 const docs = read("../../../../docs/architecture/ir-v1/ir-v1.ts");
 const schema = JSON.parse(read("../../../../docs/architecture/ir-v1/avtrace-v1.schema.json")) as Def & { $defs: Record<string, Def> };
 
-interface Def { enum?: string[]; const?: unknown; oneOf?: Def[]; required?: string[]; properties?: Record<string, Def> }
+interface Def {
+  $ref?: string; type?: string; enum?: unknown[]; const?: unknown; oneOf?: Def[]; items?: Def;
+  required?: string[]; properties?: Record<string, Def>;
+}
 
 /** The declarations, without the file's own heading comment. */
 const body = (source: string) => source.slice(source.indexOf("*/") + 2).trim();
@@ -23,96 +26,107 @@ test("the documented types are the types the engine uses", () => {
   assert.equal(body(types), body(docs));
 });
 
-const literals = (text: string) => [...text.matchAll(/"([^"]*)"/g)].map((m) => m[1]);
-/** A union's literals, following one level of named type (`ObjKind`, `DiagComponent`). */
-function unionOf(text: string): string[] {
-  const named = /^(?:Exclude<)?([A-Z]\w+)(?:, (.+)>)?$/.exec(text.trim());
-  if (!named) return literals(text);
-  const declared = new RegExp(`export type ${named[1]} =([^;]+);`).exec(types);
-  assert.ok(declared, `type ${named[1]} is declared`);
-  const without = new Set(named[2] ? literals(named[2]) : []);
-  return literals(declared[1]).filter((v) => !without.has(v));
-}
-
-/** Each event shape of the union, keyed by every kind it stands for. */
-const shapes = new Map<string, string>();
-for (const chunk of types.slice(types.indexOf("export type IrEvent")).split(/^\s*\| \(Envelope</m).slice(1)) {
-  const head = chunk.slice(0, chunk.indexOf(">"));
-  for (const kind of literals(head.split(/,(?!\s*"exc)/)[0].replace(/\|/g, ","))) shapes.set(kind, chunk);
-}
-
-const events = Object.entries(schema.$defs).filter(([, d]) => typeof d.properties?.k?.const === "string" && d.properties.k.const !== "session");
-
-test("every event kind of the schema has a type, and every typed kind is in the schema", () => {
-  const inSchema = events.map(([, d]) => d.properties!.k.const as string).sort();
-  assert.deepEqual([...shapes.keys()].sort(), inSchema);
-});
-
-test("every closed set of values is the same in the schema and in the types", () => {
-  let checked = 0;
-  for (const [name, def] of events) {
-    const kind = def.properties!.k.const as string;
-    for (const [property, spec] of Object.entries(def.properties!)) {
-      if (!spec.enum) continue;
-      const declared = new RegExp(`(?<![\\w.])${property}\\??: ([^;}]+)[;}]`).exec(shapes.get(kind)!);
-      assert.ok(declared, `${name}.${property} is typed`);
-      assert.deepEqual(unionOf(declared[1]).sort(), [...spec.enum].sort(), `${name}.${property}`);
-      checked++;
-    }
-  }
-  assert.ok(checked >= 10, `only ${checked} closed sets were compared`);
-});
-
-test("value tags and object kinds match the schema", () => {
-  const tags = schema.$defs.Value.oneOf!.map((d) => d.properties!.t.const as string);
-  const value = types.slice(types.indexOf("export type Value ="), types.indexOf("export type ObjKind"));
-  assert.deepEqual([...new Set([...value.matchAll(/t: "(\w+)"/g)].map((m) => m[1]))].sort(), tags.sort());
-  assert.deepEqual(unionOf("ObjKind").sort(), [...schema.$defs.TypeRef.properties!.kind.enum!].sort());
-  assert.deepEqual(unionOf(`Exclude<ObjKind, "str" | "bytes">`).sort(), [...schema.$defs.Snapshot.properties!.kind.enum!].sort());
-});
-
-/* Field by field, read through the compiler so intersections and unions are resolved. */
+/* The schema and the types are walked together, field by field and all the way down. */
 const typesFile = fileURLToPath(new URL("./types.ts", import.meta.url));
 const program = ts.createProgram([typesFile], { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022 });
 const checker = program.getTypeChecker();
 const exported = new Map(checker.getExportsOfModule(checker.getSymbolAtLocation(program.getSourceFile(typesFile)!)!).map((e) => [e.name, e]));
 const typeNamed = (name: string) => checker.getDeclaredTypeOfSymbol(exported.get(name)!);
 
-/** name -> required, for one object type. */
-const fieldsOf = (type: ts.Type) =>
-  new Map(checker.getPropertiesOfType(type).map((f) => [f.name, !(f.flags & ts.SymbolFlags.Optional)]));
-const literal = (type: ts.Type, field: string): string[] => {
-  const symbol = checker.getPropertyOfType(type, field)!;
-  const of = checker.getTypeOfSymbol(symbol);
-  return (of.isUnion() ? of.types : [of]).flatMap((t) => (t.isStringLiteral() ? [t.value] : []));
-};
-const shape = (fields: Map<string, boolean>) => [...fields].map(([n, required]) => (required ? n : `${n}?`)).sort();
-const schemaShape = (defs: Def[]) => {
-  const required = new Set(defs.flatMap((d) => d.required ?? []));
-  return shape(new Map(defs.flatMap((d) => Object.keys(d.properties ?? {})).map((n) => [n, required.has(n)])));
-};
+const membersOf = (type: ts.Type) => (type.isUnion() ? type.types : [type]).filter((t) => !(t.flags & ts.TypeFlags.Undefined));
+const literalOf = (t: ts.Type): unknown =>
+  t.isStringLiteral() || t.isNumberLiteral() ? t.value : t.flags & ts.TypeFlags.BooleanLiteral ? checker.typeToString(t) === "true" : undefined;
+const fieldType = (type: ts.Type, name: string) => checker.getTypeOfSymbol(checker.getPropertyOfType(type, name)!);
+const sorted = (values: unknown[]) => [...new Set(values.map((v) => JSON.stringify(v)))].sort().join(" | ");
 
-test("every field of every event, and whether it is required, matches the schema", () => {
+const drift: string[] = [];
+const reached = new Set<string>();
+const walked = new Map<Def, Set<ts.Type>>();
+
+function walk(node: Def, type: ts.Type, at: string): void {
+  if (node.$ref) {
+    const name = node.$ref.slice("#/$defs/".length);
+    reached.add(name);
+    node = schema.$defs[name];
+  }
+  const seen = walked.get(node) ?? new Set<ts.Type>();
+  if (seen.has(type)) return;
+  walked.set(node, seen.add(type));
+  const members = membersOf(type);
+  const shown = () => members.map((m) => checker.typeToString(m)).join(" | ");
+
+  const closed = node.enum ?? (node.const === undefined ? undefined : [node.const]);
+  if (closed) {
+    const values = members.map(literalOf);
+    // A number fixed by the schema (the header's seq 0) is a plain number to TypeScript.
+    if (typeof closed[0] === "number" && members.every((m) => m.flags & ts.TypeFlags.NumberLike)) return;
+    if (values.includes(undefined) || sorted(values) !== sorted(closed)) drift.push(`${at}: types say ${shown()}, schema says ${sorted(closed)}`);
+  } else if (node.oneOf?.every((v) => v.properties?.t)) {
+    const tags = node.oneOf.map((v) => v.properties!.t.const);
+    const typed = members.flatMap((m) => membersOf(fieldType(m, "t")).map(literalOf));
+    if (sorted(tags) !== sorted(typed)) drift.push(`${at}: types have tags ${sorted(typed)}, schema ${sorted(tags)}`);
+    for (const variant of node.oneOf) {
+      const tagged = members.filter((m) => membersOf(fieldType(m, "t")).some((t) => literalOf(t) === variant.properties!.t.const));
+      // "exactly one of v or s" is one type per alternative: it has that field and not the others.
+      const alternatives = variant.oneOf?.map((a) => a.required!) ?? [[]];
+      for (const only of alternatives) {
+        const others = alternatives.flat().filter((n) => !only.includes(n));
+        const names = Object.fromEntries(Object.entries(variant.properties!).filter(([n]) => !others.includes(n)));
+        const matching = tagged.filter((m) => only.every((n) => checker.getPropertyOfType(m, n)));
+        const label = `${at}<${[variant.properties!.t.const, ...only].join(":")}>`;
+        if (!matching.length) drift.push(`${label}: no type has this shape`);
+        for (const member of matching) record(variant, member, label, "t", names, [...(variant.required ?? []), ...only]);
+      }
+    }
+  } else if (node.properties) {
+    for (const member of members) record(node, member, at);
+  } else if (node.type === "array") {
+    for (const member of members) {
+      const element = checker.getIndexTypeOfType(member, ts.IndexKind.Number);
+      if (!element) drift.push(`${at}: types say ${shown()}, schema says array`);
+      else if (node.items) walk(node.items, element, `${at}[]`);
+    }
+  } else if (node.type) {
+    const wanted = { string: ts.TypeFlags.String | ts.TypeFlags.TemplateLiteral, integer: ts.TypeFlags.Number, number: ts.TypeFlags.Number,
+      boolean: ts.TypeFlags.BooleanLike, object: ts.TypeFlags.Object | ts.TypeFlags.Intersection }[node.type];
+    if (!wanted || !members.every((m) => m.flags & wanted)) drift.push(`${at}: types say ${shown()}, schema says ${node.type}`);
+  }
+}
+
+/** One object shape: the same fields, the same ones required, and each field the same in turn. */
+function record(node: Def, type: ts.Type, at: string, discriminator?: string, names = node.properties ?? {}, required = node.required ?? []): void {
+  const fields = checker.getPropertiesOfType(type);
+  const typed = fields.map((f) => (f.flags & ts.SymbolFlags.Optional ? `${f.name}?` : f.name)).sort();
+  const stated = Object.keys(names).map((n) => (required.includes(n) ? n : `${n}?`)).sort();
+  if (typed.join() !== stated.join()) drift.push(`${at}: types have {${typed}}, schema {${stated}}`);
+  const unlisted = required.filter((n) => !(n in names));
+  if (unlisted.length) drift.push(`${at}: schema requires {${unlisted}} and does not describe it`);
+  for (const [name, child] of Object.entries(names)) {
+    if (name !== discriminator && checker.getPropertyOfType(type, name)) walk(child, fieldType(type, name), `${at}.${name}`);
+  }
+}
+
+test("every record, value and closed set in the schema is what the types say, at every depth", () => {
+  const events = Object.entries(schema.$defs).filter(([, d]) => typeof d.properties?.k?.const === "string" && d.properties.k.const !== "session");
   const union = typeNamed("IrEvent");
   assert.ok(union.isUnion());
-  const drift: Record<string, { types: string[]; schema: string[] }> = {};
-  const seen = new Set<string>();
+  const compared = new Set<string>();
   for (const member of union.types) {
-    for (const kind of literal(member, "k")) {
-      const def = events.find(([, d]) => d.properties!.k.const === kind)?.[1];
-      if (!def) continue; // the x- extension shape has no fixed fields
-      seen.add(kind);
-      const inTypes = shape(fieldsOf(member));
-      const inSchema = schemaShape([schema, def]);
-      if (inTypes.join() !== inSchema.join()) drift[kind] = { types: inTypes.filter((f) => !inSchema.includes(f)), schema: inSchema.filter((f) => !inTypes.includes(f)) };
+    for (const kind of membersOf(fieldType(member, "k")).map(literalOf)) {
+      const found = events.find(([, d]) => d.properties!.k.const === kind);
+      if (!found) continue; // the x- extension shape has no fixed fields
+      const [name, def] = found;
+      compared.add(name);
+      reached.add(name);
+      // The envelope applies to every record; what the record's own definition says about a field wins.
+      record(def, member, name, "k", { ...schema.properties, ...def.properties }, [...(schema.required ?? []), ...(def.required ?? [])]);
     }
   }
-  assert.equal(seen.size, events.length, "every schema event was compared");
-  assert.deepEqual(drift, {});
-});
-
-test("the shared record types have the schema's fields", () => {
-  for (const name of ["Loc", "TypeRef", "Snapshot", "FnRef", "NamedValue", "ExcRef"]) {
-    assert.deepEqual(shape(fieldsOf(typeNamed(name))), schemaShape([schema.$defs[name]]), name);
-  }
+  assert.equal(compared.size, events.length, "every event kind has a type");
+  // Only a reader adds "inferred", so no record definition refers to the full set.
+  walk({ $ref: "#/$defs/Provenance" }, typeNamed("Provenance"), "Provenance");
+  reached.add("Session");
+  record(schema.$defs.Session, typeNamed("SessionHeader"), "Session", "k", schema.$defs.Session.properties, schema.$defs.Session.required);
+  assert.deepEqual(drift, []);
+  assert.deepEqual(Object.keys(schema.$defs).filter((n) => !reached.has(n)), ["Extension"], "every definition was compared");
 });

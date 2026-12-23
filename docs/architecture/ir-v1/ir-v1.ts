@@ -54,6 +54,7 @@ interface Envelope<K extends string, P extends Provenance = ProducerProvenance> 
 export interface SessionHeader {
   seq: 0;
   k: "session";
+  p?: Exclude<Provenance, "inferred">;
   schema: "algoverse.ir";
   version: `1.${number}`;
   session: string;
