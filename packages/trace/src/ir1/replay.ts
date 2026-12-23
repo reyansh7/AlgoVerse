@@ -45,6 +45,83 @@ export interface State {
   plain?: ReadonlyMap<number, boolean>;
 }
 
+/** Where frame `fr` is on the stack, looked for from the innermost call out: that is nearly always the one asked for. */
+export function frameIndex(s: State, fr: number | undefined): number {
+  for (let i = s.frames.length - 1; i >= 0; i--) if (s.frames[i].fr === fr) return i;
+  return -1;
+}
+export function frameOf(s: State, fr: number | undefined): FrameState | undefined {
+  const i = frameIndex(s, fr);
+  return i < 0 ? undefined : s.frames[i];
+}
+
+/**
+ * Where each key of a long dict or set is, so that replaying n writes does not cost n squared.
+ * Entries are stamped in the order they were added; a removal keeps the order of the others, so a
+ * position is the rank of its stamp. The index hangs off the array, so a cleared, replaced or copied
+ * container simply has none until it is asked again.
+ */
+interface KeyIndex { stamps: number[]; byKey: Map<string, number[]>; next: number }
+const INDEXES = new WeakMap<object, KeyIndex>();
+const ASKED = new WeakSet<object>();
+const SHORT = 16;
+
+function indexFor<T>(list: T[], keyOf: (x: T) => Value): KeyIndex {
+  let index = INDEXES.get(list);
+  if (index && index.stamps.length === list.length) return index;
+  index = { stamps: [], byKey: new Map(), next: 0 };
+  for (const x of list) stamp(index, valueKey(keyOf(x)));
+  INDEXES.set(list, index);
+  return index;
+}
+function stamp(index: KeyIndex, key: string) {
+  const held = index.byKey.get(key);
+  if (held) held.push(index.next);
+  else index.byKey.set(key, [index.next]);
+  index.stamps.push(index.next++);
+}
+/** The first position whose key is `key`, -1 when there is none. */
+function positionOf<T>(list: T[], keyOf: (x: T) => Value, key: string): number {
+  if (list.length < SHORT) return list.findIndex((x) => valueKey(keyOf(x)) === key);
+  // A state is copied at every seek. A copy asked about only once is not worth indexing.
+  if (!ASKED.has(list)) {
+    ASKED.add(list);
+    return list.findIndex((x) => valueKey(keyOf(x)) === key);
+  }
+  const index = indexFor(list, keyOf);
+  const at = index.byKey.get(key)?.[0];
+  if (at === undefined) return -1;
+  let lo = 0, hi = index.stamps.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (index.stamps[mid] < at) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+function appendKeyed<T>(list: T[], x: T, key: string) {
+  list.push(x);
+  const index = INDEXES.get(list);
+  if (index && index.stamps.length === list.length - 1) stamp(index, key);
+}
+function removeKeyed<T>(list: T[], at: number, key: string) {
+  list.splice(at, 1);
+  const index = INDEXES.get(list);
+  if (!index || index.stamps.length !== list.length + 1) return;
+  const held = index.byKey.get(key);
+  if (held?.[0] !== index.stamps[at]) return void INDEXES.delete(list);
+  held.shift();
+  if (!held.length) index.byKey.delete(key);
+  index.stamps.splice(at, 1);
+}
+const entryKey = (e: [Value, Value]) => e[0];
+const itemKey = (v: Value) => v;
+
+/** The position of `key` (a value, or its `valueKey`) in a dict or an object's attributes; -1 when absent. */
+export function entryAt(o: ObjState, key: Value | string | undefined): number {
+  return positionOf(o.entries, entryKey, typeof key === "string" ? key : valueKey(key));
+}
+
 /** The frame running now. A generator that has yielded is kept, but it is not this one. */
 export function running(s: State): FrameState | undefined {
   for (let i = s.frames.length - 1; i >= 0; i--) if (!s.frames[i].suspended) return s.frames[i];
@@ -95,6 +172,14 @@ export function numeric(v: Value | undefined): number | null {
   if ((v.t === "int" || v.t === "float") && "v" in v) return v.v;
   if (v.t === "bool") return v.v ? 1 : 0;
   return null;
+}
+
+/** Names of one frame that are looked through at each step. A program's own function has far fewer. */
+export const MAX_BOUND_NAMES = 256;
+export function boundNames(f: FrameState): [string, Value][] {
+  const names = Object.keys(f.locals);
+  if (names.length > MAX_BOUND_NAMES) names.length = MAX_BOUND_NAMES;
+  return names.map((n) => [n, f.locals[n]]);
 }
 
 /** Frame locals are keyed by program identifiers. No prototype, so `toString` or `constructor` is not already a "local". */
@@ -171,28 +256,28 @@ export function apply(s: State, e: IrEvent): void {
       if (o.kind === "object") {
         // attributes are kept as [name, value] entries in definition order
         const kk = valueKey(key as Value);
-        const idx = o.entries.findIndex((en) => valueKey(en[0]) === kk);
+        const idx = positionOf(o.entries, entryKey, kk);
         if (e.op === "attr.set") {
           if (idx >= 0) o.entries[idx] = [o.entries[idx][0], e.v as Value];
-          else o.entries.push([key as Value, e.v as Value]);
-        } else if (e.op === "attr.del" && idx >= 0) o.entries.splice(idx, 1);
+          else appendKeyed(o.entries, [key as Value, e.v as Value], kk);
+        } else if (e.op === "attr.del" && idx >= 0) removeKeyed(o.entries, idx, kk);
         else if (e.op === "replace" && e.snap)
           o.entries = Object.entries(e.snap.attrs ?? {}).map(([k, v]) => [{ t: "str", v: k, len: k.length } as Value, v] as [Value, Value]);
       } else if (o.kind === "dict") {
         const kk = valueKey(key as Value);
-        const idx = o.entries.findIndex((en) => valueKey(en[0]) === kk);
+        const idx = positionOf(o.entries, entryKey, kk);
         if (e.op === "set") {
           if (idx >= 0) o.entries[idx] = [o.entries[idx][0], e.v as Value];
-          else o.entries.push([key as Value, e.v as Value]);
-        } else if (e.op === "delete" && idx >= 0) o.entries.splice(idx, 1);
+          else appendKeyed(o.entries, [key as Value, e.v as Value], kk);
+        } else if (e.op === "delete" && idx >= 0) removeKeyed(o.entries, idx, kk);
         else if (e.op === "clear") o.entries = [];
         else if (e.op === "replace" && e.snap) o.entries = (e.snap.entries ?? []).slice();
       } else if (o.kind === "set" || o.kind === "frozenset") {
-        if (e.op === "insert" && e.v) o.items.push(e.v);
+        if (e.op === "insert" && e.v) appendKeyed(o.items, e.v, valueKey(e.v));
         else if (e.op === "delete") {
           const kk = valueKey(e.old);
-          const idx = o.items.findIndex((x) => valueKey(x) === kk);
-          if (idx >= 0) o.items.splice(idx, 1);
+          const idx = positionOf(o.items, itemKey, kk);
+          if (idx >= 0) removeKeyed(o.items, idx, kk);
         } else if (e.op === "clear") o.items = [];
         else if (e.op === "replace" && e.snap) o.items = (e.snap.items ?? []).slice();
       } else {
@@ -247,7 +332,7 @@ export function apply(s: State, e: IrEvent): void {
       break;
     }
     case "frame.exit": {
-      const i = s.frames.findIndex((f) => f.fr === e.fr);
+      const i = frameIndex(s, e.fr);
       if (i >= 0) {
         if (e.how === "yield") s.frames[i].suspended = true;
         else s.frames.splice(i, 1);
@@ -256,7 +341,7 @@ export function apply(s: State, e: IrEvent): void {
     }
     case "frame.resume": {
       // Resumed by whoever asked for the next value: it now runs on top of them.
-      const i = s.frames.findIndex((x) => x.fr === e.fr);
+      const i = frameIndex(s, e.fr);
       if (i >= 0) {
         const [f] = s.frames.splice(i, 1);
         f.suspended = false;
@@ -265,17 +350,17 @@ export function apply(s: State, e: IrEvent): void {
       break;
     }
     case "line": {
-      const f = s.frames.find((x) => x.fr === e.fr);
+      const f = frameOf(s, e.fr);
       if (f) f.line = e.loc.l;
       break;
     }
     case "var.set": {
-      const f = e.fr ? s.frames.find((x) => x.fr === e.fr) : undefined;
+      const f = e.fr ? frameOf(s, e.fr) : undefined;
       if (f) f.locals[e.name] = e.v;
       break;
     }
     case "var.del": {
-      const f = e.fr ? s.frames.find((x) => x.fr === e.fr) : undefined;
+      const f = e.fr ? frameOf(s, e.fr) : undefined;
       if (f) delete f.locals[e.name];
       break;
     }

@@ -16,7 +16,7 @@ import { interpretGraph } from "./graphModel";
 import type { GraphMeta } from "../semantics";
 import { analysisLines, type IrStream } from "../stream";
 import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex, walkedFields } from "../cursors";
-import { apply, emptyState, numeric, Replay, running, valueKey, type FrameState, type ObjState, type State, exitStatus } from "../replay";
+import { apply, boundNames, emptyState, frameOf, numeric, Replay, running, valueKey, type FrameState, type ObjState, type State, exitStatus } from "../replay";
 import type { IrEvent, Value } from "../types";
 import { evaluateIn, explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
 import { causalLoc, assignsName } from "../attribution";
@@ -34,6 +34,7 @@ import { isActiveRole, type Mark, type PanelBox, type Primitive, type Role, type
 import { ScopeTracker, type Scope } from "./scope";
 import type { IndexTree } from "../index-tree";
 import { absorb, finishNote, snapLive, type LiveBind, type PendingChange, type StepNote, type StepRead } from "./note";
+import { checkEvents } from "../validate";
 import {
   adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, barBottom, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList, layoutIndexTree, emptySlot,
   intValue, nodeLabel, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, mutualSlots, nodeSlots, packStage, pointerSlots, pointerSpot, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
@@ -52,6 +53,8 @@ function reached(state: State, frame: FrameState, path: readonly string[]): numb
 }
 
 /** A field that names itself the way back. */
+/** A line longer than this is not searched for the statement that follows a list. */
+const MAX_FOLLOW_LINE = 400;
 const BACK_LINK = /^_*(?:prev|prv|previous|pre|prior|before|pprev|back|backward)(?:_?(?:node|link|ptr))?_*$/i;
 
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean; twoWay?: boolean; tree?: IndexTree }
@@ -143,6 +146,14 @@ export function chipLabel(title: string, count: number, width: number): string {
   if (at >= 0) return chipLabel(title.slice(at + 3), count, width);
   const keep = room - tail.length - 1;
   return keep >= 0 ? `${title.slice(0, keep).trimEnd()}…${tail}` : String(count);
+}
+
+/** The frames a name is looked for in, innermost first: the nearest 64 and the outermost, however deep the stack. */
+function nearFrames(state: State): FrameState[] {
+  const n = state.frames.length;
+  const out = state.frames.slice(Math.max(0, n - 64)).reverse();
+  if (n > 64) out.push(state.frames[0]);
+  return out;
 }
 
 const OP_PRIMITIVE: Record<string, Primitive> = {
@@ -299,6 +310,7 @@ export class Engine {
 
   private plain: ReadonlyMap<number, boolean>;
   constructor(private stream: IrStream, private rec: Recognition, private opts: EngineOptions = {}) {
+    checkEvents(stream);
     this.width = opts.width ?? 1000;
     this.height = opts.height ?? 560;
     this.replay = new Replay(stream.events, opts.checkpointEvery ?? 2048);
@@ -438,10 +450,29 @@ export class Engine {
         if (ints.some((x, k) => x === k)) selfNamed = true;
         if (before < n && ints[before] === now) stat.hops++;
       }
-      const follows = [...per.values()].some((s) => s.hops >= 2 && s.hops >= 0.6 * s.sets);
+      const follows = [...per].some(([name, s]) => s.hops >= 2 && s.hops >= 0.6 * s.sets && this.steppedBySubscript(name));
       if (follows && selfNamed) found.push(oid);
     }
     return found;
+  }
+
+  /**
+   * Whether the source moves `name` through a list: `x = L[x]`, or `y = L[x]` handed back with `x = y`.
+   * Flags and counts are small numbers that line up with positions by chance; the code says which was meant.
+   */
+  private steppedBySubscript(name: string): boolean {
+    const lines = [...this.stream.sources.values()].flatMap((s) => analysisLines(s.text ?? "").map((l) => l.slice(0, MAX_FOLLOW_LINE)));
+    const n = name.replace(/[$]/g, "\\$&");
+    const same = `(?<![\\w$.])${n}(?![\\w$])`;
+    const direct = new RegExp(`${same}\\s*(?:,[^=;]{0,60})?=(?!=)[^;]{0,80}?(?:\\[|\\.get\\()[^;]{0,80}?${same}`);
+    if (lines.some((l) => direct.test(l))) return true;
+    const via = new RegExp(`(?<![\\w$.])([A-Za-z_]\\w*)\\s*=(?!=)\\s*[\\w.$]{1,60}(?:\\[|\\.get\\()\\s*${same}`);
+    return lines.some((l) => {
+      const next = via.exec(l)?.[1];
+      if (!next) return false;
+      const back = new RegExp(`${same}\\s*=(?!=)\\s*${next}(?![\\w$\\[(])`);
+      return lines.some((x) => back.test(x));
+    });
   }
 
   private tracedString(): boolean {
@@ -557,7 +588,7 @@ export class Engine {
       if (this.steps.length >= maxSteps) return false;
       if (s.label === "Input") sawInput = true;
       if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
-      const live = this.pickString(state);
+      const live = hasString ? this.pickString(state) : undefined;
       this.stringAt.push(live || this.stringAt[this.stringAt.length - 1] || "");
       const looping = loops.current(state);
       const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, unsaid,
@@ -1425,9 +1456,9 @@ export class Engine {
   /** Longest string local in the topmost frame that has one (string panels have no object id). */
   private pickString(state: State): string | undefined { return this.pickStringVar(state)?.[1]; }
   private pickStringVar(state: State): [string, string] | undefined {
-    for (let i = state.frames.length - 1; i >= 0; i--) {
+    for (const f of nearFrames(state)) {
       let best: [string, string] | undefined;
-      for (const [k, v] of Object.entries(state.frames[i].locals)) {
+      for (const [k, v] of boundNames(f)) {
         if (v.t === "str" && v.v.length >= 1 && (!best || v.v.length > best[1].length)) best = [k, v.v];
       }
       if (best) return best;
@@ -1787,13 +1818,13 @@ export class Engine {
 
   /** Local / attribute name for an oid (generic captions only). */
   private genericNameOf(state: State, fr: number | undefined, oid: number): string | undefined {
-    const frames = fr ? state.frames.filter((f) => f.fr === fr) : state.frames.slice().reverse();
-    const order = frames.concat(state.frames.slice().reverse());
+    const own = fr ? frameOf(state, fr) : undefined;
+    const order = own ? [own, ...nearFrames(state)] : nearFrames(state);
     for (const f of order) {
-      for (const [k, v] of Object.entries(f.locals)) if (v.t === "ref" && v.oid === oid) return k;
+      for (const [k, v] of boundNames(f)) if (v.t === "ref" && v.oid === oid) return k;
     }
     for (const f of order) {
-      for (const [k, v] of Object.entries(f.locals)) {
+      for (const [k, v] of boundNames(f)) {
         if (v.t !== "ref") continue;
         const o = state.objects.get(v.oid);
         if (!o || (o.kind !== "object" && o.kind !== "dict")) continue;
@@ -2360,14 +2391,18 @@ export class Engine {
         else if ((e.op === "insert" || e.op === "append") && e.v) write(e.oid, valueKey(e.v), { t: "bool", v: true } as Value, e.seq);
         else if (e.op === "replace" && e.snap) {
           const was = first.get(e.oid);
+          // Looked up through maps: a long set or dict is replaced whole, and is not searched item by item.
+          const members = new Set(e.snap.kind === "set" || e.snap.kind === "frozenset" ? (was?.items ?? []).map(valueKey) : []);
+          const held0 = new Map<string, Value>();
+          for (const [bk, bv] of was?.entries ?? []) if (!held0.has(valueKey(bk))) held0.set(valueKey(bk), bv);
           (e.snap.items ?? []).forEach((v, i) => {
             const kind = e.snap!.kind;
             const key = kind === "set" || kind === "frozenset" ? valueKey(v) : valueKey({ t: "int", v: i } as Value);
             const before = was?.items[i];
-            if (kind === "set" || kind === "frozenset" ? !was?.items.some((x) => valueKey(x) === key) : !(before && truthy(before)) ) write(e.oid, key, kind === "set" || kind === "frozenset" ? ({ t: "bool", v: true } as Value) : v, e.seq);
+            if (kind === "set" || kind === "frozenset" ? !members.has(key) : !(before && truthy(before)) ) write(e.oid, key, kind === "set" || kind === "frozenset" ? ({ t: "bool", v: true } as Value) : v, e.seq);
           });
           for (const [k, v] of e.snap.entries ?? []) {
-            const before = was?.entries.find(([bk]) => valueKey(bk) === valueKey(k))?.[1];
+            const before = held0.get(valueKey(k));
             if (!(before && truthy(before))) write(e.oid, valueKey(k), v, e.seq);
           }
         }

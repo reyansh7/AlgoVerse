@@ -2,7 +2,7 @@
  * Where each step ran: the calls and loop passes around it. Overview playback
  * groups steps by this. Nothing is renumbered or dropped.
  */
-import type { State } from "../replay";
+import { frameIndex, type FrameState, type State } from "../replay";
 import { bodyEnd } from "./loops";
 
 export interface CallScope {
@@ -41,6 +41,8 @@ export class ScopeTracker {
   private open = new Map<number, PassScope[]>(); // per frame, outermost first
   private last = new Map<number, number>();
   private headers = new Map<string, number | null>(); // fid:line -> last body line
+  /** frame -> the outer calls around it, itself included, and the frame it was found standing on */
+  private chains = new Map<number, { below: number | undefined; frames: FrameState[] }>();
 
   constructor(private line: (fid: number, l: number) => string | undefined, private lines: (fid: number) => string[]) {}
 
@@ -82,19 +84,40 @@ export class ScopeTracker {
     this.open.set(fr, passes);
   }
 
+  /**
+   * The calls around the frame at `at`, outermost first, `MAX_SCOPES` at most. Remembered for each frame,
+   * so that a step deep in a recursion does not walk the whole stack again.
+   */
+  private chain(state: State, at: number): FrameState[] {
+    const missing: { frame: FrameState; below: number | undefined }[] = [];
+    let held: FrameState[] = [];
+    for (let i = at; i >= 0;) {
+      const frame = state.frames[i];
+      // The recorded caller when there is one, so another thread's frames are not ancestors.
+      let caller = i - 1;
+      if (frame.parent !== undefined) while (caller >= 0 && state.frames[caller].fr !== frame.parent) caller--;
+      const below = caller >= 0 ? state.frames[caller].fr : undefined;
+      const known = this.chains.get(frame.fr);
+      if (known && known.below === below) {
+        held = known.frames;
+        break;
+      }
+      missing.push({ frame, below });
+      i = caller;
+    }
+    for (let k = missing.length - 1; k >= 0; k--) {
+      const { frame, below } = missing[k];
+      if (held.length < MAX_SCOPES) held = [...held, frame];
+      this.chains.set(frame.fr, { below, frames: held });
+    }
+    return held;
+  }
+
   /** The calls and passes around frame `fr`, outermost first. */
   path(state: State, fr: number | undefined): Scope[] {
-    const at = fr === undefined ? state.frames.length - 1 : state.frames.findIndex((f) => f.fr === fr);
+    const at = fr === undefined ? state.frames.length - 1 : frameIndex(state, fr);
     if (at < 0) return [];
-    let top = state.frames[at];
-    const chain = [top];
-    // The recorded caller when there is one, so another thread's frames are not ancestors.
-    for (let i = at - 1; i >= 0; i--) {
-      if (top.parent !== undefined && state.frames[i].fr !== top.parent) continue;
-      top = state.frames[i];
-      chain.push(top);
-    }
-    return chain.reverse().slice(0, MAX_SCOPES)
+    return this.chain(state, at)
       .flatMap((f) => [this.call(f.fr, f.name, !!f.implicit), ...(this.open.get(f.fr) ?? [])])
       .slice(0, MAX_SCOPES);
   }

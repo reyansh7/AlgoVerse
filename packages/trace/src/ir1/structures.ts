@@ -3,7 +3,7 @@
  * which recognised structures (ADR-0016) get a panel, and the sentence for
  * each recognised op, read from REPLAYED state. Layout lives in engine/.
  */
-import { display, running, type ObjState, type State } from "./replay";
+import { display, entryAt, frameOf, running, type ObjState, type State } from "./replay";
 import { entryText, nodeLabel } from "./engine/layout";
 import type { IrEvent, Value } from "./types";
 import { STR_CELL, type Recognition, type SemanticOpV1, type StructureKind, type OpTarget } from "./recognize";
@@ -99,7 +99,8 @@ export function streamHasString(events: IrEvent[]): boolean {
  */
 export function wantsStructureScene(rec: Recognition): boolean {
   const special = rec.structures.filter((s) => SPECIAL.has(s.kind));
-  const actingOnSpecial = rec.ops.some((o) => o.op !== "read" && special.some((s) => s.oids.length && (touches(o, s.oids) || touches(o, s.parts ?? []))));
+  const specialOids = new Set(special.flatMap((s) => (s.oids.length ? [...s.oids, ...(s.parts ?? [])] : [])));
+  const actingOnSpecial = rec.ops.some((o) => o.op !== "read" && touches(o, specialOids));
   const acting = rec.ops.filter((o) => o.op !== "read" && o.targets.length > 0);
   const panels = choosePanels(rec);
   const legacy = panels.filter((p) => p.kind !== "string" && p.kind !== "set" && p.kind !== "map");
@@ -107,8 +108,8 @@ export function wantsStructureScene(rec: Recognition): boolean {
   // Legacy specialised panels keep the original coverage rule, and a newly drawn
   // map/set panel must not raise coverage enough to steal a generic object scene.
   if (actingOnSpecial) {
-    const parts = rec.structures.flatMap((s) => s.parts ?? []);
-    const covered = acting.filter((o) => touches(o, parts) || legacy.some((p) => touches(o, p.oids))).length;
+    const shownOids = new Set([...rec.structures.flatMap((s) => s.parts ?? []), ...legacy.flatMap((p) => p.oids)]);
+    const covered = acting.filter((o) => touches(o, shownOids)).length;
     return acting.length > 0 && covered / acting.length >= 0.5;
   }
   // A tree or list that is only read (or only received as input) still has a shape to draw.
@@ -117,12 +118,13 @@ export function wantsStructureScene(rec: Recognition): boolean {
   // map / set / string as the programme's own structures (no heap/list/tree/...)
   if (!added.length) return false;
   if (!acting.length) return added.some((p) => p.kind === "string");
-  const covered = acting.filter((o) => added.some((p) => p.kind !== "string" && touches(o, p.oids))).length;
+  const addedOids = new Set(added.flatMap((p) => (p.kind === "string" ? [] : p.oids)));
+  const covered = acting.filter((o) => touches(o, addedOids)).length;
   return covered / acting.length >= 0.5;
 }
 
 
-const touches = (o: SemanticOpV1, oids: number[]) => o.targets.some((t) => oids.includes(t.oid));
+const touches = (o: SemanticOpV1, oids: ReadonlySet<number>) => o.targets.some((t) => oids.has(t.oid));
 
 interface Panel { kind: PanelKind; oids: number[]; ops: number }
 
@@ -137,8 +139,9 @@ export function choosePanels(rec: Recognition, budget = Number.POSITIVE_INFINITY
   const ranked = rec.structures
     .filter((s) => DRAWN.has(s.kind))
     .map((s) => {
-      const writes = rec.ops.filter((o) => o.op !== "read" && o.op !== "compare" && touches(o, s.oids)).length;
-      const reads = rec.ops.filter((o) => (o.op === "read" || o.op === "compare") && touches(o, s.oids)).length;
+      const own = new Set(s.oids);
+      let writes = 0, reads = 0;
+      for (const o of rec.ops) if (touches(o, own)) o.op === "read" || o.op === "compare" ? reads++ : writes++;
       return { kind: s.kind as PanelKind, oids: s.oids, ops: writes, reads };
     })
     .filter((p) => p.ops > 0 || p.reads > 0 || ((p.kind === "tree" || p.kind === "linked_list") && p.oids.length >= 2))
@@ -175,6 +178,8 @@ function short(state: State, v: Value | undefined, seen?: Set<number>): string {
     const o = state.objects.get(v.oid);
     if (!o) return "…";
     const visiting = seen ?? new Set<number>();
+    // Four items a level, each the same list as the next, is a billion spellings at fifteen levels.
+    if (visiting.size >= 5) return "…";
     if (visiting.has(v.oid)) return o.kind === "dict" || o.kind === "set" ? "{…}" : "[…]";
     visiting.add(v.oid);
     let text: string | undefined;
@@ -208,6 +213,14 @@ function oneListChange(prev: Value[] | undefined, next: Value[] | undefined): { 
   const d = next.length - prev.length;
   if (d !== 1 && d !== -1) return undefined;
   const grow = d === 1;
+  // Both states hold the values the events carried, so what did not move is the same object: a long list
+  // is not spelled out again at every step to find its one new element.
+  const long = grow ? next : prev, short_ = grow ? prev : next;
+  let head = 0;
+  while (head < short_.length && short_[head] === long[head]) head++;
+  let tail = short_.length;
+  while (tail > head && short_[tail - 1] === long[tail]) tail--;
+  if (tail === head) return { v: long[head], at: head, grow };
   const left = new Map<string, number>();
   for (const v of (grow ? prev : next)) left.set(vkey(v), (left.get(vkey(v)) ?? 0) + 1);
   const scan = grow ? next : prev;
@@ -219,6 +232,14 @@ function oneListChange(prev: Value[] | undefined, next: Value[] | undefined): { 
     hit = { v: scan[i], at: i };
   }
   return hit ? { ...hit, grow } : undefined;
+}
+
+function entryChange(prev: ObjState | undefined, next: ObjState | undefined, key: Value): ReturnType<typeof oneEntryChange> {
+  if (!prev || !next) return undefined;
+  const was = prev.entries[entryAt(prev, key)], now = next.entries[entryAt(next, key)];
+  if (!was) return now ? { kind: "add", key: now[0], val: now[1] } : undefined;
+  if (!now) return { kind: "del", key: was[0] };
+  return vkey(was[1]) !== vkey(now[1]) ? { kind: "set", key: now[0], val: now[1] } : undefined;
 }
 
 function oneEntryChange(prev: [Value, Value][] | undefined, next: [Value, Value][] | undefined): { kind: "add" | "set" | "del"; key: Value; val?: Value } | undefined {
@@ -293,7 +314,7 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
     case "push": case "enqueue": case "insert": {
       const keyed = t0?.path?.[0];
       if (keyed && typeof keyed === "object" && obj?.kind === "dict") {
-        const en = obj.entries.find((e) => vkey(e[0]) === vkey(keyed as Value));
+        const en = obj.entries[entryAt(obj, keyed as Value)];
         if (en) return { label: "Insert", sentence: `Insert ${short(s, en[0])} = ${entryText(s, en[1], 10)}` };
       }
       const n = obj?.items.length ?? 0;
@@ -308,7 +329,7 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         const which = o.why.includes("max-heap") ? "max-heap" : o.why.includes("min-heap") ? "min-heap" : "heap";
         return { label: "Insert", sentence: `Insert ${shown} into the ${which}` };
       }
-      const name = Object.entries(s.frames.find((f) => f.fr === o.fr)?.locals ?? {}).find(([, value]) => refOid(value) === t0?.oid)?.[0];
+      const name = Object.entries(frameOf(s, o.fr)?.locals ?? {}).find(([, value]) => refOid(value) === t0?.oid)?.[0];
       const pos = idx ?? changed?.at;
       if (name && pos !== undefined && o.op === "insert") return { label, sentence: `Insert ${shown} into ${name}[${pos}]` };
       const side = /\b(?:at|from) the (front|back) of a FIFO/.exec(o.why)?.[1];
@@ -356,7 +377,7 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       }
       const field = t0?.path?.[0];
       if (t0 && field && typeof field === "object" && obj?.kind === "dict") {
-        const en = obj.entries.find((e) => vkey(e[0]) === vkey(field));
+        const en = obj.entries[entryAt(obj, field as Value)];
         return { label: "Read", sentence: en ? `Read ${short(s, en[0])} = ${short(s, en[1])}` : `Read ${short(s, field)}` };
       }
       if (t0 && field && typeof field === "object" && (field as Value).t === "str") {
@@ -386,11 +407,13 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
       if (o.why === "the list is arranged into a min-heap") return { label: "Build heap", sentence: "Arrange the list into a min-heap" };
       if (t0 && (o.why === "the dict contents are replaced" || o.why === "an existing key is overwritten" || o.why === "a new key is added")) {
         const prevEntries = before.objects.get(t0.oid)?.entries;
-        const nextEntries = s.objects.get(t0.oid)?.entries;
-        const delta = oneEntryChange(prevEntries, nextEntries);
+        // The write names its key, so only that entry is compared: a long dict is not walked at every step.
+        const delta = typeof k0 === "object" ? entryChange(before.objects.get(t0.oid), s.objects.get(t0.oid), k0)
+          : oneEntryChange(prevEntries, s.objects.get(t0.oid)?.entries);
         if (delta?.kind === "add" && delta.val) return { label: "Insert", sentence: `Insert ${short(s, delta.key)} = ${short(s, delta.val)}` };
         if (delta?.kind === "set" && delta.val) {
-          const old = prevEntries?.find((en) => vkey(en[0]) === vkey(delta.key))?.[1];
+          const prior = before.objects.get(t0.oid);
+          const old = prior && prevEntries?.[entryAt(prior, delta.key)]?.[1];
           const from = old ? ` from ${short(before, old)}` : "";
           return { label: "Set", sentence: `Set ${short(s, delta.key)}${from} to ${short(s, delta.val)}` };
         }

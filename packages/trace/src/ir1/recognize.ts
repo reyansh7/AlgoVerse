@@ -17,12 +17,13 @@
  * downgraded to "reconstructed" when a value was read from replayed state. No
  * op is ever stamped "observed".
  */
-import { Program, recordsAreEdges, rowsAreNeighbours, rowsAreWalked } from "./graph-evidence";
+import { Program, recordsAreEdges, rowsAreNeighbours, rowsAreOnlyBuilt, rowsArePicked, rowsAreWalked } from "./graph-evidence";
 import { analysisLines, type IrStream } from "./stream";
 import { loopHeader } from "./engine/loops";
 import { IndexTreeEvidence, type IndexTree } from "./index-tree";
-import { apply, emptyState, numeric, valueKey, type ObjState, type State } from "./replay";
+import { apply, emptyState, entryAt, frameOf, numeric, running, valueKey, type ObjState, type State } from "./replay";
 import type { IrEvent, SemanticOp, SemanticOpKind, SemanticStructureKind, Value } from "./types";
+import { checkEvents } from "./validate";
 
 export const STRUCTURE_KINDS = ["array", "string", "matrix", "map", "set", "linked_list", "stack", "queue", "tree", "heap", "graph", "call_tree"] as const;
 export const OP_KINDS = ["swap", "compare", "read", "write", "push", "pop", "enqueue", "dequeue", "insert", "delete", "link", "unlink", "visit", "relax", "cell_update"] as const;
@@ -78,7 +79,24 @@ export interface Recognition {
   ops: SemanticOpV1[];
   /** lists the run used as trees, parent and children named by position */
   indexTrees?: IndexTree[];
+  /** what was left out of this reading because the recording asks for more work than analysis does */
+  limits?: string[];
 }
+
+// A recording can be handed to anyone, and a few bytes of source can ask for millions of reads. These are
+// far past what a program's own lines do, and whatever is cut is said in `Recognition.limits`.
+/** Element reads or compared elements kept for one executed line. */
+const MAX_LINE_TARGETS = 64;
+/** Subscripts looked at on one line when they cannot be evaluated as a whole. */
+const MAX_LINE_SUBSCRIPTS = 64;
+/** Reads and compared elements kept for a whole recording. */
+const MAX_RUN_TARGETS = 1_500_000;
+/** Characters of source re-read, over all executed lines of a recording. */
+const MAX_RUN_SOURCE = 100_000_000;
+/** Container items walked while asking whether containers are a graph or a tree. */
+const MAX_RUN_ITEMS = 2_000_000;
+
+const targetId = (t: OpTarget) => `${t.oid}:${(t.path ?? []).map(keyId).join(",")}`;
 
 // ---------------------------------------------------------------- facts
 interface Mut { seq: number; p: string; oid: number; op: string; key?: number | Value; key2?: number | Value; v?: Value; old?: Value; lenBefore: number; lenAfter?: number; existed: boolean; atFront?: boolean }
@@ -164,7 +182,7 @@ class Parser {
     if (m) {
       const qual = m[1] ?? "";
       const fn = m[2];
-      const frame = this.ctx.state.frames.find((x) => x.fr === this.ctx.fr);
+      const frame = frameOf(this.ctx.state, this.ctx.fr);
       const shadowName = qual === "Math." ? "Math" : qual === "std::" ? "" : fn;
       const shadowed = shadowName !== "" && !!frame && Object.hasOwn(frame.locals, shadowName);
       if (!shadowed) {
@@ -201,7 +219,7 @@ class Parser {
       if (["and", "or", "not", "in", "is", "if", "else", "for", "lambda"].includes(id)) return null;
       this.i += id.length;
       if (this.s[this.i] === "(") return null; // calls are not evaluated (no side effects, no guessing)
-      const f = this.ctx.state.frames.find((x) => x.fr === this.ctx.fr);
+      const f = frameOf(this.ctx.state, this.ctx.fr);
       return f ? toEV(f.locals[id]) : null;
     }
     return null;
@@ -276,7 +294,12 @@ function subscript(ctx: Ctx, a: EV | null, k: EV | null): EV | null {
   if (!o || o.trunc) return null;
   if (o.kind === "dict") {
     const kk = k.kind === "num" ? [`i:${k.v}`, `f:${k.v}`] : k.kind === "str" ? [`s:${k.v}`] : k.kind === "ref" ? [`r:${k.oid}`] : [];
-    const en = o.entries.find((e) => kk.includes(valueKey(e[0])));
+    let pos = -1;
+    for (const key of kk) {
+      const i = entryAt(o, key);
+      if (i >= 0 && (pos < 0 || i < pos)) pos = i;
+    }
+    const en = o.entries[pos];
     if (!en) return null;
     ctx.reads.push({ oid: o.oid, path: [en[0]] });
     return toEV(en[1]);
@@ -295,7 +318,12 @@ function attribute(ctx: Ctx, a: EV | null, name: string): EV | null {
   if (!o || o.kind !== "object") return null;
   // Python name mangling: `__x` inside a class body is stored as `_<Class>__x`
   const stored = name.startsWith("__") && !name.endsWith("__") ? [name, `_${o.type.name.replace(/^_+/, "")}${name}`] : [name];
-  const en = o.entries.find((e) => e[0].t === "str" && stored.includes(e[0].v));
+  let pos = -1;
+  for (const key of stored) {
+    const i = entryAt(o, `s:${key}`);
+    if (i >= 0 && (pos < 0 || i < pos)) pos = i;
+  }
+  const en = o.entries[pos];
   if (!en) return null;
   ctx.reads.push({ oid: o.oid, path: [en[0]] });
   return toEV(en[1]);
@@ -440,6 +468,7 @@ function sameCaptured(a: Value, b: Value): boolean {
 }
 
 export function recognize(stream: IrStream): Recognition {
+  checkEvents(stream);
   const events = stream.events;
   const srcLines = new Map<number, string[]>();
   const lineText = (fid?: number, l?: number): string | null => {
@@ -452,6 +481,33 @@ export function recognize(stream: IrStream): Recognition {
       srcLines.set(fid, ls);
     }
     return ls[l - 1] ?? null;
+  };
+
+  const limits = new Set<string>();
+  let keptTargets = 0, readSource = 0;
+  /** No more targets than are kept for a line or for the run. A read is listed once; the two sides of a comparison may be one element. */
+  const keep = (targets: OpTarget[], once = false): OpTarget[] => {
+    let out = targets;
+    if (once && out.length > 1) {
+      const seen = new Set<string>();
+      out = out.filter((t) => { const id = targetId(t); return !seen.has(id) && !!seen.add(id); });
+    }
+    if (out.length > MAX_LINE_TARGETS) {
+      out = out.slice(0, MAX_LINE_TARGETS);
+      limits.add(`Some lines read more than ${MAX_LINE_TARGETS} elements. Only the first ${MAX_LINE_TARGETS} of each are highlighted.`);
+    }
+    if (keptTargets + out.length > MAX_RUN_TARGETS) {
+      out = out.slice(0, MAX_RUN_TARGETS - keptTargets);
+      limits.add("This recording has more element reads than the drawing keeps. Later reads and comparisons are not highlighted.");
+    }
+    keptTargets += out.length;
+    return out;
+  };
+  const afford = (text: string) => {
+    readSource += text.length;
+    if (readSource <= MAX_RUN_SOURCE) return true;
+    limits.add("This recording runs more source than analysis re-reads. Reads and comparisons stop part-way through it.");
+    return false;
   };
 
   const state = emptyState();
@@ -541,7 +597,7 @@ export function recognize(stream: IrStream): Recognition {
   const globals: Record<string, Value> = {};
   const holds = (fr: number) => (path: string) => {
     const ctx = { state, fr, reads: [] };
-    const frame = state.frames.find((f) => f.fr === fr);
+    const frame = frameOf(state, fr);
     const head = path.split(".")[0];
     let v = evalFull(path, ctx);
     if (!v && frame && !(head in frame.locals)) {
@@ -557,10 +613,11 @@ export function recognize(stream: IrStream): Recognition {
       case "frame.enter": {
         const key = `${e.fn.fid ?? 0}:${e.fn.line ?? 0}:${e.fn.qualname ?? e.fn.name}`;
         fnKey.set(e.fr, key);
-        const onStack = state.frames.some((f) => fnKey.get(f.fr) === key && !f.suspended);
+        let onStack = false;
+        for (let i = state.frames.length - 1; i >= 0 && !onStack; i--) onStack = !state.frames[i].suspended && fnKey.get(state.frames[i].fr) === key;
         if (onStack) recursion.push(e.seq);
         derived.set(e.fr, new Set());
-        indexTrees.enter(e, state.frames.filter((f) => !f.suspended).at(-1)?.fr);
+        indexTrees.enter(e, running(state)?.fr);
         break;
       }
       case "frame.exit": {
@@ -582,7 +639,7 @@ export function recognize(stream: IrStream): Recognition {
           isDerived = !/^(reversed\()?range\(/.test(it) && !/^enumerate\(range\(/.test(it);
           // iterating a str value: string evidence
           const base = /^([A-Za-z_][A-Za-z_0-9]*)$/.exec(it)?.[1];
-          const f = state.frames.find((x) => x.fr === e.fr);
+          const f = frameOf(state, e.fr);
           const bv = base && f ? f.locals[base] : undefined;
           if (bv && bv.t === "str" && (bv.len ?? bv.v.length) >= 2) strIter.push({ seq: e.seq });
         } else if (loopHeader(text)?.item === e.name) {
@@ -605,7 +662,7 @@ export function recognize(stream: IrStream): Recognition {
           const prior = lastLine.get(e.fr);
           const source = lineText(e.loc?.f, prior?.line);
           const receiver = source && /^\s*([\w$]+)\s*\.\s*[\w$]+\s*\(/.exec(source)?.[1];
-          const bound = receiver && state.frames.find((f) => f.fr === e.fr)?.locals[receiver];
+          const bound = receiver && frameOf(state, e.fr)?.locals[receiver];
           if (prior && bound && isRef(bound) && bound.oid === e.oid) line = prior.line;
         }
         const key = `${e.fr ?? ""}|${e.loc?.f ?? ""}|${line ?? ""}`;
@@ -653,7 +710,8 @@ export function recognize(stream: IrStream): Recognition {
           const was = new Map(o.entries.map(([k, v]) => [valueKey(k), v] as const));
           const now = e.snap.entries ?? [];
           const changed = now.filter(([k, v]) => !was.has(valueKey(k)) || valueKey(was.get(valueKey(k)) as Value) !== valueKey(v));
-          const gone = o.entries.filter(([k]) => !now.some(([k2]) => valueKey(k2) === valueKey(k)));
+          const stays = new Set(now.map(([k]) => valueKey(k)));
+          const gone = o.entries.filter(([k]) => !stays.has(valueKey(k)));
           if (changed.length === 1 && gone.length === 0) {
             [k0, mutValue] = changed[0];
             mutOld = was.get(valueKey(k0 as Value));
@@ -665,8 +723,7 @@ export function recognize(stream: IrStream): Recognition {
         }
         let existed = false;
         if (o && (o.kind === "dict" || o.kind === "object") && k0 !== undefined) {
-          const kk = valueKey(k0 as Value);
-          existed = o.entries.some((en) => valueKey(en[0]) === kk);
+          existed = entryAt(o, k0 as Value) >= 0;
         }
         const lenAfter = e.op === "replace" && e.snap ? (e.snap.items ?? e.snap.entries ?? []).length : undefined;
         cur.muts.push({ seq: e.seq, p: e.p, oid: e.oid, op: mutOp as typeof e.op, key: k0, key2: e.path?.[1], v: mutValue, old: mutOld, lenBefore: o ? (o.kind === "dict" || o.kind === "object" ? o.entries.length : o.items.length) : 0, lenAfter, existed, atFront });
@@ -687,17 +744,17 @@ export function recognize(stream: IrStream): Recognition {
         const lineSeq = stop && stop.line === e.loc?.l ? stop.seq : undefined;
         if (lineSeq !== undefined) branched.add(lineSeq);
         const jumpIf = (e.x as { py?: { jump_if?: boolean } } | undefined)?.py?.jump_if;
-        const cond = text ? conditionOf(text) : null;
+        const cond = text && afford(text) ? conditionOf(text) : null;
         if (cond && typeof jumpIf === "boolean" && !superseded.has(e.seq)) {
           const outcome = e.dir === "taken" ? jumpIf : !jumpIf;
           const run = chains.get(e.seq);
           const each = run ? chainFacts(cond, run, { state, fr: e.fr, reads: [] }, derived.get(e.fr ?? -1), state) : null;
           if (each) {
-            for (const f of each) compares.push({ seq: f.seq, lineSeq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, ...f.fact, confirmed: true });
+            for (const f of each) compares.push({ seq: f.seq, lineSeq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, ...f.fact, targets: keep(f.fact.targets), confirmed: true });
             break;
           }
           const fact = compareFact(cond, outcome, { state, fr: e.fr, reads: [] }, derived.get(e.fr ?? -1), state);
-          if (fact) compares.push({ seq: e.seq, lineSeq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, ...fact, confirmed: true });
+          if (fact) compares.push({ seq: e.seq, lineSeq, fr: e.fr, fid: e.loc?.f, line: e.loc?.l, ...fact, targets: keep(fact.targets), confirmed: true });
         }
         break;
       }
@@ -705,7 +762,7 @@ export function recognize(stream: IrStream): Recognition {
         lastLine.set(e.fr, { line: e.loc.l, seq: e.seq });
         if (e.fr !== undefined) indexTrees.line(e, state, holds(e.fr));
         let text = lineText(e.loc.f, e.loc.l);
-        if (text) {
+        if (text && afford(text)) {
           // A debugger often reports only the first line of a compound condition.
           // Stop at the closing parenthesis and bound work on incomplete source.
           if (/^\s*(?:if|while)\s*\(/.test(text) && !conditionOf(text)) {
@@ -721,6 +778,8 @@ export function recognize(stream: IrStream): Recognition {
           const r = scanReads(text, { state, fr: e.fr, reads: [] }, gate?.parts.map((p) => p.text));
           const sel = e.fr !== undefined ? selectionOf(text, { state, fr: e.fr, reads: [] }) : null;
           const narration = sel && storeAgrees(nextStoreAfter, ran, here, e.fr, sel.name, sel.result, sel.previous) ? selectionNarration(sel) : undefined;
+          if (r.cut) limits.add(`Some lines hold more than ${MAX_LINE_SUBSCRIPTS} subscripts that cannot be evaluated. The rest of each is not read.`);
+          r.targets = keep(r.targets, true);
           if (r.targets.length || r.strRead) reads.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: r.targets, conditional: r.conditional, narration });
           else if (narration) compares.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: [], text: text.trim(), narration, hit: sel!.previous !== sel!.result });
           if (r.strRead) strRead.push(e.seq);
@@ -731,6 +790,7 @@ export function recognize(stream: IrStream): Recognition {
           if (e.fr !== undefined && !COND_RE.test(text)) {
             const cmp = expressionCompare(text, { state, fr: e.fr, reads: [] });
             if (cmp) {
+              cmp.targets = keep(cmp.targets);
               compares.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l, targets: cmp.targets, text: cmp.text, values: cmp.values, hit: cmp.hit });
               const seen = new Set(r.targets.map((t) => `${t.oid}:${t.path?.[0] === undefined ? "" : typeof t.path[0] === "number" ? t.path[0] : valueKey(t.path[0])}`));
               const extra = cmp.targets.filter((t) => {
@@ -771,7 +831,7 @@ export function recognize(stream: IrStream): Recognition {
                 continue;
               }
               if (lineFacts.length > begin) lineFacts[lineFacts.length - 1].effect = "check next condition";
-              lineFacts.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l + lead + part.offset, ...fact, confirmed: false });
+              lineFacts.push({ seq: e.seq, fr: e.fr, fid: e.loc.f, line: e.loc.l + lead + part.offset, ...fact, targets: keep(fact.targets), confirmed: false });
               if (isLast) decidingDrawable = true;
             }
             if (lineFacts.length > begin && gate.outcome !== null) {
@@ -820,11 +880,11 @@ export function recognize(stream: IrStream): Recognition {
   flush();
   for (const f of lineFacts) if (!branched.has(f.seq)) compares.push(f);
   const native = nativeRoles(events);
-  const found = classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin, native.heap, native.queue, native.lookup, events, heapCalls, native.set);
+  const found = classify(state, batches, compares, reads, heapChecks, restChecks, recursion, strIter, strRead, selfRefAttrs, typeKey, touchedOids, rowJoin, native.heap, native.queue, native.lookup, events, heapCalls, native.set, limits);
   // A list already known as something else (a heap, a graph's rows, a table) keeps that reading.
   const taken = new Set(found.structures.filter((s) => s.kind !== "array").flatMap((s) => s.oids));
   const trees = indexTrees.trees().filter((t) => !taken.has(t.oid) && !state.objects.get(t.oid)?.trunc);
-  return trees.length ? { ...found, indexTrees: trees } : found;
+  return { ...found, ...(trees.length ? { indexTrees: trees } : {}), ...(limits.size ? { limits: [...limits] } : {}) };
 }
 
 interface LookupFact { oid: number; seq: number; fr: number }
@@ -987,7 +1047,7 @@ function decideOne(last0: string, outcome0: boolean, ctx: Ctx, der: Set<string> 
   const nodeOperand = (s: string) => {
     const m = /^([A-Za-z_][A-Za-z_0-9]*)\.([A-Za-z_][A-Za-z_0-9]*)$/.exec(s.trim());
     if (!m) return false;
-    const f = state.frames.find((x) => x.fr === ctx.fr);
+    const f = frameOf(state, ctx.fr);
     const base = f?.locals[m[1]];
     if (!isRef(base)) return false;
     const o = state.objects.get(base.oid);
@@ -1063,7 +1123,7 @@ function selectionOf(text: string, ctx: Ctx): { name: string; fn: "max" | "min";
   }
   const result = fn === "max" ? Math.max(...args.map((a) => a.v)) : Math.min(...args.map((a) => a.v));
   if (!Number.isSafeInteger(result)) return null;
-  const frame = ctx.state.frames.find((x) => x.fr === ctx.fr);
+  const frame = frameOf(ctx.state, ctx.fr);
   const previous = num(frame?.locals[name]);
   const detail = args.map((a) => argText(a.src, a.v, ctx)).join(", ");
   return { name, fn, previous: previous !== null && Number.isSafeInteger(previous) ? previous : null, result, detail };
@@ -1209,7 +1269,7 @@ function comparedIn(cond: string, ctx: Ctx): string {
 // No optional blanks beside the group: with them, a line of blanks costs its cube.
 const ASSIGN_LHS = /^([^=]+?)(\+=|-=|\*=|\/\/=|=)(?!=)/;
 /** Subscript loads on an executed line, resolved against replayed state. */
-function scanReads(text: string, ctx: Ctx, reached?: string[]): { targets: OpTarget[]; conditional: boolean; strRead: boolean; touched: number[] } {
+function scanReads(text: string, ctx: Ctx, reached?: string[]): { targets: OpTarget[]; conditional: boolean; strRead: boolean; touched: number[]; cut: boolean } {
   let body = text.replace(/#.*$/, "");
   const m = ASSIGN_LHS.exec(body);
   if (m && !/^\s*(if|elif|while|for|return)\b/.test(body)) body = body.slice(m[0].length);
@@ -1220,7 +1280,9 @@ function scanReads(text: string, ctx: Ctx, reached?: string[]): { targets: OpTar
   let strRead = false;
   const re = /([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*)\[/g;
   let mm: RegExpExecArray | null;
+  let looked = 0, cut = false;
   while ((mm = re.exec(body))) {
+    if (++looked > MAX_LINE_SUBSCRIPTS) { cut = true; break; }
     // Resolve the complete subscript chain against this stop's snapshot.
     const start = mm.index;
     let depth = 0, end = -1;
@@ -1247,12 +1309,16 @@ function scanReads(text: string, ctx: Ctx, reached?: string[]): { targets: OpTar
     const base = evalFull(mm[1], c2);
     if (base?.kind === "str" && base.v.length >= 2) {
       strRead = true;
-      evalFull(expr, c2);
+      const whole = evalFull(expr, c2);
       for (const t of c2.reads) if (t.oid === STR_CELL) targets.push(t);
+      if (whole && c2.reads.every((t) => t.oid === STR_CELL)) re.lastIndex = end + 1;
       continue;
     }
-    evalFull(expr, c2);
+    const whole = evalFull(expr, c2);
     for (const t of c2.reads) targets.push(t);
+    // A chain that evaluated in full has read every subscript inside it: looking again from each
+    // inner name would read them all once more, for every name, at every line.
+    if (whole) re.lastIndex = end + 1;
   }
   // membership tests touch a container without a subscript
   const memb = /\bin\s+([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*)/g;
@@ -1261,7 +1327,7 @@ function scanReads(text: string, ctx: Ctx, reached?: string[]): { targets: OpTar
     const b = evalFull(mm[1], { state: ctx.state, fr: ctx.fr, reads: [] });
     if (b?.kind === "ref") touched.push(b.oid);
   }
-  return { targets, conditional: /\b(and|or|if)\b/.test(body), strRead, touched };
+  return { targets, conditional: /\b(and|or|if)\b/.test(body), strRead, touched, cut };
 }
 
 // --------------------------------------------------------------- classify
@@ -1269,11 +1335,27 @@ function classify(
   state: State, batches: Batch[], compares: CompareFact[], reads: ReadFact[], heapChecks: Map<number, HeapCheck[]>, restChecks: Map<number, HeapCheck[]>,
   recursion: number[], strIter: { seq: number }[], strRead: number[], selfRefAttrs: Map<string, Set<string>>, typeKey: (o?: ObjState) => string,
   touchedOids: Set<number>, rowJoin: Map<number, number>, nativeHeap: Set<number>, nativeQueue: Set<number>, nativeLookup: LookupFact[],
-  events: IrEvent[], heapCalls: HeapNative[] = [], nativeSet: Set<number> = new Set(),
+  events: IrEvent[], heapCalls: HeapNative[] = [], nativeSet: Set<number> = new Set(), limits: Set<string> = new Set(),
 ): Recognition {
   const structures: StructureLabel[] = [];
   const ops: SemanticOpV1[] = [];
   const objs = state.objects;
+  // Many containers can hold one long container, so walking each holder's contents multiplies.
+  let walked = 0;
+  const canWalk = (items: number) => {
+    if ((walked += items) <= MAX_RUN_ITEMS) return true;
+    limits.add("The containers in this recording are too large to check for graphs and trees. Some may be drawn as plain lists or maps.");
+    return false;
+  };
+  const size = (o: ObjState) => (o.kind === "dict" || o.kind === "object" ? o.entries.length : o.items.length);
+  const byType = new Map<string, ObjState[]>();
+  for (const o of objs.values()) {
+    if (o.kind !== "object") continue;
+    const tk = typeKey(o);
+    const list = byType.get(tk);
+    if (list) list.push(o);
+    else byType.set(tk, [o]);
+  }
   const mutsBy = new Map<number, Mut[]>();
   const mutBatch = new Map<number, Batch>();
   for (const b of batches) for (const m of b.muts) { (mutsBy.get(m.oid) ?? mutsBy.set(m.oid, []).get(m.oid)!).push(m); mutBatch.set(m.seq, b); }
@@ -1311,7 +1393,8 @@ function classify(
     }
     // the same field of two objects exchanged on one line
     const attrs = b.muts.filter((m) => m.op === "attr.set" && m.old && m.v && !swapSeqs.has(m.seq));
-    for (let i = 0; i < attrs.length; i++) for (let j = i + 1; j < attrs.length; j++) {
+    // An exchange written on one line is a handful of stores; thousands on one line are not paired up.
+    for (let i = 0; i < attrs.length && attrs.length <= 64; i++) for (let j = i + 1; j < attrs.length; j++) {
       const x = attrs[i], y = attrs[j];
       if (x.oid !== y.oid && keyId(x.key) === keyId(y.key) && valueKey(x.v) === valueKey(y.old) && valueKey(y.v) === valueKey(x.old)) {
         swapSeqs.add(x.seq); swapSeqs.add(y.seq);
@@ -1323,7 +1406,7 @@ function classify(
   // ---- linked node types
   const nodeType = new Map<string, "linked_list" | "tree">();
   for (const [tk, names] of selfRefAttrs) {
-    const insts = [...objs.values()].filter((o) => o.kind === "object" && typeKey(o) === tk);
+    const insts = byType.get(tk) ?? [];
     if (insts.length < 2) continue;
     const ns = [...names];
     if (ns.length === 1) { nodeType.set(tk, "linked_list"); continue; }
@@ -1363,7 +1446,8 @@ function classify(
       for (const [, v] of o.entries) {
         if (!isRef(v)) continue;
         const c = objs.get(v.oid);
-        const els = !c ? [] : c.kind === "dict" ? c.entries.map((e) => e[1]) : c.kind === "list" || c.kind === "tuple" || c.kind === "set" ? c.items : [];
+        if (!c || !canWalk(size(c))) continue;
+        const els = c.kind === "dict" ? c.entries.map((e) => e[1]) : c.kind === "list" || c.kind === "tuple" || c.kind === "set" ? c.items : [];
         for (const x of els) {
           if (!isRef(x)) continue;
           const t = objs.get(x.oid);
@@ -1373,13 +1457,14 @@ function classify(
           if (!h) holders.set(tk, (h = new Set()));
           h.add(o.oid);
           const cl = conts.get(tk);
-          if (cl) cl.push(v.oid); else conts.set(tk, [v.oid]);
+          if (!cl) conts.set(tk, [v.oid]);
+          else if (cl.at(-1) !== v.oid) cl.push(v.oid);
         }
       }
     }
     for (const [tk, h] of holders) {
       if (nodeType.has(tk) || h.size < 2) continue;
-      const shared = [...objs.values()].some((o) => o.kind === "object" && typeKey(o) === tk && (parents.get(o.oid) ?? 0) > 1);
+      const shared = (byType.get(tk) ?? []).some((o) => (parents.get(o.oid) ?? 0) > 1);
       if (!shared) { nodeType.set(tk, "tree"); for (const c of conts.get(tk) ?? []) treeEdgeContainers.add(c); }
     }
   }
@@ -1402,59 +1487,33 @@ function classify(
     if (t.path?.length !== 2 || typeof t.path[1] !== "number") continue;
     if (!cellReads.has(t.oid)) cellReads.set(t.oid, [fact.seq]);
   }
+  const rowFacts = new Map<number, { scalar: boolean; set: boolean; appended: boolean }>();
+  const rowFact = (r: ObjState) => {
+    let fact = rowFacts.get(r.oid);
+    if (!fact) {
+      const muts = mutsBy.get(r.oid) ?? [];
+      rowFacts.set(r.oid, (fact = { scalar: r.items.every((x) => isScalar(x)), set: muts.some((m) => m.op === "set"), appended: muts.some((m) => m.op === "append" || m.op === "insert") }));
+    }
+    return fact;
+  };
   for (const o of objs.values()) {
     if (o.kind !== "list" || o.items.length < 2 || !o.items.every(isRef)) continue;
     const rows = o.items.map((v) => objs.get((v as { oid: number }).oid));
-    if (!rows.every((r) => r && r.kind === "list" && r.items.every((x) => isScalar(x)))) continue;
-    const rowSet = rows.some((r) => (mutsBy.get(r!.oid) ?? []).some((m) => m.op === "set"));
+    if (!rows.every((r) => r && r.kind === "list" && rowFact(r).scalar)) continue;
+    const rowSet = rows.some((r) => rowFact(r!).set);
     const lens = new Set(rows.map((r) => r!.items.length));
     const outerGrows = (mutsBy.get(o.oid) ?? []).some((m) => m.op === "append" || m.op === "insert" || m.op === "extend");
     const rectangular = rows.length >= 3 && lens.size === 1 && [...lens][0] >= 3 && !outerGrows;
-    const rowsAppended = rows.some((r) => (mutsBy.get(r!.oid) ?? []).some((m) => m.op === "append" || m.op === "insert"));
+    const rowsAppended = rows.some((r) => rowFact(r!).appended);
     if (((rowSet || cellReads.has(o.oid)) && !rowsAppended) || rectangular) {
       matrixOids.push(o.oid);
       rows.forEach((r, i) => rowOf.set(r!.oid, { outer: o.oid, row: i }));
     }
   }
-  if (matrixOids.length) label("matrix", matrixOids, 0.85, matrixOids.flatMap((m) => [...(cellReads.get(m) ?? []), ...(mutsBy.get(m) ?? []).map((x) => x.seq)]), "reconstructed", "nested scalar rows with a table shape or indexed cell access");
-
   // ---- graphs and dict trees
   const graphNodes = new Set<string>();
   const graphOids: number[] = [];
-  const treeDicts: number[] = [];
   const childLists = new Set<number>();
-  for (const o of objs.values()) {
-    if (o.kind !== "dict" || o.entries.length < 2) continue;
-    const nbrs: string[][] = [];
-    let ok = true;
-    for (const [, v] of o.entries) {
-      if (!isRef(v)) { ok = false; break; }
-      const c = objs.get(v.oid);
-      if (!c) { ok = false; break; }
-      if (c.kind === "dict") nbrs.push(c.entries.map((e) => valueKey(e[0])));
-      else if (c.kind === "list" || c.kind === "tuple" || c.kind === "set") {
-        nbrs.push(c.items.map((x) => {
-          if (isScalar(x)) return valueKey(x);
-          if (isRef(x)) { const t = objs.get(x.oid); if (t && (t.kind === "tuple" ? t.items.length >= 2 : t.kind === "list" && t.items.length === 2 && t.items.every(isScalar)) && isScalar(t.items[0])) return valueKey(t.items[0]); }
-          return "\u0000";
-        }));
-      } else { ok = false; break; }
-    }
-    if (!ok) continue;
-    const keys = new Set(o.entries.map((e) => valueKey(e[0])));
-    const all = nbrs.flat();
-    if (!all.length || all.includes("\u0000")) continue;
-    // forest of child lists (each child has one parent, at most two children)?
-    const parentCount = new Map<string, number>();
-    for (const x of all) parentCount.set(x, (parentCount.get(x) ?? 0) + 1);
-    const forest = [...parentCount.values()].every((c) => c === 1) && nbrs.every((n) => n.length <= 2) && [...keys].some((k) => !parentCount.has(k)) && ![...keys].every((k) => parentCount.has(k));
-    const inKeys = all.filter((x) => keys.has(x)).length / all.length;
-    for (const [, v] of o.entries) childLists.add((v as { oid: number }).oid);
-    if (forest && inKeys < 1) { treeDicts.push(o.oid); continue; }
-    if (inKeys >= 0.5) { graphOids.push(o.oid); for (const k of keys) graphNodes.add(k); for (const x of all) if (keys.has(x)) graphNodes.add(x); }
-    else for (const [, v] of o.entries) childLists.delete((v as { oid: number }).oid);
-  }
-  if (treeDicts.length) label("tree", treeDicts, 0.7, [], "reconstructed", "a dict maps each node to at most two children; every child has one parent");
   let graphForm: "edge list" | "adjacency matrix" | undefined;
   // What the program calls each object, and the source it ran: rows are neighbours only if used so.
   const calledBy = new Map<number, Set<string>>();
@@ -1483,18 +1542,57 @@ function classify(
       if (e.k !== "source") continue;
       const lines = (e.text ?? "").split(/\r?\n/);
       files.push({ lines, lang: e.lang });
-      for (let i = 0; i < lines.length; i++) if (at.has(`${e.fid}:${i + 1}`)) ran.add(before + i);
+      const own = new Set<number>();
+      for (let i = 0; i < lines.length; i++) if (at.has(`${e.fid}:${i + 1}`)) own.add(i);
+      for (const i of withLoopBodies(lines, own, e.lang)) ran.add(before + i);
       before += lines.length;
     }
     return (read = new Program(files, calls, at.size ? ran : undefined));
   };
+  for (const o of objs.values()) {
+    if (o.kind !== "dict" || !o.entries.length) continue;
+    const nbrs: string[][] = [];
+    let ok = true;
+    for (const [, v] of o.entries) {
+      if (!isRef(v)) { ok = false; break; }
+      const c = objs.get(v.oid);
+      if (!c || !canWalk(size(c))) { ok = false; break; }
+      if (c.kind === "dict") nbrs.push(c.entries.map((e) => valueKey(e[0])));
+      else if (c.kind === "list" || c.kind === "tuple" || c.kind === "set") {
+        nbrs.push(c.items.map((x) => {
+          if (isScalar(x)) return valueKey(x);
+          if (isRef(x)) { const t = objs.get(x.oid); if (t && (t.kind === "tuple" ? t.items.length >= 2 : t.kind === "list" && t.items.length === 2 && t.items.every(isScalar)) && isScalar(t.items[0])) return valueKey(t.items[0]); }
+          return "\u0000";
+        }));
+      } else { ok = false; break; }
+    }
+    if (!ok) continue;
+    const keys = new Set(o.entries.map((e) => valueKey(e[0])));
+    const all = nbrs.flat();
+    if (all.includes("\u0000")) continue;
+    // A map from a key to a list of values is a grouping until the program says the values are keys:
+    // departments to amounts, and words to their anagrams, have this shape too. Use decides, whatever
+    // the input made of the keys, so that one program is one kind on every input.
+    const inKeys = all.some((x) => keys.has(x));
+    const names = calledBy.get(o.oid) ?? new Set<string>();
+    let graphed = rowsAreNeighbours(names, program());
+    // Rows that are only filled, with values no key ever matches, group things.
+    if (graphed && all.length && !inKeys && rowsAreOnlyBuilt(names, program())) graphed = false;
+    // Source that never picks a row says nothing either way. Then only links that all go both ways do.
+    if (!graphed && !rowsArePicked(names, program())) graphed = mutualLinks(o, nbrs);
+    if (!graphed) continue;
+    for (const [, v] of o.entries) childLists.add((v as { oid: number }).oid);
+    graphOids.push(o.oid);
+    for (const k of keys) graphNodes.add(k);
+    for (const x of all) graphNodes.add(x);
+  }
   // An array of adjacency rows: position i holds the edges that leave i.
   // A row is a list of neighbour ids, or of pairs whose endpoint is an index of the same array.
   const adjacencyRows = (builtOnly: boolean): void => {
     if (graphOids.length) return;
     let best: { oid: number; rows: number[]; edges: number } | null = null;
     for (const o of objs.values()) {
-      if (o.kind !== "list" || o.items.length < 3 || !o.items.some(isRef)) continue;
+      if (o.kind !== "list" || !o.items.length || !o.items.some(isRef)) continue;
       if (builtOnly && !o.items.some((v) => isRef(v) && mutsBy.has(v.oid))) continue;
       const rowOids: number[] = [];
       const lengths: number[] = [];
@@ -1504,7 +1602,7 @@ function classify(
       for (const v of o.items) {
         if (!isRef(v)) continue;
         const row = objs.get(v.oid);
-        if (!row || (row.kind !== "list" && row.kind !== "tuple")) continue;
+        if (!row || (row.kind !== "list" && row.kind !== "tuple") || !canWalk(row.items.length)) continue;
         rowOids.push(row.oid);
         lengths.push(row.items.length);
         for (const it of row.items) {
@@ -1515,8 +1613,13 @@ function classify(
           if (ends.some((n) => n >= 0 && n < o.items.length)) hits++;
         }
       }
-      const ragged = new Set(lengths).size > 1;
-      if (edges >= 3 && hits / edges >= 0.5 && (pairs / edges >= 0.5 || ragged) && rowsAreNeighbours(calledBy.get(o.oid) ?? new Set(), program())) {
+      // What the program does with a row decides. Shape and count only rule rows out, so that a graph
+      // is one on a two-vertex input as on a large one, and on a cycle as on a star. Rows all of one
+      // length with bare values read as a table too: there every value has to name a row.
+      // A run whose input has no edges leaves every row empty: the program still says what they are.
+      const table = new Set(lengths).size === 1 && pairs / Math.max(1, edges) < 0.5;
+      const bare = lengths.every((n) => n === 0);
+      if (rowOids.length === o.items.length && (bare || (o.items.length > 1 && edges >= 1 && (table ? hits === edges : hits / edges >= 0.5))) && rowsAreNeighbours(calledBy.get(o.oid) ?? new Set(), program())) {
         if (!best || edges > best.edges) best = { oid: o.oid, rows: rowOids, edges };
       }
     }
@@ -1532,16 +1635,19 @@ function classify(
   adjacencyRows(true);
   // edge list: >= 3 unmutated records with two same-typed node fields, and a node-indexed container that is written
   const writtenLists = [...objs.values()].filter((o) => o.kind === "list" && (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set" || m.op === "replace")); // a C++ vector write may arrive as a whole-list replace
+  // A table with room for every id the records name. An isolated highest vertex, or ids from 1, leave room over.
+  const largest = writtenLists.reduce((n, w) => Math.max(n, w.items.length), 0);
   for (const o of objs.values()) {
-    if (graphOids.length || o.kind !== "list" || o.items.length < 3 || !o.items.every(isRef) || mutsBy.has(o.oid)) continue;
+    if (graphOids.length || o.kind !== "list" || !o.items.length || !o.items.every(isRef) || mutsBy.has(o.oid)) continue;
     const recs = o.items.map((v) => objs.get((v as { oid: number }).oid));
     if (!recs.every((r) => r && (r.kind === "dict" || r.kind === "tuple" || r.kind === "list") && (r.kind === "dict" ? r.entries.length : r.items.length) >= 2 && (r.kind === "dict" ? r.entries.length : r.items.length) <= 3)) continue;
     const vals = (r: ObjState) => (r.kind === "dict" ? r.entries.map((e) => e[1]) : r.items);
     const ends = recs.map((r) => vals(r!).slice(0, 2));
     if (!ends.every((e) => e.every((x) => x.t === "int"))) continue;
     const ids = ends.flat().map((x) => num(x)!);
-    const n = Math.max(...ids) + 1;
-    if (Math.min(...ids) < 0 || !writtenLists.some((w) => w.items.length === n)) continue;
+    let low = Infinity, n = 0;
+    for (const id of ids) { low = Math.min(low, id); n = Math.max(n, id + 1); }
+    if (low < 0 || n > largest) continue;
     // Edges all have the same fields, and the program has to use two of them as ends.
     if (new Set(recs.map((r) => vals(r!).length)).size > 1 || !recordsAreEdges(calledBy.get(o.oid) ?? new Set(), program())) continue;
     graphOids.push(o.oid);
@@ -1553,6 +1659,7 @@ function classify(
     if (graphOids.length || o.kind !== "list" || o.items.length < 3 || !o.items.every(isRef) || mutsBy.has(o.oid)) continue;
     const rows = o.items.map((v) => objs.get((v as { oid: number }).oid));
     const n = rows.length;
+    if (!canWalk(n * n)) continue;
     if (!rows.every((r) => r && r.kind === "list" && r.items.length === n && r.items.every((x) => num(x) !== null)) ) continue;
     if (!rows.every((r, i) => num(r!.items[i]) === 0) || rows.some((r) => (mutsBy.get(r!.oid) ?? []).length)) continue;
     if (!matrixOids.some((m) => m !== o.oid && objs.get(m)!.items.length === n)) continue;
@@ -1579,12 +1686,13 @@ function classify(
       }
       return snapshots.get(id) ?? [];
     };
+    const plainSizes = new Set(writtenLists.filter((w) => !w.items.some(isRef)).map((w) => w.items.length));
     for (const o of objs.values()) {
       if (o.kind !== "list" || o.items.length < 2 || !o.items.every(isRef) || childLists.has(o.oid) || rowOf.has(o.oid)) continue;
       const n = o.items.length;
       const rows = o.items.map((v) => objs.get((v as { oid: number }).oid));
       if (!rows.every((r) => r && r.kind === "list" && r.items.length === 0 && !(mutsBy.get(r.oid) ?? []).length)) continue;
-      if (!writtenLists.some((w) => w.oid !== o.oid && w.items.length === n && !w.items.some(isRef))) continue;
+      if (!plainSizes.has(n)) continue;
       // And the program reads one of these rows at a vertex it took: without that the three are unrelated.
       if (!rowsAreWalked(calledBy.get(o.oid) ?? new Set(), program())) continue;
       const worklist = [...mutsBy].some(([id, ms]) => {
@@ -1603,6 +1711,14 @@ function classify(
       break;
     }
   }
+  // Neighbour lists of one length (a cycle, a complete graph) have the shape of a table, and are not one.
+  if (graphForm === undefined) for (const id of graphOids) {
+    const at = matrixOids.indexOf(id);
+    if (at < 0) continue;
+    matrixOids.splice(at, 1);
+    for (const v of objs.get(id)!.items) if (isRef(v)) rowOf.delete(v.oid);
+  }
+  if (matrixOids.length) label("matrix", matrixOids, 0.85, matrixOids.flatMap((m) => [...(cellReads.get(m) ?? []), ...(mutsBy.get(m) ?? []).map((x) => x.seq)]), "reconstructed", "nested scalar rows with a table shape or indexed cell access");
   const hasGraph = graphOids.length > 0;
   // The wording is read back by the layout: the three forms are drawn differently.
   if (hasGraph) label("graph", graphOids, 0.8, [], "reconstructed",
@@ -1703,9 +1819,10 @@ function classify(
   const relaxOid = new Set<number>();
   const flagOid = new Set<number>();
   if (hasGraph) {
+    const adjacencies = new Set(graphOids);
     for (const [oid, ms] of mutsBy) {
       const o = objs.get(oid);
-      if (!o || role.has(oid) || graphOids.includes(oid) || childLists.has(oid)) continue;
+      if (!o || role.has(oid) || adjacencies.has(oid) || childLists.has(oid)) continue;
       const keyed = o.kind === "dict" ? o.entries.length > 0 && o.entries.every((e) => graphNodes.has(valueKey(e[0])))
         : o.kind === "list" ? graphNodes.has(`i:${o.items.length - 1}`) && !graphNodes.has(`i:${o.items.length}`) : false;
       if (!keyed) continue;
@@ -1737,7 +1854,7 @@ function classify(
   const libraryOps: SemanticOpV1[] = [];
   for (const c of heapCalls) {
     for (const s of c.muts) internal.add(s);
-    const seq = c.muts.length ? Math.max(...c.muts) : c.seq;
+    const seq = c.muts.length ? c.muts.reduce((a, b) => Math.max(a, b)) : c.seq;
     const kind = heapCallKind(c.fn);
     const facing = c.facing || "heap";
     if (kind === "pop" && c.root) {
@@ -1787,7 +1904,8 @@ function classify(
         if (m.op === "set") {
           // C++ `m[k] = v` can be seen twice on its line: the key with an empty value, then the value.
           // Both states were real; together they are one insert, told where the value is.
-          const empty = (x: Mut) => x.op === "set" && !x.existed && x.v?.t === "none";
+          // (Looked for among the few writes one line makes; a batch of thousands is not searched pair by pair.)
+          const empty = (x: Mut) => b.muts.length <= 64 && x.op === "set" && !x.existed && x.v?.t === "none";
           const same = (x: Mut) => x.oid === m.oid && x.op === "set" && x.key !== undefined && m.key !== undefined && keyId(x.key) === keyId(m.key);
           if (empty(m) && b.muts.some((x) => x.seq > m.seq && same(x))) continue;
           const first = b.muts.find((x) => x.seq < m.seq && same(x) && empty(x));
@@ -1860,11 +1978,11 @@ function classify(
   for (const x of libraryOps) ops.push(x);
 
   // ---- compares and reads
-  const comparedAt = new Map<number, OpTarget[]>();
+  const comparedAt = new Map<number, Set<string>>();
   for (const c of compares) {
     const stop = c.lineSeq ?? c.seq;
-    const targets = comparedAt.get(stop) ?? [];
-    targets.push(...c.targets);
+    const targets = comparedAt.get(stop) ?? new Set<string>();
+    for (const t of c.targets) targets.add(targetId(t));
     comparedAt.set(stop, targets);
     const verdict = !c.partial && c.values && c.hit !== undefined ? ` · ${c.values} · ${c.hit ? "match" : "differ"}` : "";
     const lead = c.confirmed === false ? `operands of ${c.text}` : `branch outcome agrees with ${c.text}`;
@@ -1872,10 +1990,9 @@ function classify(
       decision: c.narration || !(c.values && c.hit !== undefined) ? undefined : { expression: c.text, operands: c.values, outcome: c.hit, confirmed: c.confirmed === true, effect: c.effect },
       why: c.narration ?? (c.partial ? `branch on ${c.text}: one operand is not a local of the traced frame, so only the data side was evaluated` : `${lead} evaluated on replayed state${verdict}`) });
   }
-  const sameEnd = (a: OpTarget, b: OpTarget) => a.oid === b.oid && a.path?.length === b.path?.length && (a.path ?? []).every((v, i) => v === b.path?.[i]);
   for (const r of reads) {
     // A comparison on this line already names these operands. A separate read would only flash one side.
-    const covered = !r.narration && r.targets.length > 0 && r.targets.every((t) => comparedAt.get(r.seq)?.some((u) => sameEnd(u, t)));
+    const covered = !r.narration && r.targets.length > 0 && r.targets.every((t) => comparedAt.get(r.seq)?.has(targetId(t)));
     if (covered) continue;
     ops.push({ op: "read", p: "inferred", basis: "reconstructed", confidence: r.conditional ? 0.6 : 0.8, evidence: [r.seq], targets: r.targets, seq: r.seq, fr: r.fr, fid: r.fid, line: r.line,
       why: r.narration ?? (r.conditional ? "a subscript on this executed line (short-circuit or conditional: may not have been evaluated)" : "a subscript loaded on this executed line") });
@@ -1895,13 +2012,14 @@ function classify(
     if (e.k === "var.set" && isRef(e.v)) namedContainers.add(e.v.oid);
     else if (e.k === "frame.enter") for (const a of e.args ?? []) if (isRef(a.v)) namedContainers.add(a.v.oid);
   }
+  const drawnElsewhere = new Set([...graphOids, ...matrixOids]);
   for (const o of objs.values()) {
     if (nativeSet.has(o.oid)) {
       if (mutsBy.has(o.oid) || readOids.has(o.oid)) sets.push(o.oid);
       continue;
     }
     const heapArray = role.get(o.oid) === "heap" && (readOids.has(o.oid) || (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set"));
-    if ((role.has(o.oid) && !heapArray) || rowOf.has(o.oid) || childLists.has(o.oid) || graphOids.includes(o.oid) || matrixOids.includes(o.oid) || treeDicts.includes(o.oid) || treeEdgeContainers.has(o.oid)) continue;
+    if ((role.has(o.oid) && !heapArray) || rowOf.has(o.oid) || childLists.has(o.oid) || drawnElsewhere.has(o.oid) || treeEdgeContainers.has(o.oid)) continue;
     const touched = mutsBy.has(o.oid) || readOids.has(o.oid);
     // A list of objects is a sequence even when its cells are references.
     // Scalar lists still require a read or a write; a named list of refs is
@@ -1923,6 +2041,46 @@ function classify(
 }
 
 /** Neighbour id, or the two numbers of a recorded pair. Not a name lookup. */
+/**
+ * The lines that ran, and the whole body of each loop among them. A loop over an empty row runs its
+ * header only, and what the program does with a neighbour does not depend on whether this input had one.
+ */
+function withLoopBodies(lines: string[], ran: ReadonlySet<number>, lang: string | undefined): Set<number> {
+  const out = new Set(ran);
+  const python = lang === undefined || lang === "python";
+  let done = -1; // the last line already taken in as part of a body
+  for (const i of [...ran].sort((a, b) => a - b)) {
+    if (i <= done || !/^\s*(?:\}\s*)?(?:async\s+)?(?:for|while)\b/.test(lines[i])) continue;
+    const indent = lines[i].search(/\S/);
+    let depth = 0, opened = false;
+    for (let j = i; j < lines.length; j++) {
+      if (python) {
+        if (j > i && lines[j].trim() && lines[j].search(/\S/) <= indent) break;
+      } else {
+        for (const c of lines[j]) if (c === "{") { depth++; opened = true; } else if (c === "}") depth--;
+        // Without braces the body is the one statement on the header's line or the next.
+        if (opened ? depth <= 0 : j > i && /;\s*$/.test(lines[j])) { out.add(j); done = j; break; }
+      }
+      out.add(j);
+      done = j;
+    }
+  }
+  return out;
+}
+
+/** Every neighbour is a key that lists this one back, and some link joins two different keys. */
+function mutualLinks(o: ObjState, nbrs: string[][]): boolean {
+  const rows = new Map(o.entries.map(([k], i) => [valueKey(k), new Set(nbrs[i])]));
+  let other = false;
+  for (const [from, row] of rows) {
+    for (const to of row) {
+      if (!rows.get(to)?.has(from)) return false;
+      other ||= to !== from;
+    }
+  }
+  return other;
+}
+
 function pairEnds(v: Value, objs: Map<number, ObjState>): number[] | null {
   if (v.t === "int") { const n = num(v); return n === null ? null : [n]; }
   if (v.t === "str") {

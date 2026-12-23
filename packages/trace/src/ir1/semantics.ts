@@ -31,6 +31,8 @@ import { Engine, type EngineStep } from "./engine/engine";
 import type { StepNote } from "./engine/note";
 import { discoverCursors, discoverWindows } from "./cursors";
 import { outline, type Card } from "./engine/outline";
+import { checkEvents } from "./validate";
+export { checkEvents };
 
 export type StepProvenance = "observed" | "reconstructed" | "inferred";
 export type SceneKind = "array" | "graph" | "structures" | "generic";
@@ -205,6 +207,8 @@ export interface Analysis {
   engine?: { panels: { id: string; kind: string; title: string; caption?: string }[]; width: number; height: number; steps: number };
   /** structure scene only: recognised ops not turned into steps because of the step cap */
   omitted?: number;
+  /** What the drawing leaves out because the recording asks for more work than analysis does. */
+  limits?: string[];
   /** The steps grouped into calls and loop passes, for Overview playback. */
   outline?: Card[];
   /** Set when `steps` is one page of a longer plan: `first` steps come before it. */
@@ -471,13 +475,18 @@ export interface AnalyseOptions {
 }
 
 export function analyse(stream: IrStream, opts: AnalyseOptions = {}): Analysis {
+  checkEvents(stream);
   let rec: Recognition | null = null;
+  let limits: string[] | undefined;
   try {
     rec = recognize(stream);
+    limits = rec.limits;
   } catch {
     rec = null; // recognition is optional; the evidence scenes never depend on it
+    limits = ["Structures in this recording could not be recognised, so only its variables and events are shown."];
   }
   const a = analyseScenes(stream, rec, opts);
+  if (limits?.length) a.limits = limits;
   terminalSteps(stream, a.steps, a.page?.first ? a.steps[0]?.seq : undefined);
   assignProvenance(stream, a.steps);
   // Cards are made of the steps as shown, so the ones added above for a gap or a failure are among them.

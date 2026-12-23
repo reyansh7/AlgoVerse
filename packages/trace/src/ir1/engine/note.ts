@@ -2,7 +2,7 @@
  * What a step changed, read from replayed frames. Names are captions of
  * recorded bindings. Nothing here is inferred from an algorithm's name.
  */
-import { running, type FrameState, type State } from "../replay";
+import { boundNames, running, type FrameState, type State } from "../replay";
 import type { Value } from "../types";
 import { refOid, short } from "./layout";
 
@@ -76,7 +76,7 @@ export function snapLive(state: State): LiveFrame | undefined {
   const f = frame(state);
   if (!f) return undefined;
   const binds = new Map<string, LiveBind>();
-  for (const [bound, v] of Object.entries(f.locals)) {
+  for (const [bound, v] of boundNames(f)) {
     if (bound === "self") continue;
     binds.set(bound, { text: shown(state, v), oid: refOid(v), len: lengthOf(state, v) });
   }

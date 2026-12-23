@@ -11,7 +11,7 @@ const ID = String.raw`[A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*|\[\d\])*`;
 /** A member of a record that names its far end: `e.first`, `e[0]`, `e.to`. */
 const END = String.raw`(?:\.(?:first|to|node)\b|\[0\])`;
 const PUSH = "append|add|push|push_back|emplace_back|emplace|offer|appendleft|addLast|addFirst";
-const TAKE = "pop|popleft|poll|remove|removeFirst|removeLast|front|top|pop_front|pop_back";
+const TAKE = "pop|popleft|poll|remove|removeFirst|removeLast|front|back|top|peek|peekFirst|peekLast|getFirst|getLast|pop_front|pop_back";
 
 const literal = (text: string) => text.replace(/[.[\]()*+?^$\\|{}]/g, "\\$&");
 
@@ -219,28 +219,49 @@ function row(names: string): string {
   return String.raw`(?<![\w$])(?:(?:self|this)\s*(?:\.|->)\s*)?(?:${names})\s*(?:${INDEX}|(?:\.|->)\s*(?:get|at|getOrDefault)\s*\((?:[^()]|\([^()]*\))*\))`;
 }
 
+/** Where the pattern for `v = min(adj[u])` sits among those of `exchanged`. */
+const TAKING = 2;
+
 /** Names a row's values are read into (`read`), or written from (`all` holds both). */
 function exchanged(names: Set<string>, lines: string[]): { all: Set<string>; read: Set<string> } {
   const found = new Set<string>(), read = new Set<string>();
   const rows = new Set<string>(); // aliases of one row
   const listed = listing(names);
+  const alias_ = new RegExp(String.raw`([A-Za-z_]\w*)\s*=\s*&?\s*${row(listed)}\s*;?\s*$`);
+  const bound_ = new RegExp(String.raw`\bfor\s+\(?\s*[A-Za-z_]\w*\s*,\s*([A-Za-z_]\w*)\s*\)?\s+in\s+(?:${listed})\s*\.\s*items\b|\bfor\s*\([^;:]{0,60}?\[\s*\w+\s*,\s*(\w+)\s*\]\s*:\s*(?:${listed})\s*\)`);
   for (const line of lines) {
-    const alias = new RegExp(String.raw`([A-Za-z_]\w*)\s*=\s*&?\s*${row(listed)}\s*;?\s*$`).exec(line);
+    const alias = alias_.exec(line);
     if (alias) rows.add(alias[1]);
+    // `for u, nbrs in graph.items()` and `for (auto& [u, nbrs] : adj)` bind a whole row too.
+    const bound = line.includes("for") && bound_.exec(line);
+    if (bound) rows.add(bound[1] ?? bound[2]);
   }
-  const source = rows.size ? `(?:${row(listed)}|(?<![\\w$.])(?:${oneOf(rows)})(?![\\w$]))` : row(listed);
+  // `it = adj.find(u)` holds the row as `it->second`.
+  const found_ = new RegExp(String.raw`([A-Za-z_]\w*)\s*=\s*(?:${listed})\s*(?:\.|->)\s*find\s*\(`, "g");
+  const held = some(lines.flatMap((line) => (line.includes("find") ? [...line.matchAll(found_)].map((m) => m[1]) : [])), MAX_SIDE);
+  const spelt = [
+    row(listed),
+    ...(rows.size ? [String.raw`(?<![\w$.])(?:${oneOf(rows)})(?![\w$])`] : []),
+    ...(held.length ? [String.raw`(?<![\w$.])(?:${oneOf(held)})\s*(?:->|\.)\s*second(?![\w$])`] : []),
+  ];
+  const source = spelt.length > 1 ? `(?:${spelt.join("|")})` : spelt[0];
   const patterns = [
     // for v in adj[u] / for v, w in sorted(adj[u])
     String.raw`\bfor\s+\(?\s*([A-Za-z_]\w*)\b[^:=]*?\bin\s+(?:(?:sorted|reversed|list)\s*\(\s*)?${source}`,
     // for (auto [v, w] : adj[u]) / for (int[] e : graph.get(u))
     String.raw`\bfor\s*\([^;:]{0,120}?(?:\[\s*([A-Za-z_]\w*)(?!\w)[^\]]{0,120}\]|\b([A-Za-z_]\w*))\s*:\s*${source}`,
+    // v = min(adj[u]) / v = adj[u].pop()
+    String.raw`\b([A-Za-z_]\w*)\s*=\s*(?:(?:min|max|heapq\.heappop|heappop)\s*\(\s*${source}\s*[),]|${source}\s*(?:\.|->)\s*(?:${TAKE})\b)`,
     // v = adj[u][i]
     String.raw`\b([A-Za-z_]\w*)\s*=\s*${source}\s*(?:${INDEX}|(?:\.|->)\s*(?:get|at)\s*\([^()]*\))`,
     // adj[a].append(b) / adj[a].push_back({b, w}) / graph.get(a).add(new int[]{b, w})
     String.raw`${row(listed)}\s*(?:\.|->)\s*(?:append|add|push|push_back|emplace_back|emplace)\s*\(\s*(?:new\s+[\w\[\]<>]+\s*)?[\(\[\{]?\s*(${ID})`,
   ].map((p) => new RegExp(p, "g"));
+  // The pattern for a value taken out is read only on a line with a word that takes one out.
+  const takes = new RegExp(String.raw`\b(?:min|max|heappop|${TAKE})\b`);
   for (const line of lines) {
     for (const [i, pattern] of patterns.entries()) {
+      if (i === TAKING && !takes.test(line)) continue;
       for (const m of line.matchAll(pattern)) {
         const name = m.slice(1).find(Boolean);
         if (!name) continue;
@@ -304,7 +325,7 @@ function takenAs(list: string, text: string, followed: Set<string>): string[] {
   if (followed.has(list) || followed.size >= MAX_SIDE) return [];
   followed.add(list);
   const out: string[] = [];
-  const taken = String.raw`([\w ,\[\]<>*&()]{1,80})=[^=\n;]{0,120}?(?:(?<![\w$])${list}\s*(?:\.|->)\s*(?:${TAKE})\b|\bheappop\s*\(\s*${list}\b)`;
+  const taken = String.raw`([\w ,\[\]<>*&()]{1,80})=[^=\n;]{0,120}?(?:(?<![\w$])${list}\s*(?:\.|->)\s*(?:${TAKE})\b|\bheappop\s*\(\s*${list}\b|(?<![\w$])${list}\s*\[\s*-?[01]\s*\])`;
   const walked = String.raw`\bfor\s+\(?([\w ,()]{1,80}?)\)?\s+in\s+(?:(?:sorted|reversed|list)\s*\(\s*)?${list}(?![\w$.\[])|\bfor\s*\(([^;:\n]{0,80}):\s*${list}(?![\w$.\[])`;
   for (const m of text.matchAll(new RegExp(`${taken}|${walked}`, "g"))) out.push(...named(m[1] ?? m[2] ?? m[3]));
   // nxt, filled here, walked as `frontier` after `frontier = nxt`
@@ -343,7 +364,7 @@ function pickedWith(listed: string, lines: string[]): Map<string, Set<string>> {
 function leadsBack(values: Iterable<string>, names: Set<string>, listed: string, program: Program): boolean {
   const { text, calls: own } = program;
   const indexers = new Set<string>();
-  const picks = new RegExp(String.raw`(?<![\w$])(?:${listed})\s*(?:\[\s*([A-Za-z_]\w*)${END}?\s*\]|(?:\.|->)\s*(?:get|at|getOrDefault|computeIfAbsent|setdefault)\s*\(\s*([A-Za-z_]\w*)${END}?\s*[),])`, "g");
+  const picks = new RegExp(String.raw`(?<![\w$])(?:${listed})\s*(?:\[\s*([A-Za-z_]\w*)${END}?\s*\]|(?:\.|->)\s*(?:get|at|find|getOrDefault|computeIfAbsent|setdefault)\s*\(\s*([A-Za-z_]\w*)${END}?\s*[),])`, "g");
   for (const m of text.matchAll(picks)) indexers.add(m[1] ?? m[2]);
   // A loop header's `for v in` is where a value comes from, not a use of it.
   const plain = text.replace(/\bfor\s+[\w, ()]+\s+in\b/g, "for");
@@ -381,7 +402,7 @@ function leadsBack(values: Iterable<string>, names: Set<string>, listed: string,
       if (at >= 0) next.push(program.parameters(f)[at] ?? "");
     }
     for (const list of putOn(value, text)) next.push(...takenAs(list, text, followed));
-    for (const m of text.matchAll(new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}(?:\[\d\]|${END})?(?![\w\[.(])`, "g"))) { next.push(m[1]); if (keys) from.set(m[1], keys); }
+    for (const m of text.matchAll(new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}(?:\[\d\]|${END})?(?![\w\[.(])`, "g"))) { if (altered(m[1], text)) continue; next.push(m[1]); if (keys) from.set(m[1], keys); }
     for (const name of next) if (name && !seen.has(name) && seen.size < MAX_VALUES) { seen.add(name); queue.push(name); }
   }
   return false;
@@ -393,7 +414,10 @@ function builtFromPairs(listed: string, lines: string[], text: string): boolean 
   const picked = new RegExp(String.raw`(?:\[\s*(${ID})\s*\]|(?:\.|->)\s*get\s*\(\s*(${ID})\s*\))\s*(?:\.|->)\s*(?:${PUSH})`);
   /** `e[0]` or `e.first`: the record and which of its fields. */
   const field = (end: string) => /^(.+?)(\[\d\]|(?:\.|->)(?:first|second))$/.exec(end);
+  /** `adj[a].append(b)` seen, as `a b`. */
+  const appends = new Set<string>();
   const tried = new Set<string>();
+  const weighted = new RegExp(String.raw`(?:\.|->)\s*(?:${PUSH})\s*\(\s*(?:new\s+[\w\[\]<>]+\s*)?[\(\[\{]\s*${ID}\s*,`);
   /** Rows filled from two fields of one record, as `record, field that picks the row, field put in it`. */
   const fields = new Set<string>();
   for (const line of lines) {
@@ -402,12 +426,18 @@ function builtFromPairs(listed: string, lines: string[], text: string): boolean 
       if (!index) continue;
       const at = index[1] ?? index[2];
       const x = field(at), y = field(m[1]);
+      // Linked both ways, two names are the two ends of an edge. One way, it reads the same as
+      // grouping amounts by a key, and nothing here takes a value out again to tell them apart.
       if (x && y && x[1] === y[1] && x[2] !== y[2]) {
-        // Linked both ways, the fields are two ends. One way, it reads the same as grouping amounts by a key.
         if (fields.has(`${x[1]} ${y[2]} ${x[2]}`)) return true;
         if (fields.size < MAX_VALUES) fields.add(`${x[1]} ${x[2]} ${y[2]}`);
         continue;
       }
+      if (appends.has(`${m[1]} ${at}`)) return true;
+      if (appends.size < MAX_VALUES) appends.add(`${at} ${m[1]}`);
+      // One way only, a bare value put under a key is also how values are grouped. It is a far end when
+      // it also picks an entry of a table (`indegree[v] += 1`), or goes in with something, `(v, w)`.
+      if (!weighted.test(line) && !new RegExp(String.raw`(?<![\w$.])(?!(?:${listed})(?![\w$]))[A-Za-z_]\w*\s*\[\s*${literal(m[1])}\s*\]`).test(text)) continue;
       const pair = String.raw`(?<![\w$])${literal(at)}\s*,\s*${literal(m[1])}(?![\w$])|(?<![\w$])${literal(m[1])}\s*,\s*${literal(at)}(?![\w$])`;
       if (tried.size >= MAX_SIDE || tried.has(pair)) continue;
       tried.add(pair);
@@ -415,6 +445,26 @@ function builtFromPairs(listed: string, lines: string[], text: string): boolean 
     }
   }
   return false;
+}
+
+/** A copy that is then sorted or rewritten in place (`key = w; sort(key.begin(), …)`) is another value. */
+function altered(name: string, text: string): boolean {
+  const n = literal(name);
+  return new RegExp(String.raw`\b(?:sort|reverse|shuffle)\s*\(\s*${n}\b|(?<![\w$.])${n}\s*(?:\.\s*(?:sort|reverse)\s*\(|\[[^\]\n]*\]\s*=(?!=))`).test(text);
+}
+
+/** Whether the only thing that makes these rows neighbour lists is how they are built: nothing is read out. */
+export const rowsAreOnlyBuilt: Question = (names, program) => program.once(onlyBuilt, names);
+function onlyBuilt(names: Set<string>, { lines, text }: Program): boolean {
+  const listed = listing(names);
+  return !!listed && !exchanged(names, lines).read.size && builtFromPairs(listed, lines, text);
+}
+
+/** Whether the source anywhere picks a row of the lists called `names`, to read or to write it. */
+export const rowsArePicked: Question = (names, program) => program.once(picked, names);
+function picked(names: Set<string>, { defined }: Program): boolean {
+  const listed = listing(names);
+  return !!listed && new RegExp(String.raw`${row(listed)}|(?<![\w$])(?:${listed})\s*(?:\.|->)\s*find\s*\(`).test(defined);
 }
 
 /** Whether the program uses a value exchanged with a row of the lists called `names` as a vertex. */
@@ -433,7 +483,7 @@ function neighbours(names: Set<string>, program: Program): boolean {
   if (!read.size && builtFromPairs(listed, lines, text)) return true;
   for (const value of some(values, MAX_VALUES)) {
     const alias = new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}${END}?(?![\w\[.(])`, "g");
-    for (const m of text.matchAll(alias)) values.add(m[1]);
+    for (const m of text.matchAll(alias)) if (!altered(m[1], text)) values.add(m[1]);
   }
   return leadsBack(values, names, listed, program);
 }
