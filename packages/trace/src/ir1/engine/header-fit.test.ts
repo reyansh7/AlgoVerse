@@ -28,3 +28,10 @@ test("a count of what is out of view is shortened, not dropped", () => {
     assert.match(fitHeader("Graph · adj", "14 of 40 vertices, around the active one", w).note ?? "", /14\/40|14 of 40/, `${w}px`);
   }
 });
+
+test("when a title is too long, the variable's name outlasts the kind of structure", () => {
+  for (const w of [110, 150, 200]) {
+    const fit = fitHeader("References · tcnt", "20 items, 5 in view around the active one", w);
+    assert.ok(fit.title.endsWith("tcnt"), `${w}px: ${fit.title}`);
+  }
+});

@@ -55,6 +55,14 @@ const cut = (text: string, room: number, px: number) => {
   return text.length <= n ? text : `${text.slice(0, Math.max(1, n - 1))}…`;
 };
 
+/** A panel's title in `room`: the kind of structure gives way before the variable's name does. */
+const cutTitle = (title: string, room: number) => {
+  const at = title.indexOf(" · ");
+  if (title.length * TITLE_PX <= room || at < 0) return cut(title, room, TITLE_PX);
+  const name = title.slice(at), left = room - name.length * TITLE_PX;
+  return left >= 4 * TITLE_PX ? cut(title.slice(0, at), left, TITLE_PX) + name : cut(title.slice(at + 3), room, TITLE_PX);
+};
+
 /** The same count, said shortly: what is out of view stays stated in a narrow panel. */
 const brief = (note: string) => {
   const items = /^(\d+) items, (\d+) in view/.exec(note);
@@ -69,13 +77,13 @@ const brief = (note: string) => {
  * neither runs into the other or past the panel.
  */
 export function fitHeader(title: string, note: string | undefined, width: number): { title: string; note?: string } {
-  if (!note) return { title: cut(title, width, TITLE_PX) };
+  if (!note) return { title: cutTitle(title, width) };
   if (title.length * TITLE_PX + 12 + note.length * NOTE_PX <= width) return { title, note };
   const short = brief(note);
   // The title keeps at least 45% of the line; a note takes what the title leaves, and no less than the rest.
   const forNote = width - 12 - Math.min(title.length * TITLE_PX, width * 0.45);
   const shown = note.length * NOTE_PX <= forNote ? note : short.length * NOTE_PX <= forNote ? short : forNote >= 5 * NOTE_PX ? cut(short, forNote, NOTE_PX) : undefined;
-  return shown ? { title: cut(title, width - 12 - shown.length * NOTE_PX, TITLE_PX), note: shown } : { title: cut(title, width, TITLE_PX) };
+  return shown ? { title: cutTitle(title, width - 12 - shown.length * NOTE_PX), note: shown } : { title: cutTitle(title, width) };
 }
 
 export interface Scene {
