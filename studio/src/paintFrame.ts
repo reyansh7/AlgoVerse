@@ -41,7 +41,7 @@ export interface PaintPalette {
 export const DEFAULT_PALETTE: PaintPalette = {
   text: "#e8edf4", muted: "#7f8b9b", faint: "#7f8b9b", idle: "#7c88f2", active: "#3ee0c5",
   hl: "rgba(62, 224, 197, 0.1)", nodeIdle: "#1a2230", visited: "#3d5470", visitedStroke: "#8fb0d4",
-  frontier: "#7c88f2", onFrontier: "#f4f6ff", path: "#f5b85a", edge: "#263041", line: "#273140",
+  frontier: "#7c88f2", onFrontier: "#0a0e13", path: "#f5b85a", edge: "#263041", line: "#273140",
   panel2: "#121821", onActive: "#0a0e13", mono: "monospace", font: "sans-serif",
   err: "#ff6b6b",
 };

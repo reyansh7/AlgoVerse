@@ -15,15 +15,16 @@
   --faint: #7f8b9b;
   --idle: #7c88f2;
   --active: #3ee0c5;
+  --active-text: #3ee0c5; /* the accent as text on a lane */
   --settled: #3f4c60;
-  --settled-text: #9fb0c6;
+  --settled-text: #b4c2d6;
   --hl: rgba(62, 224, 197, 0.1);
   --hl-edge: #3ee0c5;
   --node-idle: #1a2230;
   --node-frontier: #7c88f2;
   --node-visited: #3d5470;
   --node-visited-stroke: #8fb0d4;
-  --on-frontier: #f4f6ff;
+  --on-frontier: #0a0e13;
   --node-current: #3ee0c5;
   --node-path: #f5b85a;
   --edge: #263041;
@@ -48,6 +49,7 @@
   --faint: #5f6b7b;
   --idle: #5b67e6;
   --active: #0fa58c;
+  --active-text: #0a7564;
   --settled: #c5cedb;
   --settled-text: #435064;
   --hl: rgba(15, 165, 140, 0.1);
@@ -367,7 +369,7 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 
 /* failures and gaps */
 :root[data-theme="dark"] { --err: #ff6b6b; --err-bg: rgba(255, 107, 107, 0.12); --warn: #f5b85a; }
-:root[data-theme="light"] { --err: #d92d20; --err-bg: rgba(217, 45, 32, 0.08); --warn: #b5600b; }
+:root[data-theme="light"] { --err: #c4261a; --err-bg: rgba(196, 38, 26, 0.08); --warn: #b5600b; }
 .code-line.on.err { background: var(--err-bg); border-left-color: var(--err); }
 .code-line.on.err .ln { color: var(--err); }
 .sentence.err { color: var(--err); }
@@ -479,7 +481,6 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .engine-stack > svg { width: 100%; height: auto; min-height: 120px; max-height: 280px; flex: none; }
 .engine-empty { margin: auto; padding: 24px; text-align: center; color: var(--muted); font-size: 14px; }
 .engine-stage { --on-active: #0a0e13; }
-:root[data-theme="light"] .engine-stage { --on-active: #ffffff; }
 .engine-stage .m-card { fill: color-mix(in srgb, var(--panel-2) 78%, transparent); stroke: var(--line); stroke-width: 1; }
 .engine-stage .m-title { fill: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; }
 .engine-stage .m-note { fill: var(--faint); font-size: 12px; }
@@ -490,7 +491,7 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .engine-stage .m.r-swap rect, .engine-stage .m.r-swap circle, .engine-stage .m.r-write rect, .engine-stage .m.r-write circle,
 .engine-stage .m.r-visit rect, .engine-stage .m.r-visit circle, .engine-stage .m.r-current rect, .engine-stage .m.r-current circle { fill: var(--active); stroke: var(--active); stroke-width: 2.4; }
 .engine-stage .m.r-swap text, .engine-stage .m.r-write text, .engine-stage .m.r-visit text, .engine-stage .m.r-current text { fill: var(--on-active); }
-.engine-stage .m-bar.r-swap text, .engine-stage .m-bar.r-write text { fill: var(--active); }
+.engine-stage .m-bar.r-swap text, .engine-stage .m-bar.r-write text { fill: var(--active-text); }
 .engine-stage .m.r-compare rect, .engine-stage .m.r-compare circle { fill: var(--hl); stroke: var(--active); stroke-width: 2.4; }
 .engine-stage .m.r-match rect, .engine-stage .m.r-match circle { fill: color-mix(in srgb, var(--active) 28%, var(--panel)); stroke: var(--active); stroke-width: 2.6; }
 .engine-stage .m.r-differ rect, .engine-stage .m.r-differ circle { fill: var(--err-bg); stroke: var(--err); stroke-width: 2.6; }
