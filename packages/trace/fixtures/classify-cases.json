@@ -1,0 +1,57 @@
+[
+  {
+    "name": "empty",
+    "text": "",
+    "kind": "empty"
+  },
+  {
+    "name": "blank lines only",
+    "text": "  \n\n ",
+    "kind": "empty"
+  },
+  {
+    "name": "a v0 document",
+    "text": "{\"version\": \"0.3\", \"events\": []}",
+    "kind": "v0"
+  },
+  {
+    "name": "a pretty-printed v0 document after a byte order mark",
+    "text": "\ufeff{\n  \"version\": \"0.1\",\n  \"events\": [1]\n}\n",
+    "kind": "v0"
+  },
+  {
+    "name": "an IR v1 stream",
+    "text": "{\"seq\":0,\"k\":\"session\",\"version\":\"1.0\"}\n{\"seq\":1,\"k\":\"session.end\"}\n",
+    "kind": "ir1"
+  },
+  {
+    "name": "a single IR v1 header line",
+    "text": "{\"seq\":0,\"k\":\"session\",\"version\":\"1.0\"}",
+    "kind": "ir1"
+  },
+  {
+    "name": "version 1 is not v0",
+    "text": "{\"version\": \"1.0\", \"events\": []}",
+    "kind": "ir1"
+  },
+  {
+    "name": "v0 needs an events list",
+    "text": "{\"version\": \"0.3\", \"events\": {}}",
+    "kind": "ir1"
+  },
+  {
+    "name": "a JSON array is not a document",
+    "text": "[{\"version\": \"0.3\", \"events\": []}]",
+    "kind": "ir1"
+  },
+  {
+    "name": "NaN is not JSON",
+    "text": "{\"version\": \"0.3\", \"events\": [NaN]}",
+    "kind": "ir1"
+  },
+  {
+    "name": "a version with non-ASCII digits",
+    "text": "{\"version\": \"0.\u0663\", \"events\": []}",
+    "kind": "ir1"
+  }
+]

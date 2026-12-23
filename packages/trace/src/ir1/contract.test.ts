@@ -6,13 +6,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const types = read("./types.ts");
 const docs = read("../../../../docs/architecture/ir-v1/ir-v1.ts");
-const schema = JSON.parse(read("../../../../docs/architecture/ir-v1/avtrace-v1.schema.json")) as { $defs: Record<string, Def> };
+const schema = JSON.parse(read("../../../../docs/architecture/ir-v1/avtrace-v1.schema.json")) as Def & { $defs: Record<string, Def> };
 
-interface Def { enum?: string[]; const?: unknown; oneOf?: Def[]; properties?: Record<string, Def> }
+interface Def { enum?: string[]; const?: unknown; oneOf?: Def[]; required?: string[]; properties?: Record<string, Def> }
 
 /** The declarations, without the file's own heading comment. */
 const body = (source: string) => source.slice(source.indexOf("*/") + 2).trim();
@@ -67,4 +69,50 @@ test("value tags and object kinds match the schema", () => {
   assert.deepEqual([...new Set([...value.matchAll(/t: "(\w+)"/g)].map((m) => m[1]))].sort(), tags.sort());
   assert.deepEqual(unionOf("ObjKind").sort(), [...schema.$defs.TypeRef.properties!.kind.enum!].sort());
   assert.deepEqual(unionOf(`Exclude<ObjKind, "str" | "bytes">`).sort(), [...schema.$defs.Snapshot.properties!.kind.enum!].sort());
+});
+
+/* Field by field, read through the compiler so intersections and unions are resolved. */
+const typesFile = fileURLToPath(new URL("./types.ts", import.meta.url));
+const program = ts.createProgram([typesFile], { strict: true, noEmit: true, target: ts.ScriptTarget.ES2022 });
+const checker = program.getTypeChecker();
+const exported = new Map(checker.getExportsOfModule(checker.getSymbolAtLocation(program.getSourceFile(typesFile)!)!).map((e) => [e.name, e]));
+const typeNamed = (name: string) => checker.getDeclaredTypeOfSymbol(exported.get(name)!);
+
+/** name -> required, for one object type. */
+const fieldsOf = (type: ts.Type) =>
+  new Map(checker.getPropertiesOfType(type).map((f) => [f.name, !(f.flags & ts.SymbolFlags.Optional)]));
+const literal = (type: ts.Type, field: string): string[] => {
+  const symbol = checker.getPropertyOfType(type, field)!;
+  const of = checker.getTypeOfSymbol(symbol);
+  return (of.isUnion() ? of.types : [of]).flatMap((t) => (t.isStringLiteral() ? [t.value] : []));
+};
+const shape = (fields: Map<string, boolean>) => [...fields].map(([n, required]) => (required ? n : `${n}?`)).sort();
+const schemaShape = (defs: Def[]) => {
+  const required = new Set(defs.flatMap((d) => d.required ?? []));
+  return shape(new Map(defs.flatMap((d) => Object.keys(d.properties ?? {})).map((n) => [n, required.has(n)])));
+};
+
+test("every field of every event, and whether it is required, matches the schema", () => {
+  const union = typeNamed("IrEvent");
+  assert.ok(union.isUnion());
+  const drift: Record<string, { types: string[]; schema: string[] }> = {};
+  const seen = new Set<string>();
+  for (const member of union.types) {
+    for (const kind of literal(member, "k")) {
+      const def = events.find(([, d]) => d.properties!.k.const === kind)?.[1];
+      if (!def) continue; // the x- extension shape has no fixed fields
+      seen.add(kind);
+      const inTypes = shape(fieldsOf(member));
+      const inSchema = schemaShape([schema, def]);
+      if (inTypes.join() !== inSchema.join()) drift[kind] = { types: inTypes.filter((f) => !inSchema.includes(f)), schema: inSchema.filter((f) => !inTypes.includes(f)) };
+    }
+  }
+  assert.equal(seen.size, events.length, "every schema event was compared");
+  assert.deepEqual(drift, {});
+});
+
+test("the shared record types have the schema's fields", () => {
+  for (const name of ["Loc", "TypeRef", "Snapshot", "FnRef", "NamedValue", "ExcRef"]) {
+    assert.deepEqual(shape(fieldsOf(typeNamed(name))), schemaShape([schema.$defs[name]]), name);
+  }
 });
