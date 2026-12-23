@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Timeline, frameAt, stepIndexAt, type ArrayFrame, type GraphFrame, type StructureFrame } from "@ir1/scene";
 import type { Step } from "@ir1/semantics";
 import type { Fault } from "@ir1/fault";
@@ -443,6 +443,8 @@ export function App() {
       if (tag === "SELECT" || tag === "TEXTAREA") return;
       if ((e.target as HTMLElement | null)?.isContentEditable) return;
       if (help && e.key !== "Escape" && e.key !== "?") return;
+      // Space on a focused button presses that button.
+      if (e.key === " " && tag === "BUTTON") return;
       if (e.key === " ") {
         e.preventDefault();
         pb.toggle();
@@ -667,10 +669,10 @@ export function App() {
               <div className="stage-tools">
                 <Legend kind={a.scene} sorting={!!a.array?.settledFrom || !!a.array?.sortedAtEnd} panels={a.engine?.panels.map((p) => p.kind) ?? []} />
                 {pb.fps !== null && (
-                  <span className="chip" data-testid="fps" data-median={pb.frame?.median ?? ""} data-p95={pb.frame?.p95 ?? ""} data-frames={pb.frame?.n ?? ""} title={pb.frame ? `median ${pb.frame.median} ms, p95 ${pb.frame.p95} ms over ${pb.frame.n} frames` : "Frames painted per second while the timeline is moving"}>{pb.fps} fps</span>
+                  <span className="chip" hidden={!DIAGNOSTICS} data-testid="fps" data-median={pb.frame?.median ?? ""} data-p95={pb.frame?.p95 ?? ""} data-frames={pb.frame?.n ?? ""} title={pb.frame ? `median ${pb.frame.median} ms, p95 ${pb.frame.p95} ms over ${pb.frame.n} frames` : "Frames painted per second while the timeline is moving"}>{pb.fps} fps</span>
                 )}
                 {a.scene === "structures" && drawn && (
-                  <button className="chip" data-testid="renderer" data-renderer={drawn.r} data-marks={drawn.marks}
+                  <button className="chip" hidden={!DIAGNOSTICS} data-testid="renderer" data-renderer={drawn.r} data-marks={drawn.marks}
                     title={`${drawn.marks.toLocaleString()} marks · ${renderer === "auto" ? "chosen automatically (SVG up to 2,000 marks, Canvas above)" : "forced"} · click to switch`}
                     onClick={() => setRenderer(drawn.r === "svg" ? "canvas" : "svg")}>
                     {drawn.r === "svg" ? "SVG" : "Canvas"}
@@ -885,6 +887,9 @@ function prettyName(n: string): string {
 }
 
 /** One pin per distinct name: the calls of a recursive function each make a panel of the same name. */
+/** Frame rate and renderer are for whoever works on the Studio: `?perf` or `?renderer=` shows them. */
+const DIAGNOSTICS = typeof location !== "undefined" && /[?&](perf|renderer)\b/.test(location.search);
+
 function pinGroups(panels: { id: string; title: string; caption?: string }[]): { label: string; ids: string[] }[] {
   const groups = new Map<string, { label: string; ids: string[] }>();
   for (const p of panels) {
@@ -1050,6 +1055,7 @@ function Code({ text, entryLine, line, fileFid, error, bps, onToggle }: { text?:
   const range = useMemo(() => functionSpan(lines, line ?? entryLine), [lines, line, entryLine]);
   const [a, b] = range;
   const ref = useRef<HTMLDivElement>(null);
+  const [cursor, setCursor] = useState<number | null>(null);
   useEffect(() => {
     const box = ref.current;
     if (!box) return;
@@ -1066,13 +1072,24 @@ function Code({ text, entryLine, line, fileFid, error, bps, onToggle }: { text?:
     return () => cancelAnimationFrame(id);
   }, [line]);
   if (!text) return <div className="code empty-code">Source not available.</div>;
+  // One line number is in the tab order; arrow keys move among the rest.
+  const tabLine = Math.min(b, Math.max(a, cursor ?? line ?? a));
+  const onLineKey = (e: ReactKeyboardEvent, no: number) => {
+    const to = e.key === "ArrowUp" ? no - 1 : e.key === "ArrowDown" ? no + 1 : e.key === "Home" ? a : e.key === "End" ? b : null;
+    if (to === null) return;
+    e.preventDefault();
+    e.stopPropagation(); // Home and End otherwise move the recording
+    const next = Math.min(b, Math.max(a, to));
+    setCursor(next);
+    ref.current?.querySelector<HTMLButtonElement>(`[data-line="${next}"] .ln`)?.focus();
+  };
   return (
     <div className={`code${b - a + 1 > 30 ? " dense" : ""}`} ref={ref} data-fid={fileFid}>
       {lines.slice(a - 1, b).map((l, q) => {
         const no = a + q;
         return (
           <div key={no} className={`code-line ${no === line ? (error ? "on err" : "on") : ""}${bps.has(no) ? " bp" : ""}`} data-line={no}>
-            <button type="button" className="ln" tabIndex={-1} aria-pressed={bps.has(no)} aria-label={`Breakpoint on line ${no}`} onClick={() => onToggle(no)}>{no}</button>
+            <button type="button" className="ln" tabIndex={no === tabLine ? 0 : -1} aria-pressed={bps.has(no)} aria-label={`Breakpoint on line ${no}`} title="Toggle breakpoint (up and down arrows move between lines)" onFocus={() => setCursor(no)} onKeyDown={(e) => onLineKey(e, no)} onClick={() => onToggle(no)}>{no}</button>
             <span className="src">{highlight(l)}</span>
           </div>
         );

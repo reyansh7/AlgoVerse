@@ -528,6 +528,7 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .engine-stage g.m.r-muted { opacity: 0.38; }
 .engine-stage text.m.r-current { fill: var(--active); font-weight: 600; }
 .stage-tools { display: flex; align-items: center; gap: 14px; }
+.stage-tools [hidden] { display: none; }
 .chip { font: 600 11px var(--font); letter-spacing: 0.06em; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
 .chip:hover { color: var(--text); border-color: var(--line-2); }
 .sw-compare { background: transparent !important; border: 2px solid var(--active); }
