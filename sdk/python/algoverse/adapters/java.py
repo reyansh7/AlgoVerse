@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from algoverse.diagnostics import format_location
+from algoverse.notice import notice as _stderr
 
 from .cxx_budget import Limits
 from .processes import kill_tree, spawn
@@ -50,13 +51,6 @@ def find_java() -> str | None:
 
 def runtime_java_trace() -> Path:
     return Path(__file__).resolve().parent / "runtime" / "JavaTrace.java"
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def parse_compile_errors(script: Path, blob: str) -> list[str]:
