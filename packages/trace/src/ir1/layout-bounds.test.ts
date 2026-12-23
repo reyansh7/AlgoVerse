@@ -130,7 +130,7 @@ for (const [file, size] of [["tree-nine-nodes.avtrace", 9], ["tree-fifteen-nodes
     let most = 0;
     for (let i = 0; i < engine.steps.length; i++) {
       const scene = engine.sceneAt(i);
-      const notes = scene.marks.filter((m) => /nodes, around the active one/.test(m.label ?? ""));
+      const notes = scene.marks.filter((m) => /nodes, (around the active one|from the top)/.test(m.label ?? ""));
       assert.deepEqual(notes.map((m) => m.label), [], `step ${i}`);
       const circles = scene.marks.filter((m) => m.kind === "circle" && m.id.startsWith("n:"));
       most = Math.max(most, circles.length);
@@ -156,7 +156,7 @@ for (const [file, size] of [["tree-nine-nodes.avtrace", 9], ["tree-fifteen-nodes
 test("a tree past the drawing cap counts what it left out as nodes of the tree, never as detached", () => {
   const scene = sceneOf("tree-ninety-five-nodes.avtrace", (n) => n - 1);
   const labels = scene.marks.map((m) => m.label ?? "");
-  const window = labels.find((l) => /nodes, around the active one/.test(l));
+  const window = labels.find((l) => /nodes, (around the active one|from the top)/.test(l));
   assert.match(window ?? "", /^\d+ of 95 nodes/, labels.filter((l) => /node/.test(l)).join("; "));
   assert.deepEqual(labels.filter((l) => /detached/.test(l)), []);
 });

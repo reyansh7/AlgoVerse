@@ -36,7 +36,7 @@ import type { IndexTree } from "../index-tree";
 import { absorb, finishNote, snapLive, type LiveBind, type PendingChange, type StepNote, type StepRead } from "./note";
 import {
   adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, barBottom, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList, layoutIndexTree, emptySlot,
-  intValue, nodeLabel, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, mutualSlots, nodeSlots, packStage, pointerSlots, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
+  intValue, nodeLabel, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, mutualSlots, nodeSlots, packStage, pointerSlots, pointerSpot, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
 /** The object a path of names reaches from a frame; a member may be named without its `this`. */
@@ -131,6 +131,15 @@ export interface EngineOptions {
    * as generic steps instead of structure ops. Not a second planner.
    */
   presentation?: "structure" | "generic";
+}
+
+/** A collapsed structure's chip: its title and count inside the box. The title gives way, never the count. */
+export function chipLabel(title: string, count: number, width: number): string {
+  const room = Math.floor((width - 16) / (13 * 0.6));
+  const tail = ` · ${count}`;
+  if (title.length + tail.length <= room) return title + tail;
+  const keep = room - tail.length - 1;
+  return keep >= 0 ? `${title.slice(0, keep).trimEnd()}…${tail}` : String(count);
 }
 
 const OP_PRIMITIVE: Record<string, Primitive> = {
@@ -2096,7 +2105,7 @@ export class Engine {
       if (box.h <= 40) {
         const o = oid !== undefined ? state.objects.get(oid) : undefined;
         const n = o ? (p.kind === "map" ? o.entries.length : o.items.length) : 0;
-        marks.push({ id: `chip:${p.id}`, kind: "rect", panel: p.id, x: box.x, y: box.y, w: box.w, h: box.h, label: `${drawnTitle} · ${n}`, role: "muted", fs: 13, anchor: "start" });
+        marks.push({ id: `chip:${p.id}`, kind: "rect", panel: p.id, x: box.x, y: box.y, w: box.w, h: box.h, label: chipLabel(drawnTitle, n, box.w), role: "muted", fs: 13, anchor: "start" });
         panels.push({ id: p.id, kind: drawnKind, title: drawnTitle, ...box });
         continue;
       }
@@ -2169,12 +2178,14 @@ export class Engine {
       const len = p.kind === "map" ? obj?.entries.length : obj?.items.length;
       if (p.kind !== "callstack" && p.kind !== "calltree" && p.kind !== "graph" && p.kind !== "string" && len !== undefined && !p.bars) {
         // One pass, no copies: a scrub draws this at every step.
-        let inView = 0, clipped = false;
+        // A list drawn as a tree shows its items in the row under the nodes, which are circles.
+        let cells = 0, rows = 0, clipped = false;
         for (const m of marks) {
           if (m.panel !== p.id) continue;
-          if (m.kind === "rect" && !m.id.includes("#row")) inView++;
+          if (m.kind === "rect") { if (m.id.includes("#row")) rows++; else cells++; }
           else if (m.id.startsWith("more:") || m.id.startsWith("before:")) clipped = true;
         }
+        const inView = cells || rows;
         if (len > CAP_CELLS) note = `${len} items, ${Math.min(inView, CAP_CELLS)} in view; only the first ${CAP_CELLS} are windowed`;
         else if ((p.kind === "array" || p.kind === "queue") && inView < len && clipped) note = `${len} items, ${inView} in view around the active one`;
       }
@@ -2231,9 +2242,8 @@ export class Engine {
       // Beside a round node on its right, or on its left where the right would run out of the panel.
       const panel = panels.find((p) => p.id === m.panel);
       names.sort().forEach((name, q) => {
-        const left = round && !!panel && m.x + m.w + 3 + (name.length + 2) * 7.2 > panel.x + panel.w - 4;
         marks.push(round
-          ? { id: `ptr:${name}`, kind: "text", panel: m.panel, x: left ? m.x - 3 : m.x + m.w + 3, y: m.y + m.h / 2 - 2 + q * 14, w: 0, h: 0, label: left ? `${name} ▸` : `◂ ${name}`, role: "current", fs: 12, anchor: left ? "end" : "start" }
+          ? { id: `ptr:${name}`, kind: "text", panel: m.panel, w: 0, h: 0, role: "current", fs: 12, ...pointerSpot(m, name, panel, marks, q) }
           : { id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w / 2, y: m.y + m.h + 16 + q * 14, w: 0, h: 0, label: `↑ ${name}`, role: "current", fs: 12, anchor: "middle" });
       });
     }

@@ -4,10 +4,12 @@
  * same Frame from interpolate(); neither owns time or layout.
  */
 import { useEffect, useRef } from "react";
-import type { Frame, FrameMark } from "@ir1/engine/marks";
+import { fitHeader, type Frame, type FrameMark } from "@ir1/engine/marks";
 import { paintFrame, type PaintPalette } from "./paintFrame";
 
 export const SVG_MAX_MARKS = 2000;
+/** A panel this short is a chip. */
+const CHIP_H = 40;
 
 /** Frame the drawn marks, so a short string is not a speck inside an empty card. */
 function contentViewBox(frame: Frame, panels: Frame["panels"], marks: Frame["marks"], tight = false): string {
@@ -56,13 +58,18 @@ export function SvgMarks({ frame, label, viewBox, panelId, marker = "m", tight =
         <marker id={`${marker}-arrow`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 z" className="m-head" /></marker>
         <marker id={`${marker}-arrow-hl`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 z" className="m-head hl" /></marker>
       </defs>
-      {tight ? panels.map((p) => <text key={`t:${p.id}`} x={Number(box.split(" ")[0]) + 16} y={Number(box.split(" ")[1]) + 24} className="m-title">{p.title}</text>) : panels.map((p) => (
-        <g key={`t:${p.id}`} className="m-panel" data-panel={p.id} data-kind={p.kind}>
-          <rect className="m-card" x={p.x} y={p.y} width={Math.max(0, p.w)} height={Math.max(0, p.h)} rx={14} />
-          <text x={p.x} y={p.y - 12} className="m-title">{p.title}</text>
-          {p.note && <text x={p.x + p.w} y={p.y - 12} textAnchor="end" className="m-note">{p.note}</text>}
-        </g>
-      ))}
+      {tight ? panels.map((p) => <text key={`t:${p.id}`} x={Number(box.split(" ")[0]) + 16} y={Number(box.split(" ")[1]) + 24} className="m-title">{p.title}</text>) : panels.map((p) => {
+        // A chip names itself; a header above it would run into its neighbours'.
+        const head = p.h > CHIP_H ? fitHeader(p.title, p.note, p.w) : undefined;
+        return (
+          <g key={`t:${p.id}`} className="m-panel" data-panel={p.id} data-kind={p.kind}>
+            <rect className="m-card" x={p.x} y={p.y} width={Math.max(0, p.w)} height={Math.max(0, p.h)} rx={14} />
+            {head && <title>{p.note ? `${p.title} — ${p.note}` : p.title}</title>}
+            {head && <text x={p.x} y={p.y - 12} className="m-title">{head.title}</text>}
+            {head?.note && <text x={p.x + p.w} y={p.y - 12} textAnchor="end" className="m-note">{head.note}</text>}
+          </g>
+        );
+      })}
       {marks.filter((m) => m.kind === "edge").map((m) => <SvgMark key={m.id} m={m} marker={marker} />)}
       {marks.filter((m) => m.kind !== "edge").map((m) => <SvgMark key={m.id} m={m} marker={marker} />)}
     </svg>

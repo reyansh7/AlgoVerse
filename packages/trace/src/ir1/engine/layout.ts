@@ -644,6 +644,8 @@ function roots(state: State, nodes: Set<number>, slots: string[]): number[] {
     reach.add(r);
     const o = state.objects.get(r);
     if (o && o.kind === "object") for (const [, ev] of o.entries) { const q = refOid(ev); if (q !== undefined) reach.add(q); }
+    // A list, tuple or set the program holds keeps what is in it: a second tree kept in one is not gone.
+    else if (o) for (const item of o.items) { const q = refOid(item); if (q !== undefined) reach.add(q); }
   }
   const live = rs.filter((r) => reach.has(r));
   return (live.length ? live : rs).sort((a, b) => a - b);
@@ -808,6 +810,7 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   const binary = slots.length === 2;
   let seen = new Set<number>();
   let limitD = Infinity;
+  let focus = "from the top";
   const place = (n: number, d: number): number => {
     if (seen.has(n) || seen.size >= CAP_NODES || d > limitD) return next;
     seen.add(n);
@@ -859,7 +862,10 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     return step >= 12 && gap * step >= 25;
   };
   if (pos.size < reachable || !fitsAcross() || extent().rows > maxRows) {
-    const active = [...reached].find((id) => isActiveRole(nodeRole(ctx, id))) ?? [...pos.keys()][0];
+    // With nothing being worked on, the part in view is the top: not whichever leaf happens to be placed first.
+    const working = [...reached].find((id) => isActiveRole(nodeRole(ctx, id)));
+    const active = working ?? starts[0] ?? [...pos.keys()][0];
+    focus = working === undefined ? "from the top" : "around the active one";
     const chain: number[] = [];
     for (let cur: number | undefined = active; cur !== undefined && !chain.includes(cur); cur = parent.get(cur)) chain.unshift(cur);
     let fitted = false;
@@ -928,10 +934,52 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     if (on.length) out.push({ id: `nf:${id}`, kind: "text", panel: ctx.panel, x: c.x, y: c.y + r + 11, w: 0, h: 0, label: on.join(" "), role: "muted", fs: 10, anchor: "middle" });
   }
   const outOfView = reachable - pos.size;
-  if (outOfView > 0) out.push({ id: `view:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 4, w: 0, h: 0, label: `${pos.size} of ${reachable} nodes, around the active one`, role: "muted", fs: 11, anchor: "start" });
+  if (outOfView > 0) out.push({ id: `view:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 4, w: 0, h: 0, label: `${pos.size} of ${reachable} nodes, ${focus}`, role: "muted", fs: 11, anchor: "start" });
   const hidden = nodes.size - reachable;
-  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - 14, w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
+  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - (outOfView > 0 ? 19 : 14), w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
+}
+
+/**
+ * Where a variable's name goes beside the round node it points at: right of it
+ * when that is free, else wherever it covers the least of the other nodes and
+ * text, never outside the panel. The label comes back with its arrow turned to
+ * face the node.
+ */
+export function pointerSpot(node: Mark, name: string, panel: Box | undefined, marks: readonly Mark[], row = 0): { x: number; y: number; anchor: "start" | "middle" | "end"; label: string } {
+  const cx = node.x + node.w / 2, cy = node.y + node.h / 2, dy = row * 14;
+  const spots = [
+    { x: node.x + node.w + 3, y: cy - 2 + dy, anchor: "start" as const, label: `◂ ${name}` },
+    { x: node.x - 3, y: cy - 2 + dy, anchor: "end" as const, label: `${name} ▸` },
+    { x: cx, y: node.y - 9 - dy, anchor: "middle" as const, label: `▼ ${name}` },
+    { x: cx, y: node.y + node.h + 9 + dy, anchor: "middle" as const, label: `▲ ${name}` },
+    { x: node.x + node.w - 2, y: node.y - 5 - dy, anchor: "start" as const, label: `↙ ${name}` },
+    { x: node.x + 2, y: node.y - 5 - dy, anchor: "end" as const, label: `${name} ↘` },
+    { x: node.x + node.w - 2, y: node.y + node.h + 5 + dy, anchor: "start" as const, label: `↖ ${name}` },
+    { x: node.x + 2, y: node.y + node.h + 5 + dy, anchor: "end" as const, label: `${name} ↗` },
+  ];
+  const spanOf = (x: number, label: string, fs: number, anchor: string | undefined) => {
+    const w = label.length * fs * 0.6;
+    const x0 = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
+    return [x0, x0 + w] as const;
+  };
+  const solid = marks.flatMap((m): { x0: number; y0: number; x1: number; y1: number }[] => {
+    if (m.panel !== node.panel || m.kind === "edge") return [];
+    if (m.kind !== "text") return [{ x0: m.x, y0: m.y, x1: m.x + m.w, y1: m.y + m.h }];
+    const fs = m.fs ?? 12, [x0, x1] = spanOf(m.x, m.label ?? "", fs, m.anchor);
+    return [{ x0, y0: m.y - fs * 0.5, x1, y1: m.y + fs * 0.5 }];
+  });
+  let best = spots[0], least = Infinity;
+  for (const s of spots) {
+    const [x0, x1] = spanOf(s.x, s.label, 12, s.anchor);
+    const b = { x0, y0: s.y - 6, x1, y1: s.y + 6 };
+    const outside = panel ? Math.max(0, panel.x - b.x0) + Math.max(0, b.x1 - panel.x - panel.w) + Math.max(0, panel.y - b.y0) + Math.max(0, b.y1 - panel.y - panel.h) : 0;
+    let cost = outside * 1000;
+    for (const o of solid) cost += Math.max(0, Math.min(b.x1, o.x1) - Math.max(b.x0, o.x0)) * Math.max(0, Math.min(b.y1, o.y1) - Math.max(b.y0, o.y0));
+    if (cost < least) { least = cost; best = s; }
+    if (cost === 0) break;
+  }
+  return best;
 }
 
 // ------------------------------------------------------------------ graph (layered, force-free)
@@ -1075,17 +1123,21 @@ export function adjacency(state: State, oid: number, form: GraphForm = "rows", e
 export function layoutGraphLayers(keys: string[], edges: [string, string, string?][]): Map<string, { x: number; y: number }> {
   const adj = new Map<string, string[]>(keys.map((k) => [k, []]));
   for (const [a, b] of edges) { adj.get(a)?.push(b); adj.get(b)?.push(a); }
+  // Vertices with no edge say nothing about shape: as layers they would string a drawing out into one
+  // long chain, so a handful or more wait in rows of their own under the linked part.
+  const lone = keys.filter((k) => !adj.get(k)!.length);
+  const spare = lone.length >= 4 ? new Set(lone) : new Set<string>();
   const layer = new Map<string, number>();
   for (const s of keys) {
-    if (layer.has(s)) continue;
+    if (layer.has(s) || spare.has(s)) continue;
     const base = layer.size ? Math.max(...layer.values()) + 1 : 0;
     layer.set(s, base);
     const q = [s];
     for (let h = 0; h < q.length; h++) for (const n of adj.get(q[h]) ?? []) if (!layer.has(n)) { layer.set(n, layer.get(q[h])! + 1); q.push(n); }
   }
-  const L = Math.max(0, ...layer.values()) + 1;
+  const L = layer.size ? Math.max(...layer.values()) + 1 : 0;
   const rows: string[][] = Array.from({ length: L }, () => []);
-  for (const k of keys) rows[layer.get(k)!].push(k);
+  for (const k of keys) if (layer.has(k)) rows[layer.get(k)!].push(k);
   const order = new Map<string, number>();
   rows.forEach((r) => r.forEach((k, i) => order.set(k, i)));
   for (let sweep = 0; sweep < 4; sweep++) {
@@ -1101,8 +1153,14 @@ export function layoutGraphLayers(keys: string[], edges: [string, string, string
       rows[li].forEach((k, i) => order.set(k, i));
     }
   }
+  const spares = keys.filter((k) => spare.has(k));
+  const across = Math.max(1, ...rows.map((r) => r.length), Math.ceil(Math.sqrt(spares.length * 2.5)));
+  const linked = rows.length;
+  for (let i = 0; i < spares.length; i += across) rows.push(spares.slice(i, i + across));
   const pos = new Map<string, { x: number; y: number }>();
-  rows.forEach((r, li) => r.forEach((k, i) => pos.set(k, { x: (i + 0.5) / r.length, y: L > 1 ? li / (L - 1) : 0.5 })));
+  const total = rows.length;
+  // A short last row of spare vertices keeps the column width of the rows above it.
+  rows.forEach((r, li) => r.forEach((k, i) => pos.set(k, { x: (i + 0.5) / (li < linked ? r.length : across), y: total > 1 ? li / (total - 1) : 0.5 })));
   return pos;
 }
 
@@ -1149,23 +1207,35 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   });
   const crowd = (q: Spot) => taken.reduce((sum, t) => sum + (t.wt ?? 1) * Math.max(0, Math.min(q.x1, t.x1) - Math.max(q.x0, t.x0)) * Math.max(0, Math.min(q.y1, t.y1) - Math.max(q.y0, t.y0)), 0);
   const settle = (spots: { x: number; y: number }[], text: string, fs: number): { x: number; y: number } => {
-    // A graph with this many marks is too dense for a search that grows with them: first spot, no scan.
-    if (taken.length > 160) return spots[0];
     const hw = (text.length * fs * 0.6 + 4) / 2;
-    let best = spots[0], least = Infinity, box: Spot = { x0: 0, y0: 0, x1: 0, y1: 0 };
-    for (const s of spots) {
+    // A label is text, not a point: every spot it may take keeps the whole of it inside the panel.
+    const inside = (s: { x: number; y: number }) => ({ x: Math.min(Math.max(s.x, box.x + hw), box.x + box.w - hw), y: Math.min(Math.max(s.y, box.y + fs), box.y + box.h - 3) });
+    // A graph with this many marks is too dense for a search that grows with them: first spot, no scan.
+    if (taken.length > 160) return inside(spots[0]);
+    let best = inside(spots[0]), least = Infinity, held: Spot = { x0: 0, y0: 0, x1: 0, y1: 0 };
+    const tryAt = (raw: { x: number; y: number }) => {
+      const s = inside(raw);
       const q = { x0: s.x - hw, y0: s.y - fs, x1: s.x + hw, y1: s.y + 3 };
       const c = crowd(q);
-      if (c < least) { least = c; best = s; box = q; }
-      if (c === 0) break;
+      if (c < least) { least = c; best = s; held = q; }
+      return c === 0;
+    };
+    if (!spots.some(tryAt)) {
+      // Nothing free beside the edge itself (it runs along the panel's side): the nearest free place around it.
+      const at = spots[0];
+      for (let d = 14; d <= 98 && least > 0; d += 12) {
+        for (let a = 0; a < 16 && least > 0; a++) tryAt({ x: at.x + d * Math.cos((a * Math.PI) / 8), y: at.y + d * Math.sin((a * Math.PI) / 8) });
+      }
     }
-    taken.push(box);
+    taken.push(held);
     return best;
   };
   // Labels are placed once every edge is known, the longest first: a long one has the fewest places it can go,
   // and a one-character weight fits into what is left.
   const waiting: { mark: Mark; spots: { x: number; y: number }[] }[] = [];
-  const place = (id: string, spots: { x: number; y: number }[], label: string, fs: number) => {
+  const place = (id: string, spots: { x: number; y: number }[], whole: string, fs: number) => {
+    const room = Math.max(3, Math.floor((box.w - 8) / (fs * 0.6)));
+    const label = whole.length <= room ? whole : `${whole.slice(0, room - 1)}…`;
     const mark: Mark = { id, kind: "text", panel: ctx.panel, x: spots[0].x, y: spots[0].y, w: 0, h: 0, label, role: "index", fs, anchor: "middle" };
     out.push(mark);
     waiting.push({ mark, spots });

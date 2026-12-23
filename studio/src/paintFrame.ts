@@ -3,7 +3,8 @@
  * CanvasMarks and the 50k-mark paint bench share this function so the
  * measured FPS is the real paint path, not interpolate alone.
  */
-import type { Frame, FrameMark, Role, Scene } from "@ir1/engine/marks";
+// A relative path: the paint benchmark imports this file without the Vite alias.
+import { fitHeader, type Frame, type FrameMark, type Role, type Scene } from "../../packages/trace/src/ir1/engine/marks";
 
 /** Structural 2D context so this module typechecks without the DOM lib. */
 export interface Canvas2D {
@@ -110,8 +111,14 @@ export function paintFrame(
     g.strokeStyle = pal.line;
     g.lineWidth = 1;
     g.stroke();
+    if (pb.h <= 40) continue; // a chip names itself
+    const head = fitHeader(pb.title, pb.note, pb.w);
     g.fillStyle = pal.muted; g.font = `600 12px ${pal.font}`; g.textAlign = "left";
-    g.fillText(pb.title.toUpperCase(), pb.x, pb.y - 12);
+    g.fillText(head.title.toUpperCase(), pb.x, pb.y - 12);
+    if (head.note) {
+      g.font = `400 12px ${pal.font}`; g.textAlign = "right";
+      g.fillText(head.note, pb.x + pb.w, pb.y - 12);
+    }
   }
   const marks = frame.marks as FrameMark[];
   const many = marks.length > 4000;
