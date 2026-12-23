@@ -11,6 +11,7 @@ from pathlib import Path
 
 from algoverse.diagnostics import format_location
 
+from .cxx_budget import Limits
 from .processes import kill_tree, spawn
 from .tools import which
 
@@ -232,6 +233,9 @@ def run_java(script: Path, argv: list[str], *, save: str | None, open_browser: b
         budget = os.environ.get("ALGOVERSE_RUN_TIMEOUT")
         if budget:
             cmd.extend(["--timeout-s", budget])
+        record = Limits.from_environment().record
+        if record is not None:
+            cmd.extend(["--record-s", repr(record)])
         if stdin_path is not None:
             cmd.extend(["--stdin", str(stdin_path.resolve())])
         elif interactive:

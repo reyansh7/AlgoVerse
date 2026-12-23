@@ -100,6 +100,8 @@ public class JavaTrace {
     private final Path stdinPath;
     private final boolean interactive;
     private double timeoutS = 0;
+    /** Seconds after which recording stops and the program runs on untraced; 0 means no such limit. */
+    private double recordS = 0;
     private boolean timedOut = false;
     private final List<String> events = new ArrayList<>();
     private final long t0 = System.nanoTime();
@@ -201,6 +203,7 @@ public class JavaTrace {
         Path stdin = null;
         boolean interactive = false;
         double timeoutS = 0;
+        double recordS = 0;
         List<String> rest = new ArrayList<>();
         for (int i = 0; i < args.length; i++) {
             if ("--out".equals(args[i]) && i + 1 < args.length) out = Path.of(args[++i]);
@@ -210,6 +213,7 @@ public class JavaTrace {
             else if ("--stdin".equals(args[i]) && i + 1 < args.length) stdin = Path.of(args[++i]);
             else if ("--interactive".equals(args[i])) interactive = true;
             else if ("--timeout-s".equals(args[i]) && i + 1 < args.length) timeoutS = Double.parseDouble(args[++i]);
+            else if ("--record-s".equals(args[i]) && i + 1 < args.length) recordS = Double.parseDouble(args[++i]);
             else if ("--".equals(args[i])) {
                 for (int j = i + 1; j < args.length; j++) rest.add(args[j]);
                 break;
@@ -223,6 +227,7 @@ public class JavaTrace {
         }
         JavaTrace tracer = new JavaTrace(out, source, mainClass, cp, rest, stdin, interactive);
         tracer.timeoutS = timeoutS;
+        tracer.recordS = recordS;
         int rc = tracer.run();
         System.exit(rc);
     }
@@ -357,13 +362,20 @@ public class JavaTrace {
                     if (ev instanceof StepEvent step && !atStop(step, erm)) continue;
                     if (ev instanceof MethodEntryEvent || ev instanceof MethodExitEvent || ev instanceof StepEvent) {
                         // Every one of these snapshots the frame, so all of them count.
-                        boolean late = (System.nanoTime() - startedAt) / 1e9 > TRACE_BUDGET_S;
-                        if (++steps > MAX_STEPS || late) {
+                        double spent = (System.nanoTime() - startedAt) / 1e9;
+                        boolean late = spent > TRACE_BUDGET_S;
+                        boolean outOfTime = recordS > 0 && spent > recordS;
+                        if (++steps > MAX_STEPS || late || outOfTime) {
                             capped = true;
                             complete = false;
-                            addGap("max_events", late
-                                ? "stopped after " + steps + " debugger events: " + (long) TRACE_BUDGET_S + " s of tracing were used"
-                                : "stopped after " + MAX_STEPS + " debugger events");
+                            if (outOfTime) {
+                                addGap("timeout", "stopped recording after " + steps + " debugger events: the "
+                                    + recordS + " s recording budget was used; the program ran on untraced");
+                            } else {
+                                addGap("max_events", late
+                                    ? "stopped after " + steps + " debugger events: " + (long) TRACE_BUDGET_S + " s of tracing were used"
+                                    : "stopped after " + MAX_STEPS + " debugger events");
+                            }
                             // Let the program finish at full speed.
                             erm.deleteEventRequests(new ArrayList<>(erm.stepRequests()));
                             erm.deleteEventRequests(new ArrayList<>(erm.methodEntryRequests()));
