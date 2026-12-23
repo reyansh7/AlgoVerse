@@ -28,3 +28,4 @@ File:line citations refer to that commit.
 | [0015](0015-product-modules-diagnostics-adapters.md) | One product with internal modules (Trace, Semantics, Motion, Diagnostics, Studio, Core, Adapters, CLI); universal `diag`; language adapter contract | Accepted (M2) |
 | [0016](0016-semantic-op-c5.md) | C5 `SemanticOp` v1 frozen (additive only); evidence-only recognition engine; corpus-measured | Accepted (M4) |
 | [0017](0017-language-adapter-contract.md) | Language adapter contract and IR v1 conformance suite (M8) | Accepted (contract; adapters incremental) |
+| [0018](0018-layer-boundaries-and-contract-checks.md) | Layer boundaries, and the checks that hold them | Proposed |

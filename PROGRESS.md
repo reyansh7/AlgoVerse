@@ -89,4 +89,4 @@ Order of open work:
 ## Session 5 (2026-12-14): harden Python, C++, Java
 
 Rust, Go and C# set aside at the user's request (`stash@{0}`, unreviewed). Current results and
-release steps: `FINAL_RELEASE_REPORT.md`.
+release steps: `docs/reports/FINAL_RELEASE_REPORT.md`.

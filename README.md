@@ -210,7 +210,7 @@ Use a current GDB. The old MinGW.org toolchain (GDB 7.6) works for simple progra
 maps and sets.
 
 **Performance.** These are tracing times, not your program's speed. Median wall time per run over
-the benchmark programs, from [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md):
+the benchmark programs, from [PERFORMANCE_REPORT.md](docs/reports/PERFORMANCE_REPORT.md):
 
 | Language | Windows | Linux (WSL2) |
 |---|---|---|
@@ -267,8 +267,8 @@ and they check the benchmark programs, not every possible program.
 | `benchmarks/oracle`: recordings replayed against each program's own account of its calls and writes | 60 of 60 recorded values match |
 | `npm audit` (Studio and root tooling) | 0 vulnerabilities |
 
-Evidence: [FINAL_RELEASE_REPORT.md](FINAL_RELEASE_REPORT.md) (method, skips and caveats),
-[PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md), [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md),
+Evidence: [FINAL_RELEASE_REPORT.md](docs/reports/FINAL_RELEASE_REPORT.md) (method, skips and caveats),
+[PERFORMANCE_REPORT.md](docs/reports/PERFORMANCE_REPORT.md), [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md),
 [`benchmarks/`](benchmarks/).
 
 ## Roadmap
@@ -324,7 +324,7 @@ The full list is in [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md).
 | Troubleshooting | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
 | Architecture | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | Recording format (IR v1) | [docs/architecture/ir-v1/](docs/architecture/ir-v1/) |
-| Release report and benchmarks | [FINAL_RELEASE_REPORT.md](FINAL_RELEASE_REPORT.md), [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md) |
+| Release report and benchmarks | [FINAL_RELEASE_REPORT.md](docs/reports/FINAL_RELEASE_REPORT.md), [PERFORMANCE_REPORT.md](docs/reports/PERFORMANCE_REPORT.md) |
 | Release notes | [docs/RELEASE_NOTES_0.2.0b2.md](docs/RELEASE_NOTES_0.2.0b2.md), [CHANGELOG.md](CHANGELOG.md) |
 
 **Troubleshooting in brief.** Run `algoverse doctor` first: it lists each compiler and debugger,

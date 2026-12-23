@@ -19,9 +19,9 @@ is open.** Nothing has been merged, tagged or published.
 **Blockers that only the owner can clear** (none is a code change):
 
 1. Create the trusted publishers on TestPyPI and PyPI (exact values in
-   [docs/RELEASING.md](docs/RELEASING.md) and [below](#trusted-publisher-configuration)).
+   [docs/RELEASING.md](../RELEASING.md) and [below](#trusted-publisher-configuration)).
 2. Create the GitHub environments `testpypi` and `pypi` (checked 2026-12-15: there are none).
-3. Enable private vulnerability reporting (disabled today; [SECURITY.md](SECURITY.md) tells
+3. Enable private vulnerability reporting (disabled today; [SECURITY.md](../../SECURITY.md) tells
    reporters to use it) and Dependabot alerts (disabled today).
 4. **Merge to `main` before the real PyPI upload.** The PyPI page links to `docs/SDK.md` and
    `docs/TROUBLESHOOTING.md` on `main`; both return 404 there until the merge. (The TestPyPI rehearsal
@@ -41,8 +41,8 @@ Each item below was requested, and each has a commit.
 | 3 | Isolate the vulnerable Next.js app | `6df9bfb` | Moved to `legacy/web-app/` with its lockfile removed on purpose and a README that says why. Root `npm audit`: 20 vulnerabilities before (2 critical, 9 high, 7 moderate, 2 low), **0 after**. Studio audit: 0. The architecture gate still scans the same layers (104 files, 11 layers) and now fails if a scanned layer is missing. |
 | 4 | Keep full C++ fidelity | (no code change for speed) | See [C++ fidelity](#c-fidelity). No step is skipped. |
 | 5 | PyPI name and beta versioning | `78d4ee3` | `algoverse` returns 404 on pypi.org and test.pypi.org (JSON and simple index), re-checked 2026-12-15 03:44. Version `0.2.0b1` (PEP 440); `test_version_consistency.py` fails if `pyproject.toml`, `__version__` or any adapter's `adapter_version` disagree. |
-| 6 | Documentation | `5767fa1`, `12c1e76` | README, [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md), [SECURITY.md](SECURITY.md), CHANGELOG, release notes, SDK docs, IR docs, PyPI page. |
-| 9 | Rehearsal and publisher setup | this commit | [docs/RELEASING.md](docs/RELEASING.md). Nothing was uploaded. |
+| 6 | Documentation | `5767fa1`, `12c1e76` | README, [LANGUAGE_SUPPORT.md](../../LANGUAGE_SUPPORT.md), [SECURITY.md](../../SECURITY.md), CHANGELOG, release notes, SDK docs, IR docs, PyPI page. |
+| 9 | Rehearsal and publisher setup | this commit | [docs/RELEASING.md](../RELEASING.md). Nothing was uploaded. |
 
 One documentation claim was **wrong and has been corrected** (`12c1e76`): the README, release notes and
 PyPI page said `pip` would not pick the beta by default. While `0.2.0b1` is the only version on the
@@ -130,7 +130,7 @@ by skipping steps. Details: [PERFORMANCE_REPORT.md](PERFORMANCE_REPORT.md).
 
 ## Security assessment
 
-[SECURITY.md](SECURITY.md) is current. Algoverse is **not a sandbox** and says so: it runs the program
+[SECURITY.md](../../SECURITY.md) is current. Algoverse is **not a sandbox** and says so: it runs the program
 you give it with your privileges.
 
 - Python package: no runtime dependencies. Studio and root `npm audit`: 0 vulnerabilities.
@@ -146,7 +146,7 @@ you give it with your privileges.
 
 ## Known limitations
 
-Full list: [LANGUAGE_SUPPORT.md](LANGUAGE_SUPPORT.md). The ones most likely to matter:
+Full list: [LANGUAGE_SUPPORT.md](../../LANGUAGE_SUPPORT.md). The ones most likely to matter:
 
 - C++ on Windows is slow from about 100 steps up. macOS C++ is not supported.
 - C++ named gaps (`std::variant`, `std::multimap`, a class returned by value, pointers to scalars, a
@@ -200,5 +200,5 @@ alerts on.
 4. Tag the merge commit `v0.2.0b1` and push the tag (CI, then the `pypi` reviewer approves, then upload).
 5. `gh release create v0.2.0b1 --verify-tag --prerelease ...`
 
-The exact commands are in [docs/RELEASING.md](docs/RELEASING.md). A `dry-run` dispatch builds and
+The exact commands are in [docs/RELEASING.md](../RELEASING.md). A `dry-run` dispatch builds and
 verifies the files and uploads nothing.
