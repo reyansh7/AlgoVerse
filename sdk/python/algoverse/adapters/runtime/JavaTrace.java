@@ -934,16 +934,20 @@ public class JavaTrace {
 
     private List<String> userStack(ThreadReference thread) {
         List<String> names = new ArrayList<>();
+        for (Location loc : userLocations(thread)) names.add(frameName(loc.method()));
+        return names;
+    }
+
+    /** Where each of the program's own calls is, innermost first. Library frames between them are left out. */
+    private List<Location> userLocations(ThreadReference thread) {
+        List<Location> at = new ArrayList<>();
         try {
             for (StackFrame frame : thread.frames()) {
                 Location loc = frame.location();
-                if (loc == null || !isUserLocation(loc)) continue;
-                Method m = loc.method();
-                if (m == null) continue;
-                names.add(frameName(m));
+                if (loc != null && isUserLocation(loc) && loc.method() != null) at.add(loc);
             }
         } catch (Exception ignored) {}
-        return names;
+        return at;
     }
 
     private void syncFrames(ThreadReference thread, List<String> names) {
@@ -957,6 +961,7 @@ public class JavaTrace {
         for (int i = framesOpen.size() - 1; i >= common; i--) {
             emitUnwind(framesOpen.remove(i).fr());
         }
+        List<Location> at = reverse(userLocations(thread));
         for (int i = common; i < newRoot.size(); i++) {
             String name = newRoot.get(i);
             // A call in the middle of a line (a one-line loop): the caller's
@@ -964,12 +969,10 @@ public class JavaTrace {
             if (i > 0 && i == newRoot.size() - 1 && !framesOpen.isEmpty()) snapshotCaller(thread);
             int fr = nextFr++;
             framesOpen.add(new OpenFrame(name, fr));
-            try {
-                beginSample(fr, thread.frame(0).location());
-            } catch (Exception e) {
-                beginSample(fr, null);
-                unrecorded("the entry location of " + name);
-            }
+            // This call's own location: the innermost frame may be another call, or a library method.
+            Location own = i < at.size() ? at.get(i) : null;
+            beginSample(fr, own);
+            if (own == null) unrecorded("the entry location of " + name);
             List<Object> args = new ArrayList<>();
             try {
                 if (!thread.frames().isEmpty()) {
@@ -979,11 +982,7 @@ public class JavaTrace {
                     }
                 }
             } catch (Exception ignored) {}
-            int line = 1;
-            try {
-                if (!thread.frames().isEmpty() && thread.frame(0).location() != null)
-                    line = thread.frame(0).location().lineNumber();
-            } catch (Exception ignored) {}
+            int line = own == null || own.lineNumber() < 1 ? 1 : own.lineNumber();
             Map<String, Object> fn = new LinkedHashMap<>();
             fn.put("name", name);
             fn.put("qualname", name);
@@ -2141,8 +2140,8 @@ public class JavaTrace {
         return t;
     }
 
-    private static List<String> reverse(List<String> xs) {
-        List<String> out = new ArrayList<>(xs);
+    private static <T> List<T> reverse(List<T> xs) {
+        List<T> out = new ArrayList<>(xs);
         java.util.Collections.reverse(out);
         return out;
     }
