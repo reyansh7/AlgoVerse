@@ -46,7 +46,16 @@ dev = [
     "hypothesis>=6",
     "jsonschema>=4",
     "ruff>=0.8",
+    "mypy==2.5.0",
 ]
+
+# Run `python -m mypy` in sdk/python, once for each of `--platform linux` and `--platform win32`.
+[tool.mypy]
+packages = ["algoverse"]
+python_version = "3.11"
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
 
 [tool.pytest.ini_options]
 addopts = "-p no:cacheprovider -ra"

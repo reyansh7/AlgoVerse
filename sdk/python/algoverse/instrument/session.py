@@ -303,7 +303,7 @@ class InstrumentationSession:
         self._control_flow.applied = True
         self._control_flow.reason = None
         self._control_flow.skipped_nested = list(result.skipped_nested)
-        return result.function  # type: ignore[return-value]
+        return result.function
 
     @property
     def active(self) -> bool:
