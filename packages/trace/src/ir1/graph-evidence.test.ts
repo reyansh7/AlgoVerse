@@ -16,6 +16,27 @@ const records = (name: string, text: string, calls: string[] = []) => recordsAre
 type Case = [string, string, string, string[]?];
 
 const BUCKETS: Case[] = [
+  ["scores grouped from two fields of a record, then added up", "by_team", `
+for rec in records:
+    by_team[rec[0]].append(rec[1])
+for t in by_team:
+    print(t, sum(by_team[t]))`],
+  ["scores grouped from unpacked records, ranked over items", "by_team", `
+for team, score in records:
+    by_team[team].append(score)
+for team, scores in by_team.items():
+    print(team, max(scores))`],
+  ["amounts grouped from pairs, ranked over values", "by_day", `
+for sale in sales:
+    by_day[sale[0]].append(sale[1])
+for amounts in by_day.values():
+    best = min(amounts)`],
+  ["C++ amounts accumulated per key", "byday", `
+for (auto& p : sales) byday[p.first].push_back(p.second);
+total = std::accumulate(byday[d].begin(), byday[d].end(), 0);`],
+  ["Java names joined per key", "byday", `
+for (String[] p : people) byday.get(p[0]).add(p[1]);
+System.out.println(String.join(",", byday.get(k)));`],
   ["a score table indexed by the bucket's items", "groups", `
 for s in groups[g]:
     score[s] += 1`],

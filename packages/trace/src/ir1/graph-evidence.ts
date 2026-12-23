@@ -387,6 +387,14 @@ function builtFromPairs(listed: string, lines: string[], text: string): boolean 
   return false;
 }
 
+/** Whether a whole row is added up, ranked or joined (`sum(by_team[t])`): neighbours are not amounts. */
+function rowsAreAmounts(listed: string, text: string): boolean {
+  // The names a loop gives a row: `for t, scores in by_team.items()`, `for scores in by_team.values()`.
+  const bound = new RegExp(String.raw`\bfor\s+\(?(?:\w+\s*,\s*)?([A-Za-z_]\w*)\)?\s+in\s+(?:${listed})(?:\s*\.\s*(?:items|values)\s*\(\s*\))?(?![\w$.\[(])`, "g");
+  const whole = [row(listed), ...some([...text.matchAll(bound)].map((m) => literal(m[1]) + END_WORD), MAX_SIDE)].join("|");
+  return new RegExp(String.raw`(?<![\w$])(?:sum|fsum|max|min|mean|accumulate|reduce|max_element|min_element|join)\s*\((?:[^()\n]{0,40},)?\s*(?:${whole})`).test(text);
+}
+
 /** Whether the program uses a value exchanged with a row of the lists called `names` as a vertex. */
 export function rowsAreNeighbours(names: Set<string>, program: Program): boolean {
   const listed = listing(names);
@@ -399,7 +407,7 @@ export function rowsAreNeighbours(names: Set<string>, program: Program): boolean
   for (const list of some([...text.matchAll(spread)].map((m) => m[1]), MAX_SIDE)) for (const v of takenAs(list, text, followed)) { values.add(v); read.add(v); }
   // Rows the program only builds, one record's field into the list the other picks, are read no
   // other way: that is how an adjacency list is made. Once values are taken out, their use decides.
-  if (!read.size && builtFromPairs(listed, lines, text)) return true;
+  if (!read.size && !rowsAreAmounts(listed, text) && builtFromPairs(listed, lines, text)) return true;
   for (const value of some(values, MAX_VALUES)) {
     const alias = new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}${END}?(?![\w\[.(])`, "g");
     for (const m of text.matchAll(alias)) values.add(m[1]);

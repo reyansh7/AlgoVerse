@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { IrStream } from "./stream";
-import { analyse } from "./semantics";
-import { discoverWindows, inclusiveWindows, walkedFields } from "./cursors";
+import { analyse, engineOf } from "./semantics";
+import { boundsIndex, cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, walkedFields } from "./cursors";
 import { Program, recordsAreEdges, rowsAreNeighbours, rowsAreWalked } from "./graph-evidence";
 import { IndexTreeEvidence } from "./index-tree";
 import { ScopeTracker } from "./engine/scope";
@@ -148,3 +148,34 @@ test("a recording whose source is long runs of the same few characters still ope
     quick(`analysis of a ${lang} recording of ${Math.round(text.length / 1000)} KB`, 4000, () => assert.ok(analyse(stream)));
   }
 });
+
+// Each shape costs its square to a pattern that retries from every character, or that has
+// optional blanks side by side.
+const SLOW_SHAPES: [string, string][] = [
+  ["one long word", "x".repeat(50_000)],
+  ["a long string literal", `seq = "${"ACGT".repeat(12_500)}"`],
+  ["blanks after charAt(", `s.charAt(${" ".repeat(50_000)}`],
+  ["blanks after while in a comment", `# while${" ".repeat(50_000)}done`],
+  ["newlines after while", `while${"\n".repeat(60_000)}done`],
+  ["many lines of one long word", Array.from({ length: 1_000 }, () => "y".repeat(400)).join("\n")],
+];
+for (const [what, text] of SLOW_SHAPES) {
+  test(`the pointer searches stay fast on ${what}`, () => {
+    const sources = [{ text }];
+    quick(what, 2000, () => {
+      discoverCursors([], sources);
+      cursorTargets(sources);
+      cursorTargets(sources, true);
+      discoverWindows(sources);
+      inclusiveWindows(sources);
+      boundsIndex(text, "a", "lo", "hi");
+    });
+  });
+  test(`a recording whose source holds ${what} is analysed and drawn quickly`, () => {
+    const events = readFileSync(new URL("../../fixtures/regress/buckets.avtrace", import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const source = events.find((e) => e.k === "source");
+    const stream = new IrStream();
+    stream.pushText(events.map((e) => JSON.stringify(e === source ? { ...source, text: `${source.text}\n${text}` } : e)).join("\n") + "\n");
+    quick(what, 4000, () => assert.ok(engineOf(analyse(stream))));
+  });
+}

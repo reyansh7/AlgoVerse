@@ -10,6 +10,15 @@ import type { IrEvent } from "./types";
 
 export interface CursorSource { text?: string }
 
+/** The longest stretch of one line the searches here read. */
+const MAX_LINE = 400;
+/**
+ * What the searches here read: one blank for a run of them, no blank lines, no line longer than code is.
+ * Their patterns retry from each character and have optional blanks side by side, so a long run costs its square.
+ */
+const readable = (text: string): string =>
+  text.split("\n").flatMap((line) => line.replace(/[^\S\n]+/g, " ").slice(0, MAX_LINE).trimEnd() || []).join("\n");
+
 /** `int `, `final var `, `const auto& `: what may precede a name a statement declares and assigns. */
 const DECLARED = "(?:(?:final|const|static|unsigned)[ \\t]+)*(?:[A-Za-z_][\\w:]*(?:<[^=;\\n]*>)?(?:\\[\\])*(?:[ \\t]*[&*])?[ \\t]+)?";
 /** The right-hand side of an assignment, cut at a second declarator (`int v = e[0], nd = d + 1`) but never inside
@@ -85,9 +94,9 @@ export function discoverCursors(events: IrEvent[], sources: Iterable<CursorSourc
     else if (e.k === "obj.mut" && (e.op === "append" || e.op === "insert" || e.op === "extend")) grow++;
   }
   seqMax += grow;
-  const srcs = [...sources];
+  const srcs = [...sources].map((src) => ({ text: src.text && readable(src.text) }));
   const subscripted = new Set<string>();
-  const ids = (s: string) => s.replace(/[A-Za-z_]\w*\s*\(/g, " ").matchAll(/[A-Za-z_]\w*/g);
+  const ids = (s: string) => s.replace(/(?<!\w)[A-Za-z_]\w*\s*\(/g, " ").matchAll(/[A-Za-z_]\w*/g);
   for (const src of srcs) {
     if (!src.text) continue;
     for (const m of src.text.matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of positions(m[1])) subscripted.add(id);
@@ -139,16 +148,17 @@ export function cursorTargets(sources: Iterable<CursorSource>, whole = false): M
   // `whole`: a list in a field is named by its path (`self.cells`), not by the field alone.
   const subscripted = whole
     ? /(?<![\w$.]|->)([A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*){0,6})((?:[ \t]*\[[^\[\]\n]+\])+)/g
-    : /([A-Za-z_]\w*)((?:[ \t]*\[[^\[\]\n]+\])+)/g;
+    : /(?<!\w)([A-Za-z_]\w*)((?:[ \t]*\[[^\[\]\n]+\])+)/g;
   const out = new Map<string, Set<string>>();
   const add = (c: string, base: string) => { (out.get(c) ?? out.set(c, new Set()).get(c)!).add(base); };
   const assigns: [string, string[]][] = [];
-  for (const src of sources) {
-    if (!src.text) continue;
+  for (const source of sources) {
+    if (!source.text) continue;
+    const src = { text: readable(source.text) };
     for (const m of src.text.matchAll(subscripted)) {
       for (const sub of m[2].matchAll(/\[([^\[\]\n]+)\]/g)) for (const id of positions(sub[1])) add(id, m[1]);
     }
-    for (const m of src.text.matchAll(/([A-Za-z_]\w*)\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of positions(m[2])) add(id, m[1]);
+    for (const m of src.text.matchAll(/(?<!\w)([A-Za-z_]\w*)\.charAt\s*\(\s*([^)\n]+)\)/g)) for (const id of positions(m[2])) add(id, m[1]);
     for (const [bound, iter] of loopBounds(src.text)) { const t = out.get(iter); if (t) for (const b of t) add(bound, b); }
     for (const m of src.text.matchAll(assignment())) if (!m[2]) assigns.push([m[1], positionSources(rhsOf(m[3]))]);
   }
@@ -177,8 +187,9 @@ export function discoverWindows(sources: Iterable<CursorSource>): [string, strin
     const t = s.trim();
     return /^[A-Za-z_]\w*$/.test(t) ? t : null;
   };
-  for (const src of sources) {
-    if (!src.text) continue;
+  for (const source of sources) {
+    if (!source.text) continue;
+    const src = { text: readable(source.text) };
     for (const m of src.text.matchAll(/\[[ \t]*([A-Za-z_]\w*)[ \t]*:[ \t]*([A-Za-z_]\w*)[ \t]*\]/g)) add(m[1], m[2]);
     for (const m of src.text.matchAll(/\.(?:substring|slice|substr)\s*\(\s*([A-Za-z_]\w*)\s*,\s*([A-Za-z_]\w*)\s*\)/g)) add(m[1], m[2]);
     // Two-pointer scans: inclusive (<=) or exclusive (<) bounds.
@@ -205,7 +216,7 @@ export function discoverWindows(sources: Iterable<CursorSource>): [string, strin
 export function inclusiveWindows(sources: Iterable<CursorSource>): Set<string> {
   const out = new Set<string>();
   for (const src of sources) {
-    for (const m of (src.text ?? "").matchAll(/while\s*\(?\s*([A-Za-z_]\w*)\s*<=\s*([A-Za-z_]\w*)\s*[):&|]/g)) out.add(`${m[1]}\0${m[2]}`);
+    for (const m of readable(src.text ?? "").matchAll(/while\s*\(?\s*([A-Za-z_]\w*)\s*<=\s*([A-Za-z_]\w*)\s*[):&|]/g)) out.add(`${m[1]}\0${m[2]}`);
   }
   return out;
 }
@@ -222,7 +233,7 @@ export function boundsIndex(text: string, array: string, lo: string, hi: string)
   let hit = indexed.get(key);
   if (hit === undefined) {
     if (indexed.size >= 256) indexed.clear();
-    indexed.set(key, hit = comparesAtBounds(text, array, lo, hi));
+    indexed.set(key, hit = comparesAtBounds(readable(text), array, lo, hi));
   }
   return hit;
 }
