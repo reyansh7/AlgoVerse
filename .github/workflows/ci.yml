@@ -253,6 +253,8 @@ jobs:
       - name: Install
         working-directory: studio
         run: npm ci
+      - name: Install root dependencies (packages/trace tests and typecheck resolve from here)
+        run: npm ci
       - name: Typecheck
         working-directory: studio
         run: npm run typecheck
@@ -260,9 +262,7 @@ jobs:
         working-directory: studio
         run: npm test
       - name: Build the publishable packages
-        run: |
-          npm ci
-          npm run build:packages
+        run: npm run build:packages
       - name: Typecheck the engine, tests included
         run: npm run typecheck -w @algoverse/trace
 

@@ -43,6 +43,8 @@ jobs:
       - name: Install Studio toolchain (tsx)
         working-directory: studio
         run: npm ci
+      - name: Install root dependencies (the contract test uses the TypeScript compiler)
+        run: npm ci
       # packages/trace/tsconfig.json is not a standalone tsc project for the
       # test files (node:test types, etc.). `npm test` below is the gate.
       - name: Unit tests
