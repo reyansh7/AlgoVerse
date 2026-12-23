@@ -100,7 +100,8 @@ class EventLog:
         self._rare: dict[str, list[dict[str, Any]]] = {"gap": [], "diag": []}
 
     def _remember(self, ev: dict[str, Any]) -> None:
-        bucket = self._rare.get(ev.get("k"))
+        kind: str = ev.get("k", "")
+        bucket = self._rare.get(kind)
         if bucket is not None:
             bucket.append(ev)
 

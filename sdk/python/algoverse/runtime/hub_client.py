@@ -152,10 +152,12 @@ def ensure_hub(home: Path | None = None, idle: float | None = None, timeout: flo
     except OSError:
         proc = subprocess.Popen(args, env=env, **spawn_kwargs(breakaway=False))
     line: list[bytes] = []
+    stdout = proc.stdout
+    assert stdout is not None, "spawn_kwargs pipes the hub's stdout"
 
     def _read():
         try:
-            line.append(proc.stdout.readline())
+            line.append(stdout.readline())
         except Exception:  # noqa: BLE001
             pass
 
@@ -163,7 +165,7 @@ def ensure_hub(home: Path | None = None, idle: float | None = None, timeout: flo
     reader.start()
     reader.join(timeout)
     try:
-        proc.stdout.close()
+        stdout.close()
     except Exception:  # noqa: BLE001
         pass
     if not line or not line[0]:

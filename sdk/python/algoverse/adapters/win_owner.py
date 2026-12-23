@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import sys
 from ctypes import wintypes
 from functools import lru_cache
 
@@ -12,6 +13,8 @@ _TOKEN_USER = 1
 
 
 def _dlls():
+    if sys.platform != "win32":
+        raise OSError("file ownership by SID exists only on Windows")
     advapi = ctypes.WinDLL("advapi32", use_last_error=True)
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.LocalFree.argtypes = [ctypes.c_void_p]
@@ -46,7 +49,7 @@ def owner_sid(path: str) -> str:
                                     ctypes.byref(descriptor)):
         return ""
     try:
-        return _text(advapi, kernel, sid.value)
+        return _text(advapi, kernel, sid.value) if sid.value else ""
     finally:
         kernel.LocalFree(descriptor)
 

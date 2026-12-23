@@ -215,7 +215,7 @@ def run_rust(
         # rustc's default Windows target is MSVC. GNU gdb cannot start that PE.
         # Prefer the matching gnu target when its standard library is installed,
         # and do not execute the program while choosing.
-        exe, errors = None, []
+        exe, errors = None, list[str]()
         host = _host_triple(rustc)
         if sys.platform == "win32" and (not host or host.endswith("-msvc")):
             # An unknown host is treated as MSVC: GDB reads nothing from what
