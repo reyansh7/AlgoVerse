@@ -61,6 +61,12 @@ run("architecture gate (no algorithm branching)", "node", [
 ]);
 run("no home folder paths in tracked files", "node", ["scripts/check-no-local-paths.mjs"]);
 
+if (existsSync(resolve(root, "node_modules/typescript"))) {
+  run("engine typecheck (tests included)", win ? "npm.cmd" : "npm", ["run", "typecheck", "-w", "@algoverse/trace"]);
+} else {
+  console.log("\n==> engine typecheck skipped (node_modules missing; run: npm ci)");
+}
+
 if (existsSync(resolve(root, "studio/node_modules"))) {
   run("studio typecheck", win ? "npm.cmd" : "npm", ["run", "lint"], resolve(root, "studio"));
 } else {

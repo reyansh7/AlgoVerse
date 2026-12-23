@@ -113,7 +113,7 @@ function writeHeavy(writes: number): IrStream {
 test("Engine.plan early-exits on a huge write-heavy trace and does not add Done", () => {
   const WRITES = 12_000;
   const stream = writeHeavy(WRITES);
-  assert.ok(stream.events.length > WRITES * 2, stream.events.length);
+  assert.ok(stream.events.length > WRITES * 2, String(stream.events.length));
   const rec = recognize(stream);
   assert.ok(rec.ops.length >= WRITES / 2, `ops=${rec.ops.length}`);
   const t0 = performance.now();

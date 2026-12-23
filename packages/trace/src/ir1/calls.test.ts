@@ -28,7 +28,7 @@ test("two helper calls stay on one Engine array timeline with their own returns"
   assert.ok(a.steps.some((st) => /result changes from .* to 14/.test(st.sentence)), a.steps.map((st) => st.sentence).join(" | "));
   assert.ok(a.steps.some((st) => /result changes from .* to 10/.test(st.sentence)));
   assert.match(a.steps[a.steps.length - 1].sentence, /returned 4|returns 4/);
-  const named = new Set(a.steps.flatMap((st) => st.note?.changes.map((c) => c.name) ?? []));
+  const named = new Set(a.steps.flatMap((st) => ("note" in st ? st.note?.changes.map((c) => c.name) : undefined) ?? []));
   for (const name of ["head", "tail", "total", "result"]) assert.ok(named.has(name), `missing ${name}`);
   const eng = engineOf(a)!;
   assert.ok(eng.cursors.includes("head") && eng.cursors.includes("tail"), `cursors=${eng.cursors}`);

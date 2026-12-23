@@ -8,9 +8,7 @@
     "cli"
   ],
   "scripts": {
-    "build:packages": "npm run build -w @algoverse/core && npm run build -w @algoverse/trace && npm run build -w @algoverse/scene && npm run build -w @algoverse/react && npm run build -w @algoverse/player-embed && node scripts/copy-embed.mjs",
-    "copy:embed": "node scripts/copy-embed.mjs",
-    "check:embed-drift": "node scripts/check-embed-drift.mjs",
+    "build:packages": "npm run build -w @algoverse/core && npm run build -w @algoverse/trace && npm run build -w @algoverse/scene && npm run build -w @algoverse/react",
     "publint": "publint packages/core && publint packages/trace && publint packages/scene && publint packages/react",
     "changeset": "changeset",
     "test:trace": "npm run test -w @algoverse/trace",

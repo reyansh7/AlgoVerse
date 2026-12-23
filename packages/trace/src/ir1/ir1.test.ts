@@ -230,12 +230,19 @@ test("animation: Engine structure seek is stable across a swap step", () => {
   assert.ok(before.panels.some((p) => p.kind === "array"));
   assert.ok(after.panels.some((p) => p.kind === "array"));
   // Identity ids remain across the swap; only roles/order change.
-  const idsBefore = before.marks.filter((m) => m.kind === "cell").map((m) => m.id).sort();
-  const idsAfter = after.marks.filter((m) => m.kind === "cell").map((m) => m.id).sort();
+  const elements = (scene: typeof before) => {
+    const arrays = new Set(scene.panels.filter((p) => p.kind === "array").map((p) => p.id));
+    return scene.marks.filter((m) => arrays.has(m.panel) && (m.kind === "bar" || m.kind === "rect"));
+  };
+  const idsBefore = elements(before).map((m) => m.id).sort();
+  const idsAfter = elements(after).map((m) => m.id).sort();
+  assert.ok(idsBefore.length >= 10, `the ten elements are drawn, got ${idsBefore.length}`);
   assert.deepEqual(idsBefore, idsAfter);
+  const movedIds = elements(after).filter((m) => elements(before).find((b) => b.id === m.id)?.x !== m.x);
+  assert.equal(movedIds.length, 2, "exactly the two swapped elements change place");
   // Keep legacy interpolateArray property on a synthetic ArrayScene pair.
-  const synthA = { kind: "array" as const, step: 0, tone: "look" as const, bars: [{ id: 1, value: 2, label: "2" }, { id: 2, value: 1, label: "1" }], active: [0, 1], cursors: {}, maxAbs: 2 };
-  const synthB = { kind: "array" as const, step: 1, tone: "swap" as const, bars: [{ id: 2, value: 1, label: "1" }, { id: 1, value: 2, label: "2" }], active: [0, 1], cursors: {}, maxAbs: 2 };
+  const synthA = { kind: "array" as const, step: 0, tone: "look" as const, bars: [{ id: 1, value: 2, label: "2" }, { id: 2, value: 1, label: "1" }], active: [0, 1], cursors: {}, maxAbs: 2, arc: null, settled: [] };
+  const synthB = { kind: "array" as const, step: 1, tone: "swap" as const, bars: [{ id: 2, value: 1, label: "1" }, { id: 1, value: 2, label: "2" }], active: [0, 1], cursors: {}, maxAbs: 2, arc: null, settled: [] };
   const at0 = interpolateArray(synthA, synthB, 0);
   const at1 = interpolateArray(synthA, synthB, 1);
   for (const bar of at0.bars) assert.equal(bar.x, synthA.bars.findIndex((q) => q.id === bar.id));

@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "fixtures": "node scripts/gen-fixtures.mjs",
     "e2e:evidence": "playwright test",
-    "test": "node scripts/gen-fixtures.mjs && tsx --test ../packages/trace/src/ir1/*.test.ts src/*.test.ts",
+    "test": "node scripts/gen-fixtures.mjs && tsx --test \"../packages/trace/src/ir1/**/*.test.ts\" \"src/*.test.ts\"",
     "test:trace-v0": "tsx --test ../packages/trace/src/*.test.ts",
     "e2e": "playwright test",
     "lint": "tsc --noEmit -p tsconfig.json",

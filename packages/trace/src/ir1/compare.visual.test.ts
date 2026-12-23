@@ -133,7 +133,7 @@ test("a string-only comparison is the studio scene, not a generic cursor", () =>
   const s = scan("abba", [{ i: 0, n: 4, taken: true }], 0);
   const a = analyse(s);
   assert.equal(a.scene, "structures");
-  assert.ok(a.steps.some((st) => st.primitive === "compare" && /true/.test(st.sentence)));
+  assert.ok(a.steps.some((st) => "primitive" in st && st.primitive === "compare" && /true/.test(st.sentence)));
 });
 
 test("a mirrored character compare lights both indexes, the verdict, and the return", () => {
@@ -230,7 +230,7 @@ test("a C++ or Java line with no branch event still compares both indexes", () =
   ];
   const s = stream(lines);
   const a = analyse(s);
-  const step = a.steps.find((st) => st.primitive === "compare");
+  const step = a.steps.find((st) => "primitive" in st && st.primitive === "compare");
   assert.ok(step, "line-only compare was dropped");
   assert.match(step.sentence, /s\[i\] == s\[n - i - 1\]/);
   assert.match(step.sentence, /'a' == 'a'/);

@@ -378,7 +378,7 @@ test("a class statement is not reported as a call that returned something", () =
   const engine = engineOf(analyse(stream))!;
   const said = engine.steps.map((s) => s.sentence);
   assert.ok(!said.some((t) => /\bStack return/.test(t)), said.join(" | "));
-  const results = [...engine.steps.map((s) => s.note?.result ?? ""), ...engine.steps.flatMap((s) => s.scope?.map((c) => c.result ?? "") ?? [])];
+  const results = [...engine.steps.map((s) => s.note?.result ?? ""), ...engine.steps.flatMap((s) => s.scope?.map((c) => (c.kind === "call" ? c.result ?? "" : "")) ?? [])];
   assert.ok(!results.some((r) => /cell|\bStack return/.test(r)), results.filter(Boolean).join(" | "));
 });
 

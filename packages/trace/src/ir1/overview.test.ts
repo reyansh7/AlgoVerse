@@ -46,7 +46,7 @@ test("over every fixture, cards cover every step once at every level", () => {
       assert.ok(c.from <= i && i <= c.to, `${name}: cardAt(${i})`);
     }
     // Every step that changes something is counted by exactly one shown card.
-    assert.equal(shown.reduce((n, c) => n + c.changes, 0), steps.filter((s) => s.drew && s.tone !== "gap" && s.tone !== "error").length, `${name}: changes counted`);
+    assert.equal(shown.reduce((n, c) => n + c.changes, 0), steps.filter((s) => "drew" in s && s.drew && s.tone !== "gap" && s.tone !== "error").length, `${name}: changes counted`);
   }
   assert.ok(planned > 20, `${planned} fixtures planned`);
 });

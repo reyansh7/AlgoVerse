@@ -12,7 +12,7 @@ import type { AvtraceLine } from "./types";
 const int = (v: number) => ({ t: "int" as const, v });
 const entry = (k: number, v: number) => [int(k), int(v)];
 
-function dictRun(snaps: number[][][], source: string): IrStream {
+function dictRun(snaps: ReturnType<typeof entry>[][], source: string): IrStream {
   let seq = 1;
   const ev = (rest: Record<string, unknown>) => ({ seq: seq++, t: seq, p: "observed", ...rest }) as AvtraceLine;
   const s = new IrStream();

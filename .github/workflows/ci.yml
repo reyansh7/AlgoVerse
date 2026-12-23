@@ -259,6 +259,12 @@ jobs:
       - name: Unit tests (fixtures + packages/trace IR)
         working-directory: studio
         run: npm test
+      - name: Build the publishable packages
+        run: |
+          npm ci
+          npm run build:packages
+      - name: Typecheck the engine, tests included
+        run: npm run typecheck -w @algoverse/trace
 
   e2e:
     name: Playwright e2e

@@ -29,6 +29,7 @@
     "test:suite": "tsx --test \"src/**/*.test.ts\"",
     "test:timing": "tsx --test \"src/**/*.timing.ts\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "prepack": "npm run build",
     "build": "tsup src/index.ts --format esm --dts --clean --sourcemap"
   },
   "devDependencies": {

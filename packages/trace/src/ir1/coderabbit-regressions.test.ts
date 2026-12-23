@@ -13,6 +13,10 @@ import { layoutRow, layoutTree } from "./engine/layout";
 import { interpretGraph } from "./engine/graphModel";
 import { IrStream } from "./stream";
 import type { IrEvent } from "./types";
+import type { Step } from "./semantics";
+
+/** Only array and structure steps carry a note. */
+const noteOf = (s: Step) => ("note" in s ? s.note : undefined);
 
 const int = (v: number) => ({ t: "int" as const, v });
 const ref = (oid: number) => ({ t: "ref" as const, oid });
@@ -95,14 +99,14 @@ test("read indexes for an assignment use pre-store locals", () => {
   s.sources.set(1, { fid: 1, path: "t.py", text });
   s.end = {
     seq: 99, t: 99, p: "observed", k: "session.end", outcome: "return", complete: true, events: 6, dropped: 0,
-  } as IrEvent;
+  };
   const a = analyse(s);
   // Engine path: pre-store index must appear in note reads or the sentence, never as post-store 2 alone.
   const step = a.steps.find((st) =>
     /i becomes|i changes|nums\[i\]/.test(st.sentence)
-    || st.note?.reads.some((r) => /nums\[0\]|index 0|\[0\]/.test(r.name) || r.name.includes("0")));
-  assert.ok(step, a.steps.map((st) => `${st.sentence} note=${JSON.stringify(st.note?.reads)}`).join("\n"));
-  const readNames = (step!.note?.reads ?? []).map((r) => r.name).join(" ");
+    || noteOf(st)?.reads.some((r) => /nums\[0\]|index 0|\[0\]/.test(r.name) || r.name.includes("0")));
+  assert.ok(step, a.steps.map((st) => `${st.sentence} note=${JSON.stringify(noteOf(st)?.reads)}`).join("\n"));
+  const readNames = (noteOf(step!)?.reads ?? []).map((r) => r.name).join(" ");
   assert.ok(!/\b2\b/.test(readNames) || /0/.test(readNames) || /nums\[i\] is 2/.test(step!.sentence),
     `reads must use pre-store i=0; got sentence=${step!.sentence} reads=${readNames}`);
 });
@@ -123,7 +127,7 @@ test("diagnostics between a min/max line and its store do not claim Keep", () =>
   s.sources.set(1, { fid: 1, path: "t.py", text });
   s.end = {
     seq: 99, t: 99, p: "observed", k: "session.end", outcome: "return", complete: true, events: 9, dropped: 0,
-  } as IrEvent;
+  };
   const a = analyse(s);
   assert.equal(a.steps.some((st) => /stays 4|keeps 4/.test(st.sentence)), false, a.steps.map((st) => st.sentence).join(" | "));
 });
@@ -195,7 +199,7 @@ test("a tree too deep for its panel shows the part that holds the active node", 
   const node = (oid: number, left: number | null, right: number | null) => ({ k: "obj.new", oid, gen: 1, type: { name: "N", kind: "object" }, snap: { kind: "object", len: 3, attrs: { val: int(oid), left: value(left), right: value(right) } } });
   const spine = Array.from({ length: 12 }, (_, i) => i + 1);
   const state = stateOf(stream([...spine.map((i) => node(i, i < 12 ? i + 1 : null, 100 + i)), ...spine.map((i) => node(100 + i, null, null))]));
-  const marks = layoutTree({ state, hl: new Map([["n:12", "current"]]), ids: new Map(), panel: "p" }, [...spine, ...spine.map((i) => 100 + i)], ["left", "right"], { x: 0, y: 0, w: 400, h: 200 });
+  const marks = layoutTree({ state, hl: new Map([["n:12", "current"]]), ids: new Map(), panel: "p" }, [...spine, ...spine.map((i) => 100 + i)], { x: 0, y: 0, w: 400, h: 200 }, ["left", "right"]);
   assert.ok(marks.some((m) => m.id === "n:12"), marks.filter((m) => m.kind === "circle").map((m) => m.id).join());
 });
 

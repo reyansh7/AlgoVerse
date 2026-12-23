@@ -43,9 +43,9 @@ test("a for-loop binding does not reuse an older initializer as the cause", () =
   const text = "x = 0\nfor x in [1, 2]:\n  print(x)\n";
   const events: IrEvent[] = [
     { seq: 1, t: 1, p: "observed", k: "line", fr: 1, loc: { f: 1, l: 1 } },
-    { seq: 2, t: 2, p: "observed", k: "var.set", fr: 1, name: "x", v: { t: "int", v: 0 }, loc: { f: 1, l: 1 } },
+    { seq: 2, t: 2, p: "observed", k: "var.set", fr: 1, scope: "local", name: "x", v: { t: "int", v: 0 }, loc: { f: 1, l: 1 } },
     { seq: 3, t: 3, p: "observed", k: "line", fr: 1, loc: { f: 1, l: 2 } },
-    { seq: 4, t: 4, p: "observed", k: "var.set", fr: 1, name: "x", v: { t: "int", v: 1 }, loc: { f: 1, l: 2 } },
+    { seq: 4, t: 4, p: "observed", k: "var.set", fr: 1, scope: "local", name: "x", v: { t: "int", v: 1 }, loc: { f: 1, l: 2 } },
   ];
   assert.deepEqual(causalLoc(events, events[3], lines(text)), { f: 1, l: 2 });
 });
@@ -116,7 +116,7 @@ test("a read-only numeric argument uses Engine array panel, and an unchanged max
     seq: 0, k: "session", schema: "algoverse.ir", version: "1.0", session: "t", created: "2026-01-01T00:00:00Z",
     producer: { lang: "java", runtime: "test", adapter: "test", adapter_version: "0", backend: "test" },
     clock: { unit: "ns", kind: "monotonic" },
-  } as IrEvent as never;
+  };
   stream.sources.set(1, { fid: 1, path: "S.java", text, lang: "java" });
   const a = analyse(stream);
   assert.equal(a.scene, "structures");
@@ -132,8 +132,9 @@ test("a read-only numeric argument uses Engine array panel, and an unchanged max
 test("loop bounds of a subscripted iterator are cursors on that sequence", () => {
   const text = "for (int i = lo; i <= hi; i++) {\n  far = Math.max(i + nums[i], far);\n}\n";
   const set = (name: string, v: number, seq: number) =>
-    ({ seq, k: "var.set", t: 0, p: "observed", fr: 1, name, v: { t: "int", v } }) as IrEvent;
-  const list = { seq: 1, k: "obj.new", t: 0, p: "observed", oid: 1, snap: { items: [0, 0, 0, 0, 0] } } as IrEvent;
+    ({ seq, k: "var.set", t: 0, p: "observed", fr: 1, scope: "local", name, v: { t: "int", v } }) satisfies IrEvent;
+  const zero = { t: "int" as const, v: 0 };
+  const list = { seq: 1, k: "obj.new", t: 0, p: "observed", oid: 1, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: 5, items: [zero, zero, zero, zero, zero] } } satisfies IrEvent;
   const names = discoverCursors([
     list, set("i", 0, 2), set("i", 2, 3), set("lo", 0, 4), set("lo", 1, 5), set("hi", 2, 6), set("hi", 4, 7), set("far", 4, 8),
   ], [{ text }]);
