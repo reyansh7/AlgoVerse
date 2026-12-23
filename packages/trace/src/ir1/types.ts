@@ -1,7 +1,7 @@
 /**
  * Algoverse Execution IR v1.0 — TypeScript types (adopted from docs/architecture/ir-v1/ir-v1.ts in M2).
  * Normative prose: docs/architecture/ir-v1/README.md. Line schema: avtrace-v1.schema.json.
- * Keep in sync with the docs copy (the docs copy is normative).
+ * The declarations are identical to docs/architecture/ir-v1/ir-v1.ts; contract.test.ts fails on drift.
  */
 
 export type Provenance = "observed" | "reconstructed" | "inferred" | "annotated";
