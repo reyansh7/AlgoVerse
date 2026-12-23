@@ -54,7 +54,7 @@ for (const wl of WORKLOADS) {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-    const run = await openRun(page, join(root, wl.script));
+    const run = await openRun(page, join(root, wl.script), "detail=semantic");
     try {
       await expect(page.getByTestId("title")).toHaveText(wl.title);
       expect(await run.exited).toBe(0);
