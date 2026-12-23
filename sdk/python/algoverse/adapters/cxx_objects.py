@@ -9,7 +9,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from .cxx_values import TypeBook, array_type, array_values, is_handle, map_entries, scalar_value, template_parts
+from .cxx_values import (NOT_TEXT, TypeBook, array_type, array_values, is_handle, literal_bytes, map_entries,
+                         scalar_value, template_parts, utf8_text)
 
 MAX_NODES = 200  # objects expanded at one stop
 MAX_ELEMENTS = 64  # elements of a pointer array field
@@ -26,6 +27,9 @@ _HELD_CONTAINER = re.compile(r"(?:const )?std::(__cxx11::)?(vector|deque|list|ma
 _BASES = re.compile(r"type = (?:struct|class) [^{\n]*?\s:\s+([^{\n]*)\{")
 _HEAD = re.compile(r"type = (?:struct|class) [^\n{]*\{")
 _ADDRESS = re.compile(r"0x[0-9a-fA-F]+")
+# Types of the C library and the compiler, by their reserved names.
+_LIBRARY_STRUCT = re.compile(
+    r"(?:struct )?(?:FILE|DIR|_iobuf|_IO_\w+|_G_\w+|__pthread\w*|__jmp_buf\w*|__dirstream|__locale\w*|__mbstate\w*)")
 _ARRAY = re.compile(r"^(.*?)\s*\[(\d+)\]$")
 
 
@@ -153,10 +157,16 @@ def held_by_value(type_text: str) -> tuple[str, int | None] | None:
     return base, int(array[2]) if array else None
 
 
-def c_string(raw: str) -> str | None:
-    """The text of a printed ``char[n]``, up to its terminator."""
-    hit = re.match(r'^"((?:\\.|[^"\\])*)"', raw.strip())
-    return None if hit is None else hit[1].split("\\000", 1)[0].replace('\\"', '"').replace("\\\\", "\\")
+def c_string(raw: str) -> str | dict[str, str] | None:
+    """The text of a printed ``char[n]``, up to its terminator; an opaque value
+    when its bytes are not UTF-8."""
+    hit = re.match(r'^"((?:\\.|[^"\\])*)"(\.\.\.)?', raw.strip())
+    data = None if hit is None else literal_bytes(hit[1])
+    if data is None:
+        return None
+    text, ended, _ = data.partition(b"\0")
+    found = utf8_text(text, cut=bool(hit[2]) and not ended)
+    return dict(NOT_TEXT) if found is None else found
 
 
 class Places:
@@ -259,9 +269,13 @@ class ObjectGraph:
         self._containers: dict[tuple, tuple[int, dict[str, Any]]] = {}
         self._lost: set[tuple] = set()  # containers reached by pointer whose latest read failed
         self._aliases: dict[str, str | None] = {}
+        self._parts: dict[tuple[str, str], str] = {}  # (pair type, member) -> the member's type
 
     def members(self, type_name: str) -> list[tuple[str, str, int, tuple[int, ...]]] | None:
-        """Data members, inherited ones included."""
+        """Data members, inherited ones included. None for the C library's own types:
+        what a ``FILE`` holds is no part of the program."""
+        if _LIBRARY_STRUCT.fullmatch(type_name):
+            return None
         if type_name not in self._members:
             self._members[type_name] = None  # a class cannot be its own base
             text = self._describe(type_name)
@@ -384,7 +398,7 @@ class ObjectGraph:
         if known is None:
             oid = self._new_oid()
             self._log.add("obj.new", "reconstructed", {
-                **where, "oid": oid, "gen": 1, "type": {"name": {"tuple": "pair", "dict": "map"}.get(kind, kind), "kind": kind}, "snap": snap,
+                **where, "oid": oid, "gen": 1, "type": {"name": {"tuple": "pair" if count == 2 else "tuple", "dict": "map"}.get(kind, kind), "kind": kind}, "snap": snap,
             })
         else:
             oid = known[0]
@@ -429,7 +443,7 @@ class ObjectGraph:
                         return None
                 if kind == "char" and len(dims) == 1:
                     text = c_string(raw)
-                    return None if text is None else {"t": "str", "v": text}
+                    return None if text is None else self._encode(text)
                 if kind and kind != "char":
                     values = array_values(raw, kind, len(dims))
                     if values is None:
@@ -480,7 +494,14 @@ class ObjectGraph:
                 size = self._evaluate(f"({lvalue})._M_impl._M_finish-({lvalue})._M_impl._M_start")
                 if size is None or not size.isdigit() or int(size) > MAX_NODES:
                     return None
-                items = [read(f"({lvalue})._M_impl._M_start[{i}]", args[0]) for i in range(min(int(size), MAX_ELEMENTS))]
+                count = min(int(size), MAX_ELEMENTS)
+                scalar = self._book.kind(args[0])
+                if scalar and scalar != "char" and count > 1:  # numbers print as one run, in one query
+                    printed = self._evaluate(f"*(({lvalue})._M_impl._M_start)@{count}")
+                    values = None if printed is None else array_values(printed, scalar, 1)
+                    if values is not None and len(values) == count:
+                        return sequence("list", [self._encode(v) for v in values], int(size))
+                items = [read(f"({lvalue})._M_impl._M_start[{i}]", args[0]) for i in range(count)]
                 return None if any(item is None for item in items) else sequence("list", items, int(size))
             if elem.startswith("std::") and head in {"map", "unordered_map"}:
                 pairs = map_entries(self._evaluate, lvalue, elem, MAX_ELEMENTS)
@@ -493,8 +514,10 @@ class ObjectGraph:
             if elem.startswith("std::pair<"):
                 items = []
                 for part in ("first", "second"):
-                    described = re.search(r"type = (.*)", self._describe(f"(({lvalue}).{part})"))
-                    declared = described[1].strip() if described else ""
+                    declared = self._parts.get((elem, part), "")
+                    if not declared:  # the same for every pair of this type: asked once
+                        described = re.search(r"type = (.*)", self._describe(f"(({lvalue}).{part})"))
+                        declared = self._parts[elem, part] = described[1].strip() if described else ""
                     if template_parts(declared)[0] in {"basic_string", "string"}:
                         declared = "std::string"
                     item = read(f"({lvalue}).{part}", declared) if declared else None
@@ -568,8 +591,12 @@ class ObjectGraph:
                 self._bound[(owner, name)] = value
                 self._log.add("var.set", "observed", {**where, "scope": scope, "name": name, "v": value})
 
-        index = 0
+        index = fetched = 0
+        ahead = getattr(self._evaluate, "ahead", None)
         while index < len(self._queue) and index < MAX_NODES:
+            if ahead and index == fetched:  # all the objects found so far, asked for in one write
+                fetched = min(len(self._queue), MAX_NODES)
+                ahead([f"*(({self._spelled(t)} *) {a:#x})" for t, a in self._queue[index:fetched]])
             type_name, address = self._queue[index]
             index += 1
             expr = f"(({self._spelled(type_name)} *) {address:#x})"
@@ -614,9 +641,12 @@ class ObjectGraph:
                 elif reference and self.members(base) is not None:
                     value = at(base, lvalue)
                 elif stars == 1 and not base.startswith("std::") and self.members(base) is not None:
-                    if dims:
-                        parts = _ADDRESS.findall(raw)[:MAX_ELEMENTS]
-                        value = {"t": "list", "items": [ref(base, p) for p in parts], "len": len(parts)}
+                    if dims:  # an array of pointers is a list of its own (a trie node's children)
+                        parts = _ADDRESS.findall(raw)
+                        if len(parts) > MAX_ELEMENTS:
+                            self._incomplete(f"an array of {len(parts)} pointers was cut at {MAX_ELEMENTS}")
+                        snap = {"kind": "list", "items": [ref(base, p) for p in parts[:MAX_ELEMENTS]], "len": len(parts)}
+                        value = self._materialize(("obj", oid, name), {"snap": snap}, where)
                     else:
                         value = ref(base, raw)
                 elif stars:
@@ -835,6 +865,8 @@ class ObjectGraph:
             snap = {"kind": "dict", "entries": entries, "len": len(items)}
         elif storage == "set":
             snap = {"kind": "set", "items": [one(v) for v in items[:MAX_ELEMENTS]], "len": len(items)}
+        elif storage == "tuple":
+            snap = {"kind": "tuple", "items": [one(v) for v in items[:MAX_ELEMENTS]], "len": len(items)}
         else:
             return self._encode(items)
         if len(items) > MAX_ELEMENTS:

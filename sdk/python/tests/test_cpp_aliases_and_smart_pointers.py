@@ -212,8 +212,15 @@ int main() {
 @needs_cxx
 def test_pairs_in_maps_and_sets_are_recorded_like_pairs_in_sequences(tmp_path):
     events = _record(tmp_path, PAIRS_IN_MAPS)
-    written = [(e.get("path", [{}])[0].get("v"), e.get("v", {}).get("v")) for e in events if e["k"] == "obj.mut"]
-    assert (1, "2, 3") in written and (4, "5, 6") in written and ("9, 10", 11) in written, written
-    assert (None, "7, 8") in written, written
+    # A pair is a tuple object; follow its reference to the numbers it holds.
+    tuples = {e["oid"]: tuple(i["v"] for i in e["snap"]["items"]) for e in events
+              if e["k"] == "obj.new" and e["snap"]["kind"] == "tuple"}
+
+    def held(value: dict) -> object:
+        return tuples[value["oid"]] if value.get("t") == "ref" else value.get("v")
+
+    written = [(held(e.get("path", [{}])[0]), held(e.get("v", {}))) for e in events if e["k"] == "obj.mut"]
+    assert (1, (2, 3)) in written and (4, (5, 6)) in written and ((9, 10), 11) in written, written
+    assert (None, (7, 8)) in written, written
     assert not [e for e in events if e["k"] == "gap"], [e["detail"] for e in events if e["k"] == "gap"]
     assert events[-1]["complete"] is True

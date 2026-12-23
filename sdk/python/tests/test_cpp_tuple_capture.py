@@ -57,7 +57,10 @@ def test_a_heap_and_a_vector_of_tuples_hold_readable_elements(tmp_path):
     events = [json.loads(line) for line in (tmp_path / "t.avtrace").read_text(encoding="utf-8").splitlines()]
     text = json.dumps([e.get("snap") for e in events if e["k"] in {"obj.new", "obj.mut"}])
     assert "_Tuple_impl" not in text and "_Head_base" not in text, text
-    assert "4, 5, 6" in text and "1, 2, 3" in text
+    # Each tuple is a tuple object holding its elements in order.
+    tuples = [[i["v"] for i in e["snap"]["items"]] for e in events
+              if e["k"] == "obj.new" and e["snap"]["kind"] == "tuple"]
+    assert [4, 5, 6] in tuples and [1, 2, 3] in tuples, tuples
 
 
 POINTER_PAIR = """#include <map>

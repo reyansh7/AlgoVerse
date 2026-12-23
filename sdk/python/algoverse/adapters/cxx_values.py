@@ -5,6 +5,7 @@ The printed text alone is ambiguous (a ``double`` prints as ``2``, a ``char`` as
 """
 from __future__ import annotations
 
+import codecs
 import re
 from collections.abc import Callable
 from functools import lru_cache
@@ -66,6 +67,50 @@ class TypeBook:
         return self._kinds[name]
 
 
+# What stands for a text that is not one: its bytes are not UTF-8, or the debugger cut it.
+NOT_TEXT = {"t": "opaque", "type": "non-UTF-8 text"}
+CUT_TEXT = {"t": "opaque", "type": "cut text"}
+_C_PIECE = re.compile(r"\\([0-7]{1,3})|\\x([0-9a-fA-F]{1,2})|\\(.)|([^\\]+)", re.S)
+_C_LETTERS = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, "e": 27, "\\": 92, '"': 34, "'": 39}
+
+
+def literal_bytes(body: str) -> bytes | None:
+    """The bytes a printed C string literal (without its quotes) stands for; None when it cannot be parsed."""
+    out, at = bytearray(), 0
+    for piece in _C_PIECE.finditer(body):
+        octal, hexadecimal, letter, plain = piece.groups()
+        if piece.start() != at:
+            return None
+        at = piece.end()
+        if plain is not None:
+            out += plain.encode("utf-8", "surrogatepass")
+        elif letter is not None:
+            if letter not in _C_LETTERS:
+                return None
+            out.append(_C_LETTERS[letter])
+        else:
+            code = int(octal, 8) if octal is not None else int(hexadecimal, 16)
+            if code > 255:
+                return None
+            out.append(code)
+    return bytes(out) if at == len(body) else None
+
+
+def utf8_text(data: bytes | None, *, cut: bool = False) -> str | None:
+    """``data`` as UTF-8, or None. ``cut``: a last character left incomplete by the cut is dropped."""
+    if data is None:
+        return None
+    try:
+        return codecs.getincrementaldecoder("utf-8")().decode(data, not cut)
+    except UnicodeDecodeError:
+        return None
+
+
+def _char(code: int) -> Any:
+    """One ``char``. A byte outside ASCII is part of a character, not one itself."""
+    return chr(code) if 0 <= code < 128 else dict(NOT_TEXT)
+
+
 def scalar_value(raw: str, kind: str) -> Any:
     """The Python value of a printed scalar, or None when it cannot be read."""
     text = raw.strip()
@@ -76,7 +121,7 @@ def scalar_value(raw: str, kind: str) -> Any:
         return int(hit[1]) if hit else None
     if kind == "char":
         hit = re.match(r"(-?\d+) '", text)
-        return chr(int(hit[1]) & 0xFF) if hit else None
+        return _char(int(hit[1])) if hit else None
     if kind == "float":
         if _NUMBER.match(text) or text in {"inf", "-inf"}:
             return float(text)
@@ -134,6 +179,10 @@ def array_values(printed: str, kind: str, depth: int) -> list[Any] | None:
 _MAPS = {"map", "multimap", "unordered_map", "unordered_multimap"}
 
 
+# A C library stream or directory, held by value, pointer or reference.
+_C_STREAM = re.compile(r"(?:const )?(?:struct )?(?:FILE|DIR|_iobuf|_IO_FILE|__dirstream)\b[\s*&]*(?:const)?")
+
+
 def is_handle(type_text: str) -> bool:
     """Whether a type is outside the capture scope: a position, a callable or a stream.
 
@@ -142,7 +191,7 @@ def is_handle(type_text: str) -> bool:
     """
     head, _ = template_parts(type_text)
     return (
-        "(*" in type_text or "lambda" in type_text
+        "(*" in type_text or "lambda" in type_text or _C_STREAM.fullmatch(type_text.strip()) is not None
         or head.endswith(("iterator", "function", "stream", "streambuf"))
     )
 
@@ -173,7 +222,7 @@ def _as_kind(value: Any, kind: str) -> Any:
         found = scalar_value(value, kind)
         return value if found is None else found
     if kind == "char" and isinstance(value, int):
-        return chr(value & 0xFF)
+        return _char(value)
     return value
 
 
