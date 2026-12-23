@@ -5,7 +5,8 @@ import type { IrEvent, SessionHeader } from "@ir1/types";
 import type { Scene as EngineScene } from "@ir1/engine/marks";
 
 export type ToWorker =
-  | { type: "reset" }
+  /** `ver`: the last snapshot version the page has seen, so that a new worker numbers after it. */
+  | { type: "reset"; ver?: number }
   | { type: "lines"; lines: string[] }
   | { type: "v0"; json: string }
   | { type: "state"; id: number; seq: number; evidence?: number[] }
@@ -58,6 +59,9 @@ export interface StateView {
 }
 
 export type FromWorker =
+  | { type: "ready" }
+  /** work started or ended: see analyst.ts */
+  | { type: "busy"; on: boolean }
   | { type: "snapshot"; snap: Snapshot }
   | { type: "state"; id: number; state: StateView }
   | { type: "events"; id: number; events: IrEvent[] }

@@ -12,6 +12,7 @@ import { usePlayback, SPEEDS, type Pace } from "./playback";
 import { overviewDurations, semanticDuration, STEP_MS } from "./pacing";
 import { cardAt, openAncestors, visibleCards, type Card } from "@ir1/engine/outline";
 import { createSession } from "./session";
+import { createAnalyst, type Analyst, type WorkerLike } from "./analyst";
 import { ArrayStage } from "./ArrayStage";
 import { GraphStage } from "./GraphStage";
 import { EngineStage, type Renderer } from "./EngineStage";
@@ -94,11 +95,7 @@ function operationTitle(step: Step): string {
 }
 
 export function App() {
-  const workerRef = useRef<{ postMessage(m: ToWorker): void; terminate(): void } | null>(null);
-  const modeRef = useRef<"worker" | "main">("worker");
-  const mainRef = useRef<ReturnType<typeof createSession> | null>(null);
-  const nativeWorker = useRef<Worker | null>(null);
-  const snapRef = useRef<Snapshot | null>(null);
+  const workerRef = useRef<Analyst | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [status, setStatus] = useState<LinkStatus>("idle");
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -115,7 +112,6 @@ export function App() {
   const holdStep = useRef<number | "last" | null>(null);
   const scan = useRef<Scan | null>(null);
   const [workerReady, setWorkerReady] = useState(false);
-  snapRef.current = snap;
   const fileRef = useRef<HTMLInputElement>(null);
   const rawRef = useRef("");
   const reduced = useReducedMotion();
@@ -133,7 +129,7 @@ export function App() {
     }
   }, [theme]);
 
-  // worker, or the same session on the page when a worker cannot start
+  // the analysis worker, with its time limit (analyst.ts)
   useEffect(() => {
     const deliver = (m: FromWorker) => {
       if (m.type === "snapshot") {
@@ -142,7 +138,7 @@ export function App() {
       } else if (m.type === "error") {
         setLoadError(m.message);
         setSnap(null);
-      } else {
+      } else if ("id" in m) {
         const cb = pending.current.get(m.id);
         if (cb) {
           pending.current.delete(m.id);
@@ -150,43 +146,21 @@ export function App() {
         }
       }
     };
-    const main = createSession(deliver);
-    mainRef.current = main;
-    let worker: Worker | null = null;
-    const useMain = () => {
-      modeRef.current = "main";
-      try { worker?.terminate(); } catch { /* already gone */ }
-      worker = null;
-      nativeWorker.current = null;
-    };
-    // A module worker's blob origin is null under file://, so it never answers.
-    if (location.protocol === "file:") useMain();
-    else {
-      try {
-        worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-        nativeWorker.current = worker;
-        modeRef.current = "worker";
-        worker.onmessage = (ev: MessageEvent<FromWorker>) => deliver(ev.data);
-        worker.onerror = () => useMain();
-      } catch {
-        useMain();
-      }
-    }
-    workerRef.current = {
-      postMessage(m: ToWorker) {
-        if (modeRef.current === "worker" && worker) worker.postMessage(m);
-        else main.handle(m);
-      },
-      terminate() { worker?.terminate(); },
-    };
+    const analyst = createAnalyst({
+      // The built worker is one file with no imports, so it starts as a classic script, which a page
+      // opened from disk can do; the development server serves it as a module.
+      spawn: () => new Worker(workerUrl, { type: import.meta.env.DEV ? "module" : "classic" }) as unknown as WorkerLike,
+      deliver,
+      local: typeof window.__AV_TRACE__ === "string" ? () => createSession(deliver) : undefined,
+    });
+    workerRef.current = analyst;
     setWorkerReady(true);
     return () => {
       setWorkerReady(false);
-      worker?.terminate();
-      nativeWorker.current = null;
+      analyst.close();
     };
   }, []);
-  const send = useCallback((m: ToWorker) => workerRef.current?.postMessage(m), []);
+  const send = useCallback((m: ToWorker) => workerRef.current?.send(m), []);
   const ask = useCallback(<T extends FromWorker>(m: ToWorker & { id: number }) =>
     new Promise<T>((res) => {
       pending.current.set(m.id, res as (x: FromWorker) => void);
@@ -230,24 +204,10 @@ export function App() {
   const onRenderer = useCallback((r: "svg" | "canvas", marks: number) => setDrawn((d) => (d && d.r === r && d.marks === marks ? d : { r, marks })), []);
 
   // standalone HTML export / __AV_TRACE__ boot, after the worker is listening.
-  // If the worker never produces a snapshot, replay on the main thread.
   useEffect(() => {
     if (!workerReady) return;
     const boot = window.__AV_TRACE__;
-    if (typeof boot !== "string" || !boot.length) return;
-    loadText(boot);
-    const timer = window.setTimeout(() => {
-      // The stub worker used by standalone HTML errors after loadText has
-      // already posted the recording, and that error switches the page to the
-      // main thread without the recording. Replay whenever nothing arrived.
-      if (snapRef.current) return;
-      modeRef.current = "main";
-      try { nativeWorker.current?.terminate(); } catch { /* ignore */ }
-      nativeWorker.current = null;
-      mainRef.current?.handle({ type: "reset" });
-      mainRef.current?.handle({ type: "lines", lines: boot.split(/\r?\n/) });
-    }, 800);
-    return () => window.clearTimeout(timer);
+    if (typeof boot === "string" && boot.length) loadText(boot);
   }, [workerReady, loadText]);
 
   // Redeem at once: until then this tab holds nothing that survives a reload.
@@ -830,7 +790,7 @@ export function App() {
                 <button className="ctl" onClick={stepEnd} aria-label="Last step" title="Last (End)"><Icon.end /></button>
               </div>
               <div className="ctl-right">
-                <span className="meta" title="A step can group several recorded events. Raw events stops on each one. Open Evidence to inspect the inputs.">{step && !a.legacy ? `Event ${step.seq}${step.evidence.length > 1 ? ` · ${step.evidence.length} events in this step` : ""} · ` : ""}{snap!.received.toLocaleString()} events{a.gaps ? ` · ${a.gaps} gap${a.gaps > 1 ? "s" : ""}` : ""}{!complete || !a.complete ? ` · ${recordingNote(a)}` : ""}</span>
+                <span className="meta" title="A step can group several recorded events. Raw events stops on each one. Open Evidence to inspect the inputs.">{step && !a.legacy ? `Event ${step.seq}${step.evidence.length > 1 ? ` · ${step.evidence.length} events in this step` : ""} · ` : ""}{snap!.received.toLocaleString()} events{a.gaps ? ` · ${a.gaps} gap${a.gaps > 1 ? "s" : ""}` : ""}{!complete || !a.complete ? ` · ${recordingNote(a)}` : ""}{a.limits?.length ? " · parts left out of the drawing (see Diagnostics)" : ""}</span>
               </div>
             </div>
           </section>
@@ -1003,6 +963,7 @@ function Diagnostics({ snap, fault }: { snap: Snapshot; fault?: Fault }) {
       detail: `${missed.slice(0, 8).join("; ")}${missed.length > 8 ? `; and ${missed.length - 8} more` : ""}. Nothing missing was guessed.`,
     });
   }
+  for (const limit of snap.analysis.limits ?? []) confirmed.push({ title: "Left out of the drawing", detail: limit });
   for (const problem of snap.problems) {
     if (problem.startsWith("Legacy ")) notes.push({ title: "Legacy v0.x document", detail: problem });
     else confirmed.push({ title: "Recording problem", detail: problem });
