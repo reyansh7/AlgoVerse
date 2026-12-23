@@ -5,7 +5,7 @@ Everything here was produced by Playwright against the real pipeline
 Studio served by the hub; no Vite/Node server at runtime). No mockups.
 
 Machine: HP OMEN 16 (AMD Ryzen 7 7840HS, 16 GB, Windows 11 26300, CPython
-3.13.11, Node 22.13.1), worktree `C:\Users\reyan\Algoverse-dev` on
+3.13.11, Node 22.13.1), worktree `<home>\Algoverse-dev` on
 `architecture/v1`, 2026-11-29 IST. Browser: Playwright 1.65.1 driving the
 installed Google Chrome (`PW_CHANNEL=chrome`, because the bundled Chromium
 build for 1.65.1 is not downloaded on this laptop).
@@ -23,7 +23,7 @@ build for 1.65.1 is not downloaded on this laptop).
 | `perf-first-step.json` | spawn -> production `webbrowser.open` request -> first rendered step, 5 runs |
 
 Larger recordings (not committed, size): `playback-verify-bubble.webm`,
-`playback-verify-bfs.webm` in `C:\Users\reyan\Algoverse-m2-staging\evidence-laptop\`
+`playback-verify-bfs.webm` in `<home>\Algoverse-m2-staging\evidence-laptop\`
 and on the box in `/workspace/algoverse-m2-shots/laptop/`.
 
 ## Acceptance criteria (roadmap M2) - status
@@ -78,3 +78,7 @@ Traceback (most recent call last):
 No user `__repr__`/`__str__`/`__len__`/`__eq__` runs (tested); colour only on
 a TTY without `NO_COLOR`/`CI`; token hidden off-TTY; `ALGOVERSE_QUIET=1`
 silences it.
+
+---
+
+Local paths in this file are redacted: `<repo>` is the checkout, `<home>` the user's home folder.

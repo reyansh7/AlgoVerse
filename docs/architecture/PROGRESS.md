@@ -1,6 +1,6 @@
 # Algoverse architecture work - PROGRESS (resume file)
 
-**Canonical tree (2026-12-02):** `C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse`, branch `architecture/v1`. `C:\Users\reyan\Algoverse-dev` is a detached archive of `cdf4191` and is not the place to commit. Do not delete it, the recovery worktree, or `Algoverse-m2-staging\toolchains` without approval. See `docs/architecture/HANDOVER.md`.
+**Canonical tree (2026-12-02):** `<repo>`, branch `architecture/v1`. `<home>\Algoverse-dev` is a detached archive of `cdf4191` and is not the place to commit. Do not delete it, the recovery worktree, or `Algoverse-m2-staging\toolchains` without approval. See `docs/architecture/HANDOVER.md`.
 
 Last updated: 2026-12-05 read-only calls stay on one timeline. Active tree is this Desktop repo on `architecture/v1`. Uncommitted. M2 is not complete. Not publish-ready. Not published.
 
@@ -12,7 +12,7 @@ When a list or dict cell holds a reference to an object that another panel chang
 
 The new standalone HTML was opened at `http://127.0.0.1:8765/nested-share.html` (477,157 bytes). Banner "Local file". At 1440×900, step 5 of 7, the operation was Insert and the active line was `inner.append(3)`. Painted write cells, fill `rgb(62, 224, 197)`: inner cell `3`; outer cell `[1, 2, 3]`; map key `"n"` and value `[1, 2, 3]`. This is one step, not an animation-timing measurement. The preview server then exited.
 
-Rebuilt into `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\wheel-share`. `algoverse-0.2.0-py3-none-any.whl` is 451,740 bytes, sha256 `74d7518673e153b3b6b636f29c2c86742161d19174237108b24c327cb0904e06`. `algoverse-0.2.0.tar.gz` is 455,917 bytes, sha256 `0543f2a864b50aa9dbc82ab7204f34637f3bc707933ac5321cf72ae676966c91`. Force-reinstalled into `clean-venv-labels`. The installed `index.html` loads `index-B3tl1kYO.js`. This wheel replaces `wheel-nested`. One Windows install. Nothing was published.
+Rebuilt into `<home>\AppData\Local\Temp\algoverse-judge\wheel-share`. `algoverse-0.2.0-py3-none-any.whl` is 451,740 bytes, sha256 `74d7518673e153b3b6b636f29c2c86742161d19174237108b24c327cb0904e06`. `algoverse-0.2.0.tar.gz` is 455,917 bytes, sha256 `0543f2a864b50aa9dbc82ab7204f34637f3bc707933ac5321cf72ae676966c91`. Force-reinstalled into `clean-venv-labels`. The installed `index.html` loads `index-B3tl1kYO.js`. This wheel replaces `wheel-nested`. One Windows install. Nothing was published.
 
 The existing `studio/.fixtures/bubble40-limited.avtrace` (max_events=2500, 342,422 bytes) has two observed `gap` events. Standalone HTML exported from the current Studio assets was opened at `http://127.0.0.1:8766/bubble-limited.html` (904,401 bytes). After replay: the counter read `2,569 events · 2 gaps`, and the timeline had 1,187 steps. Step 677 of 1,187 said `Line-by-line detail no longer recorded (max events); data changes are still recorded` with class `sentence warn`. The last step said `Recording stopped (max events); the program kept running`, also `sentence warn`. Diagnostics listed three confirmed items: the 3/4 degradation, the max_events stop, and `2 recording gap(s)` with `Sequence numbers are missing in the stream. Those steps were not invented.`
 
@@ -22,9 +22,9 @@ Previous note, 2026-12-04 nested structures on one stage.
 
 A named list whose cells are other values is now a sequence, drawn with the numeric list and any dict on the same stage. A program with only one array stays an array scene. The real trace is `studio/.fixtures/nested-share.avtrace` (also produced by `studio/scripts/gen-fixtures.mjs`). The engine test checks captions `inner`, `outer`, and `box`, and a cell label containing `[1, 2, 3]`. Bubble sort stays an array scene. Engine playback equivalence passed on 185 traces. An error step stays observed. `scripts/check-no-algorithm-branching.mjs`: 100 files clean, 2 pre-existing allowlisted exceptions. Studio rebuilt. Initial bundle gzip is 143,021 bytes. Assets are `index-DnUqpjmE.js`, `index-BiJ3bEiS.css`, and `worker-DVQpJ0ul.js`.
 
-The standalone HTML was opened at `http://127.0.0.1:8765/nested-share.html` from `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\nested-view\nested-share.html` (471,559 bytes). The banner read "Local file". At 1440×900, step 7 of 7, the operation was Done. The stage had three panels: List · inner with cells 1, 2, and 3; List · outer with cell `[1, 2, 3]`; Map · box with key `"n"` and value `[1, 2, 3]`. The previous step changed the operation to Read and left those same values. The preview server then exited. This is one settled frame plus one step change, not a new animation-timing measurement.
+The standalone HTML was opened at `http://127.0.0.1:8765/nested-share.html` from `<home>\AppData\Local\Temp\algoverse-judge\nested-view\nested-share.html` (471,559 bytes). The banner read "Local file". At 1440×900, step 7 of 7, the operation was Done. The stage had three panels: List · inner with cells 1, 2, and 3; List · outer with cell `[1, 2, 3]`; Map · box with key `"n"` and value `[1, 2, 3]`. The previous step changed the operation to Read and left those same values. The preview server then exited. This is one settled frame plus one step change, not a new animation-timing measurement.
 
-Rebuilt into `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\wheel-nested`. `algoverse-0.2.0-py3-none-any.whl` is 448,735 bytes, sha256 `b1a04f899e2d067d3d9679fd4c09d16245c65582158daef8b0103e10f81c5c67`. `algoverse-0.2.0.tar.gz` is 452,715 bytes, sha256 `ff523aa247164e33e8816189c934221d1ee67ab3300d5b6a94599ffc599b5803`. Force-reinstalled into `clean-venv-labels`. The installed `index.html` loads `index-DnUqpjmE.js`. This wheel replaces `wheel-ints`. One Windows install. Nothing was published.
+Rebuilt into `<home>\AppData\Local\Temp\algoverse-judge\wheel-nested`. `algoverse-0.2.0-py3-none-any.whl` is 448,735 bytes, sha256 `b1a04f899e2d067d3d9679fd4c09d16245c65582158daef8b0103e10f81c5c67`. `algoverse-0.2.0.tar.gz` is 452,715 bytes, sha256 `ff523aa247164e33e8816189c934221d1ee67ab3300d5b6a94599ffc599b5803`. Force-reinstalled into `clean-venv-labels`. The installed `index.html` loads `index-DnUqpjmE.js`. This wheel replaces `wheel-ints`. One Windows install. Nothing was published.
 
 Previous note, 2026-12-04 integer locals and wheel-ints.
 
@@ -32,7 +32,7 @@ A small integer local is stored as the integer on the frame. The checkpoint stil
 
 Same reverse-bubble script, ten calls after one warmup, this machine, Python 3.13. Untraced median 1.249 ms (1.133–1.274). Traced median 112.187 ms (111.314–122.724), 120,042 events, first value 1, last value 200, ratio 89.79 against that untraced median. The previous run of the same script, after the gap index only, had traced median 117.074 ms (113.600–128.127). Those ranges overlap. One profiled call spent 106 ms inside the user function, against 115 ms on the previous profile.
 
-Rebuilt into `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\wheel-ints`. `algoverse-0.2.0-py3-none-any.whl` is 448,492 bytes, sha256 `9e6b962297cd2103f6c28d969e87e75059ef3fafe36b27cddb7ba36883868299`. `algoverse-0.2.0.tar.gz` is 452,502 bytes, sha256 `e0f3523e57f39c539510447a11369b9d55b0030cc102f3ef86f3d6345824c703`. Force-reinstalled into `clean-venv-labels`. `Requires` is empty. The installed tracer stores the raw integer and wraps it at the checkpoint, and the installed event log keeps the gap index. Seven imports after the interpreter started: 27.70, 28.04, 25.94, 26.10, 28.81, 29.31, 26.10 ms. Median 27.70 ms. Studio assets in this wheel are `index-RZNGFlKK.js`, `index-BiJ3bEiS.css`, and `worker-D8zg7gVQ.js`. This wheel replaces `wheel-ts`. One Windows install. Nothing was published.
+Rebuilt into `<home>\AppData\Local\Temp\algoverse-judge\wheel-ints`. `algoverse-0.2.0-py3-none-any.whl` is 448,492 bytes, sha256 `9e6b962297cd2103f6c28d969e87e75059ef3fafe36b27cddb7ba36883868299`. `algoverse-0.2.0.tar.gz` is 452,502 bytes, sha256 `e0f3523e57f39c539510447a11369b9d55b0030cc102f3ef86f3d6345824c703`. Force-reinstalled into `clean-venv-labels`. `Requires` is empty. The installed tracer stores the raw integer and wraps it at the checkpoint, and the installed event log keeps the gap index. Seven imports after the interpreter started: 27.70, 28.04, 25.94, 26.10, 28.81, 29.31, 26.10 ms. Median 27.70 ms. Studio assets in this wheel are `index-RZNGFlKK.js`, `index-BiJ3bEiS.css`, and `worker-D8zg7gVQ.js`. This wheel replaces `wheel-ts`. One Windows install. Nothing was published.
 
 Previous note, 2026-12-04 tracing finish scan.
 
@@ -42,9 +42,9 @@ One paired measurement, reverse bubble of 200 integers, `@trace(open=False)`, de
 
 A single-file TypeScript program now reuses its emitted JavaScript. A second `.ts` file in the same directory is not cached. A relative import is not cached. A failed compile is not stored. The key is the source, the resolved path, the tsc flags, and `tsc --version`. `test_compile_cache.py`: 11 passed, including the new TypeScript reuse, sibling, relative-import, and failure tests.
 
-Live, one file `map.ts`, empty cache `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\ts-cache`, this machine's staged tsc. Cold miss 3144.6 ms. Two later hits: 18.8 ms and 4.1 ms. One sample each, not a comparison with a bare `tsc`. The same file traced with `algoverse run --no-open` printed `3 2`. The trace has 42 events. The Map is a dict: `a = 1`, `b = 2`, then `a` from 1 to 3. The Set inserted 1 and 2 once; the duplicate `add(1)` did not emit a second insert.
+Live, one file `map.ts`, empty cache `<home>\AppData\Local\Temp\algoverse-judge\ts-cache`, this machine's staged tsc. Cold miss 3144.6 ms. Two later hits: 18.8 ms and 4.1 ms. One sample each, not a comparison with a bare `tsc`. The same file traced with `algoverse run --no-open` printed `3 2`. The trace has 42 events. The Map is a dict: `a = 1`, `b = 2`, then `a` from 1 to 3. The Set inserted 1 and 2 once; the duplicate `add(1)` did not emit a second insert.
 
-Rebuilt into `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\wheel-ts`. `algoverse-0.2.0-py3-none-any.whl` is 448,201 bytes, sha256 `646bfa0839ba8ec15ad62f69d6ff1b833c1c25c5da58e10886e48f704ad10904`. `algoverse-0.2.0.tar.gz` is 452,186 bytes, sha256 `1c22d576b3bb4990cff9927f7ec3261a51f7d522f7344f188f0a74d703b3badd`. Force-reinstalled into `clean-venv-labels`. The installed `typescript.py` contains `compile_typescript`. This wheel replaces `wheel-final` for the adapter change. The Studio assets are the ones copied at build time. One Windows install. Nothing was published. `test_legacy_matches_untraced_gpp` then passed in 212.88 seconds at the 300-second cap. That is the Codeforces 786B file-input case: traced stdout contained `0 3 1 3 2` and matched the untraced g++ run.
+Rebuilt into `<home>\AppData\Local\Temp\algoverse-judge\wheel-ts`. `algoverse-0.2.0-py3-none-any.whl` is 448,201 bytes, sha256 `646bfa0839ba8ec15ad62f69d6ff1b833c1c25c5da58e10886e48f704ad10904`. `algoverse-0.2.0.tar.gz` is 452,186 bytes, sha256 `1c22d576b3bb4990cff9927f7ec3261a51f7d522f7344f188f0a74d703b3badd`. Force-reinstalled into `clean-venv-labels`. The installed `typescript.py` contains `compile_typescript`. This wheel replaces `wheel-final` for the adapter change. The Studio assets are the ones copied at build time. One Windows install. Nothing was published. `test_legacy_matches_untraced_gpp` then passed in 212.88 seconds at the 300-second cap. That is the Codeforces 786B file-input case: traced stdout contained `0 3 1 3 2` and matched the untraced g++ run.
 
 Previous note, 2026-12-04 hub stream.
 
@@ -54,31 +54,31 @@ Previous note, 2026-12-04 final values.
 
 The finished step of a script kept no frame, because `<module>` is implicit, so the inspector said "No active frame" and hid `box`. `framesForInspector` now restores the bindings from the event before that return. `studio/src/inspectorFrames.test.ts`: 4 passed. Studio rebuilt. Initial bundle gzip is 142,893 bytes. Assets are only `index-RZNGFlKK.js`, `index-BiJ3bEiS.css`, and `worker-D8zg7gVQ.js`.
 
-The same nested recording, exported after that build and opened from `file:///C:/Users/reyan/AppData/Local/Temp/algoverse-judge/nested-final.html`, shows Done, step 3 of 3, with the banner "Local file". Variables, under "Final values": `inner` `[1, 2, 3]`, `outer` `[[1, 2, 3]]`, `alias` `[1, 2, 3]`, `box` `{"n": [1, 2, 3]}`. The browser session was closed.
+The same nested recording, exported after that build and opened from `file:///<home>/AppData/Local/Temp/algoverse-judge/nested-final.html`, shows Done, step 3 of 3, with the banner "Local file". Variables, under "Final values": `inner` `[1, 2, 3]`, `outer` `[[1, 2, 3]]`, `alias` `[1, 2, 3]`, `box` `{"n": [1, 2, 3]}`. The browser session was closed.
 
-Rebuilt into `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\wheel-final`. `algoverse-0.2.0-py3-none-any.whl` is 447,732 bytes, sha256 `3ac7b7653b43510d2e8009157b915f91c361553287ec43c3201eed0a6d5b3d2d`. `algoverse-0.2.0.tar.gz` is 451,296 bytes, sha256 `0f3462b799523d719a71606c6f9b54249ad4249ac5e3bf7045fce83a69e63fd4`. Force-reinstalled into `clean-venv-labels`. `Requires` is empty. The installed Studio assets are the three names above. The file playback was of the source-tree export of those same assets, not a second export from the reinstalled copy. One Windows install. Nothing was published.
+Rebuilt into `<home>\AppData\Local\Temp\algoverse-judge\wheel-final`. `algoverse-0.2.0-py3-none-any.whl` is 447,732 bytes, sha256 `3ac7b7653b43510d2e8009157b915f91c361553287ec43c3201eed0a6d5b3d2d`. `algoverse-0.2.0.tar.gz` is 451,296 bytes, sha256 `0f3462b799523d719a71606c6f9b54249ad4249ac5e3bf7045fce83a69e63fd4`. Force-reinstalled into `clean-venv-labels`. `Requires` is empty. The installed Studio assets are the three names above. The file playback was of the source-tree export of those same assets, not a second export from the reinstalled copy. One Windows install. Nothing was published.
 
 Previous note, 2026-12-04 nested labels.
 
 A small nested list now shows its current items. `short()` in `packages/trace/src/ir1/engine/layout.ts` expands a list of at most four items and a one-entry dict when the text fits, and it stops on a cycle. The narration helper in `structures.ts` does the same for a string of at most 24 characters. `packages/trace/src/ir1/engine/short.test.ts`: 2 passed (`[1, 2, 3]`, `[[1, 2, 3]]`, `{"n": [1, 2, 3]}`, and a self-cycle `[[…]]`). Studio was rebuilt. Initial bundle gzip is 142,849 bytes. The copied assets are only `index-BF-_fJ6b.js`, `index-BiJ3bEiS.css`, and `worker-Ch39IYSG.js`.
 
-Rebuilt into `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\wheel-labels`. `algoverse-0.2.0-py3-none-any.whl` is 447,670 bytes, sha256 `a231f8ba12675887021b2e1d025a2228a2232d5a623fabbfe3b83e1f8945ed1c`. `algoverse-0.2.0.tar.gz` is 451,319 bytes, sha256 `da7e8b8e344c7fe2f84bb964ae5bc05ef13fe6b2401628c1fe5da1c54e8781df`. Installed with `pip install` into `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\clean-venv-labels`. `Requires` is empty. Location is that venv's `site-packages`. Seven fresh processes timed `import algoverse` after the interpreter started: 49.04, 24.33, 24.40, 23.98, 24.54, 23.90, 25.41 ms. Median 24.40 ms. `from algoverse import trace` resolves. `algoverse export --html` of the nested trace wrote 470,250 bytes. The file contains `__AV_TRACE__` and does not contain `127.0.0.1`.
+Rebuilt into `<home>\AppData\Local\Temp\algoverse-judge\wheel-labels`. `algoverse-0.2.0-py3-none-any.whl` is 447,670 bytes, sha256 `a231f8ba12675887021b2e1d025a2228a2232d5a623fabbfe3b83e1f8945ed1c`. `algoverse-0.2.0.tar.gz` is 451,319 bytes, sha256 `da7e8b8e344c7fe2f84bb964ae5bc05ef13fe6b2401628c1fe5da1c54e8781df`. Installed with `pip install` into `<home>\AppData\Local\Temp\algoverse-judge\clean-venv-labels`. `Requires` is empty. Location is that venv's `site-packages`. Seven fresh processes timed `import algoverse` after the interpreter started: 49.04, 24.33, 24.40, 23.98, 24.54, 23.90, 25.41 ms. Median 24.40 ms. `from algoverse import trace` resolves. `algoverse export --html` of the nested trace wrote 470,250 bytes. The file contains `__AV_TRACE__` and does not contain `127.0.0.1`.
 
-That HTML was opened from `file:///C:/Users/reyan/AppData/Local/Temp/algoverse-judge/nested.html`. The banner read "Local file". Playback reached "Append 3", step 2 of 3. The array showed 1, 2, and a highlighted 3. The Variables panel listed `inner` as `[1, 2, 3]`, `outer` as `[[1, 2, 3]]`, and `alias` as `[1, 2, 3]`. The finished step says "No active frame at this step", so `box` was not listed there. The dict expansion was covered by the unit test, not by this playback. The frame chip again read 164 fps during this short scene. That is not a new animation benchmark. The browser session was closed. The earlier `wheel-bridge` package does not contain this Studio build. This is one Windows install. Nothing was published.
+That HTML was opened from `file:///<home>/AppData/Local/Temp/algoverse-judge/nested.html`. The banner read "Local file". Playback reached "Append 3", step 2 of 3. The array showed 1, 2, and a highlighted 3. The Variables panel listed `inner` as `[1, 2, 3]`, `outer` as `[[1, 2, 3]]`, and `alias` as `[1, 2, 3]`. The finished step says "No active frame at this step", so `box` was not listed there. The dict expansion was covered by the unit test, not by this playback. The frame chip again read 164 fps during this short scene. That is not a new animation benchmark. The browser session was closed. The earlier `wheel-bridge` package does not contain this Studio build. This is one Windows install. Nothing was published.
 
 Previous note, 2026-12-04 console input.
 
 Windows GDB 18.1 cannot open `set inferior-tty CON` (error 0x57). An interactive C or C++ run now gives the program a named pipe and copies the real console into it. Keystrokes are read from `CONIN$`, not from a redirected file. One live run: the console received `41`, the program wrote `41`, the process exited 0, and the trace shows `n` as none, then 0, then 41. `test_stdin_forwarding.py`: the four file and pipe cases passed. The Codeforces 786B pytest case had hit its 180-second limit. Rerun with the same `--input` file, warm compile cache: exit 0 in 203.5 seconds, stdout `0 3 1 3 2`, trace 137,593 bytes. The pytest cap for that case is now 300 seconds, matching the suite budget. That pytest file was not executed again at the new cap.
 
-Rebuilt after the console bridge into `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\wheel-bridge`. `algoverse-0.2.0-py3-none-any.whl` is 447,194 bytes, sha256 `d9871d8e83288178dfa390d33d0a6a9a2ff1246f65646d7dbc583867d7c54177`. `algoverse-0.2.0.tar.gz` is 450,741 bytes, sha256 `1fc053b6a8ed7e848a2fbedc1abd165a390ec15e007445019a635327ae963593`. The wheel contains `_WindowsConsoleBridge`, the Rust HashMap reader, the C# file-build cache, the JavaScript collection reader, the diagnostic scan, and only the three current Studio assets. Installed with `pip install` into `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\clean-venv-bridge`. `Requires` is empty. Seven imports after the interpreter started: 46.04, 28.33, 29.70, 26.07, 25.97, 26.58, 28.85 ms. Median 28.33 ms. `from algoverse import trace` resolves. The installed `gdbmi.py` contains the console bridge. `algoverse run --no-open` on a three-number sort printed `1 2 3` and wrote a 2,460-byte trace. The keyboard check was not repeated from this installed copy. This is one Windows install. Nothing was published.
+Rebuilt after the console bridge into `<home>\AppData\Local\Temp\algoverse-judge\wheel-bridge`. `algoverse-0.2.0-py3-none-any.whl` is 447,194 bytes, sha256 `d9871d8e83288178dfa390d33d0a6a9a2ff1246f65646d7dbc583867d7c54177`. `algoverse-0.2.0.tar.gz` is 450,741 bytes, sha256 `1fc053b6a8ed7e848a2fbedc1abd165a390ec15e007445019a635327ae963593`. The wheel contains `_WindowsConsoleBridge`, the Rust HashMap reader, the C# file-build cache, the JavaScript collection reader, the diagnostic scan, and only the three current Studio assets. Installed with `pip install` into `<home>\AppData\Local\Temp\algoverse-judge\clean-venv-bridge`. `Requires` is empty. Seven imports after the interpreter started: 46.04, 28.33, 29.70, 26.07, 25.97, 26.58, 28.85 ms. Median 28.33 ms. `from algoverse import trace` resolves. The installed `gdbmi.py` contains the console bridge. `algoverse run --no-open` on a three-number sort printed `1 2 3` and wrote a 2,460-byte trace. The keyboard check was not repeated from this installed copy. This is one Windows install. Nothing was published.
 
-Rebuilt from this tree into `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\wheel-rc`. `algoverse-0.2.0-py3-none-any.whl` is 445,974 bytes, sha256 `18bd8982d275214a5f3fcd4d8b4974a8defb357e68bdaacbe020736fd5915b7b`. `algoverse-0.2.0.tar.gz` is 449,390 bytes, sha256 `5b99169cf913e9b3b3f12d71798a46ce5d8514ac02b4a350184e18c5b6e7a3d2`. The wheel's Studio assets are only `index-BiJ3bEiS.css`, `index-Ci_P2Gl7.js`, and `worker--PbSaepu.js`. It contains the JavaScript Map/Set reader, the Go map reader, the Rust HashMap reader, the C# Dictionary reader, the C# file-build cache, and the diagnostic scan that uses `of_kind("diag")`. Runtime `Requires-Dist` is empty. Dev extras are pytest, hypothesis, jsonschema, and ruff.
+Rebuilt from this tree into `<home>\AppData\Local\Temp\algoverse-judge\wheel-rc`. `algoverse-0.2.0-py3-none-any.whl` is 445,974 bytes, sha256 `18bd8982d275214a5f3fcd4d8b4974a8defb357e68bdaacbe020736fd5915b7b`. `algoverse-0.2.0.tar.gz` is 449,390 bytes, sha256 `5b99169cf913e9b3b3f12d71798a46ce5d8514ac02b4a350184e18c5b6e7a3d2`. The wheel's Studio assets are only `index-BiJ3bEiS.css`, `index-Ci_P2Gl7.js`, and `worker--PbSaepu.js`. It contains the JavaScript Map/Set reader, the Go map reader, the Rust HashMap reader, the C# Dictionary reader, the C# file-build cache, and the diagnostic scan that uses `of_kind("diag")`. Runtime `Requires-Dist` is empty. Dev extras are pytest, hypothesis, jsonschema, and ruff.
 
-Installed with `pip install` of that wheel, no `--no-deps`, into a new venv at `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\clean-venv-rc`. `pip show` lists `Requires:` empty and the location is that venv's `site-packages`. Seven fresh processes timed `import algoverse` after the interpreter started: 30.80, 30.98, 32.86, 37.27, 37.63, 38.47, 39.33 ms. Median 37.27 ms. `from algoverse import trace` resolves. `algoverse run --no-open` on `nums = [3, 1, 2]; nums.sort(); print(*nums)` printed `1 2 3` and wrote a 2,456-byte trace. `algoverse export --html` wrote 468,094 bytes with `__AV_TRACE__` and no `127.0.0.1`. That new HTML file was not opened. This is one Windows install, not a cross-platform check. Nothing was published.
+Installed with `pip install` of that wheel, no `--no-deps`, into a new venv at `<home>\AppData\Local\Temp\algoverse-judge\clean-venv-rc`. `pip show` lists `Requires:` empty and the location is that venv's `site-packages`. Seven fresh processes timed `import algoverse` after the interpreter started: 30.80, 30.98, 32.86, 37.27, 37.63, 38.47, 39.33 ms. Median 37.27 ms. `from algoverse import trace` resolves. `algoverse run --no-open` on `nums = [3, 1, 2]; nums.sort(); print(*nums)` printed `1 2 3` and wrote a 2,456-byte trace. `algoverse export --html` wrote 468,094 bytes with `__AV_TRACE__` and no `127.0.0.1`. That new HTML file was not opened. This is one Windows install, not a cross-platform check. Nothing was published.
 
-Offline HTML playback was opened from `file:///C:/Users/reyan/AppData/Local/Temp/algoverse-judge/clean-run/sort.html` (468,094 bytes, embedded trace, no hub address). Playwright's `open` command blocks `file:`. A page script called `goto` on that URL. The page title was "Algoverse replay — Algoverse". The banner read "Local file" with the tooltip "Program finished; the full trace is loaded." The source showed `nums = [3, 1, 2]`, `nums.sort()`, and `print(*nums)`. The array showed 3, 1, 2. First step moved the timeline to 0 and the caption to "Start · 3 values", step 1 of 3. Play then reached "Done", step 3 of 3, within 2.5 seconds. The page did not wait on a hub. The frame chip, which records `requestAnimationFrame` gaps only while playback or a seek is running, read median 6.1 ms, p95 6.4 ms, 180 frames, 164 fps. That is this small three-step scene in one visible window, not a new animation benchmark. The browser session was closed. The default 600-second hub idle is still not soaked. The wheel described above replaces the earlier packages that predated the collection readers and the C# compile cache.
+Offline HTML playback was opened from `file:///<home>/AppData/Local/Temp/algoverse-judge/clean-run/sort.html` (468,094 bytes, embedded trace, no hub address). Playwright's `open` command blocks `file:`. A page script called `goto` on that URL. The page title was "Algoverse replay — Algoverse". The banner read "Local file" with the tooltip "Program finished; the full trace is loaded." The source showed `nums = [3, 1, 2]`, `nums.sort()`, and `print(*nums)`. The array showed 3, 1, 2. First step moved the timeline to 0 and the caption to "Start · 3 values", step 1 of 3. Play then reached "Done", step 3 of 3, within 2.5 seconds. The page did not wait on a hub. The frame chip, which records `requestAnimationFrame` gaps only while playback or a seek is running, read median 6.1 ms, p95 6.4 ms, 180 frames, 164 fps. That is this small three-step scene in one visible window, not a new animation benchmark. The browser session was closed. The default 600-second hub idle is still not soaked. The wheel described above replaces the earlier packages that predated the collection readers and the C# compile cache.
 
-A single-file C# build now reuses its output directory. The cache key is the source, the resolved path, `Debug` / `file-based`, and `dotnet --version`. Another `.cs` file in the same directory is not cached. The stdin build is not cached, because it embeds a new absolute input path every run. A failed build is not stored. Unit tests: 9 passed in `test_compile_cache.py`. Live, one file `Console.WriteLine(1);`, empty cache `C:\Users\reyan\AppData\Local\Temp\algoverse-judge\cs-cache`, this machine's staged dotnet. Cold miss 3881.2 ms. Three later hits: 49.9, 8.6, 7.6 ms. Changing the file to `Console.WriteLine(2);` compiled again in 1965.9 ms, so the old output was not reused. These are one sample each, not a comparison with a bare `dotnet build`.
+A single-file C# build now reuses its output directory. The cache key is the source, the resolved path, `Debug` / `file-based`, and `dotnet --version`. Another `.cs` file in the same directory is not cached. The stdin build is not cached, because it embeds a new absolute input path every run. A failed build is not stored. Unit tests: 9 passed in `test_compile_cache.py`. Live, one file `Console.WriteLine(1);`, empty cache `<home>\AppData\Local\Temp\algoverse-judge\cs-cache`, this machine's staged dotnet. Cold miss 3881.2 ms. Three later hits: 49.9, 8.6, 7.6 ms. Changing the file to `Console.WriteLine(2);` compiled again in 1965.9 ms, so the old output was not reused. These are one sample each, not a comparison with a bare `dotnet build`.
 
 Previous note, 2026-12-04 13:20 IST.
 
@@ -112,7 +112,7 @@ Previous note, 2026-12-04 04:45 IST. Built from this uncommitted tree into `%TEM
 
 Previous note, 2026-12-04 04:35 IST. SDK import from this source tree, 11 fresh processes, `PYTHONPATH=sdk\python`. `import algoverse`: median 14.62 ms, p95 16.93 ms, range 9.85–16.93. `from algoverse import trace`: median 19.39 ms, p95 23.96 ms, range 16.01–23.96. That is not a clean wheel install. A three-number sort printed `1 2 3` and was saved as 15 trace lines, 2448 bytes. `algoverse export --html` wrote a 468,082-byte file with `window.__AV_TRACE__` and that recording embedded. It has no session token and no hub URL. The only `http` strings are SVG and MathML namespace names plus the React error-docs prefix inside the bundled script. The file was not opened in a browser, so playback from `file://` is not verified. Hub endurance was not run.
 
-Previous note, 2026-12-04 04:20 IST. Compilation cache, one-line programs on this machine, empty AlgoVerse cache at `C:\Users\reyan\AppData\Local\Temp\av-cache-67_cmybh`. One cold miss each: Go 18259.2 ms, Rust 5303.6 ms, Java 1167.8 ms, all `hit=False` and the binary or class was produced. Seven later hits each, all `hit=True`: Go median 4.9 ms (4.4–17.2), Rust median 6.6 ms (5.5–9.7), Java median 3.9 ms (2.8–14.1). A later native compile, after those runs had warmed the toolchain caches, took Go 2194.9 ms, Rust 1373.5 ms, and Java 684.4 ms. The cold AlgoVerse numbers are one sample and are not a clean overhead above the compiler. Warm hits for these files are under 50 ms. CHEFAT and DIFVAL still have no verified sample, so they were not added. Tracing overhead was not remeasured.
+Previous note, 2026-12-04 04:20 IST. Compilation cache, one-line programs on this machine, empty AlgoVerse cache at `<home>\AppData\Local\Temp\av-cache-67_cmybh`. One cold miss each: Go 18259.2 ms, Rust 5303.6 ms, Java 1167.8 ms, all `hit=False` and the binary or class was produced. Seven later hits each, all `hit=True`: Go median 4.9 ms (4.4–17.2), Rust median 6.6 ms (5.5–9.7), Java median 3.9 ms (2.8–14.1). A later native compile, after those runs had warmed the toolchain caches, took Go 2194.9 ms, Rust 1373.5 ms, and Java 684.4 ms. The cold AlgoVerse numbers are one sample and are not a clean overhead above the compiler. Warm hits for these files are under 50 ms. CHEFAT and DIFVAL still have no verified sample, so they were not added. Tracing overhead was not remeasured.
 
 Previous count, 174 entries. Suite is 174 entries. All 174 rows have traced exit 0 and no failed status. This pass added CodeChef SUBMEXS (`4` and `9`, 215 events), CHEFMALA (`22` and `0`, 22078 events from enumerating serves), and CHEFTRE (`No Yes No Yes`, 656 events). It also added the first TypeScript entry, `ts-bubble`, which printed `1 2 3 4` (412 events). SUBMEXS is the subtree DP from the published sketch. CHEFMALA enumerates serves. CHEFTRE walks and rewrites paths. None of those is the contest-limit structure. Named CodeChef still without a verified sample: CHEFAT and DIFVAL. CodeChef QTREE remains the SPOJ path-maximum substitute, not "Queries on tree again!".
 
@@ -212,10 +212,10 @@ Keep this file accurate; it is what the next agent reads first.
 
 ## M9 (Final Product Excellence) - STATUS (updated 2026-12-02 2026-12-02 14:58 IST)
 
-Start: 7bfdf4a. Scratch/evidence: `C:\Users\reyan\Algoverse-m2-staging\m9\` (galleries g0..g7, patch scripts p*.py, base/perf-first-step.json = baseline latency). Gallery tool: `PW_CHANNEL=chrome node scripts/m9-gallery.mjs <outdir> [--video] [--at=0.4,0.8] <programs...>` (dev gallery programs in `examples/m9/`; NEVER tune the recogniser on heldout/heldout2; heldout3 must be written+labelled BEFORE scoring and scored once).
+Start: 7bfdf4a. Scratch/evidence: `<home>\Algoverse-m2-staging\m9\` (galleries g0..g7, patch scripts p*.py, base/perf-first-step.json = baseline latency). Gallery tool: `PW_CHANNEL=chrome node scripts/m9-gallery.mjs <outdir> [--video] [--at=0.4,0.8] <programs...>` (dev gallery programs in `examples/m9/`; NEVER tune the recogniser on heldout/heldout2; heldout3 must be written+labelled BEFORE scoring and scored once).
 TS tests: `cd studio; npm test` (56). Python: `PYTHONPATH=sdk/python .venv\Scripts\python.exe -m pytest sdk/python/tests sdk/python/tests_gate -q` (512 passed, 2 skipped, 6 xfailed at this point). Gate: `node scripts/check-no-algorithm-branching.mjs` (do not match program names; producer flags like `fn.implicit` are the sanctioned route).
 
-DONE (committed): (1) toolchain discovery (tools.py rewrite: env > ~/.algoverse/config.toml > PATH > standard roots; `algoverse toolchain add|list`; doctor verifies the adapter's pick; newest compiler + newest accepted -std; DOTNET_ROOT passed to netcoredbg - this fixed a real hang that only a pre-set DOTNET_ROOT had hidden). User-level config created at `C:\Users\reyan\.algoverse\config.toml` pointing at the staging toolchains dir. (2) additive IR field `fn.implicit` (compiler-made scopes).
+DONE (committed): (1) toolchain discovery (tools.py rewrite: env > ~/.algoverse/config.toml > PATH > standard roots; `algoverse toolchain add|list`; doctor verifies the adapter's pick; newest compiler + newest accepted -std; DOTNET_ROOT passed to netcoredbg - this fixed a real hang that only a pre-set DOTNET_ROOT had hidden). User-level config created at `<home>\.algoverse\config.toml` pointing at the staging toolchains dir. (2) additive IR field `fn.implicit` (compiler-made scopes).
 DONE (committed fe9e445): evidence-only cursors (`ir1/cursors.ts`: index variables incl. one-/two-hop derived bounds, only drawn on the sequence they subscript), recursion call-tree panel (engine `calltree`, implicit scopes folded), call-stack hides implicit frames and splits side panels (no title overlap), negative-rx SVG fix, label fitting in marks, generic stage cursors over list cells, numeric variable-history sparklines (`SeriesStrip.tsx`) for scalar-only programs.
 DONE (committed after that): e357d33 tracing fast path (structure-mode overhead 45.8x -> ~43x on bubble n=200; floor with a no-op LINE callback is 4.5x, ~2.5 us per swap line remains; the 20x target is NOT reachable in pure Python, recorded); a986362 IR fn.implicit; 85fca87 live-link switch interval (hub URL ~0.5 s on heavy programs), structure-detail array steps, bounded live analysis prefix (60k events), latency e2e (heavy workloads first marks 0.83-0.93 s); 73f77db recognition: or/not/partial-operand compare facts + container-linked trees (trie, n-ary) + probes (examples/m9/semantics); c42298f/fa9fa0a heldout3 (21 programs, labelled before scoring, scored ONCE: ops 0.887/0.797, structures 0.947/0.923; target missed, see corpus/HELD-OUT-3.md); e33abda paint: culling + batching + allocation-free unchanged marks (50k marks p95 30.6 -> 11.7 ms, 32 -> 85 FPS on the laptop, benchmarks/m9/paint-laptop-{before,after}.json); 4bcb229 diagnostics: trace(expect=/check=) and algoverse.check() invariants (confirmed-only, never calls user dunders).
 LEFT (priority order, as of 2026-12-02 14:58 IST): string/set panel polish + recordings into docs/architecture/m9-evidence; Studio e2e re-run + m9 specs; xfail investigation (async/worker-thread frames: still unsupported, honestly marked); conformance expansion for 9 languages; coverage.py; GitHub CI prep; README/docs/diagrams; clean wheel install verification; final report. TS tests: 58.
@@ -223,7 +223,7 @@ Observed bundle: 90.2 KB gz after the M9 UI work.
 
 ## Where the work lives
 
-- Worktree (the ONLY place to commit): `C:\Users\reyan\Algoverse-dev`, branch
+- Worktree (the ONLY place to commit): `<home>\Algoverse-dev`, branch
   `architecture/v1`, laptop machine `fc068e01-b49e-46e7-a98b-cd8e7b5d6cd9`.
   Venv `.venv\Scripts\python.exe` (CPython 3.13.11), Node 22.13.1, npm 11.
   3.11 venv `.venv311\Scripts\python.exe` (from the existing laptop CPython
@@ -234,16 +234,16 @@ Observed bundle: 90.2 KB gz after the M9 UI work.
   committed there). Box python: `/workspace/.venv-av/bin/python` (3.13.5).
 - Evidence: `docs/architecture/m2-evidence/` (committed PNGs + perf JSON +
   live webm); full sets incl. large webms in
-  `C:\Users\reyan\Algoverse-m2-staging\evidence-laptop\` and on the box in
+  `<home>\Algoverse-m2-staging\evidence-laptop\` and on the box in
   `/workspace/algoverse-m2-shots/{laptop,box}/`. M4: `docs/architecture/m4-evidence/`
-  (18 PNGs), laptop sets in `C:\Users\reyan\Algoverse-m2-staging\evidence-m4-laptop-{313,311}\`,
+  (18 PNGs), laptop sets in `<home>\Algoverse-m2-staging\evidence-m4-laptop-{313,311}\`,
   box copy `/workspace/algoverse-m4-shots/`. M5: `docs/architecture/m5-evidence/`
   (72 PNGs + 12 webms + README), box copy `/workspace/algoverse-m5-shots/`.
-- NEVER TOUCH: `C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse` (main @
+- NEVER TOUCH: `<repo>` (main @
   7ced33d, dirty, index SHA256 D8106C30...F65F814F, **206** porcelain lines
   via `GIT_OPTIONAL_LOCKS=0 git status --porcelain=v1 -uall` — always use
   both flags; omitting `-uall` under-counts untracked files),
-  recovery git dir `C:\Users\reyan\Algoverse-recovery\checkpoint-wt` on
+  recovery git dir `<home>\Algoverse-recovery\checkpoint-wt` on
   `recovery/pre-architecture-m0` @ 45be64c. No push, no PyPI, no
   reset/clean/stash/rebase/force.
 
@@ -461,7 +461,7 @@ summarises IR v1 or labels v0 without inventing IR v1.
 
 Wheel + sdist (`algoverse-0.2.0`) contain the built Studio
 (`algoverse/_studio/index.html`). Official laptop clean install:
-`python scripts/verify_wheel.py --outside C:\Users\reyan\Algoverse-m2-staging\m7-verify`
+`python scripts/verify_wheel.py --outside <home>\Algoverse-m2-staging\m7-verify`
 (CPython 3.13.11, Node stripped from PATH, `pip install --no-index`)
 VERIFY OK; installed copy was
 `...\m7-verify\venv\Lib\site-packages\algoverse\` (not the
@@ -555,7 +555,7 @@ on 3.11.9). Unofficial box Node v24.22.1 also green. Studio evidence:
 ## How to run (laptop worktree)
 
 ```powershell
-cd C:\Users\reyan\Algoverse-dev
+cd <home>\Algoverse-dev
 # build-time only (Node): produces sdk\python\algoverse\_studio (gitignored)
 cd studio; npm ci; npm run build; cd ..
 # runtime (no Node needed): opens the Studio served by the stdlib hub
@@ -619,7 +619,7 @@ ffmpeg` was run once (1.6 MB into %LOCALAPPDATA%\ms-playwright) for video.
 
 M7 pack verify (outside the checkout, Node stripped, `pip install --no-index`):
 `python scripts/verify_wheel.py --outside <dir-outside-checkout>`. Official
-laptop: VERIFY OK at `C:\Users\reyan\Algoverse-m2-staging\m7-verify`.
+laptop: VERIFY OK at `<home>\Algoverse-m2-staging\m7-verify`.
 Box: VERIFY OK at `/tmp/algoverse-m7-verify`. CLI unit tests
 (`test_cli_diagnostics.py`, `test_cli_m7.py`, `test_import_surface.py`):
 15/15 on laptop 3.13.11 and 3.11.9 and on the box 3.13.5 and 3.11.18.
@@ -837,7 +837,7 @@ evidence. One held-out label error found during diagnosis (check_cycle
     and `pip install --no-index` succeeded: `doctor`, `run --save`,
     `inspect`, `export`, `open --no-browser` all worked (doctor exit 0).
     Official laptop verify (CPython 3.13.11, same script at
-    `C:\Users\reyan\Algoverse-m2-staging\m7-verify`, Node stripped,
+    `<home>\Algoverse-m2-staging\m7-verify`, Node stripped,
     `--no-index`): VERIFY OK; install path was the venv site-packages
     (not the checkout). Official import gate median 13.32 ms vs 30 ms
     ceiling (PASS). Laptop doctor (clean venv): python/javascript/c/cpp/
@@ -865,7 +865,7 @@ evidence. One held-out label error found during diagnosis (check_cycle
     mid-sort from `visual.js`).
 15. (done) TypeScript IR v1 adapter (this slice): user-level
     TypeScript 5.9.3 installed outside the checkout (no admin) at
-    `C:\Users\reyan\Algoverse-m2-staging\toolchains` (laptop) and
+    `<home>\Algoverse-m2-staging\toolchains` (laptop) and
     `/workspace/algoverse-toolchains` (box). `algoverse run file.ts`
     runs `tsc` (confirmed compile diagnostics with file and line; the
     program is not executed), traces the emit with the JS inspector,
@@ -908,7 +908,7 @@ evidence. One held-out label error found during diagnosis (check_cycle
     `runtime.gopanic`; a recovered panic is `exc.handled`. Integer
     return values are read from RAX after `stepOut` (amd64). User-level
     Delve **1.27.2** was installed outside the checkout (no admin) at
-    `C:\Users\reyan\Algoverse-m2-staging\toolchains\bin` (laptop)
+    `<home>\Algoverse-m2-staging\toolchains\bin` (laptop)
     and `/workspace/algoverse-toolchains/bin` (box). Official laptop
     (with `ALGOVERSE_TOOLCHAIN_DIR` set): go 1.26.7 + dlv 1.27.2
     **verified**, 6/6 tests on 3.13.11 and 3.11.9. Without that env or
@@ -953,7 +953,7 @@ evidence. One held-out label error found during diagnosis (check_cycle
     real debugger event). User-level installs (no admin, outside
     the checkout, PATH not modified): rustup **stable-x86_64-pc-
     windows-gnu** rustc **1.100.1** at
-    `C:\Users\reyan\Algoverse-m2-staging\toolchains\{cargo,rustup}`;
+    `<home>\Algoverse-m2-staging\toolchains\{cargo,rustup}`;
     portable **w64devkit 2.11.0** (GDB **18.1**, 64-bit) at
     `...\toolchains\w64devkit` because official MinGW gdb 7.6.1
     is a 32-bit binary and cannot load rustc's x86_64 PE. Official
@@ -984,7 +984,7 @@ evidence. One held-out label error found during diagnosis (check_cycle
     User-level installs (no admin, outside the checkout, PATH not
     modified): official `dotnet-install` LTS SDK **10.0.404** /
     runtime **10.0.15** at
-    `C:\Users\reyan\Algoverse-m2-staging\toolchains\dotnet`
+    `<home>\Algoverse-m2-staging\toolchains\dotnet`
     (box: `/workspace/algoverse-toolchains/dotnet`); Samsung
     **netcoredbg 3.2.0-1092** (MIT, 3.2.0-1 / 9744e1f) at
     `...\toolchains\netcoredbg\netcoredbg\netcoredbg.exe`.
@@ -1037,3 +1037,7 @@ evidence. One held-out label error found during diagnosis (check_cycle
 ## Blockers
 
 None requiring authorization at this point.
+
+---
+
+Local paths in this file are redacted: `<repo>` is the checkout, `<home>` the user's home folder.

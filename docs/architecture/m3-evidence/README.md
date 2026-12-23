@@ -2,7 +2,7 @@
 
 Machine: HP Omen 16, Ryzen 7 7840HS, Windows 11, CPython 3.13.11 (worktree
 venv), Node 22.13.1, installed Chrome via `PW_CHANNEL=chrome`. Captured
-2026-11-29 ~19:30 IST from `C:\Users\reyan\Algoverse-dev` (architecture/v1).
+2026-11-29 ~19:30 IST from `<home>\Algoverse-dev` (architecture/v1).
 
 ## Overhead before / after (same harness, `benchmarks/m2/bench_m2.py`)
 
@@ -42,7 +42,7 @@ What changed (all exact; no event is dropped):
   from the instance `__dict__` without running user code.
 - `generic-end-light.png`: key/value rows now share one column grid.
 
-Full sets (all workloads, webms): `C:\Users\reyan\Algoverse-m2-staging\evidence-m3\`
+Full sets (all workloads, webms): `<home>\Algoverse-m2-staging\evidence-m3\`
 and box `/workspace/algoverse-m3-shots/{laptop,box}/`.
 
 ## Slice 3 (2026-11-29 ~20:15 IST, laptop)
@@ -55,3 +55,7 @@ and box `/workspace/algoverse-m3-shots/{laptop,box}/`.
   settrace backend on CPython 3.11.9 (same step count, same state).
 - binary_search n=1000: 1.21 ms traced (383x) vs 5.50 ms in slice 2; see
   PROGRESS.md for the cause and the bubble-sort A/B.
+
+---
+
+Local paths in this file are redacted: `<repo>` is the checkout, `<home>` the user's home folder.

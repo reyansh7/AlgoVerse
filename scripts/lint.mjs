@@ -59,6 +59,7 @@ if (!ruff) {
 run("architecture gate (no algorithm branching)", "node", [
   "scripts/check-no-algorithm-branching.mjs",
 ]);
+run("no home folder paths in tracked files", "node", ["scripts/check-no-local-paths.mjs"]);
 
 if (existsSync(resolve(root, "studio/node_modules"))) {
   run("studio typecheck", win ? "npm.cmd" : "npm", ["run", "lint"], resolve(root, "studio"));

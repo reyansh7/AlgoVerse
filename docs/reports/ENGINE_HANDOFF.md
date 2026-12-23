@@ -126,9 +126,9 @@ The 2026-12-15 review (Java Jump Game II, Java minimum window, Java farmland, Py
 PowerShell. The toolchain path is this machine's; a cloud agent needs its own compilers and `ALGOVERSE_OPEN=0`.
 
 ```powershell
-$Root = "C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse"  # adjust to your checkout
+$Root = "<repo>"  # adjust to your checkout
 Set-Location $Root
-$env:ALGOVERSE_TOOLCHAIN_DIR = "C:/Users/reyan/Algoverse-m2-staging/toolchains"
+$env:ALGOVERSE_TOOLCHAIN_DIR = "<home>/Algoverse-m2-staging/toolchains"
 $env:ALGOVERSE_OPEN = "0"
 $env:PYTHONPATH = Join-Path $Root "sdk\python"
 
@@ -158,3 +158,7 @@ python -m algoverse run --no-open --save "$env:TEMP\trace.avtrace" (Join-Path $R
 - `studio/dist/`, `studio/test-results/`, `sdk/python/algoverse/_studio/` (gitignored build output)
 
 Do not revert those. Do not commit them as part of the engine work.
+
+---
+
+Local paths in this file are redacted: `<repo>` is the checkout, `<home>` the user's home folder.

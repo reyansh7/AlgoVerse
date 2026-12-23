@@ -5,7 +5,7 @@
 **Date:** 2026-12-02, Asia/Calcutta (IST)
 **Official machine:** HP Omen 16, AMD Ryzen 7 7840HS, Windows, CPython 3.13.11 / 3.11.9
 **Unofficial verification:** Linux box, CPython 3.13.5 / 3.11.18
-**Worktree:** `C:\Users\reyan\Algoverse-dev`
+**Worktree:** `<home>\Algoverse-dev`
 **Report commit:** this file is committed after the hardening commit; SHAs are listed in §13.
 
 This is a status report, not a claim that every performance target was met or that the package has been published. Each item is marked **completed**, **partial**, **unverified**, or **deferred**.
@@ -14,7 +14,7 @@ This is a status report, not a claim that every performance target was met or th
 
 | Milestone | Verdict | Notes |
 |---|---|---|
-| M0 recovery / pre-architecture freeze | **completed** | Recovery worktree `C:\Users\reyan\Algoverse-recovery\checkpoint-wt` is untouched at `45be64c` on `recovery/pre-architecture-m0`, porcelain 0. |
+| M0 recovery / pre-architecture freeze | **completed** | Recovery worktree `<home>\Algoverse-recovery\checkpoint-wt` is untouched at `45be64c` on `recovery/pre-architecture-m0`, porcelain 0. |
 | M1 engineering foundations | **completed** | ADRs, IR v1 spec, API spec, gate tests, first baseline ledger. |
 | M2 walking skeleton | **completed** | `algoverse.trace`, IR v1 writer, Studio, hub, diagnostics, M2 checkpoint `e7dc4a5`. |
 | M3 reconstruction + 3.11 backend | **completed** | Slot-hint diff, object capture, settrace backend, monitoring fidelity, overhead cuts. |
@@ -215,17 +215,17 @@ M7 `benchmarks/m7/gate.py` official ceiling is 30 ms for import; `--ci` uses a 2
 | *(hardening commit)* | e2e string/map alignment, doctor docstring, README / licences / PROGRESS / CHANGELOG |
 | *(this report)* | `docs/architecture/FINAL-REPORT.md` |
 
-Full table: `docs/architecture/PROGRESS.md`. Preservation at C# land and again after these commits: main checkout `C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse` remains **7ced33d**, porcelain **206**, index SHA256 `D8106C306EE9E4F1A246058A1BC551EEFD7A51FC9B52E9D99361AD09F65F814F`. Recovery remains **45be64c**, porcelain 0.
+Full table: `docs/architecture/PROGRESS.md`. Preservation at C# land and again after these commits: main checkout `<repo>` remains **7ced33d**, porcelain **206**, index SHA256 `D8106C306EE9E4F1A246058A1BC551EEFD7A51FC9B52E9D99361AD09F65F814F`. Recovery remains **45be64c**, porcelain 0.
 
 ## 14. Wheel clean-install proof
 
 Re-run 2026-12-02 on the official laptop at HEAD **2ea8d63**:
 
 ```text
-python scripts/verify_wheel.py --outside C:\Users\reyan\Algoverse-m2-staging\m8-wheel-verify
+python scripts/verify_wheel.py --outside <home>\Algoverse-m2-staging\m8-wheel-verify
 VERIFY OK
-  C:\Users\reyan\Algoverse-m2-staging\m8-wheel-verify\dist\algoverse-0.2.0-py3-none-any.whl   (341,505 bytes)
-  C:\Users\reyan\Algoverse-m2-staging\m8-wheel-verify\dist\algoverse-0.2.0.tar.gz            (337,470 bytes)
+  <home>\Algoverse-m2-staging\m8-wheel-verify\dist\algoverse-0.2.0-py3-none-any.whl   (341,505 bytes)
+  <home>\Algoverse-m2-staging\m8-wheel-verify\dist\algoverse-0.2.0.tar.gz            (337,470 bytes)
 ```
 
 The script built the wheel in a venv **outside** the checkout, installed it offline into a second venv with Node/npm stripped from `PATH`, and ran `algoverse doctor` (exit 0), `algoverse run add.py --save` (printed `42`), `inspect`, `export --html`, and `open --no-browser`. Studio is packaged in the wheel (`algoverse/_studio`). Subsequent hardening commits do not change packaged adapter code other than a `doctor` docstring; the wheel contents for tracing are those of 2ea8d63.
@@ -233,9 +233,9 @@ The script built the wheel in a venv **outside** the checkout, installed it offl
 ## 15. Run instructions
 
 ```powershell
-cd C:\Users\reyan\Algoverse-dev
-$env:PYTHONPATH = "C:\Users\reyan\Algoverse-dev\sdk\python"
-$env:ALGOVERSE_TOOLCHAIN_DIR = "C:\Users\reyan\Algoverse-m2-staging\toolchains"
+cd <home>\Algoverse-dev
+$env:PYTHONPATH = "<home>\Algoverse-dev\sdk\python"
+$env:ALGOVERSE_TOOLCHAIN_DIR = "<home>\Algoverse-m2-staging\toolchains"
 .\.venv\Scripts\python.exe -m algoverse doctor
 .\.venv\Scripts\python.exe -m algoverse run adapters\conformance\fixtures\csharp\visual.cs --save rec.avtrace
 .\.venv\Scripts\python.exe -m algoverse export rec.avtrace --html -o rec.html
@@ -253,7 +253,7 @@ algoverse open rec.avtrace
 
 ## 16. Optional toolchains installed this project (tell the owner)
 
-All **user-level**, outside the checkout, **no admin**, PATH not permanently modified. Directory: `C:\Users\reyan\Algoverse-m2-staging\toolchains` (box: `/workspace/algoverse-toolchains`).
+All **user-level**, outside the checkout, **no admin**, PATH not permanently modified. Directory: `<home>\Algoverse-m2-staging\toolchains` (box: `/workspace/algoverse-toolchains`).
 
 - TypeScript **5.9.3** (local npm)
 - Delve **1.27.2** (`go install`)
@@ -303,6 +303,10 @@ Do **not** do these until Reyansh says so. No step below has been performed.
 
 Main checkout and recovery were not written to during this work. Last check (and repeated after the commits that add this file):
 
-- Main: `C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse`, HEAD `7ced33d`, porcelain **206**, index SHA256 `D8106C306EE9E4F1A246058A1BC551EEFD7A51FC9B52E9D99361AD09F65F814F`.
-- Recovery: `C:\Users\reyan\Algoverse-recovery\checkpoint-wt`, HEAD `45be64c`, branch `recovery/pre-architecture-m0`, porcelain 0.
+- Main: `<repo>`, HEAD `7ced33d`, porcelain **206**, index SHA256 `D8106C306EE9E4F1A246058A1BC551EEFD7A51FC9B52E9D99361AD09F65F814F`.
+- Recovery: `<home>\Algoverse-recovery\checkpoint-wt`, HEAD `45be64c`, branch `recovery/pre-architecture-m0`, porcelain 0.
 - Worktree: `## architecture/v1` (no upstream), no push.
+
+---
+
+Local paths in this file are redacted: `<repo>` is the checkout, `<home>` the user's home folder.
