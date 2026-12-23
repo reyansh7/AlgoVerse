@@ -64,6 +64,10 @@ def read_trace_text(path: Path) -> str:
         raise TraceError(f"recording is not UTF-8: {exc}") from exc
 
 
+def _not_json(constant: str) -> None:
+    raise ValueError(f"{constant} is not JSON")
+
+
 def classify_trace(text: str) -> dict:
     """Structural classification (same rules as packages/trace classify.ts)."""
     trimmed = text.lstrip("\ufeff")
@@ -72,12 +76,12 @@ def classify_trace(text: str) -> dict:
         return {"kind": "empty"}
     if t.startswith("{"):
         try:
-            obj = json.loads(t)
-        except json.JSONDecodeError:
+            obj = json.loads(t, parse_constant=_not_json)
+        except (ValueError, RecursionError):  # not one JSON value, or nested past reading
             obj = None
         if isinstance(obj, dict):
             ver = obj.get("version")
-            if isinstance(ver, str) and re.match(r"^0\.\d+", ver) and isinstance(obj.get("events"), list):
+            if isinstance(ver, str) and re.match(r"^0\.[0-9]+", ver) and isinstance(obj.get("events"), list):
                 return {"kind": "v0", "json": t, "version": ver, "obj": obj}
     return {"kind": "ir1", "lines": trimmed.replace("\r\n", "\n").split("\n")}
 
