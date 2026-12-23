@@ -174,7 +174,9 @@ button { font: inherit; color: inherit; }
 .splitter { cursor: col-resize; border-radius: 4px; position: relative; align-self: stretch; }
 .splitter::after { content: ""; position: absolute; left: 4px; top: 24px; bottom: 24px; width: 2px; border-radius: 2px; background: var(--line-2); }
 .splitter:hover::after, .splitter:focus-visible::after { background: var(--active); }
-.pin-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 2px 0; flex: none; position: relative; z-index: 1; }
+/* One line that scrolls sideways, as the zoom row does: a second line took height from the drawing. */
+.pin-row { display: flex; flex-wrap: nowrap; gap: 8px; align-items: center; padding: 8px 2px 4px; flex: none; position: relative; z-index: 1; overflow-x: auto; scrollbar-width: thin; }
+.pin-row > * { flex: none; white-space: nowrap; }
 .pin-label { color: var(--muted); font-size: 12px; }
 .pin-find { width: 160px; border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; }
 .pin { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
