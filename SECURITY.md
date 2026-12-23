@@ -42,7 +42,8 @@ a debugger and a subprocess do not contain it. Only trace code you would run any
 - The experimental JavaScript and TypeScript tracers start Node with its inspector on a local port,
   and the experimental Go tracer starts Delve on one. Neither port is authenticated, so another local
   user could attach during a run and execute code as you.
-- The legacy `algoverse-viewer` server accepts a recording from any local process without a token.
+- The legacy `algoverse-viewer` server takes a recording only with its session token, which a file
+  readable by your user alone holds.
   Nothing in `algoverse run` or `@trace` starts it.
 - The Studio address, token included, is printed on stderr; a CI log or a screen recording would
   capture it. It works only on the same machine while the hub runs.

@@ -219,9 +219,17 @@ class SettraceBackend(MonitoringBackend):
         sys.settrace(self._prev_trace)
 
     def stop(self, attach_frame=None) -> None:
+        if self._stop_request is not None:  # asked for while the program ran no recorded code
+            self.stop_recording(*self._stop_request)
         was_active = self.active
-        # A timeout detaches from another thread, which cannot uninstall: after any limit the frame has not returned.
-        if attach_frame is not None and self._installed and not self.failed and not self.stopped_for_limit:
+        # settrace is per-thread, so only the traced thread can tell that the program replaced the hook.
+        removed = was_active and self._installed and _get_ident() == self.owner and sys.gettrace() is not self._global
+        if removed:
+            self._emit("gap", "observed", reason="detached", scope="events",
+                       detail="the program removed the recorder's hooks; what ran after that is not recorded")
+        # After any limit the frame has not returned.
+        if attach_frame is not None and self._installed and not self.failed and not self.stopped_for_limit \
+                and not removed:
             st = self.frames.pop(id(attach_frame), None)
             if st is not None:
                 try:
@@ -340,21 +348,21 @@ class SettraceBackend(MonitoringBackend):
                         frame.f_trace_opcodes = ln in jump_lines.get(frame.f_code, ())
                     elif frame.f_trace_opcodes:
                         frame.f_trace_opcodes = False
-                    if len(ev_list) >= backend.next_checkpoint:
+                    if len(ev_list) >= backend.next_checkpoint or backend._stop_request is not None:
                         backend._limits()
                 elif event == "opcode":
                     if st.jump_off is not None:
                         resolve_branch(st, frame)
                     if frame.f_lasti in st.info.jumps and lines_on[0]:
                         st.jump_off = frame.f_lasti
+                elif backend._stop_request is not None:
+                    backend._limits()
                 elif event == "return":
                     backend._on_return(st, frame, arg)
                 elif event == "exception":
                     backend._on_exception(st, frame, arg)
             except Exception as exc:  # noqa: BLE001 - fail open
-                if backend.stopped_for_limit:
-                    raise  # an opt-in timeout must reach user code, never be swallowed here
-                backend._fail(exc)
+                backend._fail(exc)  # re-raises the run timeout: that must reach user code
                 frame.f_trace = None
                 return None
             return local
@@ -365,6 +373,9 @@ class SettraceBackend(MonitoringBackend):
                 return None
             code = frame.f_code
             try:
+                if backend._stop_request is not None:
+                    backend._limits()
+                    return None
                 info = codes.get(code)
                 if info is None:
                     if not is_user_file(code.co_filename):
@@ -386,8 +397,6 @@ class SettraceBackend(MonitoringBackend):
                 frame.f_trace_lines = True
                 return local
             except Exception as exc:  # noqa: BLE001
-                if backend.stopped_for_limit:
-                    raise
                 backend._fail(exc)
                 return None
 

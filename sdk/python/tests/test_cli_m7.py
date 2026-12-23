@@ -250,3 +250,15 @@ def test_a_traced_script_imports_its_neighbours_as_python_does(tmp_path: Path, m
     traced = subprocess.run([sys.executable, "-c", code, str(there / "case.py")], cwd=here, env=_env(),
                             capture_output=True, text=True, timeout=60, check=False)
     assert traced.returncode == 0 and traced.stdout == "6\n", traced.stdout + traced.stderr
+
+
+def test_export_html_carries_the_real_worker() -> None:
+    from algoverse import standalone
+
+    studio = standalone.studio_available()
+    if studio is None:
+        pytest.skip("Studio assets are not packaged in this tree")
+    worker = standalone._asset(studio, "worker-", ".js").read_text(encoding="utf-8")
+    html = standalone.export_standalone_html("{}")
+    assert f"new Blob([{standalone._js_string(worker)}]" in html
+    assert "replay runs on the main thread" not in html

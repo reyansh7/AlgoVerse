@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -198,12 +199,26 @@ def invariants(events):
     return f"frames never exited: {stack}" if stack else None
 
 
+# What names a secret, in an assignment, a header or a URL; and the variables whose values are one.
+_SECRET_NAME = r"(?:token|secret|password|passwd|api_?key|access_?key|authorization)"
+_SECRET_SAID = re.compile(rf"(?i)({_SECRET_NAME}[\"']?\s*[=:]\s*)(?:(?:bearer|basic|token)\s+)?[\"']?[^\s&\"']+")
+# Any other absolute path: the folders go, the file's name stays.
+_FOLDERS = re.compile(r"(?<![\w<>./\\-])(?:[A-Za-z]:(?:\\{1,2}|/)|/)(?:[^\\/\s\"':<>|()]+(?:\\{1,2}|/))+")
+
+
 def shareable(text: str, work: Path) -> str:
     """``text`` with this machine's folders named rather than spelled out: the report is committed or uploaded."""
     for real, name in ((str(work), "<work>"), (str(REPO), "<repo>"), (str(Path.home()), "<home>")):
         for spelled in (real, real.replace("\\", "/"), real.replace("\\", "\\\\")):
             text = text.replace(spelled, name)
-    return text
+    for variable, value in os.environ.items():
+        if len(value) >= 6 and re.search(rf"(?i){_SECRET_NAME}|_KEY$|_PAT$", variable):
+            text = text.replace(value, "<redacted>")
+    text = _SECRET_SAID.sub(r"\1<redacted>", text)
+    for value, name in ((os.environ.get("USERNAME") or os.environ.get("USER"), "<user>"), (platform.node(), "<host>")):
+        if value and len(value) >= 4:
+            text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", name, text)
+    return _FOLDERS.sub("<path>/", text)
 
 
 def differed(work: Path, untraced, traced) -> dict:

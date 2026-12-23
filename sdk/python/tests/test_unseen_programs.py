@@ -95,6 +95,22 @@ def test_a_difference_report_carries_no_environment_from_a_crash_log(tmp_path):
     assert report["traced"]["exit"] == 134 and report["untraced"]["stdout"] == "1\n"
 
 
+def test_an_uploaded_excerpt_carries_no_secret_and_no_folder_of_any_kind(tmp_path, monkeypatch):
+    monkeypatch.setenv("CI_JOB_TOKEN", "tkn-4f9a8b7c6d")
+    monkeypatch.setenv("USERNAME", "somebody")
+    said = (b"Studio: http://127.0.0.1:5/#session=1&token=AbC123def456\n"
+            b"Authorization: Bearer zzz999secret\n"
+            b"leaked tkn-4f9a8b7c6d for somebody\n"
+            b'  File "/opt/hostedtoolcache/Python/3.13/lib/python3.13/runpy.py", line 1\n'
+            b"  at D:\\a\\Other\\place\\tool.exe and C:/tools/x/gdb.exe\n"
+            b"ratio 1/2/3 and/or n/a </p>\n")
+    report = bench.differed(tmp_path, (0, b"1\n", b""), (1, b"", said))["traced"]["stderr"]
+    for secret in ("AbC123def456", "zzz999secret", "tkn-4f9a8b7c6d", "somebody", "hostedtoolcache", "Other", "tools"):
+        assert secret not in report, report
+    for kept in ("runpy.py", "tool.exe", "gdb.exe", "ratio 1/2/3 and/or n/a </p>"):
+        assert kept in report, report
+
+
 @pytest.mark.parametrize("fail_at", ["native", "trace"])
 def test_a_failure_line_in_the_report_names_no_local_folder(fail_at, tmp_path, monkeypatch):
     """Compiler and tracer messages carry paths, and the failure line is in the same uploaded report."""

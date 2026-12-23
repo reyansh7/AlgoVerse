@@ -1,12 +1,15 @@
 """C IR v1 adapter: compile with gcc/clang, then trace under GDB/MI."""
 from __future__ import annotations
 
+import gzip
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections import deque
 from pathlib import Path
 
 from algoverse.diagnostics import format_location
@@ -134,6 +137,25 @@ def compile_c(cc: str, script: Path, out_dir: Path, *, std: str = C_STD) -> tupl
     return None, errors or ["ERROR compile error: compile failed"], False
 
 
+def _how_it_ended(out: Path, rc: int) -> str:
+    """One line on the run, from what the recording's last event says. Never "completed" on a guess."""
+    try:
+        gz = out.suffix == ".gz"
+        with (gzip.open if gz else open)(out, "rb") as fh:
+            if not gz:
+                fh.seek(max(0, out.stat().st_size - 65536))
+            outcome = json.loads(deque(fh, 1)[0])["outcome"]
+    except (OSError, EOFError, ValueError, KeyError, IndexError, TypeError):
+        outcome = None
+    if outcome == "return":
+        return "Execution completed." if not rc else f"Program exited with status {rc}."
+    if outcome == "exception":
+        return f"Program failed (exit status {rc})."
+    if outcome == "timeout":
+        return "Program stopped by the run timeout."
+    return "Run ended; the recording does not cover all of it."
+
+
 def run_c(
     script: Path,
     argv: list[str],
@@ -190,20 +212,26 @@ def run_c(
 
         interactive = stdin_path is None and stdin_is_console()
         status("Running — enter program input" if interactive else "Running...")
-        rc = trace_native(
-            gdb=gdb,
-            binary=exe,
-            source=script,
-            argv=argv,
-            out=out,
-            lang=lang,
-            adapter=adapter,
-            runtime=_runtime_banner(cc),
-            catch_exceptions=catch_exceptions,
-            std=std,
-            stdin_path=stdin_path,
-        )
-        status("Execution completed.")
+        try:
+            rc = trace_native(
+                gdb=gdb,
+                binary=exe,
+                source=script,
+                argv=argv,
+                out=out,
+                lang=lang,
+                adapter=adapter,
+                runtime=_runtime_banner(cc),
+                catch_exceptions=catch_exceptions,
+                std=std,
+                stdin_path=stdin_path,
+            )
+        except OSError as err:
+            if not save or not err.filename or Path(err.filename) != out:
+                raise
+            _stderr(f"ERROR could not save trace: {err}")
+            return 1
+        status(_how_it_ended(out, int(rc)))
         if open_browser and out.is_file():
             status("Opening Studio...")
             try:

@@ -1,0 +1,52 @@
+[
+ {
+  "name": "Vite 7",
+  "js": "w(new URL(\"worker-Br_8.js\",import.meta.url).href);",
+  "out": "w(new URL(\"blob:x\").href);"
+ },
+ {
+  "name": "single quotes",
+  "js": "w(new URL('worker-Br_8.js',import.meta.url).href);",
+  "out": "w(new URL(\"blob:x\").href);"
+ },
+ {
+  "name": "a template literal",
+  "js": "w(new URL(`worker-Br_8.js`,import.meta.url).href);",
+  "out": "w(new URL(\"blob:x\").href);"
+ },
+ {
+  "name": "a ./ prefix and a space",
+  "js": "w(new URL(\"./worker-Br_8.js\", import.meta.url).href);",
+  "out": "w(new URL(\"blob:x\").href);"
+ },
+ {
+  "name": "spread over lines",
+  "js": "w(new  URL(\n  \"worker-Br_8.js\",\n  import.meta.url,\n).href);",
+  "out": "w(new URL(\"blob:x\").href);"
+ },
+ {
+  "name": "twice",
+  "js": "w(new URL(\"worker-Br_8.js\",import.meta.url).href);w(new URL('worker-Br_8.js',import.meta.url).href);",
+  "out": "w(new URL(\"blob:x\").href);w(new URL(\"blob:x\").href);"
+ },
+ {
+  "name": "another file",
+  "js": "new URL(\"main-1.js\",import.meta.url)",
+  "out": null
+ },
+ {
+  "name": "another base",
+  "js": "new URL(\"worker-1.js\",location.href)",
+  "out": null
+ },
+ {
+  "name": "quotes that do not match",
+  "js": "new URL(\"worker-1.js',import.meta.url)",
+  "out": null
+ },
+ {
+  "name": "nothing",
+  "js": "",
+  "out": null
+ }
+]

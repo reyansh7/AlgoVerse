@@ -13,6 +13,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from algoverse.tracing import api
 
 PROGRAM = """
@@ -122,3 +124,60 @@ def test_the_stall_is_timed_from_the_last_batch_the_hub_accepted(monkeypatch) ->
         release.set()
     # 2.2 s: the batch at 0.2 s, then the whole window. Restarting the window when it ends would give 4 s.
     assert 2.1 <= waited < 3.2, waited
+
+
+# The real hub, started by the recorder itself while the program's output is being watched.
+LATE_HUB = """
+import sys
+
+# Compiled under no file name of the user's: the recorder must not take these stand-ins for the program.
+exec(compile('''
+import sys, time, webbrowser
+from algoverse.runtime import hub_client
+real = hub_client.ensure_hub
+
+def ensure_hub(*args, **kwargs):
+    time.sleep(0.5)  # the program is running by now
+    return real(*args, **kwargs)
+
+def open_browser(*args, **kwargs):
+    sys.audit("os.startfile", "x", "open")  # opening a browser starts a process, as on Windows
+    return True
+
+hub_client.ensure_hub = ensure_hub
+webbrowser.open = open_browser
+''', "<stand-ins>", "exec"), {})
+if sys.argv[2] == "cli":
+    from algoverse.cli import main
+    raise SystemExit(main(["run", sys.argv[1]]))
+import runpy
+runpy.run_path(sys.argv[1], run_name="__main__")  # its own file: these stand-ins are not the traced program
+"""
+
+
+@pytest.mark.parametrize("body, gaps", [
+    ("", 0),
+    ("import subprocess, sys\nsubprocess.run([sys.executable, '-c', 'pass'])\n", 1),
+])
+@pytest.mark.parametrize("mode", ["cli", "decorator"])
+def test_only_the_programs_own_children_leave_a_gap(tmp_path: Path, mode: str, body: str, gaps: int) -> None:
+    script = tmp_path / "program.py"
+    source = f"import time\ntime.sleep(2)\n{body}print('done')\n"
+    if mode == "decorator":  # live=True: Studio opens while the function is still running
+        source = ("from algoverse import trace\n\n@trace(live=True)\ndef work():\n"
+                  + "".join(f"    {line}\n" for line in source.splitlines()) + "\nwork()\n")
+    script.write_text(source, encoding="utf-8")
+    home = tmp_path / "home"
+    launcher = tmp_path / "launch.py"
+    launcher.write_text(LATE_HUB, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "ALGOVERSE_QUIET"}
+    env.update(PYTHONPATH=str(Path(__file__).parents[1]), ALGOVERSE_OPEN="1", ALGOVERSE_HOME=str(home),
+               ALGOVERSE_HUB_IDLE="5")
+    proc = subprocess.run([sys.executable, str(launcher), str(script), mode], env=env, capture_output=True, text=True,
+                          timeout=120, stdin=subprocess.DEVNULL)
+    assert (proc.returncode, proc.stdout) == (0, "done\n"), proc.stderr
+    (sent,) = (home / "sessions").glob("*.avtrace")
+    events = [json.loads(line) for line in sent.read_text(encoding="utf-8").splitlines()]
+    found = [e["detail"] for e in events if e["k"] == "gap"]
+    assert len(found) == gaps and all("another process" in d for d in found), found
+    assert events[-1]["k"] == "session.end" and events[-1]["complete"] is (gaps == 0)

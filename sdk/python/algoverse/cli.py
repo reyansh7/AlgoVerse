@@ -145,27 +145,34 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
         import webbrowser  # noqa: F401
 
         from .runtime import hub_client  # noqa: F401
+    from .runtime import script_imports
+
+    beside = script_imports.shadowed(home)  # a sibling ``types.py`` must win as it does untraced
+    recording = None
     try:
-        with trace(_script=True, **options):
+        with trace(_script=True, **options) as recording:
             # On the path only while the program runs: a file beside it must not stand in for one of the recorder's modules.
+            removed = script_imports.hide(*beside) if beside else {}
             sys.path.insert(0, home)
             try:
                 runpy.run_path(script, run_name="__main__")
             finally:
                 if home in sys.path:
                     sys.path.remove(home)
-        return 0
+                if beside:
+                    script_imports.restore(beside[0], removed)
+        status = 0
     except SystemExit as exc:
         code = exc.code
         if code in (0, None):
-            return 0
-        if isinstance(code, int):
-            return int(code)
-        print(code, file=sys.stderr)
-        return 1
+            status = 0
+        elif isinstance(code, int):
+            status = int(code)
+        else:
+            print(code, file=sys.stderr)
+            status = 1
     except TraceTimeout:
-        _stderr(f"stopped the program after {timeout:g}s (--timeout); the recording holds what ran until then")
-        return 124
+        status = 124
     except BaseException as exc:  # noqa: BLE001 - report it as the interpreter would
         # Start at the program's own frame; ours and runpy's are not its frames.
         tb = exc.__traceback__
@@ -181,7 +188,7 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
             if len(entries) > 2:
                 entries[-3].tb_next = None
         sys.excepthook(type(exc), exc.with_traceback(tb), tb)
-        return 1
+        status = 1
     finally:
         # The recording is closed. What still runs (atexit handlers, threads) imports as it would untraced.
         sys.path.insert(0, home)
@@ -189,6 +196,12 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
         sys.stdin = old_stdin
         if stdin_fh is not None:
             stdin_fh.close()
+    if recording is not None and recording.outcome == "timeout":
+        _stderr(f"stopped the program after {timeout:g}s (--timeout); the recording holds what ran until then")
+        return 124  # also when the program caught the interrupt and ended some other way
+    if status == 0 and recording is not None and recording.save_error is not None:
+        return 1  # the program succeeded; the recording the caller asked for was not written
+    return status
 
 
 def _load_trace(path_s: str) -> tuple[Path, str] | int:
@@ -210,7 +223,15 @@ def cmd_export(trace: str, *, html: bool, out: str | None, title: str | None, th
     if isinstance(loaded, int):
         return loaded
     path, text = loaded
-    from .standalone import TraceError, export_standalone_html
+    from .standalone import PARTIAL, TraceError, export_standalone_html, inspect_trace
+
+    problems = inspect_trace(path, text)["problems"]
+    if any(p != PARTIAL for p in problems):
+        _stderr(_printable(f"ERROR {path} is not a valid recording; nothing was written\n"
+                           + "\n".join(f"  - {p}" for p in problems)))
+        return 2
+    for p in problems:
+        _stderr(f"WARNING {p}")
 
     dest = Path(out) if out else path.with_suffix(".html")
     if dest.suffix.lower() != ".html":
@@ -336,7 +357,7 @@ def cmd_inspect(trace: str, *, as_json: bool) -> int:
     if as_json:
         import json
         sys.stdout.write(json.dumps(summary, indent=2, default=str) + "\n")
-        return 1 if summary.get("kind") == "empty" else 0
+        return 1 if summary.get("problems") else 0
     lines = [
         f"file      {summary.get('path')}",
         f"format    {summary.get('format') or summary.get('kind')}",
@@ -375,7 +396,7 @@ def cmd_inspect(trace: str, *, as_json: bool) -> int:
         lines.append("problems  none")
     # The text comes from the recording, which may be someone else's: no control byte may reach the terminal.
     sys.stdout.write(_printable("\n".join(lines)) + "\n")
-    return 1 if summary.get("kind") == "empty" else 0
+    return 1 if summary.get("problems") else 0
 
 
 def _printable(text: str) -> str:
