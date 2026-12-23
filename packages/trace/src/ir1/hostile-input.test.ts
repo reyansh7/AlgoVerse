@@ -1,4 +1,5 @@
 import test from "node:test";
+import { causalLoc } from "./attribution";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { IrStream } from "./stream";
@@ -179,3 +180,139 @@ for (const [what, text] of SLOW_SHAPES) {
     quick(what, 4000, () => assert.ok(engineOf(analyse(stream))));
   });
 }
+
+// A subscript that never closes: a pattern that runs on to the end of the text from each one costs its square.
+for (const [what, line] of [["a copy from a subscript", "a=e["], ["a row", "for v in e["], ["a row put on a work list", "s.extend(e["]]) {
+  test(`graph evidence stays fast on ${what} that never closes, line after line`, () => {
+    const program = new Program([{ lines: Array.from({ length: 20_000 }, () => line) }], new Set(["f"]));
+    // Four sets of names, so the source is read four times over: seconds apart, broken or not.
+    quick(what, 2500, () => {
+      for (let i = 0; i < 4; i++) {
+        const names = new Set(["e", `other${i}`]);
+        recordsAreEdges(names, program);
+        rowsAreNeighbours(names, program);
+        rowsAreWalked(names, program);
+      }
+    });
+  });
+}
+
+test("a thousand lists under the same name are one question about the source", () => {
+  const lines = [...Array.from({ length: 64 }, (_, i) => `v${i} = g[u]`), ...Array.from({ length: 1_500 }, (_, i) => `t${i} = ${i} + u`)];
+  const program = new Program([{ lines }], new Set(["f"]));
+  quick("1000 lists named g", 1000, () => {
+    for (let i = 0; i < 1_000; i++) assert.equal(rowsAreNeighbours(new Set(["g"]), program), false);
+  });
+});
+
+test("lists under thousands of different names do not each cost a reading of the source", () => {
+  const lines = [...Array.from({ length: 64 }, (_, i) => `v${i} = g[u]`), ...Array.from({ length: 1_500 }, (_, i) => `t${i} = ${i} + u`)];
+  const program = new Program([{ lines }], new Set(["f"]));
+  quick("2000 differently named lists", 4000, () => {
+    for (let i = 0; i < 2_000; i++) assert.equal(rowsAreNeighbours(new Set(["g", `alias${i}`]), program), false);
+  });
+});
+
+test("a wall of decorator lines is not walked again for every frame", () => {
+  const events = readFileSync(new URL("../../fixtures/regress/buckets.avtrace", import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const source = events.find((e) => e.k === "source");
+  const enter = events.find((e) => e.k === "frame.enter");
+  const frames = Array.from({ length: 2_000 }, (_, i) => ({ ...enter, fr: 1_000 + i, parent: undefined, fn: { ...enter.fn, fid: source.fid, line: 1 }, args: [] }));
+  const end = events.findIndex((e) => e.k === "session.end");
+  const all = [...events.slice(0, end), ...frames, ...events.slice(end)].map((e, seq) => ({ ...e, seq }));
+  const stream = new IrStream();
+  stream.pushText(all.map((e) => JSON.stringify(e.k === "source" ? { ...e, text: "@\n".repeat(200_000) } : e)).join("\n") + "\n");
+  quick("2000 frames under 200,000 decorator lines", 4000, () => assert.ok(engineOf(analyse(stream))));
+});
+
+test("a window search over thousands of copied bounds stays fast", () => {
+  const text = ["while lo <= hi:", ...Array.from({ length: 5_000 }, (_, i) => `n${i} = lo`), ...Array.from({ length: 5_000 }, () => "x[z]")].join("\n");
+  quick("5000 copied bounds", 1000, () => assert.equal(boundsIndex(text, "x", "lo", "hi"), false));
+});
+
+// A recording's field types are not checked: a line can arrive as text, and a header can be any length.
+for (const [what, text, line] of [
+  ["line numbers given as text", "@\n".repeat(200_000), (i: number) => String(5_000 + i)],
+  ["a header line of a million blanks", " ".repeat(1_000_000), () => 1],
+] as const) {
+  test(`frames with ${what} are drawn quickly`, () => {
+    const events = readFileSync(new URL("../../fixtures/regress/buckets.avtrace", import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const source = events.find((e) => e.k === "source");
+    const enter = events.find((e) => e.k === "frame.enter");
+    const frames = Array.from({ length: 2_000 }, (_, i) => ({ ...enter, fr: 1_000 + i, parent: undefined, fn: { ...enter.fn, fid: source.fid, line: line(i) }, args: [] }));
+    const end = events.findIndex((e) => e.k === "session.end");
+    const all = [...events.slice(0, end), ...frames, ...events.slice(end)].map((e, seq) => ({ ...e, seq }));
+    const stream = new IrStream();
+    stream.pushText(all.map((e) => JSON.stringify(e.k === "source" ? { ...e, text } : e)).join("\n") + "\n");
+    quick(what, 4000, () => assert.ok(engineOf(analyse(stream))));
+  });
+}
+
+// Patterns read the line each event is on, so one line's cost is paid once per event.
+const LINE_SHAPES: [string, string][] = [
+  ["a long run of blanks", " ".repeat(4_000)],
+  ["a long word", "x".repeat(20_000)],
+  ["words and blank runs", `x${" ".repeat(250)}`.repeat(20)],
+  ["open brackets", "a[".repeat(5_000)],
+  ["open calls", "f(".repeat(5_000)],
+  ["a chain of members", "a.".repeat(5_000)],
+  ["a list of names", "a, ".repeat(5_000)],
+  ["comparisons", "a < ".repeat(5_000)],
+];
+for (const [what, shape] of LINE_SHAPES) {
+  test(`a recording whose every line is ${what} is analysed and drawn quickly`, () => {
+    const events = readFileSync(new URL("../../fixtures/regress/buckets.avtrace", import.meta.url), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const all = events.flatMap((e) => (e.k === "line" ? Array.from({ length: 10 }, () => e) : [e])).map((e, seq) => ({ ...e, seq }));
+    const stream = new IrStream();
+    stream.pushText(all.map((e) => JSON.stringify(e.k === "source" ? { ...e, text: Array.from({ length: e.text.split("\n").length }, () => shape).join("\n") } : e)).join("\n") + "\n");
+    quick(what, 5000, () => assert.ok(engineOf(analyse(stream))));
+  });
+}
+
+/** A recording of `events` stops on the first line of `text`, with one list called `a` in hand. */
+function stopsOn(text: string, events: number): IrStream {
+  const stops = Array.from({ length: events }, () => ({ k: "line", fr: 1, lane: 0, loc: { f: 1, l: 1 } }));
+  const all = [
+    { k: "source", fid: 1, path: "m.py", sha256: "0", lang: "python", text },
+    { k: "frame.enter", fr: 1, lane: 0, fn: { name: "<module>", fid: 1, line: 1 }, args: [] },
+    { k: "obj.new", oid: 1, gen: 1, type: { name: "list", kind: "list" }, snap: { kind: "list", len: 1, items: [{ t: "int", v: 0 }] } },
+    { k: "var.set", fr: 1, name: "a", scope: "local", v: { t: "ref", oid: 1 } },
+    ...stops,
+    { k: "session.end", outcome: "return", complete: true, events: 0, dropped: 0 },
+  ];
+  const stream = new IrStream();
+  stream.pushText([header, ...all.map((e, i) => ({ seq: i + 1, t: i + 1, p: "observed", ...e }))].map((e) => JSON.stringify(e)).join("\n") + "\n");
+  return stream;
+}
+
+// Lines that the shapes above do not make: each needs a keyword, or brackets that close.
+const RUN = " ".repeat(256);
+const PARSED_LINES: [string, string, number][] = [
+  ["a for header with no colon", `for${RUN}x${RUN}in${RUN}${"x".repeat(1_200)}`, 1],
+  ["a return with if and no else", `return if${RUN}x${`${RUN}x`.repeat(5)}`, 200],
+  ["subscripts nested hundreds deep", `${"a[".repeat(650)}0${"]".repeat(650)}`, 30],
+];
+for (const [what, line, events] of PARSED_LINES) {
+  test(`a recording that stops on ${what} is analysed quickly`, () => {
+    const stream = stopsOn(line, events);
+    quick(what, 3000, () => assert.ok(analyse(stream)));
+  });
+}
+
+test("finding where a statement starts does not walk the file again for every write", () => {
+  const lines = Array.from({ length: 100_000 }, () => "a,");
+  const write = { seq: 1, k: "var.set", loc: { f: 1, l: lines.length }, name: "a", fr: 1 } as never;
+  const events = [write];
+  quick("1000 writes under 100,000 open lines", 2000, () => {
+    for (let i = 0; i < 1_000; i++) causalLoc(events, write, (at) => lines[at!.l - 1], 0, true);
+  });
+  // Too far up to say where it starts: the line the debugger stopped on is kept.
+  assert.deepEqual(causalLoc(events, write, (at) => lines[at!.l - 1], 0, true), { f: 1, l: lines.length });
+});
+
+test("a split statement still starts where it starts, comments and all", () => {
+  const lines = ["done = 1;", "total = first + /* why, */", "    second + // and", "    third;"];
+  const write = { seq: 1, k: "var.set", loc: { f: 1, l: 4 }, name: "total", fr: 1 } as never;
+  assert.deepEqual(causalLoc([write], write, (at) => lines[at!.l - 1], 0, true), { f: 1, l: 2 });
+});
+

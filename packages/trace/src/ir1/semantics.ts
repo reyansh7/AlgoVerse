@@ -20,7 +20,7 @@
  *   Frontier / visited / current come from container mutations on node keys.
  * - Generic scene (fallback): variable and container changes.
  */
-import { IrStream } from "./stream";
+import { IrStream, analysisLines } from "./stream";
 import { display, numeric, valueKey } from "./replay";
 import type { IrEvent, Value } from "./types";
 import { findFault, type Fault } from "./fault";
@@ -451,7 +451,7 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
   let fault: Fault | null = null;
   if (exc?.loc) {
     const text = stream.sources.get(exc.loc.f)?.text;
-    const line = text?.replace(/\r\n?/g, "\n").split("\n")[exc.loc.l - 1];
+    const line = text === undefined ? undefined : analysisLines(text)[exc.loc.l - 1];
     try {
       fault = findFault(name, line, exc.loc.c, exc.loc.ec, new Replay(stream.events).seek(exc.seq), exc.fr);
     } catch {

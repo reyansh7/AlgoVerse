@@ -14,7 +14,7 @@
  */
 import { interpretGraph } from "./graphModel";
 import type { GraphMeta } from "../semantics";
-import type { IrStream } from "../stream";
+import { analysisLines, type IrStream } from "../stream";
 import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex, walkedFields } from "../cursors";
 import { apply, emptyState, numeric, Replay, running, valueKey, type FrameState, type ObjState, type State, exitStatus } from "../replay";
 import type { IrEvent, Value } from "../types";
@@ -1134,17 +1134,30 @@ export class Engine {
   /** Whether the source line a frame starts at, past any decorators, is of this form. */
   private definedAt(fid: number | undefined, line: number | undefined, form: RegExp): boolean {
     if (fid === undefined || line === undefined) return false;
-    let at = line;
-    while (/^\s*@/.test(this.lineOf(fid, at) ?? "")) at++;
-    return form.test(this.lineOf(fid, at) ?? "");
+    return form.test(this.headerOf(fid, line));
+  }
+
+  private headers = new Map<string, string>();
+  /**
+   * The line a frame starting at `line` is declared on, past its decorators. Looked
+   * up once, and not far: a recording's source can be any number of `@` lines.
+   */
+  private headerOf(fid: number, line: number): string {
+    const key = `${fid}:${line}`;
+    let text = this.headers.get(key);
+    if (text === undefined) {
+      // Counted, not compared with `line`: a recording's line number can be text.
+      let at = Number(line);
+      for (let past = 0; past < 64 && /^\s*@/.test(this.lineOf(fid, at) ?? ""); past++) at++;
+      this.headers.set(key, (text = this.lineOf(fid, at) ?? ""));
+    }
+    return text;
   }
 
   /** A class statement running: the frame is named for the class its own line declares. */
   private classBody(fid: number | undefined, line: number | undefined, name: string): boolean {
     if (fid === undefined || line === undefined) return false;
-    let at = line;
-    while (/^\s*@/.test(this.lineOf(fid, at) ?? "")) at++;
-    return /^\s*class\s+([A-Za-z_]\w*)/.exec(this.lineOf(fid, at) ?? "")?.[1] === name;
+    return /^\s*class\s+([A-Za-z_]\w*)/.exec(this.headerOf(fid, line))?.[1] === name;
   }
 
   /** A change to a drawn container, or to a list, set or map held in one, told from the recorded operation. */
@@ -1905,7 +1918,7 @@ export class Engine {
     if (!this.sourceLines.has(fid)) {
       const text = this.stream.sources.get(fid)?.text;
       if (!text) return undefined;
-      this.sourceLines.set(fid, text.split(/\r\n?|\n/));
+      this.sourceLines.set(fid, analysisLines(text));
     }
     return this.sourceLines.get(fid)?.[line - 1];
   }

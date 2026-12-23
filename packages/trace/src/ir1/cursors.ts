@@ -242,7 +242,8 @@ function comparesAtBounds(text: string, array: string, lo: string, hi: string): 
   if (![array, lo, hi].every((n) => /^[A-Za-z_]\w*$/.test(n))) return false;
   const near = new Set([lo, hi]);
   for (const m of text.matchAll(new RegExp(`\\b([A-Za-z_]\\w*)\\s*=(?!=)[^;\\n]*\\b(?:${lo}|${hi})\\b`, "g"))) near.add(m[1]);
-  const mentions = (s: string) => [...near].some((n) => new RegExp(`\\b${n}\\b`).test(s));
+  // Word by word: a pattern per name per subscript is their product.
+  const mentions = (s: string) => s.match(/\w+/g)?.some((word) => near.has(word)) ?? false;
   let direct = false;
   for (const line of text.split("\n")) {
     const compared = /^\s*(?:\}\s*)?(?:else\s+)?(?:if|elif|while)\b/.test(line);

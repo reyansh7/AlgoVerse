@@ -452,17 +452,72 @@ What the graph rule still cannot tell apart, because the source does the same th
   became the default failed 17 tests on the step counter and card-sized moves. Later assertions in them then
   ran and passed. `paused-start` keeps the default address, and breakpoints run in both views.
 
-### Local verification of the final code (2026-12-23, Windows, toolchain GDB 18.1)
+### Local verification (2026-12-23, Windows, toolchain GDB 18.1)
 
-| Check | Result |
-|---|---|
-| Engine tests | 1106 passed |
-| Studio tests, typecheck, build | 845 passed; clean |
-| Browser suite, latency workloads included | 54 passed, 2 skipped |
-| Recorded playback, nine Python, Java and C++ recordings, both motion settings | 0 reverse mismatches, 0 overlapping labels, 0 page errors; `java_medium` three more times, the same |
-| `tests_gate` | 296 passed, 1 skipped, 6 expected failures |
-| Unseen programs | 150/150 |
-| Lint, algorithm-name gate, import-latency gate | pass |
-| Python tests | 1096 passed, 1 failed, 9 skipped, 6 expected failures. The failure picks an old `C:\MinGW` GDB from `PATH`, which the tracer refuses by design; it passes with the toolchain GDB. Run before the engine-only commits that followed |
+| Check | Ran on | Result |
+|---|---|---|
+| Engine tests | the hang fixes | 1128 passed |
+| Studio tests, typecheck, build | the hang fixes | 894 passed; clean |
+| Browser suite, latency workloads included | `9cc05be` | 54 passed, 2 skipped |
+| Recorded playback, nine Python, Java and C++ recordings, both motion settings | `9cc05be` | 0 reverse mismatches, 0 overlapping labels, 0 page errors; `java_medium` three more times, the same |
+| `tests_gate` | `9cc05be` | 296 passed, 1 skipped, 6 expected failures |
+| Unseen programs | `d7975fd` | 150/150 |
+| Lint, algorithm-name gate, import-latency gate | `9cc05be` | pass |
+| Python tests | before `9cc05be` | 1096 passed, 1 failed, 9 skipped, 6 expected failures. The failure picks an old `C:\MinGW` GDB from `PATH`, which the tracer refuses by design; it passes with the toolchain GDB. Run before the engine-only commits that followed |
+| Drawings over 177 recordings, against `9cc05be` | the hang fixes | identical: every step, 13,147 sampled scenes, the panels |
+
+Added later the same day:
+
+- Overview playback of one Python, one Java and one C++ recording, both motion settings: every card forward
+  and exactly backward, seeking by the scrubber, opening a card, no page errors. Run on the build of `9cc05be`.
+- An earlier `java_medium` run of the step-by-step playback had a 0.2 px difference between forward and
+  backward at steps 14, 17 and 18. It was not explained; four later runs did not show it.
 
 CI results belong to the commit they ran on and are on the pull request.
+
+### Security review of the changes after the second review (2026-12-23)
+
+A read-only reviewer covered the source changes from `6805f9af` to `9cc05be`. No injection and no data
+exposure found. Its hangs, each reproduced by a test in `hostile-input.test.ts` that failed first, on a
+crafted recording of a few hundred KB or less:
+
+| Finding | Time before | Disposition |
+|---|---|---|
+| A copy from a subscript that never closes, repeated, scanned the rest of the source from each line | 1.4 s for one list, and again per list | fixed: a subscript ends with its line |
+| Every list that could be a graph read the source again (1,000 lists under one name; 2,000 under different names) | 26 s; 55 s | fixed: one answer per set of names, and at most 64 sets per recording |
+| A wall of `@` lines was walked for every frame | 12 s | fixed: looked up once per definition, at most 64 lines |
+| The window search tried every copied bound against every subscript | 8 s | fixed: matched word by word |
+| Found on the re-check: a line number given as text skipped the 64-line limit | over 8 minutes | fixed: the walk counts its own steps |
+| Found on the re-check: a header line of a million blanks, read once per frame | over 7 minutes | fixed: see the line limit below |
+| Found while fixing that, and also in `main`: the pattern for the left side of an assignment cost the cube of a run of blanks | 26 s for 3 events on a 4,000-blank line | fixed: the pattern has no optional blanks beside its group |
+
+Analysis now reads source lines through one function (`analysisLines`): nothing past the 2,000th character
+of a line, and a run of more than 256 blanks is shortened. The source Studio shows is unchanged. Tests put
+eight hostile shapes on every line of a recording; four of them hung before. Over 177 recordings, the steps,
+the sampled scenes and the panels are identical to those of `9cc05be`.
+
+A third check found more of the same class in patterns older than this branch. Each was measured first:
+
+| Finding | Time before | Disposition |
+|---|---|---|
+| A `for` header with no colon and three runs of blanks | over 40 s for one event | fixed: each group starts on a character that is not a blank |
+| `return ... if` with no `else` and runs of blanks | 143 ms per event | fixed the same way |
+| Subscripts nested hundreds deep | 10 s and 1.4 GB for 30 events | fixed: reads are not looked for more than 16 brackets deep |
+| Every write walked up the file for the start of its statement | about 60 ms per event | fixed: found once per line, and not traced past 1,000 lines |
+
+**Not claimed: that a shared recording is safe to open.** The hangs found were fixed, but each round of
+review found more, and a crafted recording may still hang analysis. The last round was not reviewed again.
+
+Limits that follow from these fixes, and what is left:
+
+- A source line is analysed only up to its 2,000th character. A cut line can lose reads, or misplace the
+  end of a brace loop. Nothing marks that it was cut.
+- Past 64 different sets of list names, a real graph is left undrawn as a graph, with no notice.
+- One graph question about a source crafted to reach every limit at once can still take seconds. No such
+  input was built or timed.
+- Some patterns still cost the square of a line's length on every event, which matters only with tens of
+  thousands of events.
+- A very long chain of `(` after `if` could overflow the expression parser's stack. `analyse()` catches an
+  error from recognition and draws the evidence without it; this input was not run.
+- The fix for the whole class is a time limit that stops the analysis worker and says so. It must not fall
+  back to the main thread, which is what a worker failure does today, and an exported page has no worker.

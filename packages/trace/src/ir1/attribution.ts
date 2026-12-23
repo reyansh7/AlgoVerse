@@ -22,6 +22,19 @@ export function assignsName(line: string, name: string): boolean {
   return false;
 }
 
+/** A statement that runs further up than this is not traced to where it starts. */
+const MAX_STATEMENT = 1_000;
+/** Found once per line of a recording, however many writes stop there. */
+const STARTS = new WeakMap<IrEvent[], Map<string, number>>();
+function startOf(events: IrEvent[], loc: { f: number; l: number }, lineAt: (at: { f: number; l: number }) => string): number {
+  let known = STARTS.get(events);
+  if (!known) STARTS.set(events, (known = new Map()));
+  const key = `${loc.f}:${loc.l}`;
+  let start = known.get(key);
+  if (start === undefined) known.set(key, (start = statementStart(loc, lineAt)));
+  return start;
+}
+
 /** The first line of the statement `loc` continues, when the text shows it continues one. */
 function statementStart(loc: { f: number; l: number }, lineAt: (at: { f: number; l: number }) => string): number {
   const code = (l: number) => lineAt({ f: loc.f, l }).replace(/\/\*.*?\*\/|\/\/.*$|(^|\s)#.*$/g, "$1").trim();
@@ -34,6 +47,8 @@ function statementStart(loc: { f: number; l: number }, lineAt: (at: { f: number;
     const opens = /^(?:&&|\|\||\)|\.\w|[-+*/%&|^?:,]\s)/.test(code(l));
     if (!opens && !/(?:[=*/%&|^?(,.]|(?<!\+)\+|(?<!-)-)$/.test(above)) break;
     l--;
+    // Where it starts is not known: the line the debugger stopped on is what was observed.
+    if (loc.l - l >= MAX_STATEMENT) return loc.l;
   }
   return l;
 }
@@ -57,7 +72,7 @@ export function causalLoc(
   if (e.k !== "var.set" || e.loc?.f === undefined || e.loc.l === undefined) return undefined;
   const observed = { f: e.loc.f, l: e.loc.l };
   // A debugger stops on whichever line of a split statement its last instruction is on.
-  if (exact) return { f: observed.f, l: statementStart(observed, lineAt) };
+  if (exact) return { f: observed.f, l: startOf(events, observed, lineAt) };
   const observedLine = lineAt(observed);
   // Delayed debugger stores (JDI): the stop lands on a writing line before that
   // line runs, so the recorded value is still the previous one. Prefer the

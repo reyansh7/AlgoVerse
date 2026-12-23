@@ -18,7 +18,7 @@
  * op is ever stamped "observed".
  */
 import { Program, recordsAreEdges, rowsAreNeighbours, rowsAreWalked } from "./graph-evidence";
-import type { IrStream } from "./stream";
+import { analysisLines, type IrStream } from "./stream";
 import { loopHeader } from "./engine/loops";
 import { IndexTreeEvidence, type IndexTree } from "./index-tree";
 import { apply, emptyState, numeric, valueKey, type ObjState, type State } from "./replay";
@@ -367,7 +367,7 @@ export function evaluateIn(src: string, state: State, fr: number): string | null
  * evaluated only from values the tracer already captured. */
 function expressionCompare(text: string, ctx: Ctx): { targets: OpTarget[]; text: string; values?: string; hit?: boolean } | null {
   const body = text.replace(/#.*$/, "").trim();
-  const tern = /^return\b[\s\S]*?\bif\s+(.+?)\s+else\b/.exec(body);
+  const tern = /^return\b[\s\S]*?\bif\s+(\S(?:.*?\S)?)\s+else\b/.exec(body);
   const expr = (tern ? tern[1] : (/^return\s+(.+)$/.exec(body)?.[1] ?? "")).trim();
   if (!expr || /\b(lambda|if)\b/.test(expr)) return null;
   const rel = splitRel(expr);
@@ -408,8 +408,10 @@ function truthy(a: EV | null, ctx: Ctx): boolean | null {
 }
 
 // ------------------------------------------------------------ the recogniser
-const FOR_RE = /^\s*for\s+(.+?)\s+in\s+(.+):\s*(#.*)?$/;
-const COND_RE = /^\s*(?:if|elif|while)\s+(.+?):\s*(#.*)?$/;
+// Each group starts, and a lazy one also ends, on something that is not a blank:
+// where it could start anywhere in a run of blanks, the runs multiply.
+const FOR_RE = /^\s*for\s+(\S(?:.*?\S)?)\s+in\s+(\S.*):\s*(#.*)?$/;
+const COND_RE = /^\s*(?:if|elif|while)\s+(\S.*?):\s*(#.*)?$/;
 /** The condition text of an `if`/`elif`/`while`, Python or C-like. */
 function conditionOf(text: string): string | null {
   const cm = COND_RE.exec(text);
@@ -446,7 +448,7 @@ export function recognize(stream: IrStream): Recognition {
     if (!ls) {
       const t = stream.sources.get(fid)?.text;
       if (!t) return null;
-      ls = t.replace(/\r\n?/g, "\n").split("\n");
+      ls = analysisLines(t);
       srcLines.set(fid, ls);
     }
     return ls[l - 1] ?? null;
@@ -1204,7 +1206,8 @@ function comparedIn(cond: string, ctx: Ctx): string {
   const left = showEV(a), right = showEV(b);
   return left === rel![0].trim() && right === rel![2].trim() ? "" : ` (${left} ${rel![1]} ${right})`;
 }
-const ASSIGN_LHS = /^\s*([^=]+?)\s*(\+=|-=|\*=|\/\/=|=)(?!=)/;
+// No optional blanks beside the group: with them, a line of blanks costs its cube.
+const ASSIGN_LHS = /^([^=]+?)(\+=|-=|\*=|\/\/=|=)(?!=)/;
 /** Subscript loads on an executed line, resolved against replayed state. */
 function scanReads(text: string, ctx: Ctx, reached?: string[]): { targets: OpTarget[]; conditional: boolean; strRead: boolean; touched: number[] } {
   let body = text.replace(/#.*$/, "");
@@ -1222,7 +1225,8 @@ function scanReads(text: string, ctx: Ctx, reached?: string[]): { targets: OpTar
     const start = mm.index;
     let depth = 0, end = -1;
     for (let i = start + mm[1].length; i < body.length; i++) {
-      if (body[i] === "[") depth++;
+      // Every start inside a deep nest reads the whole of the rest of it, so the cost is the depth's square.
+      if (body[i] === "[") { if (++depth > 16) break; }
       else if (body[i] === "]") {
         depth--;
         if (depth === 0 && !/^\s*\[/.test(body.slice(i + 1))) { end = i; break; }

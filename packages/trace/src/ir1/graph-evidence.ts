@@ -17,7 +17,7 @@ const literal = (text: string) => text.replace(/[.[\]()*+?^$\\|{}]/g, "\\$&");
 
 // A recording can be handed to anyone: its names are text, never pattern, and its source cannot make
 // these searches run long. What is left out is evidence not found, so nothing is drawn on its account.
-const MAX_LINE = 400, MAX_TEXT = 100_000, MAX_NAMES = 32, MAX_VALUES = 64, MAX_SIDE = 16, MAX_CALLS = 2000, MAX_LINKS = 20_000;
+const MAX_LINE = 400, MAX_TEXT = 100_000, MAX_NAMES = 32, MAX_VALUES = 64, MAX_SIDE = 16, MAX_CALLS = 2000, MAX_LINKS = 20_000, MAX_QUESTIONS = 64;
 /** The lines these searches read, within the limit above. Each line has already passed its own. */
 function capped(lines: string[]): string[] {
   const out: string[] = [];
@@ -150,6 +150,9 @@ function inScope(source: Code[]): string[] {
   });
 }
 
+/** Something the source says, or does not, about the lists called `names`. */
+type Question = (names: Set<string>, program: Program) => boolean;
+
 /**
  * What the searches below read: the lines that ran, with each loop's names its
  * own, and the whole source, where definitions are. One per analysis, so what
@@ -161,6 +164,8 @@ export class Program {
   readonly defined: string;
   readonly params = new Map<string, string[]>();
   private read?: ReturnType<typeof readLinks>;
+  private readonly answers = new Map<Question, Map<string, boolean>>();
+  private questions = 0;
 
   /** `ran` counts lines through the files in order. */
   constructor(files: SourceLines[], readonly calls: Set<string>, ran?: ReadonlySet<number>) {
@@ -173,6 +178,24 @@ export class Program {
 
   get links() {
     return (this.read ??= readLinks(this.text, this.calls));
+  }
+
+  /**
+   * One answer to a question about lists called these names. A recording can hold
+   * thousands of lists under the same names, or under ever new ones: a set of names
+   * is read for once, and past the limit a new one finds no evidence.
+   */
+  once(question: Question, names: Set<string>): boolean {
+    const key = JSON.stringify([...names].sort());
+    let asked = this.answers.get(question);
+    if (!asked) this.answers.set(question, (asked = new Map()));
+    let known = asked.get(key);
+    if (known === undefined) {
+      if (this.questions >= MAX_QUESTIONS) return false;
+      this.questions++;
+      asked.set(key, (known = question(names, this)));
+    }
+    return known;
   }
 
   parameters(f: string): string[] {
@@ -395,7 +418,8 @@ function builtFromPairs(listed: string, lines: string[], text: string): boolean 
 }
 
 /** Whether the program uses a value exchanged with a row of the lists called `names` as a vertex. */
-export function rowsAreNeighbours(names: Set<string>, program: Program): boolean {
+export const rowsAreNeighbours: Question = (names, program) => program.once(neighbours, names);
+function neighbours(names: Set<string>, program: Program): boolean {
   const listed = listing(names);
   if (!listed) return false;
   const { lines, text } = program;
@@ -419,7 +443,8 @@ export function rowsAreNeighbours(names: Set<string>, program: Program): boolean
  * list (`u = q.pop()` … `adj[u]`). Rows that stay empty exchange no values, so
  * this is all that can tie them to a traversal.
  */
-export function rowsAreWalked(names: Set<string>, { text }: Program): boolean {
+export const rowsAreWalked: Question = (names, program) => program.once(walked, names);
+function walked(names: Set<string>, { text }: Program): boolean {
   const listed = listing(names);
   if (!listed) return false;
   const at = new RegExp(String.raw`(?<![\w$])(?:${listed})\s*(?:\[\s*([A-Za-z_]\w*)\s*\]|(?:\.|->)\s*(?:get|at)\s*\(\s*([A-Za-z_]\w*)\s*\))`, "g");
@@ -433,7 +458,8 @@ export function rowsAreWalked(names: Set<string>, { text }: Program): boolean {
  * are linked, as a parent and child, two ends of appended lists, two roots joined,
  * or a table's value at one worked out from its value at the other.
  */
-export function recordsAreEdges(names: Set<string>, program: Program): boolean {
+export const recordsAreEdges: Question = (names, program) => program.once(edges, names);
+function edges(names: Set<string>, program: Program): boolean {
   const listed = listing(names);
   if (!listed) return false;
   const { text, calls } = program;
@@ -447,7 +473,7 @@ export function recordsAreEdges(names: Set<string>, program: Program): boolean {
   for (const m of text.matchAll(new RegExp(String.raw`\bfor\s*\(?[^\n:]{0,120}?\[\s*(\w+)\s*,\s*(\w+)(?!\w)[\w ,]{0,80}\]\s*:\s*${over}`, "g"))) two(m[1], m[2]);
   for (const m of text.matchAll(new RegExp(String.raw`\bfor\s+\(?\s*(\w+)\s*,\s*(\w+)(?!\w)[\w ,]{0,80}\)?\s+in\s+${over}`, "g"))) two(m[1], m[2]);
   for (const m of text.matchAll(new RegExp(String.raw`(?<![\w$])(\w+)\s*,\s*(\w+)(?:\s*,\s*\w+){0,8}\s*=\s*${over}\s*\[`, "g"))) two(m[1], m[2]);
-  for (const m of text.matchAll(new RegExp(String.raw`\bfor\s*\([^\n;:]{0,120}?\b(\w+)\s*:\s*${over}|\bfor\s+(\w+)\s+in\s+${over}|(?<![\w$])(\w+)\s*=\s*${over}\s*\[[^\]]*\](?!\s*\[)`, "g"))) record(m[1] ?? m[2] ?? m[3]);
+  for (const m of text.matchAll(new RegExp(String.raw`\bfor\s*\([^\n;:]{0,120}?\b(\w+)\s*:\s*${over}|\bfor\s+(\w+)\s+in\s+${over}|(?<![\w$])(\w+)\s*=\s*${over}\s*\[[^\]\n]*\](?!\s*\[)`, "g"))) record(m[1] ?? m[2] ?? m[3]);
   for (const side of [first, second]) {
     for (const value of some(side, MAX_SIDE)) {
       for (const m of text.matchAll(new RegExp(String.raw`(?<![\w$.\]])([A-Za-z_]\w*)\s*=\s*${literal(value)}(?![\w\[.(])`, "g"))) side.add(m[1]);

@@ -110,3 +110,11 @@ export class IrStream {
     this.problems.push(msg);
   }
 }
+
+/**
+ * A source's lines as analysis reads them. Patterns run over a line for every
+ * event on it, and a recording can hold a line of any length, so a line is cut,
+ * and a run of blanks longer than any indentation is shortened. The source shown
+ * is not changed.
+ */
+export const analysisLines = (text: string): string[] => text.split(/\r\n?|\n/).map((l) => l.replace(/[^\S\n]{257,}/g, " ".repeat(256)).slice(0, 2000));
