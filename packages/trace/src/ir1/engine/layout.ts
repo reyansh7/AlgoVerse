@@ -377,7 +377,9 @@ export function layoutForest(ctx: Ctx, oid: number, box: Box): Mark[] {
   };
   for (let i = 0; i < n; i++) if (up[i] < 0) place(i);
   for (let i = 0; i < n; i++) if (!pos.has(i)) place(i); // a cycle with no root of its own
-  const rowH = Math.max(18, Math.min(64, (box.h - 90) / (deepest + 1)));
+  // Between the lowest nodes and the list: room for a pointer's name.
+  const under = 44;
+  const rowH = Math.max(18, Math.min(64, (box.h - 66 - under) / (deepest + 1)));
   // Nodes shrink with the width they get, so a list of 64 roots does not overlap.
   const r = Math.max(4, Math.min(20, rowH * 0.36, box.w / Math.max(1, slots) / 2.4));
   const at = (i: number) => {
@@ -394,7 +396,7 @@ export function layoutForest(ctx: Ctx, oid: number, box: Box): Mark[] {
     const p = at(i);
     out.push({ id: ids[i], kind: "circle", panel: ctx.panel, x: p.x - r, y: p.y - r, w: 2 * r, h: 2 * r, label: String(i), role: roleOf(ctx, `o:${oid}:${i}`), fs: Math.max(10, Math.min(18, r * 0.8)) });
   }
-  const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + deepest * rowH + 24);
+  const rowY = Math.min(box.y + box.h - 56, box.y + 2 * r + deepest * rowH + under);
   return out.concat(layoutRow({ ...ctx, ids: new Map([[oid, ids.map((id) => `${id}#row`)]]) }, oid, { x: box.x, y: rowY, w: box.w, h: 60 }, {}));
 }
 
