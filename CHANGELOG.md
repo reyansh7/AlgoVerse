@@ -19,6 +19,32 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
 
 ### Fixed
 
+- C++: while a constructor runs, a member it has not set yet is no longer recorded with whatever the
+  memory held, and an unset pointer is no longer followed to an object that is not there.
+- C++: `if (!p) p = new Node();` no longer gives an existing node a second identity on the turns where
+  nothing is allocated, so tries and other trees built that way are drawn as trees again.
+- C++: an object first seen inside its constructor is no longer recorded a second time when the line
+  with `new` finishes.
+- C++: every run of a constructor with a body is now recorded (`new Node(1)`, `return Sieve{k};`,
+  `emplace_back`, `make_unique`, global objects). Some runs were skipped entirely, and the recording
+  still said complete.
+- C++: an object built where a released one stood no longer inherits the identity of what was inside
+  the old one.
+- C++: the compiler's own start-up functions (`_GLOBAL__sub_I…`) no longer appear as functions of the
+  program when a global is initialised.
+- A run that returned but was recorded incompletely ends by saying the program returned, and Studio
+  shows its output there.
+- C++: in a called function, a loop variable is no longer shown as `null` because the next line shifts
+  by it (`(x >> b) & 1`).
+- C++: a line holding eight or more statements (a minified program), or changing the same variable or
+  container twice, is reported: it is recorded as one step, and the recording is incomplete.
+- Java: a `StringTokenizer` is recorded as its text and position instead of being a gap.
+- Studio: the finished card shows the program's output; the list of structures to keep in view is
+  folded away instead of repeating the buttons above the drawing; notes about nodes left out of a
+  drawing stay inside their panel; a parent table drawn as a forest says its circles are the list
+  below it.
+- A narrow table no longer takes most of the stage because it has many cells: the structure beside it
+  gets the width its columns cannot use.
 - Drawings that stated something false: a list of queries shown as a graph; negative values drawn as
   positive bars; a pointer under a slot it does not index; a doubly linked list drawn backwards; a change
   chip comparing two different calls' variables; a C++ character stack shown "empty"; a container reached

@@ -37,7 +37,7 @@ import type { IndexTree } from "../index-tree";
 import { absorb, finishNote, snapLive, type LiveBind, type PendingChange, type StepNote, type StepRead } from "./note";
 import { checkEvents } from "../validate";
 import {
-  adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, barBottom, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList, layoutIndexTree, emptySlot,
+  adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_GRID, CAP_NODES, itemIds, heapKey, heapOk, barBottom, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList, layoutIndexTree, emptySlot,
   intValue, nodeLabel, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, mutualSlots, nodeSlots, packStage, pointerSlots, pointerSpot, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
@@ -58,7 +58,7 @@ function reached(state: State, frame: FrameState, path: readonly string[]): numb
 const EMPTY_STACK_H = 56;
 const BACK_LINK = /^_*(?:prev|prv|previous|pre|prior|before|pprev|back|backward)(?:_?(?:node|link|ptr))?_*$/i;
 
-export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean; twoWay?: boolean; tree?: IndexTree }
+export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; grid?: [number, number]; heat?: number; writes?: number; links?: boolean; twoWay?: boolean; tree?: IndexTree }
 
 const NOT_PROGRESS = new Set(["and", "or", "not", "in", "is", "if", "elif", "else", "while", "for", "len", "range", "True", "False", "None", "return", "max", "min", "Math", "std"]);
 const code = (line: string) => line.replace(/\/\/.*$/, "").replace(/#.*$/, "");
@@ -281,6 +281,7 @@ export class Engine {
   /** Lowest and highest value each list ever held, zero included: the bar scale. */
   private range = new Map<number, [number, number]>();
   private matrixCells = new Map<number, number>();
+  private matrixShape = new Map<number, [number, number]>();
   /** for a list drawn as a tree: the highest slot the run ever changed or filled */
   private changed = new Map<number, number>();
   private sourceLines = new Map<number, string[]>();
@@ -1112,7 +1113,7 @@ export class Engine {
     }
     for (const p of this.panels) {
       if (p.kind === "graph") p.extent = Math.max(1, this.graphPositions?.size ?? 1);
-      else if (p.kind === "matrix") p.extent = Math.max(1, this.matrixCells.get(p.oids[0]) ?? 1);
+      else if (p.kind === "matrix") { p.extent = Math.max(1, this.matrixCells.get(p.oids[0]) ?? 1); p.grid = this.matrixShape.get(p.oids[0]); }
       else if (p.kind === "tree" || p.kind === "linked_list") p.extent = Math.max(1, p.oids.length);
       else if (p.kind === "array") p.extent = Math.max(1, Math.min(CAP_CELLS, maxLen.get(p.oids[0]) ?? (p.oids.length || 1)));
       else p.extent = Math.max(1, maxLen.get(p.oids[0]) ?? (p.oids.length || 1));
@@ -1404,8 +1405,14 @@ export class Engine {
       const o = state.objects.get(oid);
       if (o && panelOids.has(oid)) maxLen.set(oid, Math.max(maxLen.get(oid) ?? 0, o.items.length));
       if (o && this.panelOf(oid)?.kind === "matrix") {
-        let cells = 0;
-        for (const v of o.items) cells += state.objects.get(refOid(v) ?? -1)?.items.length ?? 1;
+        let cells = 0, cols = 1;
+        for (const v of o.items) {
+          const width = state.objects.get(refOid(v) ?? -1)?.items.length ?? 1;
+          cells += width;
+          cols = Math.max(cols, width);
+        }
+        const [wasRows, wasCols] = this.matrixShape.get(oid) ?? [1, 1];
+        this.matrixShape.set(oid, [Math.min(CAP_GRID, Math.max(wasRows, o.items.length)), Math.min(CAP_GRID, Math.max(wasCols, cols))]);
         this.matrixCells.set(oid, Math.max(this.matrixCells.get(oid) ?? 0, cells));
       }
       // matrix rows: remember which (matrix, row) a row list is, so a write to the row lights the right cell
@@ -1534,7 +1541,7 @@ export class Engine {
       idle: idle.has(p.id),
       flags: this.flagPanels.has(p.id) && (p.writes ?? 0) > 0,
       // A list drawn as the forest its entries make needs the room of a two-dimensional structure.
-      id: p.id, kind: p.links || p.tree ? "heap" : p.kind, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0, writes: p.writes ?? 0,
+      id: p.id, kind: p.links || p.tree ? "heap" : p.kind, grid: p.grid, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0, writes: p.writes ?? 0,
     })), this.pinned, this.width, this.height);
   }
 
@@ -2156,7 +2163,9 @@ export class Engine {
       const ctx: Ctx = { state, ids, hl, panel: p.id };
       let note: string | undefined;
       switch (p.kind) {
-        case "array": marks.push(...(p.tree ? layoutIndexTree(ctx, oid, box, p.tree, step.seq, this.changed.get(oid)) : p.links ? layoutForest(ctx, oid, box) : p.bars ? layoutBars(ctx, oid, box, ...(this.range.get(oid) ?? [0, 1])) : layoutRow(ctx, oid, box))); break;
+        case "array": marks.push(...(p.tree ? layoutIndexTree(ctx, oid, box, p.tree, step.seq, this.changed.get(oid)) : p.links ? layoutForest(ctx, oid, box) : p.bars ? layoutBars(ctx, oid, box, ...(this.range.get(oid) ?? [0, 1])) : layoutRow(ctx, oid, box)));
+          if (p.links && !p.tree) note = "circles: the list below, drawn as links";
+          break;
         case "queue": marks.push(...layoutRow(ctx, oid, box, { ends: ["front", "back"] })); break;
         case "stack": marks.push(...layoutStack(ctx, oid, box, this.frontStacks.has(oid))); break;
         case "heap": {

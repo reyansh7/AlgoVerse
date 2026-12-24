@@ -55,3 +55,10 @@ test("a tree held only through a list is drawn, not reported detached", () => {
   const marks = layoutTree(ctx(), all, { x: 0, y: 0, w: 1000, h: 420 }, ["left", "right"]);
   assert.equal(drawn(marks).size, all.length, counted(marks));
 });
+
+test("the notes saying what was left out are written inside the panel", () => {
+  const box = { x: 0, y: 0, w: 300, h: 200 };
+  const notes = layoutTree(ctx(), all, box, ["left", "right"]).filter((m) => m.kind === "text" && /^(view|more):/.test(m.id));
+  assert.ok(notes.length, "something is left out of this panel");
+  for (const m of notes) assert.ok(m.y + (m.fs ?? 12) / 2 <= box.y + box.h, `${m.label} at ${m.y}`);
+});

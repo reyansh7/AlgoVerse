@@ -120,3 +120,13 @@ test("a long list that is only read does not take the stage from a shorter one t
   assert.ok((boxes.get("array:state")?.h ?? 0) > 40 && (boxes.get("array:state2")?.h ?? 0) > 40, "the written arrays are drawn in full");
   assert.ok((boxes.get("array:input")?.h ?? 99) <= 40, "the input list is a chip");
 });
+
+// A table's columns, at the cell size its rows allow, are all the width it can use.
+test("a narrow table leaves the width it cannot use to the structure beside it", () => {
+  const forest = { id: "forest", kind: "heap" as const, extent: 6, heat: 3, writes: 5 };
+  const table = { id: "table", kind: "matrix" as const, extent: 36, heat: 0, writes: 0, grid: [12, 3] as [number, number] };
+  const boxes = packStage([table, forest], [], 900, 560);
+  assert.ok(boxes.get("table")!.w <= 300, `three columns took ${boxes.get("table")!.w}px`);
+  assert.ok(boxes.get("forest")!.w >= 500, `the forest was left ${boxes.get("forest")!.w}px`);
+  assert.equal(packStage([table], [], 900, 560).get("table")!.w, 900 - 32, "alone, it keeps the stage");
+});

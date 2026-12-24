@@ -61,6 +61,14 @@ test("parent-forest: no pointer is written over a node", () => {
   assert.ok(pointers > 0, "the forest shows no pointer at all");
 });
 
+// L-31: circles above boxes are one table drawn twice, and the panel says so.
+test("parent-forest: the panel says what its circles are", () => {
+  const engine = engineOf(analysed("parent-forest.chain.avtrace"))!;
+  const scene = engine.sceneAt(engine.steps.length - 1);
+  const forest = scene.panels.find((p) => p.title.startsWith("References"))!;
+  assert.equal(forest.note, "circles: the list below, drawn as links");
+});
+
 const sentences = (file: string) => engineOf(analysed(file))!.steps.map((s) => s.sentence);
 
 // L-18: a bracket in a string literal does not swallow the statements after it.
@@ -98,6 +106,22 @@ test("a returned run with a partial recording ends by saying so", () => {
   assert.equal(steps.at(-1)!.sentence, "The program returned. Not all of this run was recorded.");
   assert.equal(steps.at(-1)!.tone, "gap");
   assert.ok(!sentences("unread-list.one.avtrace").includes("The program returned. Not all of this run was recorded."));
+});
+
+// A limit noted after the last line, while the calls are still returning, does not say how the run
+// ended: the run's last step still has to.
+test("a run whose last record is a passing limit still ends by saying the program returned", () => {
+  const rows = readFileSync(new URL("unread-list.one.avtrace", DIR), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l));
+  const at = rows.map((r) => r.k).lastIndexOf("frame.exit");
+  rows.splice(at, 0, { seq: rows[at].seq, k: "gap", p: "observed", lane: 0, reason: "unsupported", scope: "values", detail: "a value was not observed" });
+  rows.slice(1).forEach((r, i) => { r.seq = rows[0].seq + 1 + i; });
+  rows.at(-1).complete = false;
+  const s = new IrStream();
+  s.pushText(rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  assert.deepEqual(s.problems, []);
+  const steps = analyse(s).steps;
+  assert.match(steps.at(-2)!.sentence, /^Some values no longer recorded/);
+  assert.equal(steps.at(-1)!.sentence, "The program returned. Not all of this run was recorded.");
 });
 
 test("a call stack with nothing left in it does not stay tall", () => {

@@ -33,12 +33,25 @@ The medians are the 45 s budget divided by the line events recorded, so they inc
 | Option | What it could do | Cost and risk |
 |---|---|---|
 | A. Keep GDB, tune the protocol | At most about 15% of the stepping cost (the gap between the two figures above) | Small; does not close L-01 |
-| B. Read memory in bulk and decode only what changed, optionally using Linux soft-dirty page bits to skip untouched pages | Could close much of the gap for the 30 cases under 73,000 stops | Stays sound, because it compares real memory. Not prototyped, so the gain is unknown |
+| B. Reuse what the debugger read before, while the bytes behind it are unchanged | Built and measured (below): more lines on pointer-heavy programs, no more complete recordings | Stays sound, because it compares real memory |
 | C. Guess what a line can write from its text and read only that | Fast | Misses writes through pointers and aliases, so a recording could claim to be complete while wrong. Rejected |
 | D. Record from inside the program (instrument at compile time) | The only option here that could cover the 4 largest cases | A new C++ front-end dependency, a second tracer to keep truthful, and the traced binary is no longer the user's binary |
 
-B is the next step worth trying; its first task is to measure it. Even if it works, the 4 largest cases stay
-cut off without D, or without a longer limit that the user chooses.
+### Option B, built and measured
+
+The tracer now asks GDB for a field or element again only when the bytes it was decoded from have changed
+(`cxx_memo.py`; `ALGOVERSE_CXX_MEMO=off` turns it off, `check` compares every reused answer with a fresh one).
+
+- **Soundness:** 144 recordings (72 programs, two inputs) run in check mode compared 309,198 reused answers
+  with fresh ones. None differed, and stdout and exit status matched the runs without reuse.
+- **Completeness: no gain.** 23 of the 81 cases record completely with reuse and without it.
+- **Cut off by the budget:** 38 without and 34 with, in one pair of runs. An earlier run without reuse also
+  gave 34, so the difference is within run-to-run variation and is not claimed.
+- **How far a cut-off recording gets:** unchanged for the median case. It grows 1.4 to 2.4 times on the
+  linked-list, LRU and trie cases (LC0001, LC0021, LC0023, LC0146, LC0208).
+
+The stop cost that remains is the debugger's step and the tracer's own work per stop. Closing L-01 needs
+option D, or a longer limit that the user chooses.
 
 ## Per case
 

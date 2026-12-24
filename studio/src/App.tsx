@@ -581,7 +581,10 @@ export function App() {
   const file = snap?.sources.find((s) => s.fid === a?.entry?.fid)?.path?.split(/[\\/]/).pop();
   const title = !a?.entry?.name ? "Waiting for a trace" : a.entry.moduleScope && file ? file : prettyName(a.entry.name);
   const live = status === "live" && !complete;
-  const stdout = step?.tone === "done" && complete ? snap?.output?.find((o) => o.stream === "stdout") : undefined;
+  // The program's output belongs on the step where it finished. A run that returned without being
+  // fully recorded has no "done" step: its last step, a note about the recording, stands for it.
+  const finished = step?.tone === "done" || (step?.tone === "gap" && a?.outcome === "return" && si === n - 1 && page?.next === undefined);
+  const stdout = finished && complete ? snap?.output?.find((o) => o.stream === "stdout") : undefined;
 
   return (
     <div
@@ -711,8 +714,9 @@ export function App() {
               {fault && <FaultStrip fault={fault} />}
             </div>
             {(a.engine?.panels.length ?? 0) > 4 && (
-              <div className="pin-row" role="group" aria-label="Other structures">
-                <span className="pin-label">Keep in view</span>
+              <details className="pin-more">
+                <summary>Keep a structure in view{pinned.length ? ` · ${pinned.length} kept` : ""}</summary>
+                <div className="pin-row" role="group" aria-label="Other structures">
                 <input className="pin-find" value={panelQuery} placeholder="Find a structure" aria-label="Find a structure" onChange={(ev) => setPanelQuery(ev.target.value)} />
                 {pinGroups(a.engine!.panels.filter((p) => `${p.title} ${p.caption ?? ""}`.toLowerCase().includes(panelQuery.trim().toLowerCase()))).map(({ label, ids }) => {
                   const on = ids.some((id) => pinned.includes(id));
@@ -724,7 +728,8 @@ export function App() {
                     </button>
                   );
                 })}
-              </div>
+                </div>
+              </details>
             )}
             {(a.scene === "structures" || (step?.frames && step.frames.length > 0)) && (
               <div className="call-stack" role="navigation" aria-label="Call stack" data-testid="call-stack">
@@ -755,11 +760,12 @@ export function App() {
                     {card.lines.filter((line) => line !== card.title).map((line, q) => <li key={q}>{line}</li>)}
                     {card.changes > card.lines.length && <li className="muted">and {card.changes - card.lines.length} more changes</li>}
                   </ul>
-                ) : stdout?.text ? (
+                ) : !stdout?.text && step && <Story step={step} />}
+                {stdout?.text && (
                   <button className="stdout-preview" onClick={() => { setTab("output"); setInspector(true); }}>
                     Standard output · {stdout.text.slice(0, 160)}{stdout.truncated || stdout.text.length > 160 ? "…" : ""}
                   </button>
-                ) : step && <Story step={step} />}
+                )}
               </div>
               <span className="counter" data-testid="counter">
                 {card ? "Part" : "Step"} {(card ? at + 1 : first + si + 1).toLocaleString("en-US")} <span className="of">/ {(card ? cards.length : first + n).toLocaleString("en-US")}{live || page?.next !== undefined ? "+" : ""}</span>

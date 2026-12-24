@@ -815,7 +815,7 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
   }
   if (best.length && !twoWay) out.push({ id: `head:${ctx.panel}`, kind: "text", panel: ctx.panel, x: at(0).x + w / 2, y: at(0).y - 10, w: 0, h: 0, label: "start", role: "muted", fs: 11, anchor: "middle" });
   const hidden = nodes.size - placed.size + dropped;
-  if (best.length > shown.length) out.push({ id: `view:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 4, w: 0, h: 0, label: `${shown.length} of ${best.length} nodes, around the active one`, role: "muted", fs: 11, anchor: "start" });
+  if (best.length > shown.length) out.push({ id: `view:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 8, w: 0, h: 0, label: `${shown.length} of ${best.length} nodes, around the active one`, role: "muted", fs: 11, anchor: "start" });
   // Bottom-right inside the card (baseline needs ~12px clearance).
   if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - 14, w: 0, h: 0, label: `${hidden} more node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
@@ -957,9 +957,9 @@ export function layoutTree(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     if (on.length) out.push({ id: `nf:${id}`, kind: "text", panel: ctx.panel, x: c.x, y: c.y + r + 11, w: 0, h: 0, label: on.join(" "), role: "muted", fs: 10, anchor: "middle" });
   }
   const outOfView = reachable - pos.size;
-  if (outOfView > 0) out.push({ id: `view:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 4, w: 0, h: 0, label: `${pos.size} of ${reachable} nodes, ${focus}`, role: "muted", fs: 11, anchor: "start" });
+  if (outOfView > 0) out.push({ id: `view:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 8, w: 0, h: 0, label: `${pos.size} of ${reachable} nodes, ${focus}`, role: "muted", fs: 11, anchor: "start" });
   const hidden = nodes.size - reachable;
-  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - (outOfView > 0 ? 19 : 14), w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
+  if (hidden > 0) out.push({ id: `more:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + box.w - 8, y: box.y + box.h - (outOfView > 0 ? 22 : 14), w: 0, h: 0, label: `${hidden} detached node${hidden > 1 ? "s" : ""} not drawn`, role: "muted", fs: 12, anchor: "end" });
   return out;
 }
 
@@ -1605,7 +1605,7 @@ export function layoutCallTree(ctx: Ctx, nodes: CallNode[], leaves: number, maxD
 }
 
 /** What a structure needs from the stage. Independent of any one algorithm. */
-export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: number; writes?: number; /** every cell only ever held one of two values */ flags?: boolean; /** empty, and never yet held anything: it waits behind the structures that show something */ idle?: boolean }
+export interface StageSlot { id: string; kind: PanelKind; extent: number; heat: number; writes?: number; /** every cell only ever held one of two values */ flags?: boolean; /** empty, and never yet held anything: it waits behind the structures that show something */ idle?: boolean; /** a table's rows and columns */ grid?: [number, number] }
 
 const CANVAS_KIND = new Set<PanelKind>(["graph", "tree", "linked_list", "matrix", "heap", "calltree"]);
 const BAND_KIND = new Set<PanelKind>(["array", "string", "queue", "map", "set"]);
@@ -1711,6 +1711,11 @@ export function packStage(slots: StageSlot[], pins: readonly string[], width: nu
     if (extra <= 0) break;
     for (const d of donors) if (d.extra > 0) widths[d.i] -= deficit * (d.extra / extra);
   }
+  // A table can fill its columns at the cell size its rows allow, and no more: the rest goes to the others.
+  const most = canvas.map((s) => s.grid ? Math.max(minW, s.grid[1] * (Math.min(100, Math.max(10, (canvasH - 40) / s.grid[0] - 4)) + 4) + 56) : Infinity);
+  const spare = widths.reduce((a, w, i) => a + Math.max(0, w - most[i]), 0);
+  const open = widths.reduce((a, w, i) => a + (w < most[i] ? w : 0), 0);
+  if (spare > 0 && open > 0) widths = widths.map((w, i) => (w < most[i] ? w + spare * (w / open) : Math.min(w, most[i])));
   let x = pad;
   canvas.forEach((s, i) => {
     const w = Math.max(40, widths[i]);

@@ -410,6 +410,7 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
     return c;
   };
   const PROGRAM = new Set(["frame.enter", "frame.exit", "obj.new", "obj.mut", "var.set", "var.del", "line", "exc.raise", "exc.handled"]);
+  const stops = new Set<number>(); // the gaps whose sentence already says how the run ended
   for (const e of stream.events) {
     if (e.k !== "gap") continue;
     if (firstSeqShown !== undefined && e.seq < firstSeqShown) continue;
@@ -421,6 +422,7 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
     const sentence = partial
       ? `${lost} no longer recorded (${why}); data changes are still recorded`
       : `Recording stopped (${why})${programFate(stream.end?.outcome)}`;
+    if (!partial) stops.add(e.seq);
     // Decorate an existing raw/engine stop for this gap instead of appending a
     // duplicate that would send the scrubber backwards past session.end.
     const existing = steps.findIndex((s) => s.seq === e.seq && (s.tone === "gap" || s.evidence.includes(e.seq)));
@@ -444,7 +446,7 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
   // A run that returned but was not fully recorded has no "Finished" step, and would otherwise
   // end on the last thing seen ("… so the loop continues") as though that were where it stopped.
   const tail = steps[steps.length - 1];
-  if (end?.outcome === "return" && !stream.complete && tail.tone !== "done" && tail.tone !== "gap") {
+  if (end?.outcome === "return" && !stream.complete && tail.tone !== "done" && !stops.has(tail.seq)) {
     steps.push({ ...carry(), i: steps.length, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [end.seq], seq: end.seq, sentence: "The program returned. Not all of this run was recorded." });
   }
   if (end?.outcome !== "exception" && end?.outcome !== "timeout") return;
