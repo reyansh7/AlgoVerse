@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any
 from .cxx_values import CUT_TEXT, NOT_TEXT
 from .gdb_values import MAX_ITEMS, _clip, _struct_text, _tuple_part, libstd_string, parse_gdb_value
@@ -712,6 +713,7 @@ _STORES = re.compile(r"\+\+|--|<<=|>>=|(?<![=!<>])=(?!=)")
 _CONVENIENCE_CALL = re.compile(r"\$\w*\s*\(")
 
 
+@lru_cache(maxsize=4096)  # asked about the same expressions at every stop
 def stores_into_program(expr: str) -> bool:
     """Whether evaluating ``expr`` in the debugger would change the program's memory.
 

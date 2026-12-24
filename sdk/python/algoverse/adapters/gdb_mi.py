@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, cast
 
 
@@ -13,6 +14,9 @@ def parse_mi_results(payload: str) -> dict[str, Any]:
     """Parse the ``k=v,k=v`` tail of a GDB/MI record into a dict."""
     values, _ = _parse_tuple_body(payload, 0, end_char=None)
     return cast("dict[str, Any]", values)  # a record's tail is ``k=v`` pairs
+
+
+_IDENT = re.compile(r"[\w-]*")
 
 
 def _skip_ws(s: str, i: int) -> int:
@@ -95,10 +99,8 @@ def _parse_tuple_body(s: str, i: int, end_char: str | None) -> tuple[dict[str, A
             order.append(val)
             continue
         # ident
-        j = i
-        while j < len(s) and (s[j].isalnum() or s[j] in "_-"):
-            j += 1
-        ident = s[i:j]
+        ident = _IDENT.match(s, i)[0]  # type: ignore[index]  # matches the empty text too
+        j = i + len(ident)
         j = _skip_ws(s, j)
         if j < len(s) and s[j] == "=":
             saw_eq = True
@@ -131,10 +133,8 @@ def _parse_list(s: str, i: int) -> tuple[list[Any], int]:
             continue
         # list items may be key=value (frame={...} shown as frame={...}) or values
         if i < len(s) and (s[i].isalpha() or s[i] == "_"):
-            j = i
-            while j < len(s) and (s[j].isalnum() or s[j] in "_-"):
-                j += 1
-            ident = s[i:j]
+            ident = _IDENT.match(s, i)[0]  # type: ignore[index]
+            j = i + len(ident)
             k = _skip_ws(s, j)
             if k < len(s) and s[k] == "=":
                 val, i = _parse_value(s, k + 1)

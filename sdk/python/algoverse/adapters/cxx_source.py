@@ -136,7 +136,7 @@ def function_start(src_lines: list[str], func: str, line: int) -> int:
     if names:
         header = re.compile(rf"\b{re.escape(names[-1])}\s*\([^;]*$")
         for number in range(min(line, len(src_lines)), 0, -1):
-            if header.search(src_lines[number - 1]):
+            if names[-1] in src_lines[number - 1] and header.search(src_lines[number - 1]):
                 return number
     return 1
 

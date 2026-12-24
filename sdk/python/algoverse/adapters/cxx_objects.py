@@ -92,6 +92,10 @@ def base_classes(ptype_text: str) -> list[str]:
     return [n for n in names if n]
 
 
+# The only characters that can change what a printed struct's next character means.
+_FIELD_MARK = re.compile(r"""[\\"'{}<>(),]""")
+
+
 def split_fields(printed: str) -> dict[str, str]:
     """Top-level ``name = value`` pairs of a printed struct."""
     text = printed.strip()
@@ -99,12 +103,14 @@ def split_fields(printed: str) -> dict[str, str]:
         return {}
     fields: dict[str, str] = {}
     depth, quoted, start, body = 0, "", 0, text[1:-1] + ","
-    i = 0
-    while i < len(body):
-        ch = body[i]
+    escaped = -1
+    for mark in _FIELD_MARK.finditer(body):  # every stop parses many of these: skip the rest of the text
+        i, ch = mark.start(), mark[0]
+        if i == escaped:
+            continue
         if quoted:
             if ch == "\\":
-                i += 1
+                escaped = i + 1
             elif ch == quoted:
                 quoted = ""
         elif ch in "\"'":
@@ -118,7 +124,6 @@ def split_fields(printed: str) -> dict[str, str]:
             if sep:
                 fields[name.strip()] = value.strip()
             start = i + 1
-        i += 1
     return fields
 
 
