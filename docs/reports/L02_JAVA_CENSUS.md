@@ -1,0 +1,30 @@
+# L-02: the Java traced timeouts
+
+The 8 CP72 Java cases that the QA report killed at the 60 s traced timeout, on Linux (Java 25, 16 cores, 2 cases at once, `--timeout 60`).
+All 8 now exit 0 with the native program's output and say `complete: false`.
+**L-02 is not closed: all 8 recordings are still cut off by the recording budget.**
+
+The change: a debugger round trip costs far more than the read it carries, so the tracer now asks, several at a time, for what its last look read.
+The walk and the recording are unchanged: on the smallest input of all 72 CP72 Java programs the old and new tracers give the same events (run header aside).
+
+| Case | Line events before | After | Gain | Line stops the C++ solution needs | Complete |
+|---|---:|---:|---:|---:|---|
+| CF20C 08_large | 1,566 | 3,550 | 2.3x | 2,639 | no |
+| CF242E 08_large | 1,477 | 3,429 | 2.3x | 25,926 | no |
+| CF431C 08_large | 2,577 | 7,213 | 2.8x | 19,084 | no |
+| CF580D 07_random | 2,248 | 5,741 | 2.6x | 10,176 | no |
+| CF580D 08_large | 1,091 | 4,088 | 3.7x | 158,265 | no |
+| CF979D 08_large | 6,039 | 8,397 | 1.4x | 141,436 | no |
+| LC0023 08_large | 1,895 | 3,155 | 1.7x | 5,610 | no |
+| LC0847 08_large | 4,098 | 6,950 | 1.7x | 25,302 | no |
+
+The C++ column is only a size guide: the Java solutions are different source files.
+
+## What else keeps these recordings incomplete
+
+Speed alone cannot make any of the 8 complete today. Each also has one of these gaps:
+
+- `a value of type java.util.StringTokenizer is not recorded` (all 8).
+- `arrays after the first 128 read at one stop (the rows of a large nested array) is not recorded` (CF20C, CF242E, CF580D x2, CF979D, LC0847).
+- `only the first 256 elements of larger containers are recorded` (CF580D-08, LC0847): a documented cap.
+- `later statements or loop iterations sharing one line were not recorded one by one` (CF242E).
