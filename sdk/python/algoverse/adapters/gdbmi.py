@@ -625,10 +625,11 @@ _STARTUP_FUNCTION = re.compile(r"_GLOBAL__sub_I|_*static_initialization_and_dest
 
 
 def is_user_frame(frame: dict[str, Any], user_files: set[str]) -> bool:
-    if _STARTUP_FUNCTION.match(str(frame.get("func") or "")):
-        return False
+    # Asked of every frame of the stack, several times a step: the cheap test goes first.
     full = frame.get("fullname") or frame.get("file") or ""
-    return bool(full) and _norm_path(full) in {_norm_path(u) for u in user_files}
+    if not full or _norm_path(full) not in map(_norm_path, user_files):
+        return False
+    return not _STARTUP_FUNCTION.match(str(frame.get("func") or ""))
 
 
 @lru_cache(maxsize=4096)
@@ -3431,10 +3432,10 @@ def trace_native(
                 # A call can return and the next one start at the same depth without
                 # a stop in the caller between them. The start of the new one shows it.
                 hit = str(((stop or {}).get("results") or {}).get("bkptno") or "")
-                again = user_stack(frames)
+                again = user_stack(frames) if hit in entry_breakpoints else []
                 # A stop in library code is not a call, though a breakpoint on
                 # ``empty`` also lands in ``std::vector::empty``.
-                if (hit in entry_breakpoints and again and last_user_stack
+                if (again and last_user_stack
                         and is_user_frame(frames[0], user_files)
                         and stack_keys(again)[0] == last_user_stack[0]
                         and re.search(r"\breturn\b|^\s*\}", previous_line[0])):
@@ -3445,7 +3446,7 @@ def trace_native(
 
                 # A stop with no user frame (library code, or a stack the debugger
                 # cannot walk) says nothing about which frames returned.
-                users = sync_frames(frames, stop) if user_stack(frames) else []
+                users = sync_frames(frames, stop) if any(is_user_frame(f, user_files) for f in frames) else []
                 if users and results.get("reason") != "breakpoint-hit":
                     unwinding[0] = False  # running user code again
                 top_user = users[0] if users else None
