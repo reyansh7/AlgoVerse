@@ -197,10 +197,9 @@ int main() {
 """
 
 
-@needs_cxx
-def test_a_name_declared_again_further_down_is_still_recorded(tmp_path):
+def _events_of(tmp_path, program: str) -> list[dict]:
     source, out, empty = tmp_path / "t.cpp", tmp_path / "t.avtrace", tmp_path / "in.txt"
-    source.write_text(REUSED_LATER, encoding="utf-8")
+    source.write_text(program, encoding="utf-8")
     empty.write_text("")
     cxx, gdb = find_cxx(), find_gdb()
     assert cxx is not None and gdb is not None
@@ -211,6 +210,12 @@ def test_a_name_declared_again_further_down_is_still_recorded(tmp_path):
     assert trace_native(gdb=gdb, binary=exe, source=source, argv=[], out=out, lang="cpp", adapter="algoverse-cpp",
                         runtime="test", catch_exceptions=True, std="c++17", stdin_path=empty) == 0
     events = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    return events
+
+
+@needs_cxx
+def test_a_name_declared_again_further_down_is_still_recorded(tmp_path):
+    events = _events_of(tmp_path, REUSED_LATER)
     seen: dict[str, list] = {}
     for event in events:
         if event["k"] == "var.set":
@@ -221,3 +226,114 @@ def test_a_name_declared_again_further_down_is_still_recorded(tmp_path):
     assert seen["v"] == [6, 60]
     assert seen["width"][0] == "ref" and seen["width"][-1] == 70
     assert events[-1]["complete"] is True, [e for e in events if e["k"] == "gap"]
+
+
+def _histories(events: list[dict]) -> dict[str, list]:
+    """What each name of the first frame was set to, and where it was removed, in order."""
+    out: dict[str, list] = {}
+    for event in events:
+        if event["k"] == "var.set":
+            out.setdefault(event["name"], []).append(event["v"].get("v", event["v"].get("t")))
+        elif event["k"] == "var.del":
+            out.setdefault(event["name"], []).append("del")
+    return out
+
+
+SAME_VALUE_AGAIN = """#include <cstdio>
+#include <utility>
+#include <vector>
+int main() {
+    std::vector<std::pair<int, int>> cells = {{1, 2}, {3, 4}};
+    int sum = 0;
+    for (int i = 0; i < 2; i++) {
+        auto [r, c] = cells[i];
+        int last = r;
+        sum += last + c;
+    }
+    int r = 3, c = 4, last = 3;
+    printf("%d\\n", sum + r + c + last);
+}
+"""
+
+
+@needs_cxx
+def test_a_later_variable_with_an_equal_value_is_recorded_again(tmp_path):
+    events = _events_of(tmp_path, SAME_VALUE_AGAIN)
+    seen = _histories(events)
+    assert seen["r"] == [1, "del", 3, "del", 3]
+    assert seen["last"] == [1, "del", 3, "del", 3]
+    assert seen["c"] == [2, "del", 4, "del", 4]
+    assert events[-1]["complete"] is True, [e for e in events if e["k"] == "gap"]
+
+
+INNER_HIDES_OUTER = """#include <cstdio>
+int main() {
+    int x = 1;
+    int y = x + 1;
+    {
+        int x = 9;
+        printf("%d\\n", x + y);
+    }
+    printf("%d\\n", x);
+}
+"""
+
+
+@needs_cxx
+def test_the_outer_variable_is_shown_again_when_the_inner_one_ends(tmp_path):
+    assert _histories(_events_of(tmp_path, INNER_HIDES_OUTER))["x"] == [1, "del", 9, "del", 1]
+
+
+BLOCK_LOCALS = """#include <cstdio>
+#include <string>
+#include <vector>
+struct Node { int val; Node* next; };
+int main() {
+    Node tail{2, nullptr};
+    int sum = 0;
+    for (int i = 0; i < 2; i++) {
+        Node* p = &tail;
+        std::vector<int> row(2, i);
+        int grid[2] = {i, i};
+        std::string tag = "ab";
+        sum += p->val + row[0] + grid[1] + (int)tag.size();
+    }
+    {
+        int inside = sum;
+        sum += inside;
+    }
+    printf("%d\\n", sum);
+}
+"""
+
+
+@needs_cxx
+def test_what_a_block_declares_is_removed_when_the_block_ends(tmp_path):
+    events = _events_of(tmp_path, BLOCK_LOCALS)
+    seen = _histories(events)
+    left = {name for name, what in seen.items() if what[-1] != "del"}
+    assert left == {"tail", "sum"}, seen
+    for name in ("i", "p", "row", "grid", "tag", "inside"):
+        assert "del" in seen[name], (name, seen)
+    assert len([v for v in seen["row"] if v != "del"]) == 2, seen["row"]  # one vector for each turn
+    assert events[-1]["complete"] is True, [e for e in events if e["k"] == "gap"]
+
+
+AFTER_THE_CALL = """#include <cstdio>
+int twice(int v) { return v * 2; }
+int main() {
+    int sum = 8;
+    if (int y = twice(sum); y > 0) {
+        sum += y;
+    }
+    twice(sum); int late = 5;
+    printf("%d\\n", sum + late);
+}
+"""
+
+
+@needs_cxx
+def test_only_what_a_call_passes_is_taken_as_written_when_it_is_entered(tmp_path):
+    seen = _histories(_events_of(tmp_path, AFTER_THE_CALL))
+    assert seen["y"] == [16, "del"], seen
+    assert seen["late"] == [5], seen

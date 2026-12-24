@@ -25,13 +25,13 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from .cxx_budget import Limits, RecordingSpent, interrupt_process, kill_process
 from .cxx_callables import find_callables, lambda_name
 from .cxx_loops import _QUOTED_OR_COMMENT, _code, backward_jumps, inner_names, line_ranges, loop_lines, through_loop
 from .cxx_objects import ObjectGraph, Places
-from .cxx_scopes import Scopes
+from .cxx_scopes import Declaration, Scopes
 from .cxx_values import (CUT_TEXT, NOT_TEXT, TypeBook, array_type, array_values, bare_type, is_handle, literal_bytes,
                          scalar_value, template_parts, typed_items, utf8_text)
 from .processes import kill_tree, spawn
@@ -2256,6 +2256,41 @@ def trace_native(
                 kept.append(item)
             return kept
 
+        # (frame, name) -> the line declaring the variable recorded under that name; False when
+        # none does (an argument that an inner block also declares).
+        declared_at: dict[tuple[int, str], int | Literal[False]] = {}
+
+        def declaration_of(name: str, line: int, returning: bool) -> int | Literal[False] | None:
+            """Which declaration of ``name`` is in scope on ``line``; None when unknown."""
+            assert scopes is not None
+            found = scopes.declaration(name, line, returning)
+            return found.after if isinstance(found, Declaration) else found
+
+        def forget_local(fr_id: int, name: str) -> bool:
+            """Drop what is known of a local. True when the recording holds something under it."""
+            held = graph.unbind(fr_id, name)
+            for table in (bound_aliases, named, named_as):
+                held = table.pop((fr_id, name), None) is not None or held
+            own = f"{fr_id}:{name}"
+            for key in [k for k in objects if k in {own, f"var:{own}"} or k.startswith((f"{own}[", f"{own}@"))]:
+                del objects[key]
+                held = True
+            return held
+
+        def leave_scopes(fr_id: int, line: int, returning: bool, loc: dict[str, int]) -> None:
+            """``var.del`` for each local that ``line`` no longer sees: its scope ended, or an
+            inner declaration of the name began. The value that is seen instead is then recorded
+            as new, even when it is equal."""
+            for key in [k for k in declared_at if k[0] == fr_id]:
+                now = declaration_of(key[1], line, returning)
+                if now is None or now == declared_at[key]:
+                    continue
+                del declared_at[key]
+                if forget_local(*key):
+                    log.add("var.del", "observed", {
+                        "lane": 0, "fr": fr_id, "loc": loc, "scope": "local", "name": key[1],
+                    })
+
         def rust_declared(name: str, line: int) -> bool:
             """False while every ``let`` of the name is at or below ``line``."""
             if not re.fullmatch(r"\w+", name):
@@ -3200,7 +3235,12 @@ def trace_native(
             call = re.search(rf"\b{re.escape(callee)}\s*\(", text)
             if not call:
                 return
-            passed = line_idents(re.sub(r"&\s*\w+", " ", text[call.end():]))
+            # Only what stands inside the call's parentheses: the rest of the line has not run.
+            end, depth = call.end(), 1
+            while end < len(text) and depth:
+                depth += {"(": 1, ")": -1}.get(text[end], 0)
+                end += 1
+            passed = line_idents(re.sub(r"&\s*\w+", " ", text[call.end():end - (not depth)]))
             if not passed:
                 return
             hidden = inner_loop_names.get(int(loc_of(caller).get("l") or 0), set())
@@ -3999,7 +4039,17 @@ def trace_native(
                             first.setdefault(str(var.get("name") or ""), var)
                         # None: none of them is declared yet, so there is nothing to record.
                         variables = [v for n, v in first.items() if n not in shadowed and seen_by.get(n, True)]
+                        returning = turn or (came_from is not None and came_from > line_now)
+                        # A call on a loop header returns to the header: nothing has ended.
+                        if scopes is not None and (turn or came_from != line_now):
+                            leave_scopes(fr_id, line_now, returning, stored)
                         variables = in_scope(fr_id, variables, line_now, came_from, turn)
+                        if scopes is not None:
+                            for var in variables:
+                                name = str(var.get("name") or "")
+                                made = declaration_of(name, line_now, returning)
+                                if made is not None:
+                                    declared_at.setdefault((fr_id, name), made)
                     if turn:
                         # An array the loop is still filling for the first time holds
                         # whatever was on the stack: it is read once the line is done.

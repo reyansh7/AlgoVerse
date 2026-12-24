@@ -724,6 +724,11 @@ class ObjectGraph:
         if found and size and size.isdigit():
             self._held.setdefault(fr, {})[type_name, int(found[0], 16)] = int(size)
 
+    def unbind(self, fr: int, name: str) -> bool:
+        """A local left its scope: nothing is under its name now. True when something was."""
+        self._pointed.pop((fr, name), None)
+        return self._bound.pop((fr, name), None) is not None
+
     def retire(self, fr: int) -> None:
         """A frame has ended: what it held by value is gone, and its address is free."""
         for (_, start), size in self._held.pop(fr, {}).items():
