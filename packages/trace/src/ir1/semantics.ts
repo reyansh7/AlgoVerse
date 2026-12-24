@@ -422,8 +422,9 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
     // Something the tracer cannot do is one thing missed, and the gap says what. A missed value or object
     // never ends a recording, wherever its note falls.
     const missed = e.reason === "unsupported" && !!e.detail && (partial || e.scope === "values" || e.scope === "objects");
+    const said = missed && e.detail!.length > 240 ? `${e.detail!.slice(0, 239)}…` : e.detail;
     const sentence = missed
-      ? `Recording note: ${e.detail}`
+      ? `Recording note: ${said}`
       : partial
         ? `${lost} no longer recorded (${why}); data changes are still recorded`
         : `Recording stopped (${why})${programFate(stream.end?.outcome)}`;

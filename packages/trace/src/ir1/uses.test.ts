@@ -139,6 +139,18 @@ test("a value missed once is described, wherever it falls in the run", () => {
   assert.ok(!said.some((x) => /^Recording stopped|no longer recorded/.test(x)), said.slice(-3).join(" | "));
 });
 
+// A recording can be opened from anywhere: what its gap says must not take the page over.
+test("a gap's words are cut to a readable length in the step", () => {
+  const rows = readFileSync(new URL("unread-list.one.avtrace", DIR), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l));
+  const end = rows.pop();
+  rows.push({ seq: 0, k: "gap", p: "observed", lane: 0, reason: "unsupported", scope: "values", detail: "x".repeat(100_000) }, { ...end, complete: false });
+  rows.slice(1).forEach((r, i) => { r.seq = rows[0].seq + 1 + i; });
+  const s = new IrStream();
+  s.pushText(rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  const note = analyse(s).steps.map((x) => x.sentence).find((x) => x.startsWith("Recording note: "))!;
+  assert.ok(note.length <= 260 && note.endsWith("…"), `${note.length}`);
+});
+
 test("a call stack with nothing left in it does not stay tall", () => {
   const engine = engineOf(analysed("segment-closure.mixed.avtrace"))!;
   const stack = (i: number) => engine.sceneAt(i).panels.find((p) => p.kind === "callstack" && !p.hidden)!;
