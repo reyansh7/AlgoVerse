@@ -5,10 +5,10 @@ import json
 
 import pytest
 
+from algoverse.adapters.c import find_gdb
 from algoverse.adapters.gdbmi import trace_native
-from algoverse.adapters.tools import which
 
-GDB = which("gdb", env_var="ALGOVERSE_GDB")
+GDB = find_gdb()  # the one a run uses; the first on PATH may be too old to be used at all
 
 
 @pytest.mark.skipif(not GDB, reason="needs gdb")

@@ -66,11 +66,13 @@ def test_class_directory_is_reused(tmp_path: Path, monkeypatch):
     assert (second / "Main.class").read_bytes() == b"class"
 
 
-def test_a_pair_is_text_and_a_nested_vector_stays_a_list():
+def test_a_pair_stays_a_tuple_and_a_nested_vector_stays_a_list():
     from algoverse.adapters.gdbmi import _cxx_cell, _plain_items
 
     assert _cxx_cell({"first": 1, "second": 2}) == (1, 2)
-    assert _plain_items([(1, 2), [1, 2]]) == ["1, 2", [1, 2]]
+    assert _plain_items([(1, 2), [1, 2]]) == [(1, 2), [1, 2]]
+    # What a tuple cannot hold, a container, is recorded as a list of the pair's parts.
+    assert _plain_items([(1, [2, 3])]) == [[1, [2, 3]]]
 
 
 def test_vector_bool_bits_are_unpacked_from_the_start_offset():
