@@ -14,15 +14,10 @@ import sys
 import tempfile
 import tokenize
 from pathlib import Path
+from types import TracebackType
 
 from .diagnostics import compile_report, syntax_report
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
+from .notice import notice as _stderr
 
 
 def _read_source(path: Path) -> tuple[str | None, list[str] | None]:
@@ -181,7 +176,7 @@ def cmd_run(script: str, argv: list[str], *, open_browser: bool, save: str | Non
         if getattr(exc, "__algoverse_limit__", False) and tb is not None:
             # Untraced, the call that was refused and the recorder are not on the stack.
             entries = []
-            at = tb
+            at: TracebackType | None = tb
             while at is not None:
                 entries.append(at)
                 at = at.tb_next
@@ -472,7 +467,7 @@ def cmd_serve(*, port: int, idle: float, open_browser: bool) -> int:
         srv.stopping.set()
         try:
             srv.server_close()
-        except Exception:  # noqa: BLE001
+        except OSError:
             pass
         try:
             import json

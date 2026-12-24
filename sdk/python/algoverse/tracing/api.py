@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 
+from ..notice import notice as _stderr
 from . import select_backend_name
 
 # Imported only for type checkers / lint. Runtime import of typing/pathlib
@@ -21,7 +22,12 @@ from . import select_backend_name
 if False:  # pragma: no cover
     from collections.abc import Callable, Iterator
     from pathlib import Path
-    from typing import Any
+    from types import FrameType
+    from typing import Any, Literal
+
+    from ..ir.output import OutputCapture
+    from ..runtime.hub_client import HubInfo
+    from .monitoring import MonitoringBackend
 
 
 _lock = threading.Lock()          # one sys.monitoring session per process
@@ -35,13 +41,6 @@ from .expect import UNSET as _UNSET  # noqa: E402
 _DEFAULTS = {"_script": False, "expect": _UNSET, "check": None, "open": "auto", "live": None, "detail": "auto", "scope": "function", "name": None,
              "save": None, "max_events": 2_000_000, "max_bytes": 200_000_000, "timeout": None,
              "values": {"depth": 3, "items": 1000, "str_len": 200}}
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
 
 
 class TraceTimeout(TimeoutError):
@@ -119,7 +118,7 @@ class _Deadline:
         if b is not None:
             try:
                 b.detach_for_timeout(self.seconds)
-            except Exception:  # noqa: BLE001 - the program is stopped whatever happens to the recorder
+            except Exception:  # noqa: BLE001, S110 - the program is stopped either way, and the recording gets a timeout gap
                 pass
         if self._done.wait(0.05):  # let the traced thread take the request and release its hooks
             return
@@ -179,7 +178,7 @@ class Recording:
         self.save_error: OSError | None = None  # why trace(save=) could not write the recording
         self.expectation: str | None = None  # "met" | "failed" | "not_compared" when trace(expect=/check=) was given
         self._user_checks = 0
-        self._backend = None
+        self._backend: MonitoringBackend | None = None
         self._live: _LiveLink | None = None
 
     # -------------------------------------------------------------- public
@@ -242,7 +241,7 @@ class _LiveLink:
         self.t_start = t_start
         self.done = threading.Event()
         self.error: BaseException | None = None
-        self.info = None
+        self.info: HubInfo | None = None
         self.sent = 0
         self.thread = threading.Thread(target=self._run, name="algoverse-live", daemon=True)
 
@@ -261,7 +260,7 @@ class _LiveLink:
         # which stretched "first animation" to seconds on busy programs. Handing the GIL over sooner
         # costs the traced thread nothing while the live thread is idle (it sleeps in wait()).
         try:
-            self._old_switch = sys.getswitchinterval()
+            self._old_switch: float | None = sys.getswitchinterval()
             sys.setswitchinterval(min(self._old_switch, 0.0005))
         except Exception:  # noqa: BLE001
             self._old_switch = None
@@ -291,7 +290,7 @@ class _LiveLink:
             if old is not None:
                 try:
                     sys.setswitchinterval(old)
-                except Exception:  # noqa: BLE001
+                except ValueError:
                     pass
 
     def _stream(self) -> None:
@@ -382,12 +381,12 @@ class _Session:
     def __init__(self, name: str, options: dict) -> None:
         self.options = options
         self.rec = Recording(name, options)
-        self.backend = None
+        self.backend: MonitoringBackend | None = None
         self.t_start = time.perf_counter()
         self._limit: int | None = None
         self._started = False
-        self._output = None  # OutputCapture while the program runs
-        self._tee = None
+        self._output: OutputCapture | None = None  # while the program runs
+        self._tee: tuple[Any, Any, Any, Any] | None = None
 
     def _header(self, backend_name: str, caps: list[str]) -> None:
         o = self.options
@@ -423,10 +422,13 @@ class _Session:
             log.add("gap", "observed", reason="unsupported", scope="events", detail=f"backend {name}")
             _stderr("tracing requires CPython 3.11+; running untraced")
             return False
+        Backend: type[MonitoringBackend]
         if name == "settrace":
-            from .settrace import SettraceBackend as Backend
+            from .settrace import SettraceBackend
+            Backend = SettraceBackend
         else:
-            from .monitoring import MonitoringBackend as Backend
+            from .monitoring import MonitoringBackend as Monitoring
+            Backend = Monitoring
 
         detail = "lines" if o["detail"] == "auto" else o["detail"]
         v = o["values"]
@@ -488,8 +490,9 @@ class _Session:
             _flush_live_at_exit()
             for stream in (sys.__stdout__, sys.stdout, sys.stderr):
                 try:
-                    stream.flush()
-                except (OSError, ValueError, AttributeError):  # a closed, broken or missing stream
+                    if stream is not None:
+                        stream.flush()
+                except (OSError, ValueError, AttributeError):  # a closed or broken stream
                     pass
         finally:
             os._exit(124)
@@ -645,8 +648,8 @@ def check(cond: object, message: str = "", /, **context: object) -> object:
         from .expect import invariant_diag
 
         rec._side_diags.append(invariant_diag(rec, message, context, sys._getframe(1)))  # noqa: SLF001
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must not break the program
+        _stderr(f"an invariant violation could not be recorded ({type(exc).__name__})")
     return cond
 
 
@@ -683,7 +686,7 @@ class _Tracer:
         self.options = {**_DEFAULTS, **options}
         self._session: _Session | None = None
         self._owned = False
-        self._frame = None
+        self._frame: FrameType | None = None
 
     # -------------------------------------------------------------- decorator
     def __call__(self, fn: Callable) -> Callable:
@@ -732,8 +735,8 @@ class _Tracer:
                         rec = sess.finish(outcome, exc=exc if outcome == "exception" else None)
                         if outcome != "cancelled":
                             _report_failure(rec, exc)
-                    except BaseException:  # noqa: BLE001 - never mask the user's exception
-                        pass
+                    except BaseException as failed:  # noqa: BLE001 - never mask the user's exception
+                        _stderr(f"could not finish the recording ({type(failed).__name__})")
                     raise  # the original exception object, type, args and traceback
                 _evaluate_expectations(sess.rec, options, result)
                 # A function that caught the interrupt and returned was still cut short.
@@ -766,7 +769,7 @@ class _Tracer:
         self._deadline = self._session.deadline()
         return self._session.rec
 
-    def __exit__(self, et, ev, tb) -> bool:
+    def __exit__(self, et, ev, tb) -> Literal[False]:
         if self._owned:
             deadline = getattr(self, "_deadline", None)
             self._deadline = None
@@ -783,6 +786,7 @@ class _Tracer:
                            else "cancelled" if et is KeyboardInterrupt
                            else "return" if issubclass(et, SystemExit) else "exception")
                 try:
+                    assert self._session is not None  # _owned is set only with a session
                     rec = self._session.finish(outcome, attach_frame=self._frame, exc=ev if outcome == "exception" else None)
                     if outcome == "exception" and ev is not None:
                         _report_failure(rec, ev)

@@ -44,7 +44,7 @@ def _interpreter_modules() -> set[str] | None:
     """What this interpreter, started the same way, has loaded before a script's first line."""
     try:
         done = subprocess.run(
-            [sys.executable, *subprocess._args_from_interpreter_flags(), "-P",  # noqa: SLF001
+            [sys.executable, *subprocess._args_from_interpreter_flags(), "-P",  # type: ignore[attr-defined]  # noqa: SLF001 - private; multiprocessing starts interpreters alike with it
              "-c", "import sys; sys.stdout.write(chr(10).join(sys.modules))"],
             capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30, check=True)
     except (OSError, subprocess.SubprocessError):
@@ -81,6 +81,7 @@ def hide(names: set[str], native: set[str]) -> dict:
             if name in hidden or name in native or _top(name) in _KEPT:
                 continue
             for value in list(getattr(module, "__dict__", {}).values()):
+                source: object
                 if isinstance(value, module_type):
                     source = value.__name__
                 elif isinstance(value, (type, function_type)):

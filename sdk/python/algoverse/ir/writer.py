@@ -11,6 +11,7 @@ from __future__ import annotations
 import gzip
 import json
 import time
+import os
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -140,7 +141,7 @@ class EventLog:
     def to_bytes(self) -> bytes:
         return ("\n".join(self.lines()) + "\n").encode("utf-8")
 
-    def save(self, path: str | Path) -> Path:
+    def save(self, path: str | os.PathLike[str]) -> Path:
         p = Path(path)
         data = self.to_bytes()
         if p.suffix == ".gz":

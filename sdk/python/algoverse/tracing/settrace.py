@@ -35,6 +35,8 @@ from __future__ import annotations
 import dis
 import sys
 import threading
+from types import FrameType
+from typing import Any
 
 from .monitoring import _LIB_CALLS, MonitoringBackend, _Frame, _get_ident, _now, is_user_file
 
@@ -95,13 +97,12 @@ class SettraceBackend(MonitoringBackend):
         # first instruction of each except/finally handler (after PUSH_EXC_INFO): a line
         # event there means an exception reached this handler
         entries = set()
-        try:
-            raw = code.co_code
-            for e in dis.Bytecode(code).exception_entries:
-                if not e.lasti and raw[e.target] == _PUSH_EXC_INFO:
-                    entries.add(e.target + 2)
-        except Exception:  # noqa: BLE001
-            pass
+        raw = code.co_code
+        # Not guarded: without these, caught exceptions would go unrecorded, so a failure
+        # here has to reach the caller, which records a gap.
+        for e in dis.Bytecode(code).exception_entries:  # type: ignore[attr-defined]  # 3.11+, not in typeshed
+            if not e.lasti and raw[e.target] == _PUSH_EXC_INFO:
+                entries.add(e.target + 2)
         self._handler_entries[code] = entries
 
     def _on_degrade(self) -> None:
@@ -191,7 +192,7 @@ class SettraceBackend(MonitoringBackend):
                 self.foreign_lane_seen = True
                 sys.settrace(None)
         except Exception:  # noqa: BLE001 - never reaches user code
-            pass
+            self.foreign_lane_seen = True  # a thread that could not be judged counts as unrecorded
         return None
 
     def _remove_thread_probe(self) -> None:
@@ -209,12 +210,12 @@ class SettraceBackend(MonitoringBackend):
         self._installed = False
         self._remove_profiler()
         try:
-            f = sys._getframe(1)  # noqa: SLF001 - clear our local hook on the live user frames
+            f: FrameType | None = sys._getframe(1)  # noqa: SLF001 - clear our local hook on the live user frames
             while f is not None:
                 if f.f_trace is self._local:
                     f.f_trace = None
                 f = f.f_back
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110 - teardown must not reach user code
             pass
         sys.settrace(self._prev_trace)
 
@@ -256,18 +257,18 @@ class SettraceBackend(MonitoringBackend):
         if self._installed:
             self._installed = False
             try:
-                f = sys._getframe(2)  # noqa: SLF001
+                f: FrameType | None = sys._getframe(2)  # noqa: SLF001
                 while f is not None:
                     if f.f_trace is self._local:
                         f.f_trace = None
                     f = f.f_back
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - teardown must not reach user code
                 pass
             sys.settrace(self._prev_trace)
 
     # ------------------------------------------------------------------ callbacks
     def _mark(self, st: _Frame) -> None:
-        li = st.info.lines.get(st.line)
+        li = st.info.lines.get(st.line) if st.line is not None else None
         if li is not None and li.call:
             st.dirty = True
 
@@ -486,7 +487,7 @@ class SettraceBackend(MonitoringBackend):
         from .monitoring import _EXC_ARGS
 
         t = type(exc)
-        ref = {"type": t.__name__ if isinstance(getattr(t, "__name__", None), str) else "BaseException"}
+        ref: dict[str, Any] = {"type": t.__name__ if isinstance(getattr(t, "__name__", None), str) else "BaseException"}
         mod = getattr(t, "__module__", None)
         if isinstance(mod, str):
             ref["module"] = mod
@@ -506,7 +507,7 @@ class SettraceBackend(MonitoringBackend):
                 pl, pel, pc, pec = list(frame.f_code.co_positions())[off // 2]
                 if pl == pel == loc["l"] and pc is not None and pec is not None and pec > pc:
                     loc["c"], loc["ec"] = pc, pec
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - the column is optional detail
                 pass
         if kind != "exc.handled":
             st.last_exc_ref = {k: v for k, v in ref.items() if k != "args"}

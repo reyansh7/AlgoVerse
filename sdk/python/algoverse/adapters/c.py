@@ -7,7 +7,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections import deque
 from pathlib import Path
@@ -15,6 +14,7 @@ from pathlib import Path
 from algoverse.diagnostics import format_location
 
 from .tools import compatible_compiler, compiler_std, pe_is_64bit, which_all
+from algoverse.notice import notice as _stderr
 
 # Laptop MinGW is GCC 6.3: C11 is supported, C17 is not.
 C_STD = "c11"
@@ -40,13 +40,6 @@ def find_gdb(prefer_64bit: bool | None = None) -> str | None:
             if pe_is_64bit(path) is prefer_64bit:
                 return path
     return hits[0][0]
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def _runtime_banner(cc: str) -> str:

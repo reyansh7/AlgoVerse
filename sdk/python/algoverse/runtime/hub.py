@@ -39,6 +39,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import IO
 from urllib.parse import parse_qs, urlsplit
 
 from .paths import data_dir, ensure_private_dir, write_private_file
@@ -124,7 +125,7 @@ class HubSession:
         self.too_large = False
         self.cond = threading.Condition()
         self.path = (store / f"{sid}.avtrace") if store is not None else None
-        self._fh = None
+        self._fh: IO[bytes] | None = None
         if hydrate:
             self._hydrate()
 
@@ -220,7 +221,7 @@ class HubServer(ThreadingHTTPServer):
         if sys.platform == "win32":  # else another program may bind the same port and share its clients
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[0], self.server_address[1]
+        self.server_name, self.server_port = str(self.server_address[0]), self.server_address[1]
 
     @property
     def port(self) -> int:
@@ -282,6 +283,8 @@ class HubServer(ThreadingHTTPServer):
         return False
 
     def _evict(self) -> None:
+        if self.store is None:  # nothing is kept on disk
+            return
         with self.lock:
             held = set(self.sessions)
             self.grown = 0
@@ -425,7 +428,8 @@ class HubHandler(BaseHTTPRequestHandler):
         if path == "/v1/redeem":
             return self._redeem()
         if not path.startswith("/v1/"):
-            self._guard(api=False) and self._send(404, b"not found")
+            if self._guard(api=False):
+                self._send(404, b"not found")
             return
         if not self._guard(api=True):
             return
