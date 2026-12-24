@@ -25,7 +25,7 @@ def bound_names(code: str) -> set[str]:
 
 def names_written(line: str) -> set[str]:
     """Names a C/C++ line assigns. Used so an unread local is not shown as a value."""
-    code = line.split("//", 1)[0]
+    code = _code(line)
     # ``for (int x : xs)`` binds x with no assignment operator in sight.
     found: set[str] = set(_RANGE_FOR.findall(code))
     found.update(bound_names(code))
@@ -117,7 +117,7 @@ def may_hold_elements(type_text: str) -> bool:
 def line_idents(line: str) -> set[str]:
     """Identifiers on a source line. The next stop re-reads these containers,
     because a stop is the start of the new line: the previous line has finished."""
-    code = line.split("//", 1)[0]
+    code = _code(line)
     return {name for name in _LINE_IDENT.findall(code) if name not in _LINE_SKIP}
 
 
@@ -130,13 +130,19 @@ def declaration_lines(src_lines: list[str], name: str) -> list[int]:
     return [i for i, line in enumerate(src_lines, 1) if declares.match(line)]
 
 
+# Text before a name that makes it a call, not the header being looked for.
+_CALLS_IT = re.compile(r"[=(!|?+\-/.]|&&|\b(?:return|else)\b")
+
+
 def function_start(src_lines: list[str], func: str, line: int) -> int:
     """The header line of ``func`` above ``line``, or 1 when it is not found."""
     names = re.findall(r"[A-Za-z_]\w*", func.split("[abi:", 1)[0].split("(", 1)[0].split("<", 1)[0])
     if names:
         header = re.compile(rf"\b{re.escape(names[-1])}\s*\([^;]*$")
         for number in range(min(line, len(src_lines)), 0, -1):
-            if names[-1] in src_lines[number - 1] and header.search(src_lines[number - 1]):
+            text = src_lines[number - 1]
+            hit = header.search(text) if names[-1] in text else None
+            if hit and not _CALLS_IT.search(_code(text[:hit.start()])):
                 return number
     return 1
 
