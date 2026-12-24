@@ -226,8 +226,7 @@ class SettraceBackend(MonitoringBackend):
         # settrace is per-thread, so only the traced thread can tell that the program replaced the hook.
         removed = was_active and self._installed and _get_ident() == self.owner and sys.gettrace() is not self._global
         if removed:
-            self._emit("gap", "observed", reason="detached", scope="events",
-                       detail="the program removed the recorder's hooks; what ran after that is not recorded")
+            self._emit_detached()
         # After any limit the frame has not returned.
         if attach_frame is not None and self._installed and not self.failed and not self.stopped_for_limit \
                 and not removed:

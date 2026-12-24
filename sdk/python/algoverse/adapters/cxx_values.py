@@ -278,6 +278,11 @@ def typed_items(items: list[Any], type_text: str, book: TypeBook, pointer: Point
     return [typed_value(v, args[0], book, pointer) for v in items]
 
 
+def pair_type(key: str, value: str) -> str:
+    """``std::pair<K, V>`` as GDB reads it: ``>>`` would parse as a shift."""
+    return f"std::pair<{key}, {value}{' ' if value.endswith('>') else ''}>"
+
+
 def map_entries(evaluate: Callable[[str], "str | None"], expr: str, type_text: str, limit: int) -> list[str] | None:
     """Lvalues of a libstdc++ map's pairs. Tree maps walk the red-black tree;
     unordered maps walk the ``_M_before_begin`` chain. No inferior call."""
@@ -290,7 +295,7 @@ def map_entries(evaluate: Callable[[str], "str | None"], expr: str, type_text: s
         return None if hit is None else int(hit[0], 0)
 
     key = args[0] if "const" in args[0] else f"{args[0]} const"
-    pair = f"std::pair<{key}, {args[1]}{' ' if args[1].endswith('>') else ''}>"  # ``>>`` would parse as a shift
+    pair = pair_type(key, args[1])
 
     if head in {"unordered_map", "unordered_multimap"}:
         count = number(f"({expr})._M_h._M_element_count")

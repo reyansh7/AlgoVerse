@@ -21,6 +21,8 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from .gdb_mi import _mi_quote
+
 Record = dict[str, Any]
 Key = tuple[str, str]  # (function, command): a type name can mean another type elsewhere
 
@@ -78,7 +80,7 @@ def _value(record: Record) -> str | None:
 def _layout_query(root: str, expr: str) -> str:
     # One answer: where the object and the value are, and how big.
     text = "{(long)&(%s), (long)sizeof(%s), (long)&(%s), (long)sizeof(%s)}" % (root, root, expr, expr)
-    return '-data-evaluate-expression "%s"' % text.replace("\\", "\\\\").replace('"', '\\"')
+    return f"-data-evaluate-expression {_mi_quote(text)}"
 
 
 def _ranges(record: Record) -> tuple[tuple[int, int], ...] | None:

@@ -2304,6 +2304,10 @@ class MonitoringBackend:
             return True
         return not _mon.get_events(self.tool)
 
+    def _emit_detached(self) -> None:
+        self._emit("gap", "observed", reason="detached", scope="events",
+                   detail="the program removed the recorder's hooks; what ran after that is not recorded")
+
     def stop(self, attach_frame=None) -> None:
         if self._stop_request is not None:  # asked for while the program ran no recorded code
             self.stop_recording(*self._stop_request)
@@ -2311,8 +2315,7 @@ class MonitoringBackend:
         self.active = False
         removed = was_active and self.tool is not None and self._hooks_removed()
         if removed:
-            self._emit("gap", "observed", reason="detached", scope="events",
-                       detail="the program removed the recorder's hooks; what ran after that is not recorded")
+            self._emit_detached()
         if self.tool is not None and attach_frame is not None and not self.failed and not removed:
             st = self.frames.pop(id(attach_frame), None)
             if st is not None:

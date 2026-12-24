@@ -12,6 +12,8 @@ import signal
 import sys
 from dataclasses import dataclass
 
+from ..budget import default_record_budget
+
 
 class RecordingSpent(BaseException):
     """The recording budget ran out while the debugger was being waited for.
@@ -39,7 +41,7 @@ class Limits:
         timeout = _seconds("ALGOVERSE_RUN_TIMEOUT") or None
         record = _seconds("ALGOVERSE_RECORD_BUDGET")
         if record is None and timeout is not None:
-            record = max(0.5 * timeout, timeout - max(2.0, 0.25 * timeout))
+            record = default_record_budget(timeout)
         return cls(timeout, record)
 
 

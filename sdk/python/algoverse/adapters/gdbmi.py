@@ -40,7 +40,7 @@ from .cxx_values import (CUT_TEXT, NOT_TEXT, TypeBook, array_type, array_values,
 from .processes import kill_tree, spawn
 from ..ir.output import OutputCapture
 from .gdb_mi import (
-    _breakpoint_answer, _has_stop_or_error, _mi_quote, _parse_exit_code, _unescape_mi,
+    _breakpoint_answer, _has_stop_or_error, _mi_quote, _breakpoint_numbers, _parse_exit_code, _unescape_mi,
     _unwrap_frames, last_error, last_stop, parse_mi_record,
 )
 from .gdb_values import (
@@ -531,8 +531,11 @@ def credit_callee(events: list[dict[str, Any]], mark: int) -> None:
     for event in new[at + 1:]:
         made = event["k"] in {"obj.new", "obj.mut"} or (event["k"] == "var.set" and event.get("scope") == "global")
         (theirs if made else after).append(event)
-    ran = next((e["loc"] for e in reversed(events[:mark]) if e["k"] == "line" and e["fr"] == leaving["fr"]), None)
-    if not theirs or ran is None:
+    if not theirs:
+        return
+    ran = next((events[i]["loc"] for i in range(mark - 1, -1, -1)
+                if events[i]["k"] == "line" and events[i]["fr"] == leaving["fr"]), None)
+    if ran is None:
         return
     for event in theirs:
         event["fr"], event["loc"] = leaving["fr"], ran
@@ -1461,10 +1464,7 @@ def trace_native(
         entry_said, first_stop = ["not set"], "not run"  # for a recording without one line
 
         def mark_entry(records: list[dict[str, Any]]) -> None:
-            for rec in records:
-                bkpt = (rec.get("results") or {}).get("bkpt")
-                if isinstance(bkpt, dict) and bkpt.get("number"):
-                    entry_breakpoints.add(str(bkpt["number"]))
+            entry_breakpoints.update(_breakpoint_numbers(records))
 
         # Every entry breakpoint is independent of the others, so they are sent
         # in one write, in this order: callable lines, function entries, constructors, program entry.
@@ -1963,10 +1963,7 @@ def trace_native(
                         continue
                     lines_to_mark.append(f"-break-insert {_mi_quote(f'{source.name}:{number}')}")
                 for answered_lines in sess.cmd_many(lines_to_mark):  # one write, not one per line
-                    for rec in answered_lines:
-                        bkpt = (rec.get("results") or {}).get("bkpt")
-                        if isinstance(bkpt, dict) and bkpt.get("number"):
-                            recovery_points.append(str(bkpt["number"]))
+                    recovery_points.extend(_breakpoint_numbers(answered_lines))
             else:
                 sess.cmd("-break-enable " + " ".join(recovery_points))
             recs = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
@@ -2635,7 +2632,7 @@ def trace_native(
             if is_vector:
                 # The key is read at a later stop than the store ran at (a one-line loop has moved it on):
                 # an index outside the vector is not an element, so nothing is read from it.
-                index, size = _eval_int(evaluate, key_text), _eval_int(evaluate, f"({base})._M_impl._M_finish - ({base})._M_impl._M_start")
+                index, size = _eval_int(evaluate, key_text), _eval_int(evaluate, f"({base})._M_impl._M_finish-({base})._M_impl._M_start")
                 if index is None or size is None or not 0 <= index < size:
                     return None, True
                 return _ptr_int(evaluate(f"({base})._M_impl._M_start[{key_text}]")), True
@@ -2950,8 +2947,7 @@ def trace_native(
                 loop_exits[line] = next(end for start, end in ranges[line] if start <= at < end)
             inserted = sess.cmd_many([f"-break-insert *{at:#x}" for _, at, _ in jumps])
             for (line, _, target), records in zip(jumps, inserted):
-                numbers = [str(b["number"]) for r in records
-                           if isinstance(b := (r.get("results") or {}).get("bkpt"), dict) and b.get("number")]
+                numbers = _breakpoint_numbers(records)
                 read = read and bool(numbers)
                 loop_stops.update((number, (line, target)) for number in numbers)
             if not read:
@@ -2976,10 +2972,7 @@ def trace_native(
             record the destructors of globals."""
             names = ("exit", "_exit", "_Exit", "quick_exit")
             for records in sess.cmd_many([f"-break-insert --qualified {name}" for name in names]):
-                for record in records:
-                    bkpt = (record.get("results") or {}).get("bkpt")
-                    if isinstance(bkpt, dict) and bkpt.get("number"):
-                        exit_stops.append(str(bkpt["number"]))
+                exit_stops.extend(_breakpoint_numbers(records))
 
         after_stops: list[str] = []  # in code that may still run after main returned
 
@@ -2987,19 +2980,13 @@ def trace_native(
             """Breakpoints in the program's destructors. Its exit handlers already stop."""
             names = {f"{name}::~{name}" for name in re.findall(r"~([A-Za-z_]\w*)\s*\(", src_text)}
             for records in sess.cmd_many([f"-break-insert {name}" for name in sorted(names)]):
-                for record in records:
-                    bkpt = (record.get("results") or {}).get("bkpt")
-                    if isinstance(bkpt, dict) and bkpt.get("number"):
-                        after_stops.append(str(bkpt["number"]))
+                after_stops.extend(_breakpoint_numbers(records))
 
         # ``abort`` leaves only an exit status on Windows: the call has to be seen.
         abort_stops: list[str] = []
 
         def watch_abort() -> None:
-            for record in sess.cmd("-break-insert --qualified abort"):
-                bkpt = (record.get("results") or {}).get("bkpt")
-                if isinstance(bkpt, dict) and bkpt.get("number"):
-                    abort_stops.append(str(bkpt["number"]))
+            abort_stops.extend(_breakpoint_numbers(sess.cmd("-break-insert --qualified abort")))
 
         def at_abort(stop: dict[str, Any] | None) -> bool:
             return str(((stop or {}).get("results") or {}).get("bkptno") or "").split(".")[0] in abort_stops
@@ -3057,6 +3044,17 @@ def trace_native(
             if sess.inferior_pid is not None:
                 kill_process(sess.inferior_pid)  # the debugger does not read a command while it runs
 
+        def signal_of(stop: dict[str, Any] | None) -> tuple[str, int | None] | None:
+            """A signal stop as (name, Windows exception code); None when the runtime would resume it."""
+            fault = _exception_field(sess, "ExceptionCode") if os.name == "nt" else None
+            if fault is not None and _runtime_would_resume(fault, _exception_field(sess, "ExceptionFlags")):
+                return None
+            name = str(((stop or {}).get("results") or {}).get("signal-name") or "")
+            # GDB cannot name the fast-fail that the newer Windows runtime raises from abort().
+            if name == "?" and str(_stop_frame(stop).get("func") or "").endswith("abort"):
+                name = "SIGABRT"
+            return name, fault
+
         def run_to_end() -> None:
             """Run on with no stops, at the program's own speed. How it ends is how the run ends."""
             nonlocal exit_code, uncaught, last_signal, last_fault, aborted
@@ -3073,17 +3071,13 @@ def trace_native(
             while not sess.ended:
                 command = "-exec-continue"
                 if _stop_reason(stop) == "signal-received":
-                    name = str(((stop or {}).get("results") or {}).get("signal-name") or "")
-                    if sess.interrupts and name == ("SIGTRAP" if os.name == "nt" else "SIGINT"):
+                    own = "SIGTRAP" if os.name == "nt" else "SIGINT"
+                    if sess.interrupts and str(((stop or {}).get("results") or {}).get("signal-name") or "") == own:
                         sess.interrupts -= 1  # our own interrupt, not the program's doing
+                    elif (seen := signal_of(stop)) is None:
+                        command = '-interpreter-exec console "signal 0"'
                     else:
-                        fault = _exception_field(sess, "ExceptionCode") if os.name == "nt" else None
-                        if fault is not None and _runtime_would_resume(fault, _exception_field(sess, "ExceptionFlags")):
-                            command = '-interpreter-exec console "signal 0"'
-                        else:
-                            if name == "?" and str(_stop_frame(stop).get("func") or "").endswith("abort"):
-                                name = "SIGABRT"
-                            last_signal, last_fault = name, fault
+                        last_signal, last_fault = seen
                 records = sess.continue_until_stop(command, deadline)
                 if records is None:
                     stop_program()
@@ -3381,17 +3375,12 @@ def trace_native(
                 if reason == "signal-received":
                     # Observed OS signal, not a language exception. Do not invent exc.raise
                     # for C; continue so a handler (if any) can run.
-                    fault = _exception_field(sess, "ExceptionCode") if os.name == "nt" else None
-                    if fault is not None and _runtime_would_resume(fault, _exception_field(sess, "ExceptionFlags")):
-                        current = sess.cmd('-interpreter-exec console "signal 0"', running=True, timeout=run_timeout)
-                        steps += 1
-                        continue
-                    last_signal = str(results.get("signal-name") or "")
-                    # GDB cannot name the fast-fail that the newer Windows runtime raises from abort().
-                    if last_signal == "?" and str(_stop_frame(stop).get("func") or "").endswith("abort"):
-                        last_signal = "SIGABRT"
-                    last_fault = fault
-                    current = sess.cmd("-exec-continue", running=True, timeout=run_timeout)
+                    resume = "-exec-continue"
+                    if (seen := signal_of(stop)) is None:
+                        resume = '-interpreter-exec console "signal 0"'
+                    else:
+                        last_signal, last_fault = seen
+                    current = sess.cmd(resume, running=True, timeout=run_timeout)
                     steps += 1
                     continue
 

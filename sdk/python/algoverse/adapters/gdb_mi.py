@@ -245,6 +245,12 @@ def _breakpoint_answer(recs: list[dict[str, Any]]) -> str:
     return (last_error(recs) or "no reply")[:160]
 
 
+def _breakpoint_numbers(records: list[dict[str, Any]]) -> list[str]:
+    """The numbers of the breakpoints that replies to ``-break-insert`` made."""
+    return [str(bkpt["number"]) for record in records
+            if isinstance(bkpt := (record.get("results") or {}).get("bkpt"), dict) and bkpt.get("number")]
+
+
 def _mi_quote(s: str) -> str:
     if "\n" in s or "\r" in s:  # the debugger would read what follows as another command
         raise ValueError("a path or argument with a line break cannot be given to the debugger")

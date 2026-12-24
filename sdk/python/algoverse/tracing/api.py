@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 
+from ..budget import default_record_budget
 from ..notice import notice as _stderr
 from . import select_backend_name
 
@@ -72,8 +73,7 @@ def record_budget(timeout: float | None) -> float | None:
         _stderr(f"ignoring ALGOVERSE_RECORD_BUDGET={raw!r}: expected a number of seconds")
     if timeout is None:
         return None
-    t = float(timeout)
-    return max(0.5 * t, t - max(2.0, 0.25 * t))
+    return default_record_budget(float(timeout))
 
 
 class _Deadline:

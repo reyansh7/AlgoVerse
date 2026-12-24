@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 from typing import Any
-from .cxx_values import CUT_TEXT, NOT_TEXT
+from .cxx_values import CUT_TEXT, NOT_TEXT, pair_type
 from .gdb_values import MAX_ITEMS, _clip, _struct_text, _tuple_part, libstd_string, parse_gdb_value
 
 
@@ -395,7 +395,7 @@ def _cxx_assoc(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | N
     if map_args and len(map_args) >= 2:
         kind = "map"
         key = map_args[0] if "const" in map_args[0] else f"{map_args[0]} const"
-        value_type = f"std::pair<{key}, {map_args[1]}{' ' if map_args[1].endswith('>') else ''}>"  # ``>>`` would parse as a shift
+        value_type = pair_type(key, map_args[1])
     elif set_args:
         # A multiset keeps repeats, which a set cannot show: it is the sorted sequence.
         kind = "multiset" if _tmpl_args(type_text, "multiset") else "set"
@@ -496,7 +496,7 @@ def _cxx_hash(evaluate, name: str, type_text: str) -> tuple[str, list[Any]] | No
     if map_args and len(map_args) >= 2:
         kind = "map"
         key = map_args[0] if "const" in map_args[0] else f"{map_args[0]} const"
-        value_type = f"std::pair<{key}, {map_args[1]}{' ' if map_args[1].endswith('>') else ''}>"  # ``>>`` would parse as a shift
+        value_type = pair_type(key, map_args[1])
     elif set_args:
         kind = "set"
         value_type = set_args[0]
