@@ -164,7 +164,60 @@ def test_no_leftover_or_unwritten_slot_is_shown_as_a_number(tmp_path, extra):
     assert "seen" not in values  # declared, written only by a branch that was not taken
     assert set(values["held"]) == {40, 41}
     assert values["best"][-1] == values["r"][-1] and values["later"] == [values["r"][-1] + values["c"][-1]]
-    # ``r`` and ``c`` are bound in the loop, then declared again after it: the later ones
-    # show nothing before their own declaration.
-    assert values["r"] == [values["best"][-1]] and values["c"] == [values["best"][-1] + 1]
+    # ``r`` and ``c`` are bound in the loop (two turns, then it breaks) and declared again
+    # after it: every value of both, and nothing before a declaration.
+    assert values["r"] == [1, 2, values["best"][-1]] and values["c"] == [2, 3, values["best"][-1] + 1]
     assert values["b"] == [3, 5]
+
+
+REUSED_LATER = """#include <cstdio>
+#include <map>
+#include <utility>
+#include <vector>
+int main() {
+    std::vector<std::pair<int, int>> cells = {{1, 2}, {3, 4}};
+    std::map<int, int> ages = {{5, 6}};
+    int sum = 0;
+    for (int i = 0; i < 2; i++) {
+        auto [r, c] = cells[i];
+        sum += r * 10 + c;
+    }
+    for (const auto& [k, v] : ages) {
+        sum += k + v;
+    }
+    for (int i = 0; i < 1; i++) {
+        std::vector<int> width(2, 7);
+        int height = width[0] + i;
+        sum += height;
+    }
+    int r = 30, c = 40, k = 50, v = 60;
+    int width = 70;
+    printf("%d\\n", sum + r + c + k + v + width);
+}
+"""
+
+
+@needs_cxx
+def test_a_name_declared_again_further_down_is_still_recorded(tmp_path):
+    source, out, empty = tmp_path / "t.cpp", tmp_path / "t.avtrace", tmp_path / "in.txt"
+    source.write_text(REUSED_LATER, encoding="utf-8")
+    empty.write_text("")
+    cxx, gdb = find_cxx(), find_gdb()
+    assert cxx is not None and gdb is not None
+    exe = tmp_path / ("t.exe" if os.name == "nt" else "t")
+    env = dict(os.environ, PATH=os.path.dirname(cxx) + os.pathsep + os.environ.get("PATH", ""))
+    subprocess.run([cxx, "-g", "-O0", "-std=c++17", "-o", str(exe), str(source),
+                    *(["-static"] if os.name == "nt" else [])], check=True, capture_output=True, env=env)
+    assert trace_native(gdb=gdb, binary=exe, source=source, argv=[], out=out, lang="cpp", adapter="algoverse-cpp",
+                        runtime="test", catch_exceptions=True, std="c++17", stdin_path=empty) == 0
+    events = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    seen: dict[str, list] = {}
+    for event in events:
+        if event["k"] == "var.set":
+            seen.setdefault(event["name"], []).append(event["v"].get("v", event["v"].get("t")))
+    assert seen["r"] == [1, 3, 30]
+    assert seen["c"] == [2, 4, 40]
+    assert seen["k"] == [5, 50]
+    assert seen["v"] == [6, 60]
+    assert seen["width"][0] == "ref" and seen["width"][-1] == 70
+    assert events[-1]["complete"] is True, [e for e in events if e["k"] == "gap"]

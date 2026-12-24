@@ -2213,7 +2213,9 @@ def trace_native(
                 rf"(?!return\b|else\b|delete\b|case\b|goto\b)[A-Za-z_][\w:]*(?:\s*<[^;()]*>)?(?:\s*[*&]+\s*|\s+)"
                 rf"(?:[^;(){{}}]*,\s*)?{re.escape(name)}\s*(?:=(?!=)|;|:(?!:)|\[|,|\{{)"
             )
-            own = [n for n in range(start, len(src_lines) + 1) if declares.search(src_lines[n - 1])]
+            own = {n for n in range(start, len(src_lines) + 1) if declares.search(src_lines[n - 1])}
+            if scopes is not None:  # the forms the pattern misses, such as ``auto [r, c]``
+                own.update(scopes.declared_lines(name, line))
 
             def depth(n: int) -> int:
                 before = "\n".join(src_lines[start - 1:n - 1])

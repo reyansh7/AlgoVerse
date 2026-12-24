@@ -275,6 +275,11 @@ class Scopes:
         inside = [(low, number) for number, (low, high) in self._barriers.items() if low < line < high]
         return max(inside)[1] if inside else 0
 
+    def declared_lines(self, name: str, line: int) -> list[int]:
+        """Every line declaring ``name`` in the function that holds ``line``."""
+        low, high = next(((low, high) for low, high in self._functions if low <= line <= high), (1, 0))
+        return [d.after for d in self._by_name.get(name, []) if low <= d.after <= high]
+
     def declaration(self, name: str, line: int, returning: bool = False) -> Declaration | None | Literal[False]:
         """The declaration of ``name`` in scope on ``line``; False when none is, None when unknown.
 
