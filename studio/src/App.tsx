@@ -432,6 +432,21 @@ export function App() {
     loadText(text);
   }, [loadText]);
 
+  // A mouse click leaves no button focused, so Space still plays and pauses. A button
+  // reached by keyboard keeps focus, and Space presses it. The focused button is read once the
+  // click is handled: handling it can replace the icon that was hit, or move focus itself. The
+  // listener captures, because the dialog stops its clicks from bubbling.
+  useEffect(() => {
+    const release = (e: MouseEvent) => {
+      if (e.detail > 0) setTimeout(() => {
+        const at = document.activeElement;
+        if (at instanceof HTMLButtonElement && !at.closest(".help-card")) at.blur();
+      });
+    };
+    window.addEventListener("click", release, true);
+    return () => window.removeEventListener("click", release, true);
+  }, []);
+
   // keyboard
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
