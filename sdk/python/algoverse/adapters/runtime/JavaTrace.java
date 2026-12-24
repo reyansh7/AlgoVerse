@@ -986,7 +986,8 @@ public class JavaTrace {
         for (int i = framesOpen.size() - 1; i >= common; i--) {
             emitUnwind(framesOpen.remove(i).fr());
         }
-        List<Location> at = reverse(userLocations(thread));
+        // Only a new frame needs a location, and reading the stack is a round trip.
+        List<Location> at = common < newRoot.size() ? reverse(userLocations(thread)) : List.of();
         for (int i = common; i < newRoot.size(); i++) {
             String name = newRoot.get(i);
             // A call in the middle of a line (a one-line loop): the caller's
