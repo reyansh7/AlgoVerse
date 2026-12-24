@@ -103,3 +103,11 @@ def test_the_latest_trace_is_not_written_through_a_guessable_name(tmp_path, monk
     guessed.write_text("untouched")
     service._write_trace_cache({"a": 1})
     assert guessed.read_text() == "untouched" and target.read_text() == '{"a": 1}'
+
+
+def test_a_file_left_under_the_default_name_is_not_served(tmp_path, monkeypatch):
+    """The default name holds only this process's number, so another user can create it first."""
+    monkeypatch.delenv("ALGOVERSE_TRACE_CACHE", raising=False)
+    monkeypatch.setattr(service.tempfile, "gettempdir", lambda: str(tmp_path))
+    service.trace_cache_path().write_text('{"planted": true}', encoding="utf-8")
+    assert service._read_trace_cache() is None

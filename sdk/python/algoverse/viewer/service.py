@@ -152,6 +152,13 @@ def _write_trace_cache(trace: dict[str, Any]) -> None:
 
 
 def _read_trace_cache() -> Optional[dict[str, Any]]:
+    """The trace a viewer before this one mirrored, when a cache file was named for them.
+
+    The default name is never read: it holds only this process's number, so what is there
+    before this process writes it was put there by someone else.
+    """
+    if not os.environ.get("ALGOVERSE_TRACE_CACHE"):
+        return None
     try:
         raw = trace_cache_path().read_text(encoding="utf-8")
     except OSError:

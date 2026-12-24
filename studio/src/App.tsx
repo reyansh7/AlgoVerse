@@ -428,8 +428,11 @@ export function App() {
   const openFile = useCallback(async (file: File | undefined) => {
     if (!file) return;
     setStatus("file");
-    const text = await readFileText(file);
-    loadText(text);
+    try {
+      loadText(await readFileText(file));
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
+    }
   }, [loadText]);
 
   // A mouse press does not move focus onto a button, so Space still plays and pauses and
