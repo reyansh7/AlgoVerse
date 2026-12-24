@@ -869,7 +869,7 @@ def test_csharp_records_no_wrong_value_and_names_what_it_skips(tmp_path):
 
 
 def test_only_types_that_can_hold_elements_are_probed():
-    from algoverse.adapters.gdbmi import may_hold_elements
+    from algoverse.adapters.cxx_source import may_hold_elements
 
     for text in ("", "type = int", "type = unsigned long long", "type = const double &", "type = int (int, int)"):
         assert not may_hold_elements(text), text

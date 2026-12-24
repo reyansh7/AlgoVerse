@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from algoverse.adapters.gdbmi import _tuple_cell
+from algoverse.adapters.cxx_containers import _tuple_cell
 from algoverse.adapters.c import find_gdb
 from algoverse.adapters.cpp import find_cxx
 from test_trace_fidelity import ENV

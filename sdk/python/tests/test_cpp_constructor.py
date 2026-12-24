@@ -361,8 +361,21 @@ def test_a_global_object_is_built_by_functions_of_the_program_only(tmp_path):
     events = [json.loads(line) for line in (tmp_path / "t.avtrace").read_text(encoding="utf-8").splitlines()]
     entered = [e["fn"]["name"] for e in events if e["k"] == "frame.enter"]
     assert entered == ["Table", "main"], f"{entered}: the compiler's own start-up functions are not the program's"
-    lines = [e["loc"]["l"] for e in events if e["k"] == "line"]
-    assert lines.count(6) == 3 and lines[-2:] == [12, 13] and 14 not in lines, lines
+    calls: list[list[int]] = []
+    inside: list[int] | None = None
+    for event in events:
+        if event["k"] == "frame.enter":
+            inside = []
+            calls.append(inside)
+        elif event["k"] == "frame.exit":
+            inside = None
+        elif event["k"] == "line":
+            assert inside is not None, f"line {event['loc']['l']} is in neither function of the program"
+            inside.append(event["loc"]["l"])
+    table, main = calls
+    assert table == [4, 5, 6, 5, 6, 5, 6, 5, 8], table
+    # GCC on Linux also stops on main's closing brace; MinGW does not.
+    assert main in ([12, 13], [12, 13, 14]), main
 
 
 def _with_loop(head: str) -> str:

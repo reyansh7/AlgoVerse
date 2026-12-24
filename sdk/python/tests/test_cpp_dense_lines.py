@@ -10,7 +10,7 @@ import pytest
 
 from algoverse.adapters.c import find_gdb
 from algoverse.adapters.cpp import find_cxx
-from algoverse.adapters.gdbmi import rewritten_on, statements_on
+from algoverse.adapters.cxx_source import rewritten_on, statements_on
 
 needs_cxx = pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs a C++ compiler and gdb")
 
