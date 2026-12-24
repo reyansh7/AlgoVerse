@@ -1,0 +1,102 @@
+# L-01: the 81 C++ cases that timed out in QA
+
+Measured on 2026-12-24 on Linux (WSL2 Ubuntu 26.04, gdb 17.1, g++ 15.2, 16 cores), four cases at a time,
+each with `--timeout 60`. "Before" is `3e2c04c`; "after" is `882ffa5` (vectors read by address).
+The QA run used a different machine (8 CPUs, g++ 14.2), so these times are not comparable with its report.
+
+**L-01 is not closed.** Every case now exits with the program's own output, but that is not a complete
+recording. Line stops needed were counted with gcov.
+
+| | Before | After |
+|---|---|---|
+| Complete | 14 | 23 |
+| Cut off by the 45 s recording budget | 55 | 34 |
+| Finished, but incomplete for another reason | 12 | 24 |
+| Line events recorded, all cases | 153,727 | 192,410 |
+
+The other gap reasons are limits the recording states, among them: only the first 256 elements of a large
+container, a return value of a recursive one-line function, a name declared in two nested scopes.
+
+| Case | Input | Stops needed | Before: line events | After: line events | After |
+|---|---|---:|---:|---:|---|
+| CF1006F | 08_large | 2,706 | 1,000 | 1,830 | cut off by budget |
+| CF1278D | 08_large | 1,567 | 1,382 | 1,382 | incomplete: unsupported |
+| CF1526C2 | 08_large | 1,020 | 1,019 | 1,019 | complete |
+| CF189A | 04_boundary | 32,009 | 5,865 | 7,308 | cut off by budget |
+| CF20C | 07_random | 663 | 568 | 568 | complete |
+| CF20C | 08_large | 2,639 | 449 | 2,249 | complete |
+| CF242E | 07_random | 5,596 | 1,337 | 1,599 | cut off by budget |
+| CF242E | 08_large | 25,926 | 766 | 820 | cut off by budget |
+| CF339A | 08_large | 359 | 259 | 259 | complete |
+| CF380C | 07_random | 1,471 | 1,581 | 1,581 | incomplete: unsupported |
+| CF380C | 08_large | 7,342 | 3,526 | 4,068 | cut off by budget |
+| CF380C-alt | 08_large | 3,769 | 3,215 | 3,215 | incomplete: unsupported |
+| CF427C | 08_large | 1,275 | 368 | 1,235 | complete |
+| CF427C-alt | 07_random | 524 | 281 | 467 | complete |
+| CF427C-alt | 08_large | 1,411 | 220 | 1,126 | incomplete: max_events |
+| CF431C | 08_large | 19,084 | 8,108 | 9,237 | cut off by budget |
+| CF431C-alt | 07_random | 1,912 | 491 | 1,856 | complete |
+| CF431C-alt | 08_large | 31,933 | 182 | 1,278 | cut off by budget |
+| CF449B | 07_random | 590 | 510 | 510 | complete |
+| CF449B | 08_large | 1,822 | 575 | 1,140 | cut off by budget |
+| CF461B | 08_large | 1,385 | 447 | 1,249 | incomplete: max_events |
+| CF474F | 07_random | 1,185 | 1,301 | 1,301 | complete |
+| CF474F | 08_large | 3,718 | 2,866 | 3,687 | cut off by budget |
+| CF510C | 08_large | 572 | 544 | 544 | complete |
+| CF520B | 04_boundary | 4,000 | 3,748 | 4,000 | incomplete: unsupported |
+| CF520B | 07_random | 2,008 | 2,008 | 2,008 | incomplete: unsupported |
+| CF520B | 08_large | 9,476 | 3,769 | 4,246 | cut off by budget |
+| CF52C | 08_large | 12,480 | 2,976 | 4,386 | cut off by budget |
+| CF580C | 08_large | 1,443 | 396 | 1,362 | complete |
+| CF580D | 06_adversarial | 1,855 | 1,282 | 1,849 | complete |
+| CF580D | 07_random | 10,176 | 362 | 2,198 | cut off by budget |
+| CF580D | 08_large | 158,265 | 189 | 1,100 | cut off by budget |
+| CF600E | 07_random | 761 | 540 | 736 | incomplete: unsupported |
+| CF600E | 08_large | 1,923 | 298 | 1,863 | incomplete: unsupported |
+| CF609E | 01_sample | 681 | 547 | 646 | incomplete: unsupported |
+| CF609E | 02_min | 235 | 225 | 225 | incomplete: unsupported |
+| CF609E | 03_typical | 515 | 484 | 501 | incomplete: unsupported |
+| CF609E | 04_boundary | 553 | 499 | 540 | incomplete: unsupported |
+| CF609E | 05_repeated | 374 | 362 | 362 | incomplete: unsupported |
+| CF609E | 06_adversarial | 621 | 534 | 604 | incomplete: unsupported |
+| CF609E | 07_random | 2,223 | 899 | 1,880 | incomplete: max_events, unsupported |
+| CF609E | 08_large | 5,767 | 1,643 | 2,653 | cut off by budget |
+| CF888E | 08_large | 9,767 | 6,517 | 7,630 | cut off by budget |
+| CF979D | 04_boundary | 9,351 | 9,093 | 9,313 | incomplete: unsupported |
+| CF979D | 07_random | 13,417 | 6,330 | 6,371 | cut off by budget |
+| CF979D | 08_large | 141,436 | 7,650 | 7,612 | cut off by budget |
+| LC0001 | 08_large | 1,909 | 1,169 | 1,181 | cut off by budget |
+| LC0003 | 08_large | 1,875 | 1,874 | 1,874 | incomplete: unsupported |
+| LC0020 | 08_large | 2,709 | 567 | 559 | cut off by budget |
+| LC0021 | 08_large | 4,105 | 2,483 | 2,473 | cut off by budget |
+| LC0023 | 08_large | 5,610 | 3,678 | 3,702 | cut off by budget |
+| LC0037 | 01_sample | 4,378 | 4,328 | 4,328 | incomplete: unsupported |
+| LC0037 | 03_typical | 9,478 | 5,084 | 6,538 | cut off by budget |
+| LC0037 | 05_repeated | 9,065 | 5,152 | 6,491 | cut off by budget |
+| LC0037 | 06_adversarial | 1,526,406 | 5,000 | 6,384 | cut off by budget |
+| LC0037 | 07_random | 86,645 | 4,995 | 6,443 | cut off by budget |
+| LC0037 | 08_large | 4,693 | 4,632 | 4,632 | incomplete: unsupported |
+| LC0049 | 07_random | 398 | 412 | 412 | incomplete: unsupported |
+| LC0049 | 08_large | 2,381 | 321 | 325 | cut off by budget |
+| LC0072 | 07_random | 895 | 894 | 894 | complete |
+| LC0072 | 08_large | 5,911 | 260 | 1,802 | cut off by budget |
+| LC0146 | 08_large | 3,781 | 2,420 | 2,369 | cut off by budget |
+| LC0208 | 07_random | 845 | 525 | 516 | cut off by budget |
+| LC0208 | 08_large | 4,268 | 359 | 356 | cut off by budget |
+| LC0210 | 08_large | 669 | 627 | 627 | complete |
+| LC0226 | 08_large | 2,424 | 2,232 | 2,232 | complete |
+| LC0295 | 08_large | 1,295 | 1,294 | 1,294 | complete |
+| LC0312 | 08_large | 18,805 | 789 | 2,668 | cut off by budget |
+| LC0315 | 08_large | 3,429 | 3,123 | 3,123 | incomplete: unsupported |
+| LC0315-alt | 08_large | 7,486 | 1,735 | 2,203 | cut off by budget |
+| LC0684 | 08_large | 2,011 | 1,808 | 1,808 | incomplete: unsupported |
+| LC0739 | 08_large | 2,740 | 2,737 | 2,737 | complete |
+| LC0743 | 07_random | 461 | 406 | 406 | complete |
+| LC0743 | 08_large | 1,641 | 743 | 1,441 | complete |
+| LC0847 | 03_typical | 444 | 417 | 417 | complete |
+| LC0847 | 06_adversarial | 1,550 | 319 | 1,443 | complete |
+| LC0847 | 07_random | 5,150 | 102 | 863 | cut off by budget |
+| LC0847 | 08_large | 25,302 | 98 | 700 | cut off by budget |
+| LC0994 | 08_large | 3,062 | 1,731 | 3,060 | complete |
+| LC1192 | 08_large | 522 | 489 | 489 | complete |
+| LC1584 | 08_large | 4,008 | 3,713 | 4,007 | incomplete: unsupported |
