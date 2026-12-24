@@ -138,6 +138,7 @@ class ReadMemo:
         self._fresh_at = -1
         self._layout: dict[Key, tuple[tuple[int, int], ...]] = {}  # of those, where each one lies
         self._never: set[Key] = set()
+        self._placed: dict[Key, tuple[tuple[int, int], ...]] = {}  # values inside their object: these stay put
         self._left_out: tuple[str, list[str]] = ("", [])  # not sent with the last step, being kept
         self.reused = 0
         self.checked = 0
@@ -163,14 +164,17 @@ class ReadMemo:
         self._layout = {}
         if self._fresh_at != sess.moves or not self._fresh:
             return []
-        queries = {key: _layout_query(root, expr) for key, (root, expr, _) in self._fresh.items()}
+        queries = {key: _layout_query(root, expr) for key, (root, expr, _) in self._fresh.items()
+                   if key not in self._placed}
         sess.prefetch(list(queries.values()))
-        for key, query in queries.items():
-            ranges = _ranges(sess.ready.get(query, {}))
+        for key in self._fresh:
+            ranges = self._placed.get(key) or _ranges(sess.ready.get(queries[key], {}))
             if ranges is None:
                 self._never.add(key)
-            else:
-                self._layout[key] = ranges
+                continue
+            self._layout[key] = ranges
+            if len(ranges) == 1:  # one span: the object, at the address the question names
+                self._placed[key] = ranges
         return _blocks([span for ranges in self._layout.values() for span in ranges])
 
     def moved(self, answers: list[Record], reads: list[str]) -> None:

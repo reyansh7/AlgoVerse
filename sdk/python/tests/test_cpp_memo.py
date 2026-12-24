@@ -79,6 +79,32 @@ def _kept(value: str, mode: str = "on") -> tuple[ReadMemo, Debugger, str]:
     return memo, gdb, command
 
 
+@pytest.mark.parametrize(("layout", "asked_again"), [
+    ("{4096, 8, 4096, 4}", False),  # inside its object, whose address is in the question: it cannot move
+    ("{4096, 8, 8192, 4}", True),  # behind a reference member: it can be another one next time
+])
+def test_where_a_value_lies_is_asked_again_only_when_it_can_change(layout, asked_again):
+    memo, gdb = ReadMemo("on"), Debugger()
+    sent: list[str] = []
+
+    def prefetch(commands: list[str]) -> None:
+        sent.extend(commands)
+        for command in commands:
+            gdb.ready[command] = {"cls": "done", "results": {"value": layout}}
+
+    gdb.prefetch = prefetch  # type: ignore[method-assign]
+    for _ in range(2):
+        memo.note(("main", "-data-evaluate-expression val"), "((Node *) 0x1000)->val",
+                  {"cls": "done", "results": {"value": "7"}}, gdb.moves)
+        sent.clear()
+        reads = memo.before_moving(gdb)
+        assert reads and all(r.startswith("-data-read-memory-bytes") for r in reads)
+        memo.moved([], [])  # nothing came back: the value is not kept and is asked afresh next time
+        gdb.moves += 1
+        gdb.ready = {}
+    assert bool(sent) is asked_again
+
+
 def test_an_answer_is_reused_only_while_its_bytes_are_the_same():
     memo, gdb, command = _kept("7")
     assert memo.split("main", [command]) == ([], ["-data-read-memory-bytes 0x1000 8"])
