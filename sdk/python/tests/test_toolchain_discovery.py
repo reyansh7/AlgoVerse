@@ -59,7 +59,9 @@ def test_env_override_beats_everything(tmp_path, monkeypatch):
 def test_path_is_searched(tmp_path, monkeypatch):
     t = _fake(tmp_path / "bin2" / "mytool")
     monkeypatch.setenv("PATH", str(t.parent))
-    assert os.path.normcase(tools.which("mytool")) == os.path.normcase(str(t))
+    found = tools.which("mytool")
+    assert found is not None
+    assert os.path.normcase(found) == os.path.normcase(str(t))
 
 
 def test_toolchain_dir_layouts(tmp_path, monkeypatch):
@@ -72,7 +74,9 @@ def test_toolchain_dir_layouts(tmp_path, monkeypatch):
     for tool in cases:
         got = tools.which(tool)
         assert got and os.path.basename(got).split(".")[0] == tool, tool
-    assert tools.where_found("a2").startswith("toolchain dir")
+    where = tools.where_found("a2")
+    assert where is not None
+    assert where.startswith("toolchain dir")
 
 
 def test_several_toolchain_dirs_and_config_file(tmp_path, monkeypatch):
@@ -125,7 +129,9 @@ def test_standard_locations_cargo_go_java_dotnet(tmp_path, monkeypatch):
     monkeypatch.setenv("GOPATH", str(gp))
     for name in ("rustc", "dlv", "javac", "dotnet", "gofmt"):
         assert tools.which(name), name
-        assert tools.where_found(name).startswith("standard location"), name
+        where = tools.where_found(name)
+        assert where is not None, name
+        assert where.startswith("standard location"), name
 
 
 def test_missing_tool_is_none(tmp_path):

@@ -66,7 +66,7 @@ def test_a_debugger_command_cannot_be_split_by_a_newline():
 
 
 def test_the_decorator_opens_a_file_not_a_server(monkeypatch):
-    opened = []
+    opened: list[str] = []
     monkeypatch.setattr(service.webbrowser, "open", opened.append)
     monkeypatch.setattr(service, "ensure_viewer", lambda *a: pytest.fail("no server is needed"))
     doc = {"version": "0.1", "algorithm": "x</script>", "events": []}

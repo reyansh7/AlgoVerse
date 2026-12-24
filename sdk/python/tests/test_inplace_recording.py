@@ -12,6 +12,7 @@ from algoverse.tracing import api, monitoring
 
 def _record(fn, *args):
     result = api.trace(open=False, live=False)(fn)(*args)
+    assert api.trace.last is not None
     return result, list(api.trace.last.events())
 
 

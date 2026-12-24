@@ -19,9 +19,14 @@ def test_a_side_effect_is_refused(text):
 
 def test_a_refused_expression_never_reaches_the_debugger():
     asked: list[str] = []
-    assert _eval_int(lambda expr: asked.append(expr) or "5", "n++") is None
+
+    def ask(expr: str) -> str:
+        asked.append(expr)
+        return "5"
+
+    assert _eval_int(ask, "n++") is None
     assert asked == []
-    assert _eval_int(lambda expr: asked.append(expr) or "5", "n") == 5
+    assert _eval_int(ask, "n") == 5
     assert asked == ["n"]
 
 

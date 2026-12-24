@@ -120,8 +120,14 @@ def test_a_held_container_that_cannot_be_read_again_is_said_to_be_unknown():
 
     reads = iter([([1, 2], "vector"), None, None, ([3], "vector")])
     graph = ObjectGraph(Log(), lambda e: None, lambda t: "", lambda *a: next(reads), enc_value, itertools.count(1).__next__,
-                        None, lambda s: None, lambda k, e: None, lambda *a: None, lambda oid: None, lambda lo, hi: None)
-    seen = [graph.heap_container("std::vector<int>", "0x1000", 1, {"f": 1, "l": line}) for line in (3, 4, 5, 6)]
+                        None, lambda s: None, lambda k, e: None, lambda *a: None, lambda oid: None, lambda lo, hi: None)  # type: ignore[arg-type]  # no type book: heap_container does not consult it here
+
+    def read(line: int) -> dict[str, Any]:
+        value = graph.heap_container("std::vector<int>", "0x1000", 1, {"f": 1, "l": line})
+        assert value is not None
+        return value
+
+    seen = [read(line) for line in (3, 4, 5, 6)]
     assert [v["t"] for v in seen] == ["ref", "opaque", "opaque", "ref"], seen
     assert seen[0]["oid"] == seen[3]["oid"]
     assert [e["loc"]["l"] for e in events if e["k"] == "gap"] == [4]

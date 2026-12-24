@@ -18,6 +18,7 @@ def test_a_program_gdb_cannot_load_is_a_failed_run_with_the_reason(tmp_path, cap
     binary = tmp_path / "broken.exe"
     binary.write_bytes(b"not an executable\n")
     out = tmp_path / "t.avtrace"
+    assert GDB is not None
     rc = trace_native(gdb=GDB, binary=binary, source=source, argv=[], out=out, lang="cpp",
                       adapter="algoverse-cpp", runtime="test", catch_exceptions=True, std="c++17")
     said = capfd.readouterr().err

@@ -22,8 +22,9 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, Iterator
 
-import jsonschema
+import jsonschema  # type: ignore[import-untyped]  # types-jsonschema is not a dev dependency
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -36,7 +37,7 @@ SCHEMA = jsonschema.validators.validator_for(
 FILES = {"py": ("programs.py.txt", "main.py"), "cpp": ("programs.cpp.txt", "main.cpp"), "java": ("programs.java.txt", "Main.java")}
 
 
-def programs(lang: str):
+def programs(lang: str) -> Iterator[tuple[str, str, str]]:
     text = (HERE / FILES[lang][0]).read_text(encoding="utf-8")
     prelude, *blocks = re.split(r"^=== ", text, flags=re.M)
     for block in blocks:
@@ -62,6 +63,8 @@ def native(lang, work: Path, name, stdin):
         from algoverse.adapters.tools import compiler_std
 
         cxx = find_cxx()
+        if not cxx:
+            raise RuntimeError("no C++ compiler found")
         built = subprocess.run([cxx, f"-std={compiler_std(cxx, 'cpp')}", "-O0", name, "-o", "native.exe"],
                                cwd=work, capture_output=True, timeout=120)
         if built.returncode:
@@ -70,14 +73,18 @@ def native(lang, work: Path, name, stdin):
         return run([str(work / "native.exe")], work, stdin, 60, env)
     from algoverse.adapters.java import find_javac
 
-    javac = Path(find_javac())
+    found = find_javac()
+    if not found:
+        raise RuntimeError("no Java compiler found")
+    javac = Path(found)
     subprocess.run([str(javac), "-d", "native", name], cwd=work, check=True, capture_output=True, timeout=120)
     return run([str(javac.with_name("java" + javac.suffix)), "-cp", "native", "Main"], work, stdin, 60)
 
 
 def final_array(events, name="r"):
     """The last contents of the list bound to ``name``, replayed from the events."""
-    objects, bound, last = {}, None, None
+    objects: dict[Any, Any] = {}
+    bound, last = None, None
 
     def plain(v):
         if v.get("t") == "ref":
@@ -151,7 +158,8 @@ def refs(node):
 
 def invariants(events):
     """Properties of the event stream that a correct final state can hide."""
-    announced, lists, attrs, stack, seq = set(), {}, {}, [], -1
+    attrs: dict[Any, Any] = {}
+    announced, lists, stack, seq = set(), {}, [], -1
     for e in events:
         k = e["k"]
         if e["seq"] <= seq:
@@ -215,9 +223,9 @@ def shareable(text: str, work: Path) -> str:
         if len(value) >= 6 and re.search(rf"(?i){_SECRET_NAME}|_KEY$|_PAT$", variable):
             text = text.replace(value, "<redacted>")
     text = _SECRET_SAID.sub(r"\1<redacted>", text)
-    for value, name in ((os.environ.get("USERNAME") or os.environ.get("USER"), "<user>"), (platform.node(), "<host>")):
-        if value and len(value) >= 4:
-            text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", name, text)
+    for mine, label in ((os.environ.get("USERNAME") or os.environ.get("USER"), "<user>"), (platform.node(), "<host>")):
+        if mine and len(mine) >= 4:
+            text = re.sub(rf"(?<!\w){re.escape(mine)}(?!\w)", label, text)
     return _FOLDERS.sub("<path>/", text)
 
 
@@ -310,11 +318,12 @@ def main() -> int:
     if args.keep:
         args.keep.mkdir(parents=True, exist_ok=True)
         env["BENCH_KEEP"] = str(args.keep.resolve())
-    todo = [(lang, *p) for lang in args.langs for p in programs(lang) if not args.only or args.only == p[0]]
+    todo = [(lang, name, source, stdin) for lang in args.langs for name, source, stdin in programs(lang)
+            if not args.only or args.only == name]
     part, parts = map(int, args.shard.split("/"))
     todo = todo[part - 1::parts]
     with ThreadPoolExecutor(args.jobs) as pool:
-        results = list(pool.map(lambda t: check(*t, env), todo))
+        results = list(pool.map(lambda t: check(t[0], t[1], t[2], t[3], env), todo))
     Path(args.out).write_text(json.dumps(results, indent=1), encoding="utf-8")
     for lang in args.langs:
         mine = [r for r in results if r["lang"] == lang]

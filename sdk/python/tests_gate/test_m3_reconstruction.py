@@ -241,8 +241,9 @@ def test_replay_rebuilds_the_real_final_objects(name, tmp_path):
     path = tmp_path / f"prog_{name}.py"
     path.write_text(textwrap.dedent(PROGRAMS[name]), encoding="utf-8")
     spec = importlib.util.spec_from_file_location(f"prog_{name}", path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
     import copy
 
     expected = mod.f(*copy.deepcopy(mod.ARGS))
@@ -269,8 +270,9 @@ def test_live_objects_never_share_an_oid_under_address_reuse(tmp_path):
     path = tmp_path / "prog_reuse.py"
     path.write_text(textwrap.dedent(PROGRAMS["address_reuse"]), encoding="utf-8")
     spec = importlib.util.spec_from_file_location("prog_reuse", path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
     keep = trace(open=False)(mod.f)(30)
     ev = list(trace.last.events())
     objs = replay(ev)
@@ -295,8 +297,9 @@ def test_slot_hints_produce_exactly_the_same_events_as_the_full_diff(name, detai
     path = tmp_path / f"prog_h_{name}.py"
     path.write_text(textwrap.dedent(PROGRAMS[name]), encoding="utf-8")
     spec = importlib.util.spec_from_file_location(f"prog_h_{name}", path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
 
     def run():
         trace(open=False, detail=detail)(mod.f)(*copy.deepcopy(mod.ARGS))
@@ -396,8 +399,9 @@ def test_attribute_capture_runs_no_user_code(tmp_path):
     path = tmp_path / "prog_dunder.py"
     path.write_text(_DUNDER_PROBE, encoding="utf-8")
     spec = importlib.util.spec_from_file_location("prog_dunder", path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
     mod.f()
     plain = list(mod.CALLS)
     mod.CALLS.clear()

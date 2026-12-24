@@ -215,6 +215,7 @@ def test_a_recorder_that_cannot_start_leaves_a_gap(monkeypatch):
         return 1
 
     assert work() == 1
+    assert api.trace.last is not None
     assert api.trace.last.complete is False
     assert [e for e in api.trace.last.events() if e["k"] == "gap"]
 
@@ -234,6 +235,7 @@ def test_a_timed_out_run_has_a_gap_even_if_stopping_the_recorder_failed(monkeypa
 
     with pytest.raises(api.TraceTimeout):
         slow()
+    assert api.trace.last is not None
     events = list(api.trace.last.events())
     assert events[-1]["outcome"] == "timeout" and events[-1]["complete"] is False, events[-1]
     assert any(e["k"] == "gap" and e["reason"] == "timeout" for e in events)

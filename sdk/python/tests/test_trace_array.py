@@ -33,7 +33,7 @@ class TraceArrayInitTests(unittest.TestCase):
 
     def test_requires_trace(self) -> None:
         with self.assertRaises(TraceError):
-            TraceArray([1], trace=None)  # type: ignore[arg-type]
+            TraceArray([1], trace=None)
 
     def test_list_protocol(self) -> None:
         tr, arr = TraceArray.tracked([1, 2, 3], algorithm="x")

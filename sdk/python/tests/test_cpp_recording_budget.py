@@ -61,6 +61,7 @@ def _trace(tmp_path, source: str, *, budget: str | None = None, timeout: str | N
 def _native(tmp_path, *, limit: float = 60):
     exe = tmp_path / ("native.exe" if os.name == "nt" else "native")
     cxx = find_cxx()
+    assert cxx is not None
     env = dict(os.environ, PATH=os.path.dirname(cxx) + os.pathsep + os.environ.get("PATH", ""))
     subprocess.run([cxx, "-O0", "-o", str(exe), str(tmp_path / "t.cpp"), *(["-static"] if os.name == "nt" else [])],
                    check=True, capture_output=True, env=env)

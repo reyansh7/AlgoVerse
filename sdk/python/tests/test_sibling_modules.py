@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -22,7 +23,7 @@ print(getattr({name}, "MARKER", "standard"))
 
 def _both(tmp_path: Path, script: Path, flags: list[str], *, cwd: Path):
     env = {**os.environ, "PYTHONPATH": str(SDK), "ALGOVERSE_OPEN": "0", "NO_COLOR": "1"}
-    common = dict(cwd=cwd, env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    common: dict[str, Any] = dict(cwd=cwd, env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     native = subprocess.run([sys.executable, *flags, str(script)], **common)
     saved = tmp_path / "run.avtrace"
     traced = subprocess.run([sys.executable, *flags, "-m", "algoverse", "run", "--no-open", "--save", str(saved),

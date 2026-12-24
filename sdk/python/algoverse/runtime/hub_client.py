@@ -22,7 +22,7 @@ import secrets
 import subprocess
 import sys
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .hub import HUB_PROTOCOL, token_proof
@@ -37,6 +37,8 @@ class HubInfo:
     token: str
     pid: int
     spawned: bool = False
+    # the handle of a hub this process started; an owned child
+    _proc: subprocess.Popen[bytes] | None = field(default=None, init=False, repr=False, compare=False)
 
     def studio_url(self, session_id: str) -> str:
         # Token travels in the fragment: never sent in requests, never logged.
@@ -176,7 +178,7 @@ def ensure_hub(home: Path | None = None, idle: float | None = None, timeout: flo
         raise RuntimeError("hub did not become ready")
     d = json.loads(line[0].decode("utf-8"))
     info = HubInfo(int(d["port"]), str(d["token"]), int(d["pid"]), spawned=True)
-    info._proc = proc  # type: ignore[attr-defined]  # keep the handle: owned child
+    info._proc = proc
     return info
 
 

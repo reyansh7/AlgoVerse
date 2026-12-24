@@ -44,7 +44,10 @@ def _sse(srv, sid, last_id=None, max_events=10_000, stop_after=None, timeout=10)
     conn.request("GET", f"/v1/sessions/{sid}/stream", headers=headers)
     resp = conn.getresponse()
     assert resp.status == 200
-    assert resp.getheader("Content-Type").startswith("text/event-stream")
+    content_type = resp.getheader("Content-Type")
+    assert content_type is not None
+    assert content_type.startswith("text/event-stream")
+    got: list[dict]
     got, cur_id, ended = [], None, False
     buf = b""
     while len(got) < max_events and (stop_after is None or len(got) < stop_after):

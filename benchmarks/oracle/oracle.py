@@ -35,6 +35,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any, Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "unseen"))
@@ -73,7 +74,7 @@ def uncovered() -> list[str]:
 
 
 def scalar(v: dict):
-    value = v.get("v")
+    value: Any = v.get("v")
     if v.get("t") == "bool":
         return int(value)
     return int(value) if v.get("t") == "int" else None
@@ -83,10 +84,11 @@ class Replay:
     """Object contents and name bindings, rebuilt from the events alone."""
 
     def __init__(self) -> None:
-        self.items: dict[int, list] = {}
-        self.attrs: dict[int, dict] = {}
+        # looked up by what a name is bound to, which may be nothing
+        self.items: dict[int | None, list] = {}
+        self.attrs: dict[int | None, dict] = {}
         self.bound: dict[str, int] = {}
-        self.maps: dict[int, dict] = {}
+        self.maps: dict[int | None, dict] = {}
         self.text: dict[str, str] = {}
 
     def apply(self, e: dict) -> None:
@@ -221,7 +223,7 @@ def pairs(text: str) -> dict:
 
 
 # tag -> (parse the logged value, read it from a replay, is this a not-yet-written default)
-HISTORIES = {
+HISTORIES: dict[str, tuple[Callable[..., Any], Callable[..., Any], Callable[..., Any]]] = {
     "#s": (ints, Replay.contents, lambda got: len(set(got)) <= 1),
     "#q": (lambda s: sorted(ints(s)), lambda r, n: None if r.contents(n) is None else sorted(r.contents(n)),
            lambda got: len(set(got)) <= 1),

@@ -31,8 +31,9 @@ def _no_open(monkeypatch):
 
 def _bubble():
     spec = importlib.util.spec_from_file_location("m3p_bubble", ROOT / "examples" / "m2" / "bubble_sort.py")
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
     return mod.bubble_sort.__wrapped__
 
 
@@ -74,7 +75,7 @@ def test_structure_detail_has_nothing_to_degrade_and_still_stops_cleanly():
 def test_no_timeout_thread_unless_asked():
     from algoverse import trace
 
-    seen = []
+    seen: list[str] = []
 
     @trace
     def f(xs):

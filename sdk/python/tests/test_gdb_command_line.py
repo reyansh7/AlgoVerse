@@ -24,7 +24,9 @@ def program(tmp_path):
     source = tmp_path / "main.cpp"
     source.write_text("int main() { return 0; }\n", encoding="utf-8")
     built = tmp_path / "main.exe"
-    subprocess.run([find_cxx(), "-g", "-O0", str(source), "-o", str(built)], check=True)
+    cxx = find_cxx()
+    assert cxx is not None
+    subprocess.run([cxx, "-g", "-O0", str(source), "-o", str(built)], check=True)
     return shutil.move(str(built), str(folder / "main.exe"))
 
 
@@ -40,7 +42,9 @@ def test_no_argument_holds_a_space_and_the_program_loads(program, monkeypatch):
         return real(argv, **kwargs)
 
     monkeypatch.setattr(gdbmi, "spawn", spy)
-    session = gdbmi.GdbSession(gdb=find_gdb(), binary=Path(program))
+    gdb = find_gdb()
+    assert gdb is not None
+    session = gdbmi.GdbSession(gdb=gdb, binary=Path(program))
     session.start()
     try:
         assert gdbmi.last_error(session.cmd("-break-insert main")) is None
@@ -61,5 +65,7 @@ def test_the_launch_probe_passes_no_argument_with_a_space(program, monkeypatch):
         return real(argv, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", spy)
-    assert tools.gdb_can_start(find_gdb(), program) is True
+    gdb = find_gdb()
+    assert gdb is not None
+    assert tools.gdb_can_start(gdb, program) is True
     assert not [a for argv in seen for a in argv if " " in a]

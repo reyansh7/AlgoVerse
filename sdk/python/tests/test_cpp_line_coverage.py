@@ -61,6 +61,7 @@ def events(tmp_path_factory):
 
 
 def _lines_by_frame(events):
+    lines: dict[int, list[int]]
     names, lines = {}, {}
     for event in events:
         if event["k"] == "frame.enter":

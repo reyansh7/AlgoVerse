@@ -106,7 +106,7 @@ def test_a_backlog_is_sent_in_parts_so_its_progress_can_be_seen(tmp_path: Path) 
 
 def test_the_stall_is_timed_from_the_last_batch_the_hub_accepted(monkeypatch) -> None:
     monkeypatch.setattr(api, "_LIVE_STALL_S", 2.0)
-    link = api._LiveLink(None, False, time.perf_counter(), open_now=False)
+    link = api._LiveLink(None, False, time.perf_counter(), open_now=False)  # type: ignore[arg-type]  # drain() never reads the recording; no real one is needed
     release = threading.Event()
 
     def one_batch_then_nothing() -> None:

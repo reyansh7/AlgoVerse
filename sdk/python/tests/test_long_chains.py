@@ -5,6 +5,8 @@ call per link stopped recording with RecursionError at about a thousand nodes.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from algoverse import trace
 
 
@@ -15,7 +17,7 @@ class _Node:
 
 
 def _prepend(n):
-    head = None
+    head: Any = None
     for i in range(n):
         node = _Node(i)
         node.next = head

@@ -56,8 +56,10 @@ def test_python_receives_the_same_arguments(tmp_path):
 def test_java_receives_the_same_arguments(tmp_path):
     script = tmp_path / "Main.java"
     script.write_text(JAVA, encoding="utf-8")
-    subprocess.run([find_javac(), "-d", str(tmp_path / "out"), str(script)], check=True)
-    assert _traced(tmp_path, script) == _run([find_java(), "-cp", str(tmp_path / "out"), "Main", *ARGS], tmp_path)
+    javac, java = find_javac(), find_java()
+    assert javac is not None and java is not None
+    subprocess.run([javac, "-d", str(tmp_path / "out"), str(script)], check=True)
+    assert _traced(tmp_path, script) == _run([java, "-cp", str(tmp_path / "out"), "Main", *ARGS], tmp_path)
 
 
 @needs_cxx
@@ -65,7 +67,9 @@ def test_cpp_receives_the_same_arguments(tmp_path):
     script = tmp_path / "args.cpp"
     script.write_text(CPP, encoding="utf-8")
     exe = tmp_path / ("args.exe" if os.name == "nt" else "args")
-    subprocess.run([shutil.which("g++", path=ENV.get("PATH")), "-g", "-static" if os.name == "nt" else "-g", "-o", str(exe), str(script)], check=True, env=_env())
+    gxx = shutil.which("g++", path=ENV.get("PATH"))
+    assert gxx is not None
+    subprocess.run([gxx, "-g", "-static" if os.name == "nt" else "-g", "-o", str(exe), str(script)], check=True, env=_env())
     args = [a for a in ARGS if os.name != "nt" or '"' not in a]  # see the next test
     assert _traced(tmp_path, script, args) == _run([str(exe), *args], tmp_path)
 

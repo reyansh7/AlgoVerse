@@ -27,7 +27,9 @@ def test_segfault_status_and_stdout_match_untraced(tmp_path: Path):
     src = tmp_path / "seg.cpp"
     src.write_text(SRC, encoding="utf-8")
     exe = tmp_path / "seg"
-    subprocess.run([find_cxx(), "-g", "-o", str(exe), str(src)], check=True, capture_output=True)
+    cxx = find_cxx()
+    assert cxx is not None
+    subprocess.run([cxx, "-g", "-o", str(exe), str(src)], check=True, capture_output=True)
     native = subprocess.run([str(exe)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     env = {**os.environ, "ALGOVERSE_OPEN": "0"}
     traced = subprocess.run(

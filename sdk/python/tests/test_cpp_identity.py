@@ -4,6 +4,8 @@ Re-creations of findings from an independent QA run; its programs were not avail
 """
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from algoverse.adapters.c import find_gdb
@@ -15,7 +17,7 @@ needs_cxx = pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs a 
 
 def _replay(events):
     """Objects, latest frame bindings and latest global bindings after the recording."""
-    objects: dict[int, object] = {}
+    objects: dict[int, Any] = {}
     bindings: dict[tuple, dict] = {}
     for e in events:
         if e["k"] == "obj.new":

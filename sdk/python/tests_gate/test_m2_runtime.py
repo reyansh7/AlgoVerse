@@ -75,7 +75,7 @@ def test_browser_is_requested_through_webbrowser_before_the_function_returns(mon
         return True
 
     monkeypatch.setattr(webbrowser, "open", fake_open)
-    state = {}
+    state: dict[str, float | bool] = {}
 
     @trace(live=True)
     def work(xs):
@@ -88,7 +88,7 @@ def test_browser_is_requested_through_webbrowser_before_the_function_returns(mon
         return xs
 
     try:
-        data = []
+        data: list[int] = []
         assert work(data) is data
         assert state["opened_before_return"] is True
         url, new, at = calls[0]

@@ -93,7 +93,8 @@ class EventLog:
     __slots__ = ("events", "t0", "closed", "_rare")
 
     def __init__(self) -> None:
-        self.events: list[dict[str, Any]] = []
+        # a hot line or branch may be held as a compact tuple; see ``expand``
+        self.events: list[dict[str, Any] | tuple[Any, ...]] = []
         self.t0 = time.perf_counter_ns()
         self.closed = False
         # gap and diag are the only kinds finish() asks for. Indexing them

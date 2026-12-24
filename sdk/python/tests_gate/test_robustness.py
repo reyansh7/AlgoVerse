@@ -33,7 +33,7 @@ def test_unseen_program_traces_and_returns_the_same_result():
     """A short program that is not in the corpus still traces correctly."""
 
     def majority(xs):
-        counts = {}
+        counts: dict[int, int] = {}
         best = None
         n = 0
         for x in xs:

@@ -111,8 +111,9 @@ def test_settrace_and_monitoring_emit_identical_ir(name, detail, tmp_path, monke
     path = tmp_path / f"prog_b_{name}.py"
     path.write_text(textwrap.dedent(PROGRAMS[name]), encoding="utf-8")
     spec = importlib.util.spec_from_file_location(f"prog_b_{name}", path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
     a = _run(mod, detail, "monitoring", monkeypatch)
     b = _run(mod, detail, "settrace", monkeypatch)
     for i, (x, y) in enumerate(zip(a, b)):
@@ -128,8 +129,9 @@ def test_both_backends_reconstruct_the_same_final_objects(name, tmp_path, monkey
     path = tmp_path / f"prog_c_{name}.py"
     path.write_text(textwrap.dedent(PROGRAMS[name]), encoding="utf-8")
     spec = importlib.util.spec_from_file_location(f"prog_c_{name}", path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
     out = []
     for backend in ("monitoring", "settrace"):
         ev = _run(mod, "lines", backend, monkeypatch)
@@ -176,8 +178,9 @@ def test_exception_events_raise_handled_reraise(backend, tmp_path, monkeypatch):
     path = tmp_path / "prog_exc.py"
     path.write_text(_EXC, encoding="utf-8")
     spec = importlib.util.spec_from_file_location("prog_exc", path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
     native = "settrace" if sys.version_info < (3, 12) else "monitoring"
     ev = _run(mod, "lines", "settrace" if backend == "settrace" else native, monkeypatch)
     ex = [(e["k"], e["exc"]["type"], e["p"], e["loc"]["l"]) for e in ev if e["k"].startswith("exc.")]
@@ -214,8 +217,9 @@ def test_settrace_backend_runs_no_user_code(tmp_path, monkeypatch):
     path = tmp_path / "prog_dunder_st.py"
     path.write_text(_DUNDER_PROBE, encoding="utf-8")
     spec = importlib.util.spec_from_file_location("prog_dunder_st", path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
     mod.f()
     plain = list(mod.CALLS)
     mod.CALLS.clear()
@@ -321,8 +325,9 @@ def test_user_code_on_other_threads_is_a_recorded_gap(backend, tmp_path, monkeyp
     path = tmp_path / "prog_thr.py"
     path.write_text(_THREADS, encoding="utf-8")
     spec = importlib.util.spec_from_file_location("prog_thr", path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    spec.loader.exec_module(mod)
     hook = threading.gettrace()
     assert trace(open=False)(mod.f)([]) == [0, 1, 4]
     assert threading.gettrace() is hook

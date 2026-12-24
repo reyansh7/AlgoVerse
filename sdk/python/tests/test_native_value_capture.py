@@ -10,8 +10,9 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
-import jsonschema
+import jsonschema  # type: ignore[import-untyped]  # types-jsonschema is not a dev dependency
 import pytest
 
 from algoverse.adapters import gdbmi
@@ -352,13 +353,14 @@ int main() {
 @needs_cxx
 def test_return_values_are_the_real_ones_or_reported_missing(tmp_path):
     events, _ = _record(tmp_path, "main.cpp", RETURNS)
+    got: dict[str, list[dict[str, Any] | None]]
     names, got = {}, {}
     for event in events:
         if event["k"] == "frame.enter":
             names[event["fr"]] = event["fn"]["name"]
         elif event["k"] == "frame.exit":
             got.setdefault(names[event["fr"]], []).append(event.get("v"))
-    want = {
+    want: dict[str, list[tuple[str, object]]] = {
         "scale": [("int", 7), ("float", 2.0)], "half": [("float", 1.5)], "two": [("float", 2.0)], "odd": [("bool", True)], "first": [("str", "h")],
         "sum": [("int", 3)], "keep": [("int", 5)], "guarded": [("int", 11)],
         "fib": [("int", v) for v in (1, 0, 1, 1, 2, 1, 0, 1, 3)],
@@ -448,6 +450,7 @@ def test_pointer_container_string_and_unwound_returns(tmp_path):
     validator = jsonschema.validators.validator_for(schema)(schema)
     assert [e for e in events if not validator.is_valid(e)] == []
     replay, _last = _replay(events)
+    exits: dict[str, list[tuple[str, Any]]]
     names, exits = {}, {}
     for event in events:
         if event["k"] == "frame.enter":
@@ -881,7 +884,12 @@ def test_a_stack_path_is_resolved_once_however_deep_the_recursion(monkeypatch, t
     source.write_text("int main() {}\n", encoding="utf-8")
     calls = []
     original = gdbmi.Path.resolve
-    monkeypatch.setattr(gdbmi.Path, "resolve", lambda self, *a, **k: calls.append(self) or original(self, *a, **k))
+
+    def resolve(self, *a, **k):
+        calls.append(self)
+        return original(self, *a, **k)
+
+    monkeypatch.setattr(gdbmi.Path, "resolve", resolve)
     gdbmi._norm_path.cache_clear()
     mine, theirs = {"fullname": str(source)}, {"fullname": str(tmp_path / "vector.tcc")}
     for _ in range(200):
@@ -922,6 +930,7 @@ def test_methods_named_like_library_ones_and_class_returns(tmp_path):
     """``empty`` also names std::vector::empty, and ``operator+`` returns an object."""
     events, _ = _record(tmp_path, "main.cpp", METHODS)
     replay, _ = _replay(events)
+    returned: dict[str, list[Any]]
     names, returned = {}, {}
     for event in events:
         if event["k"] == "frame.enter":

@@ -18,7 +18,7 @@ def _session(blobs: list[str]) -> tuple[GdbSession, _Pipe]:
     sess._token = 0
     sess.relayed = True  # the program's output is not under test here
     queue = list(blobs)
-    sess._wait_prompt = lambda timeout=8.0: queue.pop(0) if queue else ""
+    sess._wait_prompt = lambda timeout=8.0: queue.pop(0) if queue else ""  # type: ignore[method-assign, misc, assignment]  # stub replaces the method and takes only what these tests pass
     return sess, stdin
 
 

@@ -133,6 +133,7 @@ def _record(tmp_path, name: str, extra: list[str]):
     source = tmp_path / "t.cpp"
     source.write_text(PROGRAM)
     cxx = find_cxx()
+    assert cxx is not None
     exe = tmp_path / (name + (".exe" if os.name == "nt" else ""))
     env = dict(os.environ, PATH=os.path.dirname(cxx) + os.pathsep + os.environ.get("PATH", ""))
     subprocess.run([cxx, "-g", "-O0", "-std=c++17", *extra, "-o", str(exe), str(source),
@@ -140,7 +141,9 @@ def _record(tmp_path, name: str, extra: list[str]):
     out = tmp_path / (name + ".avtrace")
     empty = tmp_path / "in.txt"
     empty.write_text("")
-    code = trace_native(gdb=find_gdb(), binary=exe, source=source, argv=[], out=out, lang="cpp",
+    gdb = find_gdb()
+    assert gdb is not None
+    code = trace_native(gdb=gdb, binary=exe, source=source, argv=[], out=out, lang="cpp",
                         adapter="algoverse-cpp", runtime="test", catch_exceptions=True, std="c++17", stdin_path=empty)
     assert code == 0
     events = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]

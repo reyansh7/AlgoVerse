@@ -13,6 +13,7 @@ pytest.importorskip("jsonschema")
 if not BENCH.is_dir():
     pytest.skip("benchmark sources are not part of this checkout", allow_module_level=True)
 _spec = importlib.util.spec_from_file_location("unseen_run", BENCH / "run.py")
+assert _spec is not None and _spec.loader is not None
 bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench)
 
@@ -77,7 +78,9 @@ def test_java_without_main_says_what_to_do(tmp_path: Path) -> None:
 
     script = tmp_path / "Solution.java"
     script.write_text("class Solution {\n    public int add(int a, int b) { return a + b; }\n}\n", encoding="utf-8")
-    main, errors = compile_java(find_javac(), script, tmp_path / "out")
+    javac = find_javac()
+    assert javac is not None
+    main, errors = compile_java(javac, script, tmp_path / "out")
     assert main is None and "no main method" in errors[0]
 
 
