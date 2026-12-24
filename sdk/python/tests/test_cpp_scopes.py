@@ -337,3 +337,26 @@ def test_only_what_a_call_passes_is_taken_as_written_when_it_is_entered(tmp_path
     seen = _histories(_events_of(tmp_path, AFTER_THE_CALL))
     assert seen["y"] == [16, "del"], seen
     assert seen["late"] == [5], seen
+
+
+LAST_IN_BLOCK = """#include <cstdio>
+int main() {
+    int sum = 0;
+    for (int i = 0; i < 2; i++) {
+        sum += i;
+        int lastline = i + 100;
+    }
+    { int t = sum; sum = t + 8; }
+    printf("%d\\n", sum);
+}
+"""
+
+
+@needs_cxx
+def test_a_variable_that_no_stop_can_show_makes_the_recording_incomplete(tmp_path):
+    events = _events_of(tmp_path, LAST_IN_BLOCK)
+    gaps = [e for e in events if e["k"] == "gap"]
+    assert [g["detail"] for g in gaps] == [
+        "lastline is declared where its block ends at once (line 6); its values are not recorded"
+    ], gaps
+    assert events[-1]["complete"] is False

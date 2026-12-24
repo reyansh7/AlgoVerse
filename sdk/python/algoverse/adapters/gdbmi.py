@@ -2291,6 +2291,17 @@ def trace_native(
                         "lane": 0, "fr": fr_id, "loc": loc, "scope": "local", "name": key[1],
                     })
 
+        # (name, line declaring it) for each variable a stop was already past, and for each one a
+        # stop saw: what was passed and never seen is reported when the recording ends.
+        passed_unshown: set[tuple[str, int]] = set()
+        seen_declared: set[tuple[str, int]] = set()
+
+        def note_passed(ran_line: int, line: int, returning: bool) -> None:
+            assert scopes is not None
+            for made in scopes.declared_on(ran_line):
+                if declaration_of(made.name, line, returning) not in (ran_line, None):
+                    passed_unshown.add((made.name, ran_line))
+
         def rust_declared(name: str, line: int) -> bool:
             """False while every ``let`` of the name is at or below ``line``."""
             if not re.fullmatch(r"\w+", name):
@@ -4050,6 +4061,10 @@ def trace_native(
                                 made = declaration_of(name, line_now, returning)
                                 if made is not None:
                                     declared_at.setdefault((fr_id, name), made)
+                                    if made is not False:
+                                        seen_declared.add((name, made))
+                            if came_from is not None and came_from != line_now and not turn and not unwinding[0]:
+                                note_passed(came_from, line_now, returning)
                     if turn:
                         # An array the loop is still filling for the first time holds
                         # whatever was on the stack: it is read once the line is done.
@@ -4439,6 +4454,12 @@ def trace_native(
             log.add("gap", "observed", {
                 "lane": 0, "reason": "unsupported", "scope": "objects",
                 "detail": f"the local {name} ({type_text}) is not recorded",
+            })
+        for name, line in sorted(passed_unshown - seen_declared, key=lambda each: each[::-1]):
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "unsupported", "scope": "values",
+                "detail": f"{name} is declared where its block ends at once (line {line}); "
+                          "its values are not recorded",
             })
         global_names = {e["name"] for e in log.events if e["k"] == "var.set" and e.get("scope") == "global"}
         for name, type_text, _expr in user_globals:

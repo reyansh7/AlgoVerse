@@ -275,6 +275,13 @@ class Scopes:
         inside = [(low, number) for number, (low, high) in self._barriers.items() if low < line < high]
         return max(inside)[1] if inside else 0
 
+    def declared_on(self, line: int) -> list[Declaration]:
+        """What the statement ending on ``line`` declares into a block that goes on below it (no
+        loop or ``if`` headers, nothing inside a lambda written on the line)."""
+        barrier = self._barrier_at(line)
+        return [d for found in self._by_name.values() for d in found
+                if d.after == line < d.end and not d.header and d.barrier == barrier]
+
     def declared_lines(self, name: str, line: int) -> list[int]:
         """Every line declaring ``name`` in the function that holds ``line``."""
         low, high = next(((low, high) for low, high in self._functions if low <= line <= high), (1, 0))
