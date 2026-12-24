@@ -4,7 +4,7 @@
  * measured FPS is the real paint path, not interpolate alone.
  */
 // A relative path: the paint benchmark imports this file without the Vite alias.
-import { fitHeader, type Frame, type FrameMark, type Role, type Scene } from "../../packages/trace/src/ir1/engine/marks";
+import { CHIP_H, fitHeader, type Frame, type FrameMark, type Role, type Scene } from "../../packages/trace/src/ir1/engine/marks";
 
 /** Structural 2D context so this module typechecks without the DOM lib. */
 export interface Canvas2D {
@@ -111,7 +111,7 @@ export function paintFrame(
     g.strokeStyle = pal.line;
     g.lineWidth = 1;
     g.stroke();
-    if (pb.h <= 40) continue; // a chip names itself
+    if (pb.h <= CHIP_H) continue; // a chip names itself
     const head = fitHeader(pb.title, pb.note, pb.w);
     g.fillStyle = pal.muted; g.font = `600 12px ${pal.font}`; g.textAlign = "left";
     g.fillText(head.title.toUpperCase(), pb.x, pb.y - 12);

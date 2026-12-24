@@ -4,6 +4,8 @@
  * one program is drawn one way on one input and another way on the next. The source only narrows
  * what the run left open: a statement the run never reached counts for nothing.
  */
+import { executedLines } from "./followed";
+import { literal } from "./graph-evidence";
 import { endOfCall, namesEndCalls } from "./language";
 import { analysisLines } from "./stream";
 import type { IrEvent } from "./types";
@@ -16,7 +18,6 @@ export type EndUse = "stack" | "front stack" | "queue";
  */
 const MAX_LINE = 400, MAX_LINES = 5000, MAX_NAMES = 16, MAX_QUESTIONS = 64;
 
-const literal = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export class SourceUse {
   private read?: { lang: string; lines: string[]; ran: string[] }[];
@@ -26,8 +27,7 @@ export class SourceUse {
 
   private sources() {
     if (this.read) return this.read;
-    const at = new Set<string>();
-    for (const e of this.events) if (e.k !== "source" && e.loc) at.add(`${e.loc.f}:${e.loc.l}`);
+    const at = executedLines(this.events);
     const comment = /^\s*(?:#|\/\/)/;
     return (this.read = this.events.flatMap((e) => {
       if (e.k !== "source") return [];

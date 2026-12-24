@@ -4,12 +4,11 @@
  * same Frame from interpolate(); neither owns time or layout.
  */
 import { useEffect, useRef } from "react";
-import { fitHeader, type Frame, type FrameMark } from "@ir1/engine/marks";
+import { CHIP_H, fitHeader, type Frame, type FrameMark } from "@ir1/engine/marks";
 import { paintFrame, type PaintPalette } from "./paintFrame";
 
 export const SVG_MAX_MARKS = 2000;
 /** A panel this short is a chip. */
-const CHIP_H = 40;
 
 /** Frame the drawn marks, so a short string is not a speck inside an empty card. */
 function contentViewBox(frame: Frame, panels: Frame["panels"], marks: Frame["marks"], tight = false): string {

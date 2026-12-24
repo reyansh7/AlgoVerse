@@ -4,6 +4,7 @@
  * statement made an assignment or a call, so that numbers which happen to line up are not a step,
  * and a statement the run never reached counts for nothing.
  */
+import { literal } from "./graph-evidence";
 import { analysisLines } from "./stream";
 import { apply, emptyState, entryAt, frameOf, running, valueKey, type ObjState, type State } from "./replay";
 import type { IrEvent, Loc, Value } from "./types";
@@ -14,7 +15,6 @@ const MAX_TABLES = 16, MAX_COMPARED = 2_000_000;
 /** An entry of a table: where it is and what it holds, each as `valueKey` spells it. */
 export const pair = (at: string, value: string) => `${at}\0${value}`;
 
-const literal = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const anyOf = (names: readonly string[]) => `(?:${names.slice(0, MAX_NAMES).map(literal).join("|")})`;
 const reading = (names: readonly string[]) => String.raw`(?<![\w$])${anyOf(names)}\s*(?:\[|(?:\.|->)\s*(?:get|at)\s*\()`;
 const alone = (name: string) => String.raw`(?<![\w$.])${literal(name)}(?![\w$])`;
@@ -24,6 +24,13 @@ function entry(table: ObjState, key: Value): Value | undefined {
   if (table.kind === "dict") { const i = entryAt(table, key); return i < 0 ? undefined : table.entries[i][1]; }
   const i = key.t === "int" && "v" in key ? Number(key.v) : -1;
   return i >= 0 ? table.items[i] : undefined;
+}
+
+/** The statements a recording ran, as "file:line". */
+export function executedLines(events: readonly IrEvent[]): Set<string> {
+  const at = new Set<string>();
+  for (const e of events) if (e.k !== "source" && e.loc) at.add(`${e.loc.f}:${e.loc.l}`);
+  return at;
 }
 
 export class Followed {
@@ -40,13 +47,9 @@ export class Followed {
   private lines() {
     if (this.read) return this.read;
     const files = new Map<number, string[]>();
-    const at = new Set<string>();
-    for (const e of this.events) {
-      if (e.k === "source") { if (files.size < MAX_FILES) files.set(e.fid, analysisLines(e.text ?? "").slice(0, MAX_LINES)); }
-      else if (e.loc) at.add(`${e.loc.f}:${e.loc.l}`);
-    }
+    for (const e of this.events) if (e.k === "source" && files.size < MAX_FILES) files.set(e.fid, analysisLines(e.text ?? "").slice(0, MAX_LINES));
     const text = new Map<string, string>();
-    for (const key of at) {
+    for (const key of executedLines(this.events)) {
       const [f, l] = key.split(":").map(Number);
       const line = files.get(f)?.[l - 1]?.slice(0, MAX_LINE);
       if (line !== undefined && !/^\s*(?:#|\/\/)/.test(line)) text.set(key, line);
@@ -120,7 +123,7 @@ export class Followed {
     };
     const field = (owner: Value | undefined, name: string) => {
       const o = owner?.t === "ref" ? state.objects.get(owner.oid) : undefined;
-      const found = o?.kind === "object" ? o.entries.find(([k]) => k.t === "str" && k.v === name)?.[1] : undefined;
+      const found = o?.kind === "object" ? o.entries[entryAt(o, `s:${name}`)]?.[1] : undefined;
       return found?.t === "ref" ? found.oid : undefined;
     };
     return names.slice(0, MAX_NAMES).some((name) => {

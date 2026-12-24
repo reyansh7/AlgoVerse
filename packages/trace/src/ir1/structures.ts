@@ -68,7 +68,7 @@ function containerName(s: State, targets: OpTarget[], oid: number): string | und
     const key = t.path?.[0];
     const owner = s.objects.get(t.oid);
     if (owner?.kind !== "object" || !key || typeof key !== "object" || key.t !== "str") continue;
-    const held = owner.entries.find(([k]) => k.t === "str" && k.v === key.v)?.[1];
+    const held = owner.entries[entryAt(owner, key)]?.[1];
     if (held?.t === "ref" && held.oid === oid) return `${ownerName(s, t.oid, owner)}.${key.v}`;
   }
   return undefined;

@@ -14,7 +14,7 @@ const END = String.raw`(?:\.(?:first|to|node)\b|\[0\])`;
 const PUSH = "append|add|push|push_back|emplace_back|emplace|offer|appendleft|addLast|addFirst";
 const TAKE = "pop|popleft|poll|remove|removeFirst|removeLast|front|back|top|peek|peekFirst|peekLast|getFirst|getLast|pop_front|pop_back";
 
-const literal = (text: string) => text.replace(/[.[\]()*+?^$\\|{}]/g, "\\$&");
+export const literal = (text: string) => text.replace(/[.[\]()*+?^$\\|{}]/g, "\\$&");
 
 // A recording can be handed to anyone: its names are text, never pattern, and its source cannot make
 // these searches run long. What is left out is evidence not found, so nothing is drawn on its account.

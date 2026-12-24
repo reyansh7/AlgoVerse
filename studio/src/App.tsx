@@ -908,7 +908,6 @@ function prettyName(n: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** One pin per distinct name: the calls of a recursive function each make a panel of the same name. */
 /** Frame rate and renderer are for whoever works on the Studio: `?perf` or `?renderer=` shows them. */
 const DIAGNOSTICS = typeof location !== "undefined" && /[?&](perf|renderer)\b/.test(location.search);
 

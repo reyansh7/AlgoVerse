@@ -71,6 +71,9 @@ const brief = (note: string) => {
   return some ? `${some[1]}/${some[2]} shown` : note;
 };
 
+/** A panel no taller than this is a chip: its one mark says what it is. */
+export const CHIP_H = 40;
+
 /**
  * A panel's title and note share the line above it. Both are kept as written
  * when they fit; otherwise the note is shortened, then the title, so that

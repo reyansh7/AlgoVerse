@@ -281,6 +281,12 @@ function shownText(ctx: Ctx): string {
   }
   return "";
 }
+/** The entry that stands earliest in `o` among those that any of `keys` names. */
+function firstEntry(o: ObjState, keys: string[]): [Value, Value] | undefined {
+  const found = keys.map((key) => entryAt(o, key)).filter((i) => i >= 0);
+  return found.length ? o.entries[Math.min(...found)] : undefined;
+}
+
 function subscript(ctx: Ctx, a: EV | null, k: EV | null): EV | null {
   if (!a || !k) return null;
   if (a.kind === "str" && k.kind === "num" && Number.isInteger(k.v)) {
@@ -297,12 +303,7 @@ function subscript(ctx: Ctx, a: EV | null, k: EV | null): EV | null {
   if (!o || o.trunc) return null;
   if (o.kind === "dict") {
     const kk = k.kind === "num" ? [`i:${k.v}`, `f:${k.v}`] : k.kind === "str" ? [`s:${k.v}`] : k.kind === "ref" ? [`r:${k.oid}`] : [];
-    let pos = -1;
-    for (const key of kk) {
-      const i = entryAt(o, key);
-      if (i >= 0 && (pos < 0 || i < pos)) pos = i;
-    }
-    const en = o.entries[pos];
+    const en = firstEntry(o, kk);
     if (!en) return null;
     ctx.reads.push({ oid: o.oid, path: [en[0]] });
     return toEV(en[1]);
@@ -321,12 +322,7 @@ function attribute(ctx: Ctx, a: EV | null, name: string): EV | null {
   if (!o || o.kind !== "object") return null;
   // Python name mangling: `__x` inside a class body is stored as `_<Class>__x`
   const stored = name.startsWith("__") && !name.endsWith("__") ? [name, `_${o.type.name.replace(/^_+/, "")}${name}`] : [name];
-  let pos = -1;
-  for (const key of stored) {
-    const i = entryAt(o, `s:${key}`);
-    if (i >= 0 && (pos < 0 || i < pos)) pos = i;
-  }
-  const en = o.entries[pos];
+  const en = firstEntry(o, stored.map((key) => `s:${key}`));
   if (!en) return null;
   ctx.reads.push({ oid: o.oid, path: [en[0]] });
   return toEV(en[1]);
@@ -2109,7 +2105,6 @@ function classify(
   return { structures: structures.filter((s) => !s.oids.some((oid) => objs.get(oid)?.trunc)), ops };
 }
 
-/** Neighbour id, or the two numbers of a recorded pair. Not a name lookup. */
 /**
  * The lines that ran, and the body of each loop among them that was never entered. A loop over an empty
  * row runs its header only, and what the program does with a neighbour does not depend on whether this
@@ -2155,6 +2150,7 @@ function mutualLinks(o: ObjState, nbrs: string[][]): boolean {
   return other;
 }
 
+/** Neighbour id, or the two numbers of a recorded pair. Not a name lookup. */
 function pairEnds(v: Value, objs: Map<number, ObjState>): number[] | null {
   if (v.t === "int") { const n = num(v); return n === null ? null : [n]; }
   if (v.t === "str") {

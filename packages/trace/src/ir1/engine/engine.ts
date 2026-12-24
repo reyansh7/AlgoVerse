@@ -31,7 +31,7 @@ function scalarShown(v: Value): string {
   return "";
 }
 import { listName, choosePanels, describe, streamHasString } from "../structures";
-import { isActiveRole, type Mark, type PanelBox, type Primitive, type Role, type Scene } from "./marks";
+import { CHIP_H, isActiveRole, type Mark, type PanelBox, type Primitive, type Role, type Scene } from "./marks";
 import { ScopeTracker, type Scope } from "./scope";
 import type { IndexTree } from "../index-tree";
 import { absorb, finishNote, snapLive, type LiveBind, type PendingChange, type StepNote, type StepRead } from "./note";
@@ -53,9 +53,9 @@ function reached(state: State, frame: FrameState, path: readonly string[]): numb
   return v && refOid(v);
 }
 
-/** A field that names itself the way back. */
 /** Height of a call stack with no frames left in it: enough to be a panel, not a chip. */
 const EMPTY_STACK_H = 56;
+/** A field that names itself the way back. */
 const BACK_LINK = /^_*(?:prev|prv|previous|pre|prior|before|pprev|back|backward)(?:_?(?:node|link|ptr))?_*$/i;
 
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; grid?: [number, number]; heat?: number; writes?: number; links?: boolean; twoWay?: boolean; tree?: IndexTree }
@@ -414,6 +414,8 @@ export class Engine {
     if (opts.callStack ?? rec.structures.some((s) => s.kind === "call_tree")) this.panels.push({ id: "callstack", kind: "callstack", oids: [], title: TITLE.callstack });
   }
 
+  private followed?: Followed;
+
   /**
    * Lists whose entries are positions in the same list, and which the program follows:
    * a variable that is repeatedly set to the entry at its own previous value (x = a[x]),
@@ -421,8 +423,6 @@ export class Engine {
    * counts only on a statement that ran and reads this list there. A list of positions that is only written, or never followed (the columns
    * of a board), stays a list.
    */
-  private followed?: Followed;
-
   private referenceLists(): number[] {
     const candidates = this.panels.filter((p) => p.kind === "array" && p.oids.length === 1).map((p) => p.oids[0]);
     if (!candidates.length) return [];
@@ -447,7 +447,8 @@ export class Engine {
         const stat = per.get(e.name) ?? per.set(e.name, { hops: 0, sets: 0 }).get(e.name)!;
         stat.sets++;
         if (before < 0) continue;
-        const list = this.replay.seek(e.seq).objects.get(oid);
+        const state = this.replay.seek(e.seq);
+        const list = state.objects.get(oid);
         looked++;
         if (!list || list.items.length < 3 || list.items.length > CAP_NODES) continue; // bound the work before reading items
         const n = list.items.length;
@@ -456,7 +457,7 @@ export class Engine {
         if (ints.some((x, k) => x === k)) selfNamed = true;
         // Lining up is not enough: the statement that ran has to be one that reads this list there.
         const read = before < n && ints[before] === now ? this.followed.stepsBy(e.name, e.loc, tables) : "";
-        if (read && this.followed.holds(this.replay.seek(e.seq), e.fr, tables, read, oid)) stat.hops++;
+        if (read && this.followed.holds(state, e.fr, tables, read, oid)) stat.hops++;
       }
       // Every step counted was taken by value and by a statement that ran, so one is enough:
       // asking for more would draw one program as links on a long input and not on a short one.
@@ -2153,7 +2154,7 @@ export class Engine {
       const caption = raw ? Object.entries(running(state)?.locals ?? {}).find(([, v]) => refOid(v) === p.oids[0] && v.t === "ref")?.[0] : p.caption;
       const title = caption ? `${p.title} · ${caption}` : p.title;
       const drawnTitle = drawnKind === "array" && p.kind === "heap" ? "List" : title;
-      if (box.h <= 40) {
+      if (box.h <= CHIP_H) {
         const o = oid !== undefined ? state.objects.get(oid) : undefined;
         const n = o ? (p.kind === "map" ? o.entries.length : o.items.length) : 0;
         marks.push({ id: `chip:${p.id}`, kind: "rect", panel: p.id, x: box.x, y: box.y, w: box.w, h: box.h, label: chipLabel(drawnTitle, n, box.w), role: "muted", fs: 13, anchor: "start" });
