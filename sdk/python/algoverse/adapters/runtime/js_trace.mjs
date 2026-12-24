@@ -877,11 +877,22 @@ async function main() {
         // still run user code: stop on every line of it from here on.
         if (!armed) {
           armed = true;
+          let refused = 0;
           for (const [scriptId, meta] of scripts) {
             if (!isUserFrame({ location: { scriptId }, url: meta.url })) continue;
             for (let line = 0; line <= meta.endLine; line++) {
-              await cdp.send("Debugger.setBreakpoint", { location: { scriptId, lineNumber: line } }).catch(() => {});
+              await cdp.send("Debugger.setBreakpoint", { location: { scriptId, lineNumber: line } }).catch((error) => {
+                // A blank or comment line has no place of its own, or one that is already set.
+                if (!/already exists|Could not resolve/.test(String(error?.message ?? error))) refused++;
+              });
             }
+          }
+          if (refused) {
+            log.add("gap", "observed", {
+              reason: "unsupported", from_seq: log.events.length ? log.events[log.events.length - 1].seq : 0,
+              dropped_events: 0, scope: "events",
+              detail: "callbacks run after the script returned may not be recorded line by line",
+            });
           }
         }
         await cdp.send("Debugger.resume");
