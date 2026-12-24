@@ -44,3 +44,28 @@ test("vertices without an edge are packed in rows of their own, not strung out a
   for (const k of alone) assert.ok(pos.get(k)!.y > lowestConnected, `spare vertex ${k} sits among the linked ones`);
   assert.equal(new Set([...pos.values()].map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`)).size, keys.length, "no two vertices share a place");
 });
+
+test("a weight label is not put where another edge's line runs through it, and is painted over the lines", () => {
+  // Two edges crossing at their middles: the usual place of each label is on the other's line.
+  const g: GraphLayout = {
+    keys: ["a", "b", "c", "d"], labels: new Map(["a", "b", "c", "d"].map((k) => [k, k])),
+    pos: new Map([["a", { x: 0, y: 1 }], ["b", { x: 2, y: 1 }], ["c", { x: 1, y: 0 }], ["d", { x: 1, y: 2 }]]),
+    edges: [["a", "b", "7"], ["c", "d", "9"]], directed: false,
+  };
+  const marks = layoutGraph(ctx, 1, g, new Map(), box);
+  const lines = marks.filter((m) => m.kind === "edge");
+  const labels = marks.filter((m) => m.id.startsWith("gw:"));
+  assert.equal(labels.length, 2);
+  for (const l of labels) {
+    const half = extent(l.label!, l.fs!) / 2;
+    for (const e of lines) {
+      // Points along the line, a pixel or less apart.
+      const n = Math.ceil(Math.hypot(e.x2! - e.x, e.y2! - e.y));
+      const through = Array.from({ length: n + 1 }, (_, i) => ({ x: e.x + ((e.x2! - e.x) * i) / n, y: e.y + ((e.y2! - e.y) * i) / n }))
+        .some((p) => Math.abs(p.x - l.x) < half && Math.abs(p.y - l.y) < l.fs! / 2);
+      assert.ok(!through, `${l.label} has ${e.id} running through it`);
+    }
+  }
+  const lastLine = Math.max(...lines.map((e) => marks.indexOf(e)));
+  for (const l of labels) assert.ok(marks.indexOf(l) > lastLine, `${l.label} is painted under a line`);
+});

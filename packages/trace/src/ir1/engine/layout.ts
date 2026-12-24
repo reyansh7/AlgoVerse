@@ -1227,31 +1227,40 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   };
   // Weight labels never sit over a vertex or over each other: each takes the first spot along its edge,
   // then on the other side of it, that is free; a graph too dense for any spot keeps the least crowded one.
+  // Among the free spots beside its edge, it takes one that no line runs through.
   type Spot = { x0: number; y0: number; x1: number; y1: number; wt?: number };
   const taken: Spot[] = g.keys.slice(0, 200).filter((k) => g.pos.has(k)).map((k) => {
     const c = xy(k);
     return { x0: c.x - r, y0: c.y - r, x1: c.x + r, y1: c.y + r + (order?.get(k) ? 18 : 0), wt: 8 }; // a vertex is worse to cover than a label
   });
   const crowd = (q: Spot) => taken.reduce((sum, t) => sum + (t.wt ?? 1) * Math.max(0, Math.min(q.x1, t.x1) - Math.max(q.x0, t.x0)) * Math.max(0, Math.min(q.y1, t.y1) - Math.max(q.y0, t.y0)), 0);
+  let lines: Mark[] | undefined;
+  const struck = (q: Spot) => {
+    lines ??= out.length > 400 ? [] : out.filter((m) => m.kind === "edge"); // every edge is pushed before the first label
+    return lines.reduce((sum, e) => sum + lengthInside(e, q), 0);
+  };
   const settle = (spots: { x: number; y: number }[], text: string, fs: number): { x: number; y: number } => {
     const hw = (text.length * fs * 0.6 + 4) / 2;
     // A label is text, not a point: every spot it may take keeps the whole of it inside the panel.
     const inside = (s: { x: number; y: number }) => ({ x: Math.min(Math.max(s.x, box.x + hw), box.x + box.w - hw), y: Math.min(Math.max(s.y, box.y + fs), box.y + box.h - 3) });
     // A graph with this many marks is too dense for a search that grows with them: first spot, no scan.
     if (taken.length > 160) return inside(spots[0]);
-    let best = inside(spots[0]), least = Infinity, held: Spot = { x0: 0, y0: 0, x1: 0, y1: 0 };
-    const tryAt = (raw: { x: number; y: number }) => {
+    let best = inside(spots[0]), least = Infinity, fewest = Infinity, held: Spot = { x0: 0, y0: 0, x1: 0, y1: 0 };
+    // ``far`` spots are too far from their edge to be taken only for being clear of lines.
+    const tryAt = (raw: { x: number; y: number }, far = false) => {
       const s = inside(raw);
       const q = { x0: s.x - hw, y0: s.y - fs, x1: s.x + hw, y1: s.y + 3 };
       const c = crowd(q);
-      if (c < least) { least = c; best = s; held = q; }
-      return c === 0;
+      if (c > least) return false;
+      const through = far ? Infinity : struck(q);
+      if (c < least || through < fewest) { least = c; fewest = through; best = s; held = q; }
+      return c === 0 && through === 0;
     };
-    if (!spots.some(tryAt)) {
+    if (!spots.some((spot, i) => tryAt(spot, i >= NEAR_SPOTS)) && least > 0) {
       // Nothing free beside the edge itself (it runs along the panel's side): the nearest free place around it.
       const at = spots[0];
       for (let d = 14; d <= 98 && least > 0; d += 12) {
-        for (let a = 0; a < 16 && least > 0; a++) tryAt({ x: at.x + d * Math.cos((a * Math.PI) / 8), y: at.y + d * Math.sin((a * Math.PI) / 8) });
+        for (let a = 0; a < 16 && least > 0; a++) tryAt({ x: at.x + d * Math.cos((a * Math.PI) / 8), y: at.y + d * Math.sin((a * Math.PI) / 8) }, true);
       }
     }
     taken.push(held);
@@ -1264,8 +1273,7 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     const room = Math.max(3, Math.floor((box.w - 8) / (fs * 0.6)));
     const label = whole.length <= room ? whole : `${whole.slice(0, room - 1)}…`;
     const mark: Mark = { id, kind: "text", panel: ctx.panel, x: spots[0].x, y: spots[0].y, w: 0, h: 0, label, role: "index", fs, anchor: "middle" };
-    out.push(mark);
-    waiting.push({ mark, spots });
+    waiting.push({ mark, spots }); // added after the last edge, so that no line is painted over it
   };
   for (const [a, b, w] of g.edges) {
     if (!g.pos.has(a) || !g.pos.has(b)) continue;
@@ -1314,6 +1322,7 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
     mark.x = at.x;
     mark.y = at.y;
   }
+  out.push(...waiting.map(({ mark }) => mark));
   for (const k of g.keys.slice(0, 200)) {
     const c = xy(k);
     out.push({ id: `g:${oid}:${k}`, kind: "circle", panel: ctx.panel, x: c.x - r, y: c.y - r, w: 2 * r, h: 2 * r, label: g.labels.get(k), role: roles.get(k) ?? "idle", fs: Math.max(Math.min(10, r), Math.min(16, r * 0.7)) });
@@ -1322,6 +1331,20 @@ export function layoutGraph(ctx: Ctx, oid: number, g: GraphLayout, roles: Map<st
   }
   void n;
   return out;
+}
+
+/** The spots up to this index stand within 24px of their edge (two offsets, seven places, two sides). */
+const NEAR_SPOTS = 28;
+
+/** How much of an edge's line runs inside a box. */
+function lengthInside(e: Mark, b: { x0: number; y0: number; x1: number; y1: number }): number {
+  const dx = e.x2! - e.x, dy = e.y2! - e.y;
+  let lo = 0, hi = 1;
+  for (const [p, q] of [[-dx, e.x - b.x0], [dx, b.x1 - e.x], [-dy, e.y - b.y0], [dy, b.y1 - e.y]]) {
+    if (p === 0) { if (q < 0) return 0; continue; }
+    if (p < 0) lo = Math.max(lo, q / p); else hi = Math.min(hi, q / p);
+  }
+  return hi > lo ? (hi - lo) * Math.hypot(dx, dy) : 0;
 }
 
 // ------------------------------------------------------------------ call stack

@@ -541,6 +541,8 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .engine-stage .m-head.hl { fill: var(--node-path); }
 .engine-stage text.m { fill: var(--text); font-family: var(--mono); font-weight: 500; }
 .engine-stage text.m.r-muted, .engine-stage text.m.r-index { fill: var(--faint); }
+/* An edge's weight stays readable where no place clear of the lines was left for it. */
+.engine-stage text.m[data-id^="gw:"] { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
 /* Slots outside the range still being searched stay readable but recede. */
 .engine-stage g.m.r-muted { opacity: 0.38; }
 .engine-stage text.m.r-current { fill: var(--active); font-weight: 600; }
