@@ -104,7 +104,7 @@ def declarators(statement: str) -> list[tuple[str, bool]]:
         while at < len(text):  # to the comma that starts the next declarator
             ch = text[at]
             depth += 1 if ch in "([{" else -1 if ch in ")]}" else 0
-            if ch == "<" and re.search(r"[A-Za-z_]\s*$", text[:at]):
+            if ch == "<" and re.search(r"[A-Za-z_]\s*$", text[:at]) and not text.startswith("<<", at):
                 at = max(_skip_angles(text, at), at + 1)
                 continue
             if not depth and ch == "=":

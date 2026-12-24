@@ -272,6 +272,12 @@ class ObjectGraph:
         self._lost: set[tuple] = set()  # containers reached by pointer whose latest read failed
         self._aliases: dict[str, str | None] = {}
         self._parts: dict[tuple[str, str], str] = {}  # (pair type, member) -> the member's type
+        # Objects whose constructor is running: frame -> (address, members a finished line assigned),
+        # and what each member held when the object was first seen there.
+        self._building: dict[int, tuple[int, set[str]]] = {}
+        self.births = 0  # constructors seen starting, in order
+        self._born: dict[int, int] = {}  # address -> which birth was the last one there
+        self._first: dict[tuple[str, int], dict[str, str]] = {}
 
     def members(self, type_name: str) -> list[tuple[str, str, int, tuple[int, ...]]] | None:
         """Data members, inherited ones included. None for the C library's own types:
@@ -332,17 +338,32 @@ class ObjectGraph:
     def _spelled(self, type_name: str) -> str:
         return f"struct {type_name}" if type_name in self._tags else type_name
 
-    def block(self, address: int, size: int) -> None:
-        """A block was allocated here: what was seen inside it before is gone."""
+    def block(self, address: int, size: int, since: int | None = None) -> None:
+        """A block was allocated here: what was seen inside it before is gone.
+
+        ``since`` is :attr:`births` as it was before the allocating line ran. An object whose
+        constructor started here after that is the one this block was made for.
+        """
         end = address + size
         for start in [s for s, n in self._blocks.items() if s < end and s + n > address]:
             del self._blocks[start]
         self._blocks[address] = size
+        self._freed = {a for a in self._freed if not address <= a < end}
+        if since is None or self._born.get(address, 0) <= since:
+            self._clear(address, end)
+
+    def _clear(self, address: int, end: int) -> None:
+        """Forget what was recorded between these addresses: something else lives there now."""
         for key in [k for k in self._objects if address <= k[1] < end]:
             self._drop(key)
         self._drop_heap(lambda at: address <= at < end)
         self._forget_range(address, end)
-        self._freed = {a for a in self._freed if not address <= a < end}
+
+    def alive(self, address: int) -> bool:
+        """Whether something recorded here starts at ``address`` and has not been released."""
+        if address in self._freed:
+            return False
+        return any(k[1] == address for k in self._objects) or ("heap", address) in [k[:2] for k in self._containers]
 
     def holds_objects(self) -> bool:
         return bool(self._objects)
@@ -619,6 +640,8 @@ class ObjectGraph:
                     pending += inner.items()
             for name, member_type, stars, dims in self.members(type_name) or []:
                 member = printed.get(name)
+                if name not in known and self._not_yet_set((type_name, address), name, printed):
+                    continue
                 base = member_type.removeprefix("struct ").removeprefix("class ")
                 missing = f"the member {name} of {type_name} is not recorded"
                 if stars < 0 and (base == "function pointer" or is_handle(base)):
@@ -732,8 +755,42 @@ class ObjectGraph:
         self._pointed.pop((fr, name), None)
         return self._bound.pop((fr, name), None) is not None
 
+    def constructing(self, fr: int, address: int, assigned: set[str]) -> None:
+        """Frame ``fr`` is the constructor of the object at ``address``."""
+        if fr not in self._building and all(at != address for at, _ in self._building.values()):
+            # An object begins here (a base or first member being built inside one does not):
+            # anything recorded at this address before belongs to an earlier occupant.
+            self.births += 1
+            self._born[address] = self.births
+            size = self._evaluate("sizeof(*this)")
+            self._clear(address, address + (int(size) if size and size.isdigit() else 1))
+        self._building[fr] = (address, self._building.get(fr, (address, set()))[1] | assigned)
+
+    def _not_yet_set(self, key: tuple[str, int], name: str, printed: dict[str, str]) -> bool:
+        """Whether ``name`` still holds what was there before its constructor ran.
+
+        Until the constructor sets a member its memory is not a value of the program, and a
+        pointer there leads to nothing. It counts as set once it changes, or a finished line
+        of the constructor assigned it, or the constructor has returned.
+        """
+        running = [assigned for address, assigned in self._building.values() if address == key[1]]
+        if not running:
+            return False
+        first = self._first.setdefault(key, dict(printed))
+        return printed.get(name) == first.get(name) and not any(name in assigned for assigned in running)
+
     def retire(self, fr: int) -> None:
         """A frame has ended: what it held by value is gone, and its address is free."""
+        built = self._building.pop(fr, None)
+        if built is not None:
+            # A base class or a first member is built at the same address: the outer constructor
+            # is still running there, and keeps both what was first seen and what this one set.
+            outer = [assigned for address, assigned in self._building.values() if address == built[0]]
+            for assigned in outer:
+                assigned.update(built[1])
+            if not outer:
+                for key in [k for k in self._first if k[1] == built[0]]:
+                    del self._first[key]
         for (_, start), size in self._held.pop(fr, {}).items():
             for key in [k for k in self._objects if start <= k[1] < start + size]:
                 self._drop(key)

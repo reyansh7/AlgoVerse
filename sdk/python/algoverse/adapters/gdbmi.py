@@ -32,7 +32,7 @@ from .cxx_callables import find_callables, lambda_name
 from .cxx_direct import VectorReads
 from .cxx_loops import _QUOTED_OR_COMMENT, _code, backward_jumps, inner_names, line_ranges, loop_lines, through_loop
 from .cxx_objects import ObjectGraph, Places
-from .cxx_scopes import Declaration, Scopes
+from .cxx_scopes import Declaration, Scopes, declarators
 from .cxx_values import (CUT_TEXT, NOT_TEXT, TypeBook, array_type, array_values, bare_type, is_handle, literal_bytes,
                          scalar_value, template_parts, typed_items, utf8_text)
 from .processes import kill_tree, spawn
@@ -262,7 +262,8 @@ def unset_on_arrival(line: str, from_above: bool) -> set[str]:
     code = line.split("//", 1)[0]
     declared = _LINE_DECLARES.match(code)
     if declared:
-        return {declared[1], *names_written(code)}
+        # Only what is declared: a name the line reads or assigns again keeps the value it has.
+        return {declared[1], *(name for statement in code.split(";") for name, _ in declarators(statement.strip()))}
     loop = _FOR_DECLARES.search(code)
     if re.match(r"\s*for\b", code):  # a binding in a loop header exists once the loop is entered
         return ({loop[1]} if loop else set()) | bound_names(code) if from_above else set()
@@ -916,6 +917,64 @@ def body_start(src_lines: list[str], line: int) -> int:
     return next((at for at in reversed(opened) if at is not None), line)
 
 
+_INITIALISER = re.compile(r"(?:(?<!:):(?!:)|,|^)\s*([A-Za-z_]\w*)\s*[({]")
+
+
+def member_initialisers(line: str) -> set[str]:
+    """Members a line of a constructor's initialiser list sets: ``: size(0), head{nullptr}``."""
+    code = _code(line).strip()
+    return set() if code.endswith(";") else set(_INITIALISER.findall(code))
+
+
+_CLASS_HEAD = re.compile(r"\b(?:struct|class)\s+([A-Za-z_]\w*)\s*(?:final\s*)?(?::[^{};()]*)?\{")
+_INIT_ITEM = re.compile(r"\s*[\w:]+(?:\s*<[^<>;{}]*>)?\s*(?=[({])")
+
+
+def _past_bracket(code: str, i: int) -> int:
+    """The index after the bracket that closes the one at ``i``."""
+    depth = 0
+    for j in range(i, len(code)):
+        depth += 1 if code[j] in "([{" else -1 if code[j] in ")]}" else 0
+        if depth == 0:
+            return j + 1
+    return len(code)
+
+
+def constructors_with_code(src_lines: list[str], user_fns: set[str]) -> set[str]:
+    """Classes written here whose constructor does more than store its arguments: it has a body,
+    or its initialiser list calls a function of the program."""
+    code = "\n".join(_code(line) for line in src_lines)
+    found: set[str] = set()
+    for name in set(_CLASS_HEAD.findall(code)):
+        for hit in re.finditer(rf"(?<![\w~]){name}\s*\(", code):
+            i = _past_bracket(code, hit.end() - 1)
+            qualifier = re.compile(r"\s*(?:noexcept\b(?:\s*\([^()]*\))?)?\s*").match(code, i)
+            i = qualifier.end() if qualifier else i
+            listed = ""
+            if code.startswith(":", i):
+                i += 1
+                while item := _INIT_ITEM.match(code, i):
+                    end = _past_bracket(code, item.end())
+                    listed += code[item.end():end]
+                    i = len(code) - len(code[end:].lstrip())
+                    if not code.startswith(",", i):
+                        break
+                    i += 1
+            if not code.startswith("{", i):
+                continue
+            if not code[i + 1:].lstrip().startswith("}") or user_fns.intersection(re.findall(r"([A-Za-z_]\w*)\s*\(", listed)):
+                found.add(name)
+    return found
+
+
+def is_constructor(func: str) -> bool:
+    """``Box::Box`` or ``ns::Tree<int>::Tree``: the member function named after its class."""
+    while (plain := re.sub(r"<[^<>]*>", "", func)) != func:
+        func = plain
+    parts = func.split("::")
+    return len(parts) > 1 and parts[-1] == parts[-2]
+
+
 def detour_to_end(src_lines: list[str], func: str, prev: int | None, line: int) -> bool:
     """True when a stop on ``func``'s closing brace cannot be the end of it.
 
@@ -1166,7 +1225,14 @@ def _fn_stem(func: str | None) -> str:
     return name or "<unknown>"
 
 
+# What GCC writes itself to build a file's globals. It claims the user's file, at lines that did
+# not run, but no line of the program calls it.
+_STARTUP_FUNCTION = re.compile(r"_GLOBAL__sub_I|_*static_initialization_and_destruction")
+
+
 def is_user_frame(frame: dict[str, Any], user_files: set[str]) -> bool:
+    if _STARTUP_FUNCTION.match(str(frame.get("func") or "")):
+        return False
     full = frame.get("fullname") or frame.get("file") or ""
     return bool(full) and _norm_path(full) in {_norm_path(u) for u in user_files}
 
@@ -1662,6 +1728,57 @@ def _breakpoint_answer(recs: list[dict[str, Any]]) -> str:
     return (last_error(recs) or "no reply")[:160]
 
 
+# A line holding this many statements is a program packed together, not a line or two of setup.
+DENSE_LINE = 8
+
+
+def statements_on(line: str) -> int:
+    """How many statements end on ``line``: the semicolons outside brackets, strings and comments."""
+    depth = count = 0
+    for char in _code(line):
+        depth += 1 if char in "([" else -1 if char in ")]" else 0
+        count += char == ";" and depth <= 0
+    return count
+
+
+_GROWS_OR_SHRINKS = re.compile(
+    r"(?<![\w.>])([A-Za-z_]\w*)\s*\.\s*(?:push|pop|push_back|pop_back|push_front|pop_front|emplace|emplace_back|insert|erase)\s*\(")
+
+
+def rewritten_on(line: str) -> str | None:
+    """A variable or container that two statements of ``line`` both change: what it held in between
+    is never seen. A member or element is left out, since the next one may belong to another object."""
+    code = _code(line)
+    depth = start = 0
+    changed: set[str] = set()
+    for i, char in enumerate(code):
+        depth += 1 if char in "([" else -1 if char in ")]" else 0
+        if char != ";" or depth > 0:
+            continue
+        statement, start = code[start:i].strip(" \t{}"), i + 1
+        if re.match(r"(?:else|case|default)\b", statement):
+            continue  # an alternative to the statement before, not a step after it
+        here = {name for name in names_written(statement) if re.search(rf"(?<![\w.>]){name}\b", statement)}
+        here.update(_GROWS_OR_SHRINKS.findall(statement))
+        if both := sorted(changed & here):
+            return both[0]
+        changed |= here
+    return None
+
+
+def packed_lines(src_lines: list[str], stepped: set[int]) -> list[str]:
+    """What to say about the lines the run stepped on that hold more than one step can show."""
+    said = []
+    for number in sorted(stepped):
+        line = src_lines[number - 1] if 1 <= number <= len(src_lines) else ""
+        held, twice = statements_on(line), rewritten_on(line)
+        if held >= DENSE_LINE or twice:
+            why = f"holds {held} statements" if held >= DENSE_LINE else f"changes {twice} more than once"
+            said.append(f"line {number} {why}; it is recorded as one step, so what "
+                        "the program held in between is not shown")
+    return said
+
+
 def session_result(outcome: str, exit_code: int, events: list[dict[str, Any]]) -> tuple[str, bool]:
     """A debugger error is not a successful recording.
 
@@ -1924,6 +2041,9 @@ def trace_native(
     # A destructor runs on a line that names no call, so every line is stepped
     # into and a return is never finished over.
     cxx_destructors = lang == "cpp" and re.search(r"~\w+\s*\(\s*\)[^;{=]*\{", src_text) is not None
+    # So does a constructor (``new Node``, ``Node n{1}``, ``Node all[3]``): one with code of its own
+    # has every line stepped too.
+    built_by = constructors_with_code(src_lines, user_fns) if lang == "cpp" else set()
     rust_ends = rust_fn_end_lines(src_text) if lang == "rust" else {}
     callables = find_callables(src_text) if lang == "cpp" else []
     global _CAPTURE
@@ -2026,11 +2146,15 @@ def trace_native(
                     entry_breakpoints.add(str(bkpt["number"]))
 
         # Every entry breakpoint is independent of the others, so they are sent
-        # in one write, in this order: callable lines, function entries, program entry.
+        # in one write, in this order: callable lines, function entries, constructors, program entry.
+        # A constructor with code is run by lines that do not name it (``emplace_back``,
+        # ``make_unique``, ``return k;``), so only a breakpoint of its own finds every run.
         callable_bodies = list(callables) if lang == "cpp" else []
         entry_fns = sorted(user_fns - lambda_names - {"main"}) if lang in {"c", "cpp"} else []
         inserts = [f"-break-insert {_mi_quote(f'{source.name}:{body.first}')}" for body in callable_bodies]
         inserts += [f"-break-insert --source {_mi_quote(source.name)} --function {fn}" for fn in entry_fns]
+        inserts += [f"-break-insert --source {_mi_quote(source.name)} --function {name}::{name}"
+                    for name in sorted(built_by)]
         inserts.append(f"-break-insert {_mi_quote(entry)}")
         replies = sess.cmd_many(inserts)
         for body, records in zip(callable_bodies, replies):
@@ -2050,6 +2174,8 @@ def trace_native(
         # algorithm, and printing them on every line dominates the trace.
         for pat in ("^std::", "^__gnu_cxx::", "^__cxxabiv1::"):
             sess.cli(f"skip -rfunction {pat}")
+        for records in replies[len(callable_bodies) + len(entry_fns):-1]:
+            mark_entry(records)
         entry_points: set[str] = set()
         for fn_name, inserted in zip(entry_fns, replies[len(callable_bodies):]):
             if any(r.get("kind") == "^" and r.get("cls") == "done" for r in inserted):
@@ -3134,7 +3260,9 @@ def trace_native(
             for key in [k for k in addressed if isinstance(k, tuple) and k[:2] == ("obj", oid)]:
                 del addressed[key]
 
-        blocks_due: list[tuple[int, int, str, int]] = []  # (fr, line, expression, size)
+        # (fr, line, expression, size, what the expression held before a line that may skip its
+        # ``new``, constructors seen before the line ran)
+        blocks_due: list[tuple[int, int, str, int, int | None, int]] = []
         untracked_alloc = [False]
         pending_alloc: list[str | None] = [None]
 
@@ -3191,10 +3319,22 @@ def trace_native(
             value = matches[0][1]
             return (value if isinstance(value, int) and value > 0 else _ptr_int(str(value))), True
 
+        def held_at(target: str) -> int | None:
+            """The pointer ``target`` holds now; None when that cannot be read without running code."""
+            if not reads_only(target):
+                return None
+            read = evaluate(target)
+            return _ptr_int(read) if read is not None else stored_in_container(target)[0]
+
         def note_blocks(fr: int, line: int) -> None:
             """Blocks allocated by statements this frame has now run."""
             for entry in [e for e in blocks_due if e[0] == fr and e[1] != line]:
                 blocks_due.remove(entry)
+                # A line that may skip its ``new`` leaves a live object where the pointer is. A pointer that
+                # was null before the line did get a new block, even at the address of an object the
+                # debugger did not see released.
+                may_skip = bool(_CONDITIONAL.search(_code(src_lines[entry[1] - 1]))) if 1 <= entry[1] <= len(src_lines) else False
+                may_skip = may_skip and entry[4] != 0
                 if not reads_only(entry[2]):
                     alloc_gap("an allocation stored through an expression that could run code "
                               "(for example map[key] = new T) was not read back")
@@ -3203,14 +3343,15 @@ def trace_native(
                 if read is None:
                     stored, hazard = stored_in_container(entry[2])
                     if stored:
-                        graph.block(stored, entry[3])
+                        if not (may_skip and graph.alive(stored)):
+                            graph.block(stored, entry[3], since=entry[5])
                     elif hazard:
                         alloc_gap("an allocation stored through an expression the debugger would not read "
                                   "without running code (for example a user operator[])")
                     continue
                 address = _ptr_int(read)
-                if address:
-                    graph.block(address, entry[3])
+                if address and not (may_skip and graph.alive(address)):
+                    graph.block(address, entry[3], since=entry[5])
 
         def forget_range(low: int, high: int) -> None:
             for key in places.forget_range(low, high):
@@ -4126,6 +4267,12 @@ def trace_native(
                         # it; before that it holds whatever was on the stack.
                         # An object held by value or by reference exists from its
                         # declaration on, like any other local.
+                        if lang == "cpp" and is_constructor(str(top_user.get("func") or "")):
+                            own = next((_POINTER_VALUE.match(str(v.get("value") or "")) for v in variables
+                                        if v.get("name") == "this"), None)
+                            if own:
+                                graph.constructing(fr_id, int(own[1], 16),
+                                                   written.get(fr_id, set()) | member_initialisers(executed))
                         graph.snapshot(fr_id, [
                             (str(v.get("name")), str(v.get("type") or ""), str(v.get("value") or ""))
                             for v in variables
@@ -4288,7 +4435,9 @@ def trace_native(
                             fr_here = frames_open.get(last_user_stack[0], 0) if last_user_stack else 0
                             unsized: list[str] = []
                             sized = new_blocks(text, evaluate, unsized)
-                            blocks_due.extend((fr_here, here, target, size) for target, size in sized)
+                            may_skip = bool(_CONDITIONAL.search(_code(text)))
+                            blocks_due.extend((fr_here, here, target, size, held_at(target) if may_skip else None,
+                                               graph.births) for target, size in sized)
                             if unsized:
                                 alloc_gap("an allocation whose size could not be read before the line ran")
                             # An allocation that is not ``name = new T`` (``v.push_back(new T)``, ``return new T``,
@@ -4518,6 +4667,9 @@ def trace_native(
                 "lane": 0, "reason": "unsupported", "scope": "values",
                 "detail": f"the contents of these containers could not be read: {unseen_names}",
             })
+        if lang in {"c", "cpp"}:
+            for detail in packed_lines(src_lines, {e["loc"]["l"] for e in log.events if e.get("k") == "line"}):
+                log.add("gap", "observed", {"lane": 0, "reason": "unsupported", "scope": "values", "detail": detail})
         if not catch_exceptions and exception_kind is None and lang == "c":
             log.add("gap", "observed", {
                 "lane": 0,

@@ -14,6 +14,7 @@ import pytest
 from algoverse.adapters.c import find_gdb
 from algoverse.adapters.cpp import find_cxx
 from algoverse.adapters.cxx_scopes import Scopes, declarators
+from algoverse.adapters.gdbmi import unset_on_arrival
 from algoverse.adapters.gdbmi import trace_native
 
 needs_cxx = pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs g++ and gdb")
@@ -383,3 +384,14 @@ def test_a_return_that_jumps_over_a_declaration_records_nothing_for_it(tmp_path)
     seen = _histories(_events_of(tmp_path, RETURN_SKIPS))
     assert seen["after"] == [200], seen  # set only by the call that reaches its line
     assert [v for v in seen["later"] if v != "del"] == [0, 2, 100], seen
+
+
+@pytest.mark.parametrize("line, unset", [
+    ("int bit = (val >> b) & 1;", {"bit"}),  # ``>> b`` is a shift here, and b keeps its value
+    ("int x = a[i++];", {"x"}),
+    ("long long m = 1LL << k, n = m >> k;", {"m", "n"}),
+    ("int n; std::cin >> n;", {"n"}),
+    ("int a = 0; int c = a;", {"a", "c"}),
+])
+def test_arriving_on_a_declaration_forgets_only_what_it_declares(line, unset):
+    assert unset_on_arrival(line, True) == unset
