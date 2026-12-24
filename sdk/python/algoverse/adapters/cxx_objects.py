@@ -495,6 +495,9 @@ class ObjectGraph:
                 return ref(target, found[0])
             head, args = template_parts(elem)
             if elem.startswith("std::") and head == "vector" and args and args[0] != "bool":
+                direct = getattr(self._evaluate, "direct", None)
+                if direct:
+                    direct(lvalue)
                 size = self._evaluate(f"({lvalue})._M_impl._M_finish-({lvalue})._M_impl._M_start")
                 if size is None or not size.isdigit() or int(size) > MAX_NODES:
                     return None

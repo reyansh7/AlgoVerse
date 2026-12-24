@@ -29,6 +29,7 @@ from typing import Any, Literal, cast
 
 from .cxx_budget import Limits, RecordingSpent, interrupt_process, kill_process
 from .cxx_callables import find_callables, lambda_name
+from .cxx_direct import VectorReads
 from .cxx_loops import _QUOTED_OR_COMMENT, _code, backward_jumps, inner_names, line_ranges, loop_lines, through_loop
 from .cxx_objects import ObjectGraph, Places
 from .cxx_scopes import Declaration, Scopes
@@ -2535,17 +2536,28 @@ def trace_native(
                     return (rec.get("results") or {}).get("depth")
             return None
 
+        def command_for(expr: str) -> str:
+            return f"-data-evaluate-expression {_mi_quote(expr)}"
+
         def evaluate(expr: str) -> str | None:
             # A layout probe that the static type rules out fails every time it
             # is repeated in that function, and a failure costs far more than a
             # value (about 15 ms on Windows).
+            if (scope[0], expr) in ill_typed or stores_into_program(expr):
+                return None
+            queries[0] += 1
+            return ask(expr)
+
+        def ask(expr: str, again: bool = True) -> str | None:
+            """The answer at this stop, not counted against a loop's query budget. With
+            ``again``, the next stop at this place asks it along with its step."""
             probe = (scope[0], expr)
             if probe in ill_typed or stores_into_program(expr):
                 return None
-            queries[0] += 1
-            command = f"-data-evaluate-expression {_mi_quote(expr)}"
-            asked.setdefault(command, None)
+            command = command_for(expr)
             known = sess.ready.get(command)
+            if again and not (known and known.get("direct")):
+                asked.setdefault(command, None)
             r = [known] if known else sess.cmd(command)
             for rec in r:
                 if rec.get("kind") == "^" and rec.get("cls") == "done":
@@ -2559,10 +2571,19 @@ def trace_native(
 
         def ahead(exprs: list[str]) -> None:
             """Ask for values about to be read, all in one write (see GdbSession.prefetch)."""
-            sess.prefetch([f"-data-evaluate-expression {_mi_quote(e)}" for e in exprs
+            sess.prefetch([command_for(e) for e in exprs
                            if (scope[0], e) not in ill_typed and not stores_into_program(e)])
 
         evaluate.ahead = ahead  # type: ignore[attr-defined]  # readers that know their next reads use it
+
+        def answer(expr: str, value: str) -> None:
+            sess.ready[command_for(expr)] = {
+                "kind": "^", "cls": "done", "results": {"value": value}, "direct": True}
+
+        vectors = VectorReads(ask, lambda expr: ask(expr, again=False), ahead,
+                              lambda expr: _type_text(expr).removeprefix("type = ").strip(),
+                              lambda expr: "direct" in (sess.ready.get(command_for(expr)) or {}), answer, MAX_ITEMS)
+        evaluate.direct = vectors.read  # type: ignore[attr-defined]  # asked before a vector is read
 
         def visible(name: str) -> bool:
             """Whether the debugger sees ``name`` now. Asked afresh: at an inlined
@@ -2583,6 +2604,9 @@ def trace_native(
                 if declared_as.setdefault((scope[0], name), declared) != declared:
                     declared_as[scope[0], name] = declared
                     type_cache.pop((scope[0], name), None)
+                    # ... nor is what was learnt of its members.
+                    for stale in [k for k in type_cache if k[0] == scope[0] and not k[1].isidentifier()]:
+                        del type_cache[stale]
                     ill_typed.difference_update({probe for probe in ill_typed if probe[0] == scope[0]})
 
         focus_line = [""]
@@ -3019,6 +3043,7 @@ def trace_native(
                 places.rows(key, address or 0, stride or 0, dims[0], element + "".join(f"[{n}]" for n in dims[1:]))
             head, args = template_parts(addressed[key])
             if head == "vector" and args and args[0].startswith("std::"):
+                vectors.read(expr)
                 start = f"({expr})._M_impl._M_start"
                 count = _eval_int(evaluate, f"({expr})._M_impl._M_finish-{start}")
                 stride = _eval_int(evaluate, f"sizeof(*{start})") if count else None
@@ -4624,6 +4649,9 @@ def _cxx_vector(evaluate, expr: str) -> list[Any] | None:
     A failed expression returns None. A size outside 0..MAX_ITEMS is refused
     so an uninitialized pointer difference is not treated as a container.
     """
+    direct = getattr(evaluate, "direct", None)
+    if direct:
+        direct(expr)
     for start, finish in (
         (f"({expr})._M_impl._M_start", f"({expr})._M_impl._M_finish"),
         (f"({expr}).__begin_", f"({expr}).__end_"),
