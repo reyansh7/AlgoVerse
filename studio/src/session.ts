@@ -20,6 +20,24 @@ const LIVE_PREFIX = 60_000;
  */
 const FIRST_PAINT = 2_000;
 
+/** The program's own output, from the recorder's ``x-io`` events (fixtures/output-cases.json). */
+export function outputOf(events: IrEvent[]): OutputView[] {
+  const out: OutputView[] = [];
+  for (const e of events) {
+    if (e.k !== "x-io") continue;
+    const f = e as unknown as Record<string, unknown>;
+    if ((f.stream !== "stdout" && f.stream !== "stderr") || typeof f.text !== "string") continue;
+    out.push({
+      stream: f.stream,
+      text: f.text,
+      bytes: typeof f.bytes === "number" ? f.bytes : f.text.length,
+      truncated: f.truncated === true ? true : undefined,
+      lossy: f.lossy === true ? true : undefined,
+    });
+  }
+  return out;
+}
+
 export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWorker): void } {
   let stream = new IrStream();
   let replay: Replay | null = null;
@@ -81,23 +99,6 @@ export function createSession(emit: (m: FromWorker) => void): { handle(m: ToWork
         hint: e.hint,
         category,
         certainty,
-      });
-    }
-    return out;
-  }
-
-  function outputOf(events: IrEvent[]): OutputView[] {
-    const out: OutputView[] = [];
-    for (const e of events) {
-      if (e.k !== "x-io") continue;
-      const f = e as unknown as Record<string, unknown>;
-      if ((f.stream !== "stdout" && f.stream !== "stderr") || typeof f.text !== "string") continue;
-      out.push({
-        stream: f.stream,
-        text: f.text,
-        bytes: typeof f.bytes === "number" ? f.bytes : f.text.length,
-        truncated: f.truncated === true ? true : undefined,
-        lossy: f.lossy === true ? true : undefined,
       });
     }
     return out;

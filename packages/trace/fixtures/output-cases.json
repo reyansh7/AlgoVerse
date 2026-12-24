@@ -1,0 +1,123 @@
+[
+ {
+  "name": "plain text on stdout",
+  "cap": 100,
+  "feed": [
+   [
+    "stdout",
+    "68690a"
+   ]
+  ],
+  "fields": [
+   {
+    "stream": "stdout",
+    "text": "hi\n",
+    "bytes": 3
+   }
+  ],
+  "view": [
+   {
+    "stream": "stdout",
+    "text": "hi\n",
+    "bytes": 3
+   }
+  ]
+ },
+ {
+  "name": "both streams, stdout first whatever was written first",
+  "cap": 100,
+  "feed": [
+   [
+    "stderr",
+    "65"
+   ],
+   [
+    "stdout",
+    "6f"
+   ]
+  ],
+  "fields": [
+   {
+    "stream": "stdout",
+    "text": "o",
+    "bytes": 1
+   },
+   {
+    "stream": "stderr",
+    "text": "e",
+    "bytes": 1
+   }
+  ],
+  "view": [
+   {
+    "stream": "stdout",
+    "text": "o",
+    "bytes": 1
+   },
+   {
+    "stream": "stderr",
+    "text": "e",
+    "bytes": 1
+   }
+  ]
+ },
+ {
+  "name": "bytes that are not UTF-8",
+  "cap": 100,
+  "feed": [
+   [
+    "stdout",
+    "61ff62"
+   ]
+  ],
+  "fields": [
+   {
+    "stream": "stdout",
+    "text": "a\ufffdb",
+    "bytes": 3,
+    "lossy": true
+   }
+  ],
+  "view": [
+   {
+    "stream": "stdout",
+    "text": "a\ufffdb",
+    "bytes": 3,
+    "lossy": true
+   }
+  ]
+ },
+ {
+  "name": "a stream cut at the cap, inside a character",
+  "cap": 3,
+  "feed": [
+   [
+    "stdout",
+    "6162c3a9"
+   ]
+  ],
+  "fields": [
+   {
+    "stream": "stdout",
+    "text": "ab",
+    "bytes": 4,
+    "truncated": true
+   }
+  ],
+  "view": [
+   {
+    "stream": "stdout",
+    "text": "ab",
+    "bytes": 4,
+    "truncated": true
+   }
+  ]
+ },
+ {
+  "name": "nothing written",
+  "cap": 100,
+  "feed": [],
+  "fields": [],
+  "view": []
+ }
+]

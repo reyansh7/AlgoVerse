@@ -32,16 +32,16 @@ those types that calls itself normative. The copy had drifted (`FnRef.implicit`)
 4. A tracer reaches Studio only through IR. It never calls engine code. This holds
    because the two are in different languages and no tracer starts the engine; no
    test enforces it.
-5. A rule that has to exist on both sides is pinned by shared cases. Classifying a
-   recording (`classify.ts`, and `standalone.py` for HTML export) is pinned, by
-   `fixtures/classify-cases.json`; it had drifted on `NaN` and on non-ASCII
-   digits. These are still written twice and are not pinned across the two:
-   - which recordings are readable (`ir1/stream.ts`; `standalone.py`
-     `_inspect_ir1`, with its required-field table);
-   - the shape of the `x-io` output record (`ir/output.py`; `studio/src/session.ts`
-     and `engine/engine.ts`), which no schema or type describes;
-   - the worker rewrite for HTML export (`studio/src/exportHtml.ts`;
-     `standalone.py`).
+5. A rule that has to exist on both sides is pinned by shared cases in
+   `packages/trace/fixtures/`, run by both:
+   - classifying a recording (`classify.ts`, and `standalone.py` for HTML export):
+     `classify-cases.json`. It had drifted on `NaN` and on non-ASCII digits;
+   - which recordings are readable (`ir1/stream.ts`, and `standalone.py`
+     `_inspect_ir1`): `stream-cases.json`;
+   - the worker rewrite for HTML export (`studio/src/exportHtml.ts`,
+     `standalone.py`): `worker-url-cases.json`;
+   - the `x-io` output record, which no schema or type describes (`ir/output.py`,
+     `studio/src/session.ts`): `output-cases.json`.
 
 ## Consequences
 
