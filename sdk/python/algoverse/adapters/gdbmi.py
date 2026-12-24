@@ -2228,12 +2228,17 @@ def trace_native(
                 return None
             return all(depth(n) < max(declared_depths) for n in own if n >= line)
 
+        jumped_from: dict[int, int | None] = {}  # frame -> the line it was on before its closing brace
+
         def in_scope(fr_id: int, variables: list[dict[str, Any]], line: int, came_from: int | None,
                      turn: bool) -> list[dict[str, Any]]:
             """The listed variables that exist on ``line``; an unwritten one is not marked written."""
             if scopes is None:
                 return variables
             returning = turn or (came_from is not None and came_from > line)
+            closing = scopes.closes_body(line)
+            if closing and came_from != line:
+                jumped_from[fr_id] = came_from
             kept = []
             for item in variables:
                 name = str(item.get("name") or "")
@@ -2241,7 +2246,9 @@ def trace_native(
                     kept.append(item)
                     continue
                 found = scopes.declaration(name, line, returning)
-                if found is False:
+                # A ``return`` jumps to the closing brace: what it passed over was never declared.
+                skipped = closing and isinstance(found, Declaration) and (jumped_from.get(fr_id) or found.after) < found.after
+                if found is False or skipped:
                     # Not declared here: what its slot holds is left over, and what was
                     # known of an earlier one of this name does not carry over.
                     if came_from != line:  # a call on a loop header returns to the header
@@ -2250,7 +2257,7 @@ def trace_native(
                         for key in [k for k in blank if k[:2] == (fr_id, name)]:
                             del blank[key]
                     continue
-                if found is not None and not found.initialised:
+                if isinstance(found, Declaration) and not found.initialised:
                     raw = str(item.get("value") or "")
                     if raw == blank.setdefault((fr_id, name, found.after), raw) and name not in sure.get(fr_id, ()):
                         written.get(fr_id, set()).discard(name)

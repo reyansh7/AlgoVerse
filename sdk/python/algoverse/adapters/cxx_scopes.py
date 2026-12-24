@@ -275,6 +275,11 @@ class Scopes:
         inside = [(low, number) for number, (low, high) in self._barriers.items() if low < line < high]
         return max(inside)[1] if inside else 0
 
+    def closes_body(self, line: int) -> bool:
+        """Whether ``line`` is the closing brace of a function or lambda, where ``return`` lands."""
+        return (any(high == line for _, high in self._functions)
+                or any(self._barriers[number][1] == line for number in self._lambdas))
+
     def declared_on(self, line: int) -> list[Declaration]:
         """What the statement ending on ``line`` declares into a block that goes on below it (no
         loop or ``if`` headers, nothing inside a lambda written on the line)."""

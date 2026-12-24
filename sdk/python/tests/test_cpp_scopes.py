@@ -360,3 +360,26 @@ def test_a_variable_that_no_stop_can_show_makes_the_recording_incomplete(tmp_pat
         "lastline is declared where its block ends at once (line 6); its values are not recorded"
     ], gaps
     assert events[-1]["complete"] is False
+
+
+RETURN_SKIPS = """#include <cstdio>
+int f(int n) {
+    for (int i = 0; i < n; i++) {
+        int later = i * 2;
+        if (later >= 2) return later;
+    }
+    int later = 100, after = 200;
+    return later + after;
+}
+int main() {
+    printf("%d\\n", f(3));
+    printf("%d\\n", f(0));
+}
+"""
+
+
+@needs_cxx
+def test_a_return_that_jumps_over_a_declaration_records_nothing_for_it(tmp_path):
+    seen = _histories(_events_of(tmp_path, RETURN_SKIPS))
+    assert seen["after"] == [200], seen  # set only by the call that reaches its line
+    assert [v for v in seen["later"] if v != "del"] == [0, 2, 100], seen
