@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createAnalyst, type WorkerLike } from "./analyst";
+import { createAnalyst, onPage, ON_PAGE_LIMIT, type WorkerLike } from "./analyst";
 import type { FromWorker, ToWorker } from "./protocol";
 
 class Fake implements WorkerLike {
@@ -108,4 +108,36 @@ test("a worker that dies while analysing is not replaced by the page", () => {
   workers[0].onerror?.();
   assert.equal(onPage.length, 0);
   assert.match(errors(seen)[0], /stopped with an error/);
+});
+
+test("a standalone page analyses on itself only a recording small enough not to freeze it", () => {
+  const seen: FromWorker[] = [];
+  const handled: ToWorker["type"][] = [];
+  const session = () => ({ handle: (m: ToWorker) => handled.push(m.type) });
+  assert.equal(onPage(undefined, () => {}, session), undefined); // a served page has no recording of its own
+
+  const page = onPage("recording", (m) => seen.push(m), session)!();
+  // Nothing is said while the page is still starting: loading the recording clears earlier errors.
+  assert.deepEqual(seen, []);
+  const load = (...lines: string[]) => {
+    page.handle({ type: "reset" } as ToWorker);
+    page.handle({ type: "lines", lines } as ToWorker);
+  };
+
+  load("x".repeat(ON_PAGE_LIMIT - 1));
+  assert.deepEqual(handled, ["reset", "lines"]);
+  assert.deepEqual(seen, []);
+
+  // Refused part way through: what was already taken in is dropped, so no part of it is drawn later.
+  handled.length = 0;
+  load("x");
+  page.handle({ type: "lines", lines: ["x".repeat(ON_PAGE_LIMIT)] } as ToWorker);
+  page.handle({ type: "lines", lines: ["x"] } as ToWorker);
+  assert.deepEqual(handled, ["reset", "lines", "reset"]);
+  assert.equal(seen.length, 1);
+  assert.match((seen[0] as { message: string }).message, /too large to analyse on the page/);
+
+  handled.length = 0;
+  load("small");
+  assert.deepEqual(handled, ["reset", "lines"]);
 });

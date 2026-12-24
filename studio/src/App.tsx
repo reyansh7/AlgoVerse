@@ -12,10 +12,10 @@ import { usePlayback, SPEEDS, type Pace } from "./playback";
 import { overviewDurations, semanticDuration, STEP_MS } from "./pacing";
 import { cardAt, openAncestors, visibleCards, type Card } from "@ir1/engine/outline";
 import { createSession } from "./session";
-import { createAnalyst, type Analyst, type WorkerLike } from "./analyst";
+import { createAnalyst, onPage, type Analyst, type WorkerLike } from "./analyst";
 import { ArrayStage } from "./ArrayStage";
 import { GraphStage } from "./GraphStage";
-import { EngineStage, type Renderer } from "./EngineStage";
+import { EngineStage, type Renderer, pinGroups } from "./EngineStage";
 import { highlight } from "./highlight";
 import { nextBreak, scanned, scanPage, toggleBreak, type Scan } from "./breakpoints";
 import { currentLine, functionSpan } from "./functionSpan";
@@ -151,7 +151,7 @@ export function App() {
       // opened from disk can do; the development server serves it as a module.
       spawn: () => new Worker(workerUrl, { type: import.meta.env.DEV ? "module" : "classic" }) as unknown as WorkerLike,
       deliver,
-      local: typeof window.__AV_TRACE__ === "string" ? () => createSession(deliver) : undefined,
+      local: onPage(window.__AV_TRACE__, deliver, () => createSession(deliver)),
     });
     workerRef.current = analyst;
     setWorkerReady(true);
@@ -745,7 +745,7 @@ export function App() {
                 {card && (card.cards || opened.length > 0) && (
                   <div className="card-nav" data-testid="card-nav">
                     {opened.map((c) => (
-                      <button key={c.key} type="button" className="call-frame" title="Show this as one card" onClick={() => toggleCard(c, false)}>{c.title} ▴</button>
+                      <button key={c.key} type="button" className="call-frame" title={`${c.title}: show as one card`} onClick={() => toggleCard(c, false)}>{c.title} ▴</button>
                     ))}
                     {card.cards && <button type="button" className="call-frame on" data-testid="card-open" onClick={() => toggleCard(card, true)}>Open {card.cards.length} parts ▾</button>}
                   </div>
@@ -905,16 +905,6 @@ function prettyName(n: string): string {
 /** One pin per distinct name: the calls of a recursive function each make a panel of the same name. */
 /** Frame rate and renderer are for whoever works on the Studio: `?perf` or `?renderer=` shows them. */
 const DIAGNOSTICS = typeof location !== "undefined" && /[?&](perf|renderer)\b/.test(location.search);
-
-function pinGroups(panels: { id: string; title: string; caption?: string }[]): { label: string; ids: string[] }[] {
-  const groups = new Map<string, { label: string; ids: string[] }>();
-  for (const p of panels) {
-    const label = p.caption ? `${p.title} · ${p.caption}` : p.title;
-    const g = groups.get(label);
-    if (g) g.ids.push(p.id); else groups.set(label, { label, ids: [p.id] });
-  }
-  return [...groups.values()];
-}
 
 const STOPPED: Record<string, string> = {
   execution_timeout: "the program timed out and was stopped",

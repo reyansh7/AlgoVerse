@@ -192,10 +192,16 @@ button { font: inherit; color: inherit; }
 .call-frame.on { color: var(--text); border-color: var(--active); background: var(--hl); }
 .index-span { fill: var(--active); opacity: 0.35; }
 .narration { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 10px 2px 8px; flex: none; position: relative; z-index: 1; }
-.narration-main { min-width: 0; flex: 1; height: 112px; overflow-y: auto; }
+/* Fixed so that nothing below moves between steps: a sentence, the card buttons and four lines fit. */
+.narration-main { min-width: 0; flex: 1; height: 144px; overflow-y: auto; }
 .sentence { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.015em; min-height: 30px; }
 .story { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
-.card-nav { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+/* One row, however many loops deep: a second row pushed the narration out of its box. Names shorten
+   to fit; only very deep nesting scrolls. */
+.card-nav { display: flex; flex-wrap: nowrap; gap: 6px; margin-top: 6px; overflow-x: auto; scrollbar-width: none; }
+.card-nav .call-frame { flex: 0 1 auto; min-width: 56px; overflow: hidden; text-overflow: ellipsis; }
+/* The button that opens the card is never shortened, and stays in view. */
+.card-nav .call-frame.on { flex: none; position: sticky; right: 0; background: linear-gradient(var(--hl), var(--hl)), var(--panel); }
 .card-lines { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
 .card-lines li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stdout-preview { display: block; max-width: 100%; margin-top: 6px; padding: 4px 0; border: none; background: none; color: var(--active); font: 13px ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
@@ -281,6 +287,16 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
   /* Stack selects, transport, and meta so the play cluster cannot
      overflow the stage panel beside two grain/speed selects. */
   .controls { grid-template-columns: 1fr; gap: 6px; justify-items: stretch; }
+  /* A swipe reaches what does not fit, so names stay whole. */
+  .card-nav .call-frame { flex: none; }
+  /* Play and step first: below two selects they start under the fold. */
+  .ctl-mid { order: -1; }
+  /* The narration needs the height the source gives up. */
+  .body { grid-template-rows: minmax(150px, 21vh) auto; }
+  /* Less padding around the source, so that its shorter panel shows as many lines as before. */
+  .code-panel { padding: 10px 0 6px; }
+  .code-panel > .panel-label { padding-bottom: 8px; }
+  .code { padding-bottom: 4px; }
   /* The sentence under the drawing says the same; the source needs the room. */
   .code-panel .op-box { display: none; }
   .ctl-left { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -474,6 +490,7 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 /* One line of fixed height that scrolls sideways: a row that wrapped as panels appeared resized the drawing under it. */
 .zoom-tools { flex: none; display: flex; flex-wrap: nowrap; gap: 6px; align-items: flex-start; height: 42px; box-sizing: border-box; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .zoom-tools .chip { flex: none; white-space: nowrap; }
+.zoom-tools .pin-label { flex: none; white-space: nowrap; line-height: 24px; }
 .zoom-tools .chip.on { color: var(--text); border-color: var(--active); background: var(--hl); }
 .engine-zoom { flex: 1; min-height: 0; width: 100%; transform-origin: 50% 40%; }
 .engine-zoom > svg, .engine-wrap > canvas { width: 100%; height: 100%; display: block; }

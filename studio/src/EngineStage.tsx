@@ -12,6 +12,27 @@ import { CanvasMarks, SvgMarks, SVG_MAX_MARKS } from "./marksRender";
 
 const NARROW = 720;
 
+/** One button for each name: several structures can be called the same, one after another. */
+export function pinGroups(panels: { id: string; title: string; caption?: string }[]): { label: string; ids: string[] }[] {
+  const groups = new Map<string, { label: string; ids: string[] }>();
+  for (const p of panels) {
+    const label = p.caption ? `${p.title} · ${p.caption}` : p.title;
+    const g = groups.get(label);
+    if (g) g.ids.push(p.id); else groups.set(label, { label, ids: [p.id] });
+  }
+  return [...groups.values()];
+}
+
+/**
+ * The order panels are stacked in on a narrow screen, where only the first is in view: the chosen
+ * one, then those that are open, then those collapsed to a chip.
+ */
+export function stackOrder<P extends { id: string }>(panels: P[], marks: { id: string; panel?: string }[], focus: string | null): P[] {
+  const collapsed = new Set(marks.filter((m) => m.id.startsWith("chip:")).map((m) => m.panel));
+  const rank = (p: P) => (p.id === focus ? 0 : collapsed.has(p.id) ? 2 : 1);
+  return [...panels].sort((a, b) => rank(a) - rank(b));
+}
+
 export type Renderer = "auto" | "svg" | "canvas";
 type Fetch = (ver: number, steps: number[]) => Promise<{ ver: number; scenes: [number, Scene][] }>;
 
@@ -107,7 +128,7 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
     : use === "canvas" ? <CanvasMarks frame={drawn} label={label} />
     : narrow ? (
       <div className="engine-stack">
-        {visible.map((p, i) => (
+        {stackOrder(visible, f.marks, focus).map((p, i) => (
           <SvgMarks key={p.id} frame={drawn} label={p.title} panelId={p.id} marker={`s${i}`} tight />
         ))}
       </div>
@@ -145,11 +166,15 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
         <button type="button" className="chip" onClick={() => setZoom((z) => Math.min(4, z * 1.25))} aria-label="Zoom in">+</button>
         <button type="button" className="chip" onClick={() => setZoom((z) => Math.max(0.6, z / 1.25))} aria-label="Zoom out">−</button>
         <button type="button" className="chip" onClick={fit} aria-label="Fit to view">Fit</button>
-        {visible.map((p) => (
-          <button type="button" key={p.id} className={`chip ${focus === p.id ? "on" : ""}`} onClick={() => { setFocus(focus === p.id ? null : p.id); setZoom(1); setPan({ x: 0, y: 0 }); }} aria-pressed={focus === p.id}>
-            {p.title}
-          </button>
-        ))}
+        {visible.length > 1 && <span className="pin-label">Show only</span>}
+        {pinGroups(visible).map(({ label, ids }) => {
+          const on = ids.includes(focus ?? "");
+          return (
+            <button type="button" key={label} className={`chip ${on ? "on" : ""}`} onClick={() => { setFocus(on ? null : ids[ids.length - 1]); setZoom(1); setPan({ x: 0, y: 0 }); }} aria-pressed={on}>
+              {ids.length > 1 ? `${label} ×${ids.length}` : label}
+            </button>
+          );
+        })}
       </div>
       {surface}
       {bare && <p className="engine-hint">Only the call stack to draw at this step.</p>}
