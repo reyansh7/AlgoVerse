@@ -460,7 +460,7 @@ export function App() {
       if ((e.target as HTMLElement | null)?.isContentEditable) return;
       if (help && e.key !== "Escape" && e.key !== "?") return;
       // Space on a focused button presses that button.
-      if (e.key === " " && tag === "BUTTON") return;
+      if (e.key === " " && (tag === "BUTTON" || tag === "SUMMARY")) return;
       if (e.key === " ") {
         e.preventDefault();
         pb.toggle();
@@ -760,7 +760,7 @@ export function App() {
                     {card.lines.filter((line) => line !== card.title).map((line, q) => <li key={q}>{line}</li>)}
                     {card.changes > card.lines.length && <li className="muted">and {card.changes - card.lines.length} more changes</li>}
                   </ul>
-                ) : !stdout?.text && step && <Story step={step} />}
+                ) : step && (!stdout?.text || step.tone === "gap") && <Story step={step} />}
                 {stdout?.text && (
                   <button className="stdout-preview" onClick={() => { setTab("output"); setInspector(true); }}>
                     Standard output · {stdout.text.slice(0, 160)}{stdout.truncated || stdout.text.length > 160 ? "…" : ""}

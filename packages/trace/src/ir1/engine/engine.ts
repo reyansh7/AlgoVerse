@@ -2134,6 +2134,8 @@ export class Engine {
     // drawn once, the last of them, and whatever is pinned.
     const name = (p: PanelSpec) => `${p.title} ${p.caption ?? ""}`;
     const last = new Map(inScope.map((p) => [name(p), p]));
+    const copies = new Map<string, number>();
+    for (const p of inScope) copies.set(name(p), (copies.get(name(p)) ?? 0) + 1);
     const live = state.frames.length ? inScope : inScope.filter((p) => last.get(name(p)) === p || this.pinned.includes(p.id));
     const boxes = new Map(this.layoutBoxes(live, this.idlePanels(live, state)));
     // Once every call has returned, the stack needs room for that one word and no more.
@@ -2152,7 +2154,9 @@ export class Engine {
         continue;
       }
       const caption = raw ? Object.entries(running(state)?.locals ?? {}).find(([, v]) => refOid(v) === p.oids[0] && v.t === "ref")?.[0] : p.caption;
-      const title = caption ? `${p.title} · ${caption}` : p.title;
+      // Where one stands for several of its name, it says so: they may not be copies of one another.
+      const several = state.frames.length ? 1 : copies.get(name(p)) ?? 1;
+      const title = `${caption ? `${p.title} · ${caption}` : p.title}${several > 1 ? ` · latest of ${several}` : ""}`;
       const drawnTitle = drawnKind === "array" && p.kind === "heap" ? "List" : title;
       if (box.h <= CHIP_H) {
         const o = oid !== undefined ? state.objects.get(oid) : undefined;

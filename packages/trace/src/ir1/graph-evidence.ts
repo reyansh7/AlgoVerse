@@ -469,7 +469,7 @@ function onlyBuilt(names: Set<string>, { lines, text }: Program): boolean {
 export const rowsArePicked: Question = (names, program) => program.once(picked, names);
 function picked(names: Set<string>, { defined }: Program): boolean {
   const listed = listing(names);
-  return !!listed && new RegExp(String.raw`${row(listed)}|(?<![\w$])(?:${listed})\s*(?:\.|->)\s*find\s*\(`).test(defined);
+  return !!listed && new RegExp(String.raw`${row(listed)}|(?<![\w$])(?:${listed})\s*(?:\.|->)\s*(?:find|setdefault)\s*\(`).test(defined);
 }
 
 /** Whether the program uses a value exchanged with a row of the lists called `names` as a vertex. */

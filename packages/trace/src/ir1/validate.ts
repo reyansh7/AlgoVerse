@@ -37,7 +37,7 @@ function fault(e: Fields): string | null {
   if (e.loc !== undefined && !isLoc(e.loc)) return "loc";
   switch (e.k) {
     case "source":
-      return need([["fid", isId], ["text", (x) => optional(x, isText)]]);
+      return need([["fid", isId], ["text", (x) => optional(x, isText)], ["lang", (x) => optional(x, isText)], ["path", (x) => optional(x, isText)]]);
     case "frame.enter":
       return need([["fr", isId], ["fn", (x) => isObject(x) && isText(x.name)], ["args", (x) => optional(x, (a) => listOf(a, isNamed))]]);
     case "frame.exit":

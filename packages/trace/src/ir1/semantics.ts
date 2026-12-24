@@ -395,7 +395,8 @@ function programFate(outcome: string | undefined): string {
   return "";
 }
 
-function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number): void {
+/** ``more``: these steps are not the recording's last page, so how the run ended is not said here. */
+function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number, more = false): void {
   const failed = stream.end?.outcome === "exception" || stream.end?.outcome === "timeout";
   if (failed && steps.length > 1 && steps[steps.length - 1].tone === "done") steps.pop(); // replaced by the error step
   const last = steps[steps.length - 1];
@@ -414,6 +415,7 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
   for (const e of stream.events) {
     if (e.k !== "gap") continue;
     if (firstSeqShown !== undefined && e.seq < firstSeqShown) continue;
+    if (more && e.seq > steps[steps.length - 1].seq) continue; // a later page's
     const why = e.reason.replace(/_/g, " ");
     // Evidence-based: if program events were still recorded after the gap, recording
     // only lost some detail (e.g. a limit degraded line events); otherwise it stopped.
@@ -421,7 +423,7 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
     const lost = e.scope === "events" ? "Line-by-line detail" : `Some ${e.scope}`;
     // Something the tracer cannot do is one thing missed, and the gap says what. A missed value or object
     // never ends a recording, wherever its note falls.
-    const missed = e.reason === "unsupported" && !!e.detail && (partial || e.scope === "values" || e.scope === "objects");
+    const missed = e.reason === "unsupported" && !!e.detail && (partial || e.scope === "values" || e.scope === "objects" || e.scope === "lanes");
     const said = missed && e.detail!.length > 240 ? `${e.detail!.slice(0, 239)}…` : e.detail;
     const sentence = missed
       ? `Recording note: ${said}`
@@ -448,6 +450,7 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
     steps.splice(pos, 0, { ...c, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, sentence });
     steps.forEach((s, i) => { s.i = i; });
   }
+  if (more) return;
   const end = stream.end;
   // A run that returned but was not fully recorded has no "Finished" step, and would otherwise
   // end on the last thing seen ("… so the loop continues") as though that were where it stopped.
@@ -501,7 +504,7 @@ export function analyse(stream: IrStream, opts: AnalyseOptions = {}): Analysis {
   }
   const a = analyseScenes(stream, rec, opts);
   if (limits?.length) a.limits = limits;
-  terminalSteps(stream, a.steps, a.page?.first ? a.steps[0]?.seq : undefined);
+  terminalSteps(stream, a.steps, a.page?.first ? a.steps[0]?.seq : undefined, a.page?.next !== undefined);
   assignProvenance(stream, a.steps);
   // Cards are made of the steps as shown, so the ones added above for a gap or a failure are among them.
   const engine = ENGINES.get(a.steps);

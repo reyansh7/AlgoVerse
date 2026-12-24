@@ -229,3 +229,14 @@ test("a back link set only by a function that never ran does not make a list a t
   const found = kinds("unused-back-link-py.one.avtrace");
   assert.ok(found.includes("linked_list") && !found.includes("tree"), found.join(" "));
 });
+
+test("positions grouped by value with setdefault are a map, not a graph, whatever the values", () => {
+  const found = kinds("grouping-py.one.avtrace");
+  assert.ok(found.includes("map") && !found.includes("graph"), found.join(" "));
+});
+
+test("after the program returns, one list drawn for two of a name says it is the latest of them", () => {
+  const engine = engineOf(analysed("same-name-py.one.avtrace"))!;
+  const titles = engine.sceneAt(engine.steps.length - 1).panels.filter((p) => !p.hidden && p.kind !== "callstack").map((p) => p.title);
+  assert.ok(titles.some((t) => /out · latest of 2/.test(t)), titles.join(", "));
+});
