@@ -2121,7 +2121,12 @@ export class Engine {
     // Per-call locals that have returned are retired, but never the last structure drawn:
     // a helper called once per test case keeps what its latest call built.
     const kept = present.filter((p) => !this.gone(p.oids, state));
-    const live = kept.some((p) => p.kind !== "callstack" && p.kind !== "calltree") ? kept : present;
+    const inScope = kept.some((p) => p.kind !== "callstack" && p.kind !== "calltree") ? kept : present;
+    // Once every call has returned, earlier copies of one structure say nothing more: each name is
+    // drawn once, the last of them, and whatever is pinned.
+    const name = (p: PanelSpec) => `${p.title} ${p.caption ?? ""}`;
+    const last = new Map(inScope.map((p) => [name(p), p]));
+    const live = state.frames.length ? inScope : inScope.filter((p) => last.get(name(p)) === p || this.pinned.includes(p.id));
     const boxes = new Map(this.layoutBoxes(live, this.idlePanels(live, state)));
     // Once every call has returned, the stack needs room for that one word and no more.
     if (!state.frames.length) for (const p of live) {

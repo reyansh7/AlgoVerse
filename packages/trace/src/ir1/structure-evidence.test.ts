@@ -529,3 +529,12 @@ test("a slot of a list reached through two names says which field it is", () => 
   assert.ok(/Read ch\[\d\]|Read [A-Za-z_]+\.ch\[\d\]/.test(all), all);
   assert.ok(!/\bslot \d/.test(all), all);
 });
+
+test("after the program returns, structures with one name are drawn once", () => {
+  const engine = engineOf(analysed("returned-arrays"))!;
+  const marks = engine.sceneAt(engine.steps.length - 1);
+  const titles = marks.panels.filter((p) => !p.hidden && p.title.startsWith("List")).map((p) => p.title);
+  assert.ok(titles.length > 0);
+  assert.equal(new Set(titles).size, titles.length, titles.join(", "));
+});
+
