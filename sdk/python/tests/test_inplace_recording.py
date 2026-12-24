@@ -5,7 +5,8 @@ Comparing every container such a line reads made ``total += seen[i]`` cost the l
 """
 from __future__ import annotations
 
-from collections import defaultdict
+import functools
+from collections import UserDict, defaultdict
 
 from algoverse.tracing import api, monitoring
 
@@ -94,3 +95,55 @@ def test_only_plain_name_targets_are_narrowed():
     lines = monitoring._analyse(function)[0]
     assert lines[2].inplace == ("a",)
     assert lines[3].inplace is None and lines[4].inplace is None and lines[5].inplace is None
+
+
+def test_an_attribute_that_stores_while_it_is_read_is_recorded():
+    """``functools.cached_property`` writes to the object from library code, with no call on the line."""
+
+    class Shape:
+        @functools.cached_property
+        def area(self):
+            return 9
+
+    def measure(shape):
+        total = 0
+        total += shape.area
+        return total
+
+    result, events = _record(measure, Shape())
+    assert result == 9
+    assert any("area" in str(e) for e in events if e["k"] == "obj.mut"), _mutations(events)
+
+
+def test_reading_something_that_is_not_a_built_in_container_keeps_the_full_comparison(monkeypatch):
+    """Library code behind ``x[k]`` may change anything the line can reach."""
+    compared: list[int] = []
+    real = monitoring.MonitoringBackend._diff
+
+    def diff(self, entry, fr, loc):
+        compared.append(len(entry[1]))
+        return real(self, entry, fr, loc)
+
+    monkeypatch.setattr(monitoring.MonitoringBackend, "_diff", diff)
+
+    def total(counts, weights, n):
+        run = i = 0
+        while i < n:
+            run += counts[i] * weights[0]
+            i += 1
+        return run
+
+    result, _ = _record(total, [1] * 500, UserDict({0: 1}), 500)
+    assert result == 500
+    assert 500 in compared
+
+
+def test_a_missing_key_in_a_nested_defaultdict_is_recorded():
+    def count(rows):
+        total = 0
+        total += rows[0]["new"]
+        return total
+
+    result, events = _record(count, [defaultdict(int)])
+    assert result == 0
+    assert [op for op, _, _ in _mutations(events)] == ["set"]

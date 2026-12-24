@@ -201,6 +201,32 @@ def test_a_program_that_removes_the_tracer_leaves_a_gap(tmp_path, backend):
     assert _gaps(events, "detached")
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_tracer_taken_off_and_put_back_leaves_a_gap(tmp_path, backend):
+    source = """
+    import sys
+    seen = [1]
+    hook = sys.gettrace()
+    if hook is not None:
+        sys.settrace(None)
+        seen.append(2)
+        sys.settrace(hook)
+    else:
+        mine = [i for i in range(6) if sys.monitoring.get_tool(i) == "algoverse"][0]
+        events = sys.monitoring.get_events(mine)
+        sys.monitoring.set_events(mine, 0)
+        sys.monitoring.free_tool_id(mine)
+        seen.append(2)
+        sys.monitoring.use_tool_id(mine, "algoverse")
+    print(seen)
+    """
+    proc, events = _run(tmp_path, source, ALGOVERSE_BACKEND=backend)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == "[1, 2]\n"
+    assert events[-1]["complete"] is False, events[-1]
+    assert len(_gaps(events, "detached")) == 1, events
+
+
 def test_a_recorder_that_cannot_start_leaves_a_gap(monkeypatch):
     from algoverse.tracing import api, monitoring, settrace
 

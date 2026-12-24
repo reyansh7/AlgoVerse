@@ -13,6 +13,7 @@ import os
 import pkgutil  # noqa: F401 - runpy.run_path imports it only once the script's folder is on the path
 import subprocess
 import sys
+import tempfile
 
 _KEPT = frozenset({"__main__", "algoverse", "encodings", "pkgutil"})
 
@@ -43,10 +44,14 @@ def _importable(folder: str) -> set[str]:
 def _interpreter_modules() -> set[str] | None:
     """What this interpreter, started the same way, has loaded before a script's first line."""
     try:
-        done = subprocess.run(
-            [sys.executable, *subprocess._args_from_interpreter_flags(), "-P",  # type: ignore[attr-defined]  # noqa: SLF001 - private; multiprocessing starts interpreters alike with it
-             "-c", "import sys; sys.stdout.write(chr(10).join(sys.modules))"],
-            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30, check=True)
+        # From a file, not ``-c``: that loads ``linecache``, which a script does not start with.
+        with tempfile.TemporaryDirectory() as folder:
+            listing = os.path.join(folder, "modules.py")
+            with open(listing, "w", encoding="utf-8") as out:
+                out.write("import sys; sys.stdout.write(chr(10).join(sys.modules))\n")
+            done = subprocess.run(
+                [sys.executable, *subprocess._args_from_interpreter_flags(), "-P", listing],  # type: ignore[attr-defined]  # noqa: SLF001 - private; multiprocessing starts interpreters alike with it
+                capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30, check=True)
     except (OSError, subprocess.SubprocessError):
         return None
     return set(done.stdout.split())

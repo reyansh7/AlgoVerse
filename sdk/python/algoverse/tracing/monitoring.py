@@ -37,7 +37,6 @@ from __future__ import annotations
 import base64
 import dis
 import hashlib
-import linecache
 import operator
 import os
 import re
@@ -324,6 +323,7 @@ def _obj_attrs(obj):
     return ks + list(d), vs + list(d.values())
 
 
+_LINE_ENDS = re.compile(r"\r\n|\r|\n")
 _PLAIN = frozenset({type(None), bool, int, float, str, bytes, complex})
 
 # Standard-library containers read like the built-ins they stand for. Matched by
@@ -626,12 +626,17 @@ def _analyse(code) -> tuple[dict[int, _Line], dict[int, int], dict[int, Any], di
     return lines, jumps, jump_if, off_line, for_iters
 
 
+_ATTR_OPS = frozenset({"LOAD_ATTR", "LOAD_METHOD", "LOAD_SUPER_ATTR", "STORE_ATTR", "DELETE_ATTR"})
+
+
 def _inplace_targets(code, lines: dict, off_line: dict[int, int]) -> None:
     """Fill ``_Line.inplace`` for lines such as ``total += seen[i]``.
 
     Only ``total`` can change there, so the other containers the line reads need no comparison
     (comparing a long list on every turn of a loop is what made such loops take minutes). A line
-    that also calls, stores a slot or an attribute, or stores a target twice keeps the full diff.
+    that also calls, reads or stores an attribute (a property may write), stores a slot, or stores
+    a target twice keeps the full diff; so does one that reads anything but a built-in container
+    (see ``_register_read_only``).
     """
     targets: dict[int, list] = {}
     stored: dict[tuple[int | None, str], int] = {}
@@ -640,7 +645,7 @@ def _inplace_targets(code, lines: dict, off_line: dict[int, int]) -> None:
     for ins in dis.get_instructions(code):
         ln = off_line.get(ins.offset)
         op = ins.opname
-        if op in _MUT_OPS or op in ("STORE_ATTR", "DELETE_ATTR"):
+        if op in _MUT_OPS or op in _ATTR_OPS:
             unsure.add(ln)
         if op.startswith(("STORE_FAST", "STORE_DEREF", "STORE_GLOBAL", "STORE_NAME")):
             names = ins.argval if isinstance(ins.argval, tuple) else (ins.argval,)
@@ -928,6 +933,7 @@ class MonitoringBackend:
         self.next_fr = 1
         self.files: dict[str, int] = {}
         self.src_text: dict[int, str] = {}
+        self.src_rows: dict[int, list[str]] = {}
         self.stmt_index: dict[int, dict] = {}
         self.hint_hits = 0
         self._ov = _OV()
@@ -1454,14 +1460,24 @@ class MonitoringBackend:
         """LINE does not fire again when a jump returns to the same line, so a
         loop written on one line needs its backward jumps watched."""
         edges = {}
+        rows = self._source_rows(code.co_filename)
         for ins in dis.get_instructions(code):
             line = ins.positions.lineno if ins.positions else None
-            if "JUMP_BACKWARD" in ins.opname and line and python_one_line_loop(linecache.getline(code.co_filename, line)):
+            if "JUMP_BACKWARD" in ins.opname and line and line <= len(rows) and python_one_line_loop(rows[line - 1]):
                 edges[ins.offset] = line
         if not edges:
             return 0
         self.back_edges[code] = edges
         return _mon.events.JUMP
+
+    def _source_rows(self, path: str) -> list[str]:
+        """The lines of a recorded file. Read from the recorder's own copy: ``linecache`` imports
+        ``tokenize`` when first used, and would be given a program's module of that name."""
+        fid = self.files.get(path, 0)
+        rows = self.src_rows.get(fid)
+        if rows is None:
+            rows = self.src_rows[fid] = _LINE_ENDS.split(self.src_text.get(fid, ""))
+        return rows
 
     def _on_degrade(self) -> None:
         no_branch = (_mon.events.LINE | _mon.events.PY_RETURN | _mon.events.PY_YIELD | _mon.events.PY_RESUME
@@ -1732,7 +1748,8 @@ class MonitoringBackend:
 
     def _register_read_only(self, li, frame) -> bool:
         """First sightings of the containers an in-place line only reads. False when the line
-        still needs the full diff: with a defaultdict about, reading can insert."""
+        still needs the full diff: with a defaultdict about reading can insert, and behind
+        anything that is not a built-in value, library code may change what it likes."""
         here, outer = frame.f_locals, frame.f_globals
         reg = self.reg
         for nm in li.loads:
@@ -1744,6 +1761,8 @@ class MonitoringBackend:
                 e = reg.get(id(v))
                 if (e is None or e[1] is not v) and nm not in li.inplace:
                     self.register(v)
+            elif v is not _MISSING and tv not in _PLAIN and tv is not tuple and tv is not frozenset:
+                return False
         return not self.defaults
 
     def _hinted(self, li, fl, fr: int, loc: dict) -> bool:

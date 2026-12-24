@@ -83,15 +83,20 @@ def test_a_limit_the_program_chose_is_the_one_it_keeps(max_events):
 
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="exact limit needs sys.monitoring")
 def test_a_limit_the_program_chose_is_not_shortened_while_recording():
+    """The recorder's own room is not taken out of it: taken out, the program stops 50 frames early."""
     before = sys.getrecursionlimit()
 
-    def dives():
+    def dives(n):
         sys.setrecursionlimit(before + 1000)
-        return _down(before + 960)
+        return _down(n)
 
     try:
-        assert dives() == before + 960  # untraced
+        sys.setrecursionlimit(before + 1000)
+        deepest = _deepest(_outer)  # one frame above ``_down``, as under ``dives``
         sys.setrecursionlimit(before)
-        assert trace(open=False)(dives)() == before + 960
+        nearly = deepest - 25  # the recorder's own frames need a few of the program's now
+        assert dives(nearly) == nearly  # untraced
+        sys.setrecursionlimit(before)
+        assert trace(open=False)(dives)(nearly) == nearly
     finally:
         sys.setrecursionlimit(before)

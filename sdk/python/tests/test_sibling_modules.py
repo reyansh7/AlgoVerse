@@ -36,13 +36,22 @@ def _both(tmp_path: Path, script: Path, flags: list[str], *, cwd: Path):
 
 # -S keeps site-packages hooks, which differ between machines, from loading modules up front.
 @pytest.mark.parametrize("flags", [[], ["-S"]], ids=["site", "no-site"])
-@pytest.mark.parametrize("name", ["types", "json", "queue", "heapq", "inspect", "uuid", "os"])
+@pytest.mark.parametrize("name", ["types", "json", "queue", "heapq", "inspect", "uuid", "os", "linecache"])
 def test_a_sibling_named_like_a_standard_module(tmp_path, name, flags):
     program = tmp_path / "program"
     program.mkdir()
     (program / f"{name}.py").write_text(f'MARKER = "sibling {name}"\n', encoding="utf-8")
     (program / "main.py").write_text(PROGRAM.format(name=name), encoding="utf-8")
     _both(tmp_path, program / "main.py", flags, cwd=tmp_path)
+
+
+@pytest.mark.parametrize("name", ["linecache", "tokenize"])
+def test_a_sibling_the_recorder_might_read_source_with_does_not_stop_it(tmp_path, name):
+    program = tmp_path / "program"
+    program.mkdir()
+    (program / f"{name}.py").write_text('MARKER = "sibling"\n', encoding="utf-8")
+    (program / "main.py").write_text(PROGRAM.format(name=name) + "for i in range(3): pass\n", encoding="utf-8")
+    assert _both(tmp_path, program / "main.py", ["-S"], cwd=tmp_path) == "sibling\n"
 
 
 def test_the_sibling_is_the_one_imported_when_the_interpreter_has_not_loaded_it(tmp_path):
