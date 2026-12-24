@@ -11,8 +11,8 @@ const INDEX = String.raw`\[(?:[^\[\]]|\[[^\[\]]*\])+\]`;
 const ID = String.raw`[A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*|\[\d\])*`;
 /** A member of a record that names its far end: `e.first`, `e[0]`, `e.to`. */
 const END = String.raw`(?:\.(?:first|to|node)\b|\[0\])`;
-const PUSH = "append|add|push|push_back|emplace_back|emplace|offer|appendleft|addLast|addFirst";
-const TAKE = "pop|popleft|poll|remove|removeFirst|removeLast|front|back|top|peek|peekFirst|peekLast|getFirst|getLast|pop_front|pop_back";
+const PUSH = "append|add|push|push_back|emplace_back|push_front|emplace_front|emplace|offer|offerFirst|offerLast|appendleft|addLast|addFirst";
+const TAKE = "pop|popleft|poll|pollFirst|pollLast|remove|removeFirst|removeLast|front|back|top|peek|peekFirst|peekLast|getFirst|getLast|pop_front|pop_back";
 
 export const literal = (text: string) => text.replace(/[.[\]()*+?^$\\|{}]/g, "\\$&");
 

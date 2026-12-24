@@ -96,6 +96,14 @@ for l in ends[i]:
 ];
 
 const NEIGHBOURS: Case[] = [
+  ["a C++ work list filled at its front", "adj", `
+int u = dq.front(); dq.pop_front();
+for (int v : adj[u]) {
+    if (!seen[v]) dq.emplace_front(v);`],
+  ["a Java deque taken from and offered to by end", "adj", `
+int u = dq.pollFirst();
+for (int v : adj.get(u)) {
+    if (!seen[v]) dq.offerLast(v);`],
   ["breadth-first search with a queue", "adj", `
 u = q.popleft()
 for v in adj[u]:
