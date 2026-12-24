@@ -6,16 +6,20 @@ jumps, found in the machine code, are where the debugger is asked to stop too.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
-_QUOTED_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//.*|/\*.*?\*/')
+# A number may hold ``'`` between its digits, which does not open a character.
+_QUOTED_OR_COMMENT = re.compile(
+    r"""(?P<number>(?<!\w)\d(?:[\w']*\w)?)|R"([^\s()\\]{0,16})\(.*?\)\2"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//.*|/\*.*?\*/""")
 _HEAD = re.compile(r"\b(?:for|while)\b\s*\(")
 # x86 jumps, and the AArch64 branches that are not calls.
 _JUMP = re.compile(r"^(?:j\w+|b(?:\.\w+)?|cbn?z|tbn?z)\s.*?\b(0x[0-9a-f]+)\b")
 
 
+@lru_cache(maxsize=4096)
 def _code(line: str) -> str:
     """The line with strings and comments blanked, the same length as before."""
-    return _QUOTED_OR_COMMENT.sub(lambda hit: " " * len(hit[0]), line)
+    return _QUOTED_OR_COMMENT.sub(lambda hit: hit[0] if hit["number"] else " " * len(hit[0]), line)
 
 
 def loop_lines(src_lines: list[str]) -> list[int]:

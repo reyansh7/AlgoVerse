@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 _BLANKED = re.compile(
-    r"//[^\n]*|/\*.*?\*/|R\"\((?:.*?)\)\"|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])+'|^[ \t]*#(?:[^\n]*\\\n)*[^\n]*",
+    r"(?P<number>(?<!\w)\d(?:[\w']*\w)?)|//[^\n]*|/\*.*?\*/|R\"\((?:.*?)\)\"|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])+'|^[ \t]*#(?:[^\n]*\\\n)*[^\n]*",
     re.S | re.M)
 _LABEL = re.compile(r"^\s*(?:(?:case\b(?:[^:]|::)*|default\s*|public\s*|private\s*|protected\s*):(?!:)\s*|else\b\s*|do\b\s*)")
 _QUALIFIER = re.compile(r"\s*(?:const|static|constexpr|volatile|unsigned|signed|long|short|struct|register|mutable|thread_local|typename)\b")
@@ -40,7 +40,7 @@ class Declaration:
 
 
 def _blank(text: str) -> str:
-    return _BLANKED.sub(lambda hit: re.sub(r"[^\n]", " ", hit[0]), text)
+    return _BLANKED.sub(lambda hit: hit[0] if hit["number"] else re.sub(r"[^\n]", " ", hit[0]), text)
 
 
 def _skip_angles(text: str, at: int) -> int:

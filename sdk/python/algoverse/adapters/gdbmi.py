@@ -1821,7 +1821,7 @@ def trace_native(
             depth, opened = 0, False
             # A lambda's frame starts at its first statement, not at its header.
             for text in src_lines[body_start(src_lines, max(line, 1)) - 1:]:
-                code = text.split("//", 1)[0]
+                code = _code(text)
                 if re.search(r"\breturn\b\s*[^;\s]", code):
                     return True
                 depth += code.count("{") - code.count("}")
@@ -1835,7 +1835,7 @@ def trace_native(
             start = function_start(src_lines, func, line)
             depth, opened = 0, False
             for number in range(start, len(src_lines) + 1):
-                code = src_lines[number - 1].split("//", 1)[0]
+                code = _code(src_lines[number - 1])
                 depth += code.count("{") - code.count("}")
                 opened = opened or "{" in code
                 if opened and depth <= 0:

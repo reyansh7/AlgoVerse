@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from .cxx_loops import _code
 from .cxx_scopes import declarators
 
@@ -79,7 +80,7 @@ def unset_on_arrival(line: str, from_above: bool) -> set[str]:
     A ``for`` header declares only when the loop is entered, which is when the
     frame arrives from a line above it.
     """
-    code = line.split("//", 1)[0]
+    code = _code(line)
     declared = _LINE_DECLARES.match(code)
     if declared:
         # Only what is declared: a name the line reads or assigns again keeps the value it has.
@@ -130,19 +131,37 @@ def declaration_lines(src_lines: list[str], name: str) -> list[int]:
     return [i for i, line in enumerate(src_lines, 1) if declares.match(line)]
 
 
-# Text before a name that makes it a call, not the header being looked for.
-_CALLS_IT = re.compile(r"[=(!|?+\-/.]|&&|\b(?:return|else)\b")
+# What may stand between a header's parameter list and its body; a call is followed by something else.
+_THEN_BODY = re.compile(
+    r"\s*(?:(?:const|volatile|noexcept|override|final|mutable|throw|__attribute__|&&?|[A-Z_][A-Z0-9_]+)(?!\w)\s*"
+    r"(?:\((?:[^()]|\([^()]*\))*\))?\s*)*"
+    r"(?:->(?:[^;{}=()]|\([^()]*\))*|(?:where|requires)\b[^;{}]*|:(?!:)[^;]*?)?\{")
+
+
+@lru_cache(maxsize=4096)
+def _heads_a_body(rows: tuple[str, ...], header: re.Pattern[str]) -> bool:
+    """Whether the first of ``rows`` opens a parameter list, matched by ``header``, that a body follows."""
+    for hit in header.finditer(_code(rows[0])):
+        text = " ".join(map(_code, rows))
+        depth = 0
+        for index in range(hit.end() - 1, len(text)):
+            depth += {"(": 1, ")": -1}.get(text[index], 0)
+            if not depth:
+                if _THEN_BODY.match(text, index + 1):
+                    return True
+                break
+    return False
 
 
 def function_start(src_lines: list[str], func: str, line: int) -> int:
     """The header line of ``func`` above ``line``, or 1 when it is not found."""
     names = re.findall(r"[A-Za-z_]\w*", func.split("[abi:", 1)[0].split("(", 1)[0].split("<", 1)[0])
     if names:
-        header = re.compile(rf"\b{re.escape(names[-1])}\s*\([^;]*$")
+        # ``operator()`` and ``operator[]`` have brackets of their own before the parameters.
+        symbol = r"\s*(?:\(\s*\)|\[\s*\]|[^\s\w()\[\]]{1,3})?" if names[-1] == "operator" else ""
+        header = re.compile(rf"\b{re.escape(names[-1])}{symbol}\s*\(")
         for number in range(min(line, len(src_lines)), 0, -1):
-            text = src_lines[number - 1]
-            hit = header.search(text) if names[-1] in text else None
-            if hit and not _CALLS_IT.search(_code(text[:hit.start()])):
+            if names[-1] in src_lines[number - 1] and _heads_a_body(tuple(src_lines[number - 1:number + 20]), header):
                 return number
     return 1
 
@@ -155,7 +174,7 @@ def body_start(src_lines: list[str], line: int) -> int:
     opened: list[int | None] = []  # per open brace: its line if it opens a body
     header = ""
     for number, text in enumerate(src_lines[:line], 1):
-        for ch in text.split("//", 1)[0]:
+        for ch in _code(text):
             if ch == "{":
                 block = re.match(r"\s*(?:else\s+)?(?:if|for|while|switch|catch)\b", header)
                 body = not block and re.search(
