@@ -941,11 +941,11 @@ def _past_bracket(code: str, i: int) -> int:
     return len(code)
 
 
-def constructors_with_code(src_lines: list[str], user_fns: set[str]) -> set[str]:
-    """Classes written here whose constructor does more than store its arguments: it has a body,
-    or its initialiser list calls a function of the program."""
+def constructor_lines(src_lines: list[str], user_fns: set[str]) -> set[int]:
+    """Lines that head a constructor written here which does more than store its arguments: it has
+    a body, or its initialiser list calls a function of the program."""
     code = "\n".join(_code(line) for line in src_lines)
-    found: set[str] = set()
+    found: set[int] = set()
     for name in set(_CLASS_HEAD.findall(code)):
         for hit in re.finditer(rf"(?<![\w~]){name}\s*\(", code):
             i = _past_bracket(code, hit.end() - 1)
@@ -964,7 +964,7 @@ def constructors_with_code(src_lines: list[str], user_fns: set[str]) -> set[str]
             if not code.startswith("{", i):
                 continue
             if not code[i + 1:].lstrip().startswith("}") or user_fns.intersection(re.findall(r"([A-Za-z_]\w*)\s*\(", listed)):
-                found.add(name)
+                found.add(code.count("\n", 0, hit.start()) + 1)
     return found
 
 
@@ -2054,7 +2054,7 @@ def trace_native(
     cxx_destructors = lang == "cpp" and re.search(r"~\w+\s*\(\s*\)[^;{=]*\{", src_text) is not None
     # So does a constructor (``new Node``, ``Node n{1}``, ``Node all[3]``): one with code of its own
     # has every line stepped too.
-    built_by = constructors_with_code(src_lines, user_fns) if lang == "cpp" else set()
+    ctor_lines = sorted(constructor_lines(src_lines, user_fns)) if lang == "cpp" else []
     rust_ends = rust_fn_end_lines(src_text) if lang == "rust" else {}
     callables = find_callables(src_text) if lang == "cpp" else []
     global _CAPTURE
@@ -2159,13 +2159,13 @@ def trace_native(
         # Every entry breakpoint is independent of the others, so they are sent
         # in one write, in this order: callable lines, function entries, constructors, program entry.
         # A constructor with code is run by lines that do not name it (``emplace_back``,
-        # ``make_unique``, ``return k;``), so only a breakpoint of its own finds every run.
+        # ``make_unique``, ``return k;``), so only a breakpoint of its own finds every run. By line:
+        # GDB finds no constructor of a class declared inside a function by its name.
         callable_bodies = list(callables) if lang == "cpp" else []
         entry_fns = sorted(user_fns - lambda_names - {"main"}) if lang in {"c", "cpp"} else []
         inserts = [f"-break-insert {_mi_quote(f'{source.name}:{body.first}')}" for body in callable_bodies]
         inserts += [f"-break-insert --source {_mi_quote(source.name)} --function {fn}" for fn in entry_fns]
-        inserts += [f"-break-insert --source {_mi_quote(source.name)} --function {name}::{name}"
-                    for name in sorted(built_by)]
+        inserts += [f"-break-insert {_mi_quote(f'{source.name}:{line}')}" for line in ctor_lines]
         inserts.append(f"-break-insert {_mi_quote(entry)}")
         replies = sess.cmd_many(inserts)
         for body, records in zip(callable_bodies, replies):

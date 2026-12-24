@@ -10,7 +10,7 @@ import pytest
 
 from algoverse.adapters.c import find_gdb
 from algoverse.adapters.cpp import find_cxx
-from algoverse.adapters.gdbmi import constructors_with_code, member_initialisers
+from algoverse.adapters.gdbmi import constructor_lines, member_initialisers
 
 needs_cxx = pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs a C++ compiler and gdb")
 
@@ -217,7 +217,7 @@ def test_every_run_of_a_constructor_with_a_body_is_recorded(tmp_path):
     ("int f() {\n    if (x == A(1)) { y(); }\n}", False),
 ])
 def test_which_constructors_have_code_to_step_through(source, runs):
-    assert constructors_with_code(source.split("\n"), {"hashed"}) == ({"A"} if runs else set())
+    assert bool(constructor_lines(source.split("\n"), {"hashed"})) is runs
 
 
 RETURNED = """#include <iostream>
@@ -363,3 +363,65 @@ def test_a_global_object_is_built_by_functions_of_the_program_only(tmp_path):
     assert entered == ["Table", "main"], f"{entered}: the compiler's own start-up functions are not the program's"
     lines = [e["loc"]["l"] for e in events if e["k"] == "line"]
     assert lines.count(6) == 3 and lines[-2:] == [12, 13] and 14 not in lines, lines
+
+
+def _with_loop(head: str) -> str:
+    return head + """ : sum(0) {
+        for (int i = 0; i < k; i++) {
+            sum += i;  // turn
+        }
+    }"""
+
+
+SHAPES = f"""#include <iostream>
+#include <vector>
+struct Outer {{
+    struct Nested {{
+        int sum;
+        {_with_loop("Nested(int k)")}
+    }};
+}};
+namespace named {{
+struct Box {{
+    int sum;
+    {_with_loop("Box(int k)")}
+}};
+}}
+namespace {{
+struct Hidden {{
+    int sum;
+    {_with_loop("Hidden(int k)")}
+}};
+}}
+struct Apart {{
+    int sum;
+    Apart(int k);
+}};
+{_with_loop("Apart::Apart(int k)")}
+int main() {{
+    struct Local {{
+        int sum;
+        {_with_loop("Local(int k)")}
+    }};
+    Outer::Nested a{{2}};
+    named::Box b{{2}};
+    Hidden c{{2}};
+    Apart d{{2}};
+    Local e{{2}};
+    std::cout << a.sum + b.sum + c.sum + d.sum + e.sum << std::endl;
+}}
+"""
+
+
+@needs_cxx
+def test_a_constructor_declared_anywhere_is_recorded(tmp_path):
+    (tmp_path / "t.cpp").write_text(SHAPES, encoding="utf-8")
+    run = subprocess.run([sys.executable, "-m", "algoverse", "run", "t.cpp", "--no-open", "--save", "t.avtrace"],
+                         cwd=tmp_path, capture_output=True, stdin=subprocess.DEVNULL, timeout=240,
+                         env=dict(os.environ, ALGOVERSE_OPEN="0"))
+    assert run.returncode == 0 and run.stdout.split() == [b"5"], run.stderr
+    events = [json.loads(line) for line in (tmp_path / "t.avtrace").read_text(encoding="utf-8").splitlines()]
+    ran = [sum(e["k"] == "line" and e["loc"]["l"] == number for e in events)
+           for number, text in enumerate(SHAPES.split("\n"), 1) if "// turn" in text]
+    assert ran == [2, 2, 2, 2, 2] or not events[-1]["complete"], f"each loop body ran twice, recorded {ran}"
+    assert ran == [2, 2, 2, 2, 2], f"nested, named, anonymous, out of line, local: recorded {ran}"
