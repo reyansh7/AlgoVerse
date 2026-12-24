@@ -57,6 +57,22 @@ export function listName(s: State, oid: number): string | undefined {
   }
   return holderName(s, oid);
 }
+/**
+ * What to call list `oid` in a sentence: its one name, else the field of an object among the targets
+ * that holds it. Two variables on one node give no single name, and `cur.ch` and `root.ch` are one list.
+ */
+function containerName(s: State, targets: OpTarget[], oid: number): string | undefined {
+  const named = listName(s, oid);
+  if (named) return named;
+  for (const t of targets) {
+    const key = t.path?.[0];
+    const owner = s.objects.get(t.oid);
+    if (owner?.kind !== "object" || !key || typeof key !== "object" || key.t !== "str") continue;
+    const held = owner.entries.find(([k]) => k.t === "str" && k.v === key.v)?.[1];
+    if (held?.t === "ref" && held.oid === oid) return `${ownerName(s, t.oid, owner)}.${key.v}`;
+  }
+  return undefined;
+}
 /** `self` for a plain object the current call holds under one name; a node keeps its value label. */
 function ownerName(s: State, oid: number, owner: ObjState): string {
   const own = s.plain?.has(oid) ? localNames(running(s)?.locals ?? {}, oid) : [];
@@ -79,7 +95,7 @@ function slotReads(s: State, targets: OpTarget[]): string[] {
       path.push(inner.path![0] as number);
       value = s.objects.get(inner.oid)?.items[inner.path![0] as number];
     }
-    const name = listName(s, oid);
+    const name = containerName(s, targets, oid);
     const said = `${name ? `${name}[${path.join("][")}]` : `slot ${path.join("][")}`} = ${short(s, value)}`;
     if (!out.includes(said)) out.push(said);
   }
@@ -396,7 +412,10 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
         const value = en && shown !== "{…}" && shown !== "[…]" ? " = " + shown : "";
         return { label: "Read", sentence: `Read ${who}.${name}${value}` };
       }
-      return { label: "Read", sentence: idx !== undefined ? `Read ${t0 && listName(s, t0.oid) ? `${listName(s, t0.oid)}[${idx}]` : `slot ${idx}`} = ${short(s, v)}` : "Read a value" };
+      const held = t0 ? containerName(s, o.targets, t0.oid) : undefined;
+      // A lookup whose key was not recorded still says which container it looked in.
+      if (idx === undefined) return { label: "Read", sentence: held ? `Read from ${held}` : "Read a value" };
+      return { label: "Read", sentence: `Read ${held ? `${held}[${idx}]` : `slot ${idx}`} = ${short(s, v)}` };
     }
     case "cell_update": {
       const r = t0?.path?.[0], c = t0?.path?.[1];

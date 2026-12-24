@@ -896,7 +896,9 @@ export class Engine {
           );
           if (matches.length === 1) {
             shift = { oid: t0.oid, from: matches[0], to: k };
-            primitive = "move"; lab = "Shift"; sent = `Slot ${k} now holds ${short(state, nv)}, matching slot ${matches[0]}`;
+            const list = listName(state, t0.oid);
+            const slot = (i: number) => (list ? `${list}[${i}]` : `slot ${i}`);
+            primitive = "move"; lab = "Shift"; sent = `${slot(k)} now holds ${short(state, nv)}, matching ${slot(matches[0])}`.replace(/^s/, "S");
           }
         }
         // a node with no pointer in or out has left the structure

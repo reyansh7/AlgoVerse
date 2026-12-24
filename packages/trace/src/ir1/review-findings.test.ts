@@ -22,7 +22,8 @@ const said = (steps: Step[]) => steps.map((s) => s.sentence ?? "");
 
 test("a copy is not claimed from a slot an earlier run of the line read", () => {
   const got = said(analyse(load(lines("src_read"))).steps as Step[]);
-  assert.deepEqual(got.filter((s) => /^Slot 1 .*matching slot 2/.test(s)), []);
+  // Either way of naming a slot: `slot 1` or `name[1]`.
+  assert.deepEqual(got.filter((s) => /^(Slot 1|[\w.]+\[1\]) .*matching (slot 2|[\w.]+\[2\])/.test(s)), []);
 });
 
 const int = (v: number) => ({ t: "int", v });

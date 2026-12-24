@@ -516,3 +516,16 @@ test("a Python list that is replaced whole is not read as a one-slot write, and 
   assert.equal(ops.filter((o) => o.op === "cell_update").length, 0, "only a C or C++ recording publishes vectors whole; Python's replace is its own operation");
   assert.ok(ops.length >= 2, "both replaces stay visible as operations");
 });
+
+// A read names the container it read, also when two variables lead to it or the lookup records no key.
+test("a dict lookup says which dict", () => {
+  const all = sentences("unnamed-lookup").join(" | ");
+  assert.ok(/Read from freq/.test(all), all);
+  assert.ok(!/Read a value/.test(all), all);
+});
+
+test("a slot of a list reached through two names says which field it is", () => {
+  const all = sentences("unnamed-branch").join(" | ");
+  assert.ok(/Read ch\[\d\]|Read [A-Za-z_]+\.ch\[\d\]/.test(all), all);
+  assert.ok(!/\bslot \d/.test(all), all);
+});
