@@ -792,6 +792,27 @@ export function layoutList(ctx: Ctx, oids: number[], box: Box, slotsHint: string
     out.push({ id: `n:${id}`, kind: "rect", panel: ctx.panel, x: p.x, y: p.y, w, h, label: nodeCaption(state, state.objects.get(id)!), role: nodeRole(ctx, id), fs: Math.max(11, Math.min(18, h * 0.42)) });
   });
   for (let q = 0; q + 1 < shown.length; q++) out.push(...links2(shown[q], shown[q + 1], at(q), at(q + 1)));
+  // The links that do not join neighbours: a tail that loops back, one list running into another.
+  const spot = new Map<number, { x: number; y: number }>();
+  for (const chain of rest) for (const id of chain) spot.set(id, cellAt(cells.get(id)!));
+  shown.forEach((id, q) => spot.set(id, at(q)));
+  const joined = new Set(out.filter((m) => m.kind === "edge").map((m) => m.id.slice(3)));
+  const under = Math.max(5, Math.min(12, (usable / (rowsN + 1) - h) / 2));
+  for (const [a, from] of spot) {
+    for (const b of new Set(childList(state, a, slots, nodes))) {
+      const to = b === null ? undefined : spot.get(b);
+      if (b === null || !to || joined.has(`${a}>${b}`)) continue;
+      if (Math.abs(from.y - to.y) >= 1) { out.push(link(a, b, from, to, 0)); continue; }
+      // Along a row a straight arrow would run through the nodes between, so it goes underneath.
+      const x1 = from.x + w * (a === b ? 0.75 : 0.5), x2 = to.x + w * (a === b ? 0.25 : 0.5);
+      const low = from.y + h + under + (joined.has(`${b}>${a}`) ? 3 : 0);
+      const piece = { kind: "edge" as const, panel: ctx.panel, w: 0, h: 0, role: roleOf(ctx, `e:${a}>${b}`, "muted"), logical: `ne:${a}>${b}` };
+      out.push({ ...piece, id: `ne:${a}>${b}:a`, x: x1, y: from.y + h, x2: x1, y2: low });
+      out.push({ ...piece, id: `ne:${a}>${b}:b`, x: x1, y: low, x2, y2: low });
+      out.push({ ...piece, id: `ne:${a}>${b}:c`, x: x2, y: low, x2, y2: to.y + h + 3, arrow: true });
+      joined.add(`${a}>${b}`);
+    }
+  }
   if (best.length && !twoWay) out.push({ id: `head:${ctx.panel}`, kind: "text", panel: ctx.panel, x: at(0).x + w / 2, y: at(0).y - 10, w: 0, h: 0, label: "start", role: "muted", fs: 11, anchor: "middle" });
   const hidden = nodes.size - placed.size + dropped;
   if (best.length > shown.length) out.push({ id: `view:${ctx.panel}`, kind: "text", panel: ctx.panel, x: box.x + 8, y: box.y + box.h - 4, w: 0, h: 0, label: `${shown.length} of ${best.length} nodes, around the active one`, role: "muted", fs: 11, anchor: "start" });

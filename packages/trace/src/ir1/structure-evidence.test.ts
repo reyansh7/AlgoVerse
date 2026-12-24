@@ -152,6 +152,45 @@ test("a node the program unlinked and let go of is not drawn", () => {
   assert.deepEqual(marks.filter((m) => m.kind === "rect").map((m) => m.label).sort(), ["1", "2"]);
 });
 
+function listMarks(links: [number, number][], alsoHeld: number[] = []) {
+  const rows: Record<string, unknown>[] = [];
+  const add = (e: Record<string, unknown>) => rows.push({ seq: rows.length + 1, t: rows.length, p: "observed", lane: 0, ...e });
+  add({ k: "frame.enter", fr: 1, fn: { name: "f", fid: 1, line: 1 }, args: [] });
+  [1, 2, 3].forEach((v) => add({ k: "obj.new", oid: v, gen: 1, type: { name: "Node", kind: "object" }, snap: { kind: "object", len: 2, attrs: { value: { t: "int", v }, next: { t: "none" } } } }));
+  for (const oid of [1, ...alsoHeld]) add({ k: "var.set", fr: 1, scope: "local", name: `head${oid}`, v: { t: "ref", oid } });
+  for (const [from, to] of links) add({ k: "obj.mut", oid: from, op: "attr.set", path: [{ t: "str", v: "next" }], v: { t: "ref", oid: to } });
+  const stream = new IrStream();
+  const head = readFileSync(new URL("../../fixtures/regress/trie-dict-children.avtrace", import.meta.url), "utf8").split("\n")[0];
+  stream.pushText([head, ...rows.map((r) => JSON.stringify(r))].join("\n") + "\n");
+  const state = new Replay(stream.events).seek(rows.length);
+  return layoutList({ state, panel: "p", hl: new Map(), ids: new Map() } as never, [1, 2, 3], { x: 0, y: 0, w: 600, h: 300 }, ["next"]);
+}
+
+const arrows = (marks: ReturnType<typeof listMarks>) =>
+  marks.filter((m) => m.kind === "edge" && m.arrow).map((m) => (m.logical ?? m.id).slice(3)).sort();
+
+test("a list that links back to an earlier node draws that link", () => {
+  assert.deepEqual(arrows(listMarks([[1, 2], [2, 3], [3, 2]])), ["1>2", "2>3", "3>2"]);
+  assert.deepEqual(arrows(listMarks([[1, 2], [2, 3], [3, 1]])), ["1>2", "2>3", "3>1"]);
+  assert.deepEqual(arrows(listMarks([[1, 2], [2, 3], [3, 3]])), ["1>2", "2>3", "3>3"]);
+  // two lists that join: the second one's link into the first is recorded too
+  assert.deepEqual(arrows(listMarks([[1, 2], [3, 2]], [3])), ["1>2", "3>2"]);
+  // a node nothing refers to any more has left the list, and so has its link
+  assert.deepEqual(arrows(listMarks([[1, 2], [3, 2]])), ["1>2"]);
+});
+
+test("a back link is routed clear of the nodes it passes", () => {
+  const marks = listMarks([[1, 2], [2, 3], [3, 1]]);
+  const boxes = marks.filter((m) => m.kind === "rect");
+  const back = marks.filter((m) => m.logical === "ne:3>1");
+  assert.equal(back.length, 3);
+  assert.equal(back.filter((m) => m.arrow).length, 1, "one arrowhead, at the target");
+  const bottom = Math.max(...boxes.map((b) => b.y + b.h));
+  const across = back.find((m) => m.y === m.y2)!;
+  assert.ok(across.y > bottom, `the long piece at ${across.y} runs under boxes ending at ${bottom}`);
+  assert.ok(across.y < 300, "inside the card");
+});
+
 test("a program that exits is not told as one that threw", () => {
   const said = sentences("java-system-exit");
   assert.equal(said.filter((t) => /exception|unwind|raised/i.test(t)).length, 0, said.join(" | "));
