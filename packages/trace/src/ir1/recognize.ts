@@ -18,6 +18,7 @@
  * op is ever stamped "observed".
  */
 import { Program, edgeUse, type EdgeUse, rowsAreNeighbours, rowsAreOnlyBuilt, rowsArePicked, rowsAreWalked } from "./graph-evidence";
+import { emitsBranches, looksPython, publishesWholeVectors, readsAsPython } from "./language";
 import { analysisLines, type IrStream } from "./stream";
 import { loopHeader } from "./engine/loops";
 import { IndexTreeEvidence, type IndexTree } from "./index-tree";
@@ -589,7 +590,7 @@ export function recognize(stream: IrStream): Recognition {
   // Built once (CR-05) so selection checks do not rescan the recording per line.
   const nextStoreAfter = buildNextStoreIndex(events);
   const ran = completedLines(events);
-  const python = (fid?: number) => { const source = fid === undefined ? undefined : stream.sources.get(fid); return !!source && (/^py/i.test(source.lang ?? "") || /\.py$/i.test(source.path)); };
+  const python = (fid?: number) => looksPython(fid === undefined ? undefined : stream.sources.get(fid));
   const indexTrees = new IndexTreeEvidence((fid) => {
     const source = stream.sources.get(fid);
     return source?.text ? { text: source.text, hash: python(fid) } : null;
@@ -676,7 +677,7 @@ export function recognize(stream: IrStream): Recognition {
         // changed nothing: it is not a write, and must not make an untouched table look mutated.
         // Only a C or C++ recording publishes a vector whole after each line, so only there is an identical or
         // one-slot-different snapshot a statement that ran elsewhere rather than the operation itself.
-        const wholeVectors = ["c", "cpp", "c++"].includes((stream.sources.get(e.loc?.f ?? -1)?.lang ?? stream.header?.producer?.lang ?? "").toLowerCase());
+        const wholeVectors = publishesWholeVectors(stream.sources.get(e.loc?.f ?? -1)?.lang ?? stream.header?.producer?.lang);
         if (wholeVectors && e.op === "replace" && o?.kind === "list" && !o.trunc && e.snap?.kind === "list" && !e.snap.trunc && e.snap.items?.length === o.items.length
             && o.items.every((v, i) => sameCaptured(v, e.snap!.items![i]))) break;
         let k0 = e.path?.[0];
@@ -808,11 +809,7 @@ export function recognize(stream: IrStream): Recognition {
           // Python (and siblings) emit real branch events — inventing a compare from the
           // if-line alone fabricates a decision that was never observed.
           const src = stream.sources.get(e.loc.f);
-          const rawLang = (src?.lang ?? stream.header?.producer?.lang ?? "").toLowerCase();
-          const srcLang = rawLang
-            || (/\.py$/.test(src?.path ?? "") ? "python"
-              : /\.(js|mjs|cjs|ts|tsx)$/.test(src?.path ?? "") ? "javascript" : "");
-          const emitsBranch = /^(python|py|javascript|js|typescript|ts|ruby)$/.test(srcLang);
+          const emitsBranch = emitsBranches(src?.lang ?? stream.header?.producer?.lang, src?.path);
           if (gate && e.fr !== undefined && !emitsBranch) {
             const loop = /^\s*while\b/.test(text);
             const next = lineText(e.loc.f, e.loc.l + text.split("\n").length);
@@ -2120,7 +2117,7 @@ function classify(
  */
 function withLoopBodies(lines: string[], ran: ReadonlySet<number>, lang: string | undefined): Set<number> {
   const out = new Set(ran);
-  const python = lang === undefined || lang === "python";
+  const python = readsAsPython(lang);
   let done = -1; // the last line already taken in as part of a body
   for (const i of [...ran].sort((a, b) => a - b)) {
     if (i <= done || !/^\s*(?:\}\s*)?(?:async\s+)?(?:for|while)\b/.test(lines[i])) continue;

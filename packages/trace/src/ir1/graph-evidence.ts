@@ -5,6 +5,7 @@
  * makes them edges is that a value taken from a row leads back to the rows, or
  * that the two ends of a record are linked to each other.
  */
+import { readsAsPython } from "./language";
 const INDEX = String.raw`\[(?:[^\[\]]|\[[^\[\]]*\])+\]`;
 /** A name, a member or a fixed slot: `u`, `e.first`, `e[1]`. */
 const ID = String.raw`[A-Za-z_]\w*(?:(?:\.|->)[A-Za-z_]\w*|\[\d\])*`;
@@ -39,7 +40,7 @@ interface Code { code: string; continued: boolean }
  * program says in them is not code, and no indent or brace is read there.
  */
 function masked({ lines, lang }: SourceLines, room: { left: number }): Code[] {
-  const python = lang === undefined || lang === "python";
+  const python = readsAsPython(lang);
   let open: string | undefined; // what ends the comment or string now open
   return lines.map((line) => {
     const continued = open !== undefined;

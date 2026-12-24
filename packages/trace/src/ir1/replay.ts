@@ -5,6 +5,7 @@
  * locals + current line. Pure data; `seek(seq)` starts from the nearest
  * in-memory checkpoint (every `every` events) and applies forward.
  */
+import { indexesWrap } from "./language";
 import type { IrEvent, Snapshot, TypeRef, Value } from "./types";
 
 export interface ObjState {
@@ -243,7 +244,7 @@ function objFromSnap(oid: number, type: TypeRef, snap: Snapshot): ObjState {
 
 /** Apply one event in place. Unknown kinds are ignored (spec section 11). */
 export function apply(s: State, e: IrEvent): void {
-  if (e.k === "source" && e.lang === "python") s.wraps = true;
+  if (e.k === "source" && indexesWrap(e.lang)) s.wraps = true;
   s.seq = e.seq;
   switch (e.k) {
     case "obj.new":

@@ -4,24 +4,12 @@
  * one program is drawn one way on one input and another way on the next. The source only narrows
  * what the run left open: a statement the run never reached counts for nothing.
  */
+import { endOfCall, namesEndCalls, type End } from "./language";
 import { analysisLines } from "./stream";
 import type { IrEvent } from "./types";
 
 export type EndUse = "stack" | "front stack" | "queue";
 
-/** A call's end (the front or the back) and whether it adds. */
-type End = [front: boolean, adds: boolean];
-const BACK_IN: End = [false, true], BACK_OUT: End = [false, false], FRONT_IN: End = [true, true], FRONT_OUT: End = [true, false];
-const scripted: Record<string, End> = { push: BACK_IN, unshift: FRONT_IN, pop: BACK_OUT, shift: FRONT_OUT };
-const native: Record<string, End> = { push_back: BACK_IN, emplace_back: BACK_IN, push_front: FRONT_IN, emplace_front: FRONT_IN, pop_back: BACK_OUT, pop_front: FRONT_OUT };
-const CALLS: Record<string, Record<string, End>> = {
-  python: { append: BACK_IN, appendleft: FRONT_IN, pop: BACK_OUT, popleft: FRONT_OUT },
-  java: {
-    push: FRONT_IN, addFirst: FRONT_IN, offerFirst: FRONT_IN, add: BACK_IN, addLast: BACK_IN, offer: BACK_IN, offerLast: BACK_IN,
-    pop: FRONT_OUT, poll: FRONT_OUT, pollFirst: FRONT_OUT, remove: FRONT_OUT, removeFirst: FRONT_OUT, pollLast: BACK_OUT, removeLast: BACK_OUT,
-  },
-  cpp: native, c: native, javascript: scripted, typescript: scripted,
-};
 /**
  * Limits on what is searched: each question reads the source once, so a recording with endless
  * names or lines would otherwise cost their product. Past a limit a question finds no evidence.
@@ -69,17 +57,11 @@ export class SourceUse {
     const call = new RegExp(String.raw`(?<![\w$])(?:${names.map(literal).join("|")})\s*(?:\.|->)\s*(\w+)\s*\(([^()]{0,40})`, "g");
     const added = new Set<boolean>(), removed = new Set<boolean>();
     for (const { lang, ran } of this.sources()) {
-      const calls = CALLS[lang];
-      if (!calls) continue;
+      if (!namesEndCalls(lang)) continue;
       for (const line of ran) {
         for (const m of line.matchAll(call)) {
           const [, method, args] = m;
-          // Putting in or taking out at a stated position is an end only when the position is the first.
-          let end: End | undefined = Object.hasOwn(calls, method) ? calls[method] : undefined;
-          if (lang === "python" && method === "pop" && !/^\s*(?:-1\s*)?\)?$/.test(args)) end = /^\s*0\s*$/.test(args) ? FRONT_OUT : undefined;
-          if (lang === "python" && method === "insert") end = /^\s*0\s*,/.test(args) ? FRONT_IN : undefined;
-          if (lang === "java" && method === "add" && /^\s*[\w.]+\s*,/.test(args)) end = /^\s*0\s*,/.test(args) ? FRONT_IN : undefined;
-          if (lang === "java" && method === "remove" && args.trim()) end = undefined;
+          const end = endOfCall(lang, method, args);
           if (!end) {
             // It also takes from the middle: these calls do not say it is used at its ends.
             if (method === "insert" || method === "add" || method === "remove" || method === "pop" || method === "erase" || method === "splice") return null;
