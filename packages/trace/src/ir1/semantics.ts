@@ -419,10 +419,15 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
     // only lost some detail (e.g. a limit degraded line events); otherwise it stopped.
     const partial = stream.events.some((x) => x.seq > e.seq && PROGRAM.has(x.k));
     const lost = e.scope === "events" ? "Line-by-line detail" : `Some ${e.scope}`;
-    const sentence = partial
-      ? `${lost} no longer recorded (${why}); data changes are still recorded`
-      : `Recording stopped (${why})${programFate(stream.end?.outcome)}`;
-    if (!partial) stops.add(e.seq);
+    // Something the tracer cannot do is one thing missed, and the gap says what. A missed value or object
+    // never ends a recording, wherever its note falls.
+    const missed = e.reason === "unsupported" && !!e.detail && (partial || e.scope === "values" || e.scope === "objects");
+    const sentence = missed
+      ? `Recording note: ${e.detail}`
+      : partial
+        ? `${lost} no longer recorded (${why}); data changes are still recorded`
+        : `Recording stopped (${why})${programFate(stream.end?.outcome)}`;
+    if (!partial && !missed) stops.add(e.seq);
     // Decorate an existing raw/engine stop for this gap instead of appending a
     // duplicate that would send the scrubber backwards past session.end.
     const existing = steps.findIndex((s) => s.seq === e.seq && (s.tone === "gap" || s.evidence.includes(e.seq)));

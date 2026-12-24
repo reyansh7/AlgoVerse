@@ -120,8 +120,23 @@ test("a run whose last record is a passing limit still ends by saying the progra
   s.pushText(rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
   assert.deepEqual(s.problems, []);
   const steps = analyse(s).steps;
-  assert.match(steps.at(-2)!.sentence, /^Some values no longer recorded/);
+  assert.equal(steps.at(-2)!.sentence, "Recording note: a value was not observed");
   assert.equal(steps.at(-1)!.sentence, "The program returned. Not all of this run was recorded.");
+});
+
+// One thing missed is not recording that stopped: the step says what the gap says.
+test("a value missed once is described, wherever it falls in the run", () => {
+  const rows = readFileSync(new URL("unread-list.one.avtrace", DIR), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l));
+  const detail = "line 4 changes x more than once; it is recorded as one step";
+  const end = rows.pop();
+  rows.push({ seq: 0, k: "gap", p: "observed", lane: 0, reason: "unsupported", scope: "values", detail }, { ...end, complete: false });
+  rows.slice(1).forEach((r, i) => { r.seq = rows[0].seq + 1 + i; });
+  const s = new IrStream();
+  s.pushText(rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  assert.deepEqual(s.problems, []);
+  const said = analyse(s).steps.map((x) => x.sentence);
+  assert.ok(said.includes(`Recording note: ${detail}`), said.slice(-3).join(" | "));
+  assert.ok(!said.some((x) => /^Recording stopped|no longer recorded/.test(x)), said.slice(-3).join(" | "));
 });
 
 test("a call stack with nothing left in it does not stay tall", () => {

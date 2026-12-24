@@ -27,7 +27,9 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
   with `new` finishes.
 - C++: every run of a constructor with a body is now recorded (`new Node(1)`, `return Sieve{k};`,
   `emplace_back`, `make_unique`, global objects). Some runs were skipped entirely, and the recording
-  still said complete.
+  still said complete. This includes the constructor of a class declared inside a function.
+- Studio says what a single missed value was, instead of saying that values were "no longer
+  recorded" or that recording had stopped.
 - C++: an object built where a released one stood no longer inherits the identity of what was inside
   the old one.
 - C++: the compiler's own start-up functions (`_GLOBAL__sub_I…`) no longer appear as functions of the
