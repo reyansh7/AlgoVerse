@@ -3,6 +3,7 @@
  * Nothing here knows an algorithm, a name or an index formula. The links are the ones the run made: a
  * statement that stores into slot k something worked out from two other slots of the same list.
  */
+import { analysisLines } from "./stream";
 import type { IrEvent } from "./types";
 import { numeric, type State } from "./replay";
 
@@ -22,7 +23,7 @@ interface Statement { start: number; end: number; text: string }
 
 /** Source lines joined into statements: open brackets, a trailing or a leading operator carry one on. */
 function statements(source: string, hash: boolean): Map<number, Statement> {
-  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  const lines = analysisLines(source);
   const code = (line: string) => {
     let quote = "";
     for (let i = 0; i < line.length; i++) {
@@ -36,7 +37,17 @@ function statements(source: string, hash: boolean): Map<number, Statement> {
   const out = new Map<number, Statement>();
   for (let i = 0; i < lines.length;) {
     let text = code(lines[i]).trim(), j = i, depth = 0;
-    const count = (s: string) => { for (const c of s) { if (c === "(" || c === "[") depth++; else if (c === ")" || c === "]") depth--; } };
+    // A bracket inside a quoted string ('(') opens nothing.
+    const count = (s: string) => {
+      let quote = "";
+      for (let k = 0; k < s.length; k++) {
+        const c = s[k];
+        if (quote) { if (c === "\\") k++; else if (c === quote) quote = ""; }
+        else if (c === '"' || c === "'") quote = c;
+        else if (c === "(" || c === "[") depth++;
+        else if (c === ")" || c === "]") depth--;
+      }
+    };
     count(text);
     while (j + 1 < lines.length && j - i < 16 && (depth > 0 || /(?:\\|[-+*/%&|^=,?:(])$/.test(text) && !/:$/.test(text) || !hash && /^\s*(?:[-+*/%&|^?]|=(?!=))(?![-+])/.test(lines[j + 1]))) {
       const next = code(lines[++j]).trim();

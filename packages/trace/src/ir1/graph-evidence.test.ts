@@ -284,6 +284,10 @@ for r, c in cells:
   ["two checks that are never linked", "pairs", `
 for a, b in pairs:
     print(check(a), check(b))`, ["check"]],
+  // Written like any lookup table. Only a run that steps along it makes its records edges.
+  ["a parent recorded per child", "edges", `
+for u, v in edges:
+    parent[v] = u`],
 ];
 
 const EDGES: Case[] = [
@@ -297,9 +301,6 @@ for a, b in edges:
 u = q.popleft()
 for v in adj[u]:
     q.append(v)`],
-  ["a parent recorded per child", "edges", `
-for u, v in edges:
-    parent[v] = u`],
   ["union-find on the roots", "edges", `
 for a, b in edges:
     ra, rb = find(a), find(b)

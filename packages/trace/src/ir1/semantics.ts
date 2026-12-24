@@ -441,6 +441,12 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
     steps.forEach((s, i) => { s.i = i; });
   }
   const end = stream.end;
+  // A run that returned but was not fully recorded has no "Finished" step, and would otherwise
+  // end on the last thing seen ("… so the loop continues") as though that were where it stopped.
+  const tail = steps[steps.length - 1];
+  if (end?.outcome === "return" && !stream.complete && tail.tone !== "done" && tail.tone !== "gap") {
+    steps.push({ ...carry(), i: steps.length, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [end.seq], seq: end.seq, sentence: "The program returned. Not all of this run was recorded." });
+  }
   if (end?.outcome !== "exception" && end?.outcome !== "timeout") return;
   let exc = null as (IrEvent & { k: "exc.raise"; fr?: number; exc: { type: string; args?: Value[] } }) | null;
   let exit: IrEvent | null = null;

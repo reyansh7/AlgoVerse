@@ -17,13 +17,15 @@
  * downgraded to "reconstructed" when a value was read from replayed state. No
  * op is ever stamped "observed".
  */
-import { Program, recordsAreEdges, rowsAreNeighbours, rowsAreOnlyBuilt, rowsArePicked, rowsAreWalked } from "./graph-evidence";
+import { Program, edgeUse, type EdgeUse, rowsAreNeighbours, rowsAreOnlyBuilt, rowsArePicked, rowsAreWalked } from "./graph-evidence";
 import { analysisLines, type IrStream } from "./stream";
 import { loopHeader } from "./engine/loops";
 import { IndexTreeEvidence, type IndexTree } from "./index-tree";
 import { apply, emptyState, entryAt, frameOf, numeric, running, valueKey, type ObjState, type State } from "./replay";
 import type { IrEvent, SemanticOp, SemanticOpKind, SemanticStructureKind, Value } from "./types";
 import { checkEvents } from "./validate";
+import { SourceUse } from "./source-use";
+import { Followed, pair } from "./followed";
 
 export const STRUCTURE_KINDS = ["array", "string", "matrix", "map", "set", "linked_list", "stack", "queue", "tree", "heap", "graph", "call_tree"] as const;
 export const OP_KINDS = ["swap", "compare", "read", "write", "push", "pop", "enqueue", "dequeue", "insert", "delete", "link", "unlink", "visit", "relax", "cell_update"] as const;
@@ -627,7 +629,8 @@ export function recognize(stream: IrStream): Recognition {
         break;
       }
       case "var.set": {
-        if (e.scope === "global") globals[e.name] = e.v;
+        // A captured variable ("cell") is read by inner functions that have no local of that name.
+        if (e.scope === "global" || e.scope === "cell") globals[e.name] = e.v;
         if (e.fr === undefined) break;
         const d = derived.get(e.fr) ?? new Set<string>();
         derived.set(e.fr, d);
@@ -1405,9 +1408,16 @@ function classify(
 
   // ---- linked node types
   const nodeType = new Map<string, "linked_list" | "tree">();
+  const written = new SourceUse(events);
   for (const [tk, names] of selfRefAttrs) {
     const insts = byType.get(tk) ?? [];
     if (insts.length < 2) continue;
+    // A second child this input never filled: the field is empty on every node, and the source puts nodes in it.
+    if (names.size === 1) {
+      const empty = insts[0].entries.flatMap(([k]) => (k.t === "str" && !names.has(k.v) ? [k.v] : []))
+        .filter((f) => insts.every((o) => o.entries[entryAt(o, `s:${f}`)]?.[1].t === "none"));
+      for (const f of written.nodeFields(insts[0].type.name, empty)) names.add(f);
+    }
     const ns = [...names];
     if (ns.length === 1) { nodeType.set(tk, "linked_list"); continue; }
     // two fields that are mutual inverses (a.f = b  <=>  b.g = a) form a doubly linked list.
@@ -1533,8 +1543,9 @@ function classify(
   // A recording with no line stops cannot say which lines ran; its source is all there is.
   // Read only if some list could be a graph.
   let read: Program | undefined;
-  const program = () => {
-    if (read) return read;
+  let ranOnly: Program | undefined; // without the unrun statements inside a loop, for what proves a graph
+  const program = (strict = false) => {
+    if (strict ? ranOnly : read) return (strict ? ranOnly : read)!;
     const files: { lines: string[]; lang?: string }[] = [];
     const ran = new Set<number>();
     let before = 0;
@@ -1544,10 +1555,12 @@ function classify(
       files.push({ lines, lang: e.lang });
       const own = new Set<number>();
       for (let i = 0; i < lines.length; i++) if (at.has(`${e.fid}:${i + 1}`)) own.add(i);
-      for (const i of withLoopBodies(lines, own, e.lang)) ran.add(before + i);
+      for (const i of strict ? own : withLoopBodies(lines, own, e.lang)) ran.add(before + i);
       before += lines.length;
     }
-    return (read = new Program(files, calls, at.size ? ran : undefined));
+    const made = new Program(files, calls, at.size ? ran : undefined);
+    if (strict) ranOnly = made; else read = made;
+    return made;
   };
   for (const o of objs.values()) {
     if (o.kind !== "dict" || !o.entries.length) continue;
@@ -1633,6 +1646,44 @@ function classify(
   // Neighbour rows the program built itself are its graph; a pair list it was
   // only handed is not drawn over them.
   adjacencyRows(true);
+  // A parent table and a lookup table are written alike. The run says which this one was: it was
+  // stepped along, or the function that found two roots read it before they were joined.
+  const followed = new Followed(events);
+  let tables: Map<string, number[]> | undefined; // name -> the lists and maps called that
+  const tablesCalled = (name: string) => {
+    if (!tables) {
+      tables = new Map();
+      for (const [oid, names] of calledBy) {
+        const kind = objs.get(oid)?.kind;
+        if (kind === "list" || kind === "dict") for (const n of names) {
+          const at = tables.get(n) ?? tables.set(n, []).get(n)!;
+          if (at.length < 16) at.push(oid);
+        }
+      }
+    }
+    return tables.get(name) ?? [];
+  };
+  // The table has to be the one these records went into, not another that happens to share its name:
+  // one record's end stored at the other or, for two roots joined, one vertex stored at another.
+  const borneOut = (use: EdgeUse, ends: Value[][]) => {
+    let vertices: Set<string> | undefined;
+    const names = (oid: number) => [...calledBy.get(oid)!].sort();
+    const holdsRecord = (oid: number) => {
+      const written = followed.writes(oid);
+      return ends.some(([a, b]) => written.has(pair(valueKey(a), valueKey(b))) || written.has(pair(valueKey(b), valueKey(a))));
+    };
+    const joinsVertices = (oid: number) => {
+      const known = (vertices ??= new Set(ends.flat().map((v) => valueKey(v))));
+      for (const write of followed.writes(oid)) { const [at, value] = write.split("\0"); if (at !== value && known.has(at) && known.has(value)) return true; }
+      return false;
+    };
+    return use.stored.some((table) => tablesCalled(table).some((oid) => holdsRecord(oid) && followed.along(oid, names(oid)))) ||
+      use.joined.some(({ table, finds }) => tablesCalled(table).some((oid) => {
+        if (!joinsVertices(oid)) return false;
+        const readers = followed.readers(oid, names(oid));
+        return finds.some((find) => readers.has(find)) || followed.along(oid, names(oid));
+      }));
+  };
   // edge list: >= 3 unmutated records with two same-typed node fields, and a node-indexed container that is written
   const writtenLists = [...objs.values()].filter((o) => o.kind === "list" && (mutsBy.get(o.oid) ?? []).some((m) => m.op === "set" || m.op === "replace")); // a C++ vector write may arrive as a whole-list replace
   // A table with room for every id the records name. An isolated highest vertex, or ids from 1, leave room over.
@@ -1649,7 +1700,9 @@ function classify(
     for (const id of ids) { low = Math.min(low, id); n = Math.max(n, id + 1); }
     if (low < 0 || n > largest) continue;
     // Edges all have the same fields, and the program has to use two of them as ends.
-    if (new Set(recs.map((r) => vals(r!).length)).size > 1 || !recordsAreEdges(calledBy.get(o.oid) ?? new Set(), program())) continue;
+    if (new Set(recs.map((r) => vals(r!).length)).size > 1) continue;
+    const use = edgeUse(calledBy.get(o.oid) ?? new Set(), program(true));
+    if (!use.stated && !borneOut(use, ends)) continue;
     graphOids.push(o.oid);
     graphForm = "edge list";
     for (let i = 0; i < n; i++) graphNodes.add(`i:${i}`);
@@ -1742,7 +1795,14 @@ function classify(
     const declaredLeaf = declared.includes(".") ? declared.slice(declared.lastIndexOf(".") + 1) : declared;
     if (declaredLeaf === "stack") { role.set(oid, "stack"); continue; }
     if (declaredLeaf === "queue" || declaredLeaf === "deque" || declaredLeaf === "arraydeque") {
-      // The type allows both ends; what the program did says which it used. One
+      // The type allows both ends. The calls the program writes say which it uses, on every input.
+      const used = written.ends(calledBy.get(oid) ?? []);
+      if (used) {
+        role.set(oid, used === "queue" ? "queue" : "stack");
+        if (used === "front stack") frontStacks.add(oid);
+        continue;
+      }
+      // Otherwise what the program did says which. One
       // and the same end for adding and removing is a stack.
       const added = ms.filter((m) => m.atFront !== undefined && ((m.lenAfter ?? 0) > m.lenBefore || m.op === "append" || m.op === "insert"));
       const removed = ms.filter((m) => m.atFront !== undefined && ((m.lenAfter ?? Infinity) < m.lenBefore || m.op === "pop" || m.op === "delete"));
@@ -1790,7 +1850,9 @@ function classify(
     // Heap needs parent/child swaps (pcOk) or a sift-like invariant that is NOT
     // explainable as plain end traffic. FIFO rotate via front-replace+append must
     // not become a heap just because the values happen to stay heap-ordered.
-    if (pcOk || (adds.length >= 1 && rems.length >= 1 && invAlways && unsortedHeap && !plainEnds)) { role.set(oid, "heap"); continue; }
+    // A heap gains and loses one element at a time; a row cleared or replaced whole is something else.
+    const single = [...adds, ...rems].every((m) => m.op !== "replace" || Math.abs((m.lenAfter ?? m.lenBefore) - m.lenBefore) === 1);
+    if (pcOk || (adds.length >= 1 && rems.length >= 1 && single && invAlways && unsortedHeap && !plainEnds)) { role.set(oid, "heap"); continue; }
     // One decisive front/back removal is enough when paired with opposite-end adds
     // (a short ring rotate may only show two FIFO cycles).
     if (adds.length < 1 || rems.length < 1) continue;
@@ -1799,7 +1861,13 @@ function classify(
     const atFrontRem = rems.every((m) => m.key === 0);
     const atFrontAdd = adds.every((m) => m.key === 0);
     const decisive = rems.some((m) => m.lenBefore >= 2);
-    if (!decisive) continue;
+    if (!decisive) {
+      // Never two elements at once: both ends are the same place, and only the calls say which was meant.
+      const used = written.ends(calledBy.get(oid) ?? []);
+      if (used === "stack" && atEndAdd && atEndRem) role.set(oid, "stack");
+      else if (used === "queue" && atEndAdd && atFrontRem) role.set(oid, "queue");
+      continue;
+    }
     if (atEndAdd && atEndRem && !atFrontRem) role.set(oid, "stack");
     else if (atEndAdd && atFrontRem && !atEndRem) role.set(oid, "queue");
     else if (atFrontAdd && atEndRem && !atFrontRem) role.set(oid, "queue");
@@ -2025,7 +2093,9 @@ function classify(
     // Scalar lists still require a read or a write; a named list of refs is
     // shown because its contents are the other structures.
     const refList = o.kind === "list" && namedContainers.has(o.oid) && o.items.some(isRef) && o.items.every((x) => isScalar(x) || isRef(x));
-    if (!touched && !refList) continue;
+    // Never written or indexed, yet read: a list the program hands whole to something that reads it.
+    const handed = !touched && o.kind === "list" && o.items.length > 0 && o.items.every(isScalar) && written.readWhole(calledBy.get(o.oid) ?? []);
+    if (!touched && !refList && !handed) continue;
     if (o.kind === "list" && (o.items.every((x) => isScalar(x)) || refList)) arrays.push(o.oid);
     else if (o.kind === "dict") maps.push(o.oid);
     else if (o.kind === "set" && (mutsBy.has(o.oid) || readOids.has(o.oid))) sets.push(o.oid);
@@ -2037,13 +2107,16 @@ function classify(
   if (recursion.length) label("call_tree", [], 1, recursion, "observed", "a function was entered while already active on the call stack (recursion)");
   // Panels count and number what they hold, which is unknown for a container cut
   // at the recording limit. The generic view draws those, and says so.
+  if (read?.partial || ranOnly?.partial) limits.add("This program is too large to read in full for evidence of graphs. Some may be drawn as plain lists or maps.");
+  if (events.some((e) => e.k === "source" && (e.text ?? "").split(/\r\n?|\n/).some((l) => l.length > 2000))) limits.add("Some source lines are longer than 2000 characters. Only the start of each is analysed.");
   return { structures: structures.filter((s) => !s.oids.some((oid) => objs.get(oid)?.trunc)), ops };
 }
 
 /** Neighbour id, or the two numbers of a recorded pair. Not a name lookup. */
 /**
- * The lines that ran, and the whole body of each loop among them. A loop over an empty row runs its
- * header only, and what the program does with a neighbour does not depend on whether this input had one.
+ * The lines that ran, and the body of each loop among them that was never entered. A loop over an empty
+ * row runs its header only, and what the program does with a neighbour does not depend on whether this
+ * input had one. In a loop that was entered, a statement that did not run proves nothing.
  */
 function withLoopBodies(lines: string[], ran: ReadonlySet<number>, lang: string | undefined): Set<number> {
   const out = new Set(ran);
@@ -2053,17 +2126,21 @@ function withLoopBodies(lines: string[], ran: ReadonlySet<number>, lang: string 
     if (i <= done || !/^\s*(?:\}\s*)?(?:async\s+)?(?:for|while)\b/.test(lines[i])) continue;
     const indent = lines[i].search(/\S/);
     let depth = 0, opened = false;
+    const body: number[] = [];
     for (let j = i; j < lines.length; j++) {
       if (python) {
         if (j > i && lines[j].trim() && lines[j].search(/\S/) <= indent) break;
       } else {
         for (const c of lines[j]) if (c === "{") { depth++; opened = true; } else if (c === "}") depth--;
         // Without braces the body is the one statement on the header's line or the next.
-        if (opened ? depth <= 0 : j > i && /;\s*$/.test(lines[j])) { out.add(j); done = j; break; }
+        if (opened ? depth <= 0 : j > i && /;\s*$/.test(lines[j])) { body.push(j); break; }
       }
-      out.add(j);
-      done = j;
+      body.push(j);
     }
+    // A closing brace or a blank line can carry a line event of its own; a statement is what counts.
+    if (body.some((j) => j > i && ran.has(j) && /[^\s{}();]/.test(lines[j]))) continue;
+    for (const j of body) out.add(j);
+    done = body.at(-1) ?? done;
   }
   return out;
 }

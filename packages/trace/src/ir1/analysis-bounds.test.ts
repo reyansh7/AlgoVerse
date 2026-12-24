@@ -143,3 +143,21 @@ test("grouping the steps of a deep recursion costs in proportion to its depth", 
     return looked;
   }), "frames");
 });
+
+test("thousands of record lists, each asking the run to bear out a union, are answered from one reading of it", () => {
+  const n = 3000;
+  const text = ["def find(x):", "    return x", "for e in edges:", "    a, b = find(e[0]), find(e[1])", "    parent[a] = b"].join("\n");
+  const events: object[] = [list(1, [int(0), int(1), int(2), int(3)]), bind("parent", 1), { k: "obj.mut", oid: 1, op: "set", path: [1], v: int(2), loc: { f: 1, l: 5 } }];
+  for (let i = 0; i < n; i++) {
+    const at = 10 + i * 4;
+    for (let k = 0; k < 3; k++) events.push(list(at + k, [int(k), int(k + 1)], "tuple"));
+    events.push(list(at + 3, [ref(at), ref(at + 1), ref(at + 2)]), bind("edges", at + 3));
+  }
+  events.push({ k: "frame.enter", fr: 2, lane: 0, fn: { name: "find", fid: 1, line: 1 }, args: [] }, { ...stop(2), fr: 2 }, { k: "frame.exit", fr: 2, how: "return" }, ...[3, 4, 5].map(stop), ...stops(2000));
+  const rec = quick("3000 candidate edge lists", 8000, () => recognize(record(text, events)));
+  // `find` never read the table, so none of them is a graph.
+  assert.ok(!rec.structures.some((s) => s.kind === "graph"));
+  // The control: the same recording with a `find` that does read it, so the question was reached.
+  const reads = recognize(record(text.replace("return x", "return parent[x]"), events));
+  assert.ok(reads.structures.some((s) => s.kind === "graph"));
+});

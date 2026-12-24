@@ -14,6 +14,7 @@
  */
 import { interpretGraph } from "./graphModel";
 import type { GraphMeta } from "../semantics";
+import { Followed } from "../followed";
 import { analysisLines, type IrStream } from "../stream";
 import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex, walkedFields } from "../cursors";
 import { apply, boundNames, emptyState, frameOf, numeric, Replay, running, valueKey, type FrameState, type ObjState, type State, exitStatus } from "../replay";
@@ -53,8 +54,8 @@ function reached(state: State, frame: FrameState, path: readonly string[]): numb
 }
 
 /** A field that names itself the way back. */
-/** A line longer than this is not searched for the statement that follows a list. */
-const MAX_FOLLOW_LINE = 400;
+/** Height of a call stack with no frames left in it: enough to be a panel, not a chip. */
+const EMPTY_STACK_H = 56;
 const BACK_LINK = /^_*(?:prev|prv|previous|pre|prior|before|pprev|back|backward)(?:_?(?:node|link|ptr))?_*$/i;
 
 export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean; twoWay?: boolean; tree?: IndexTree }
@@ -415,10 +416,12 @@ export class Engine {
   /**
    * Lists whose entries are positions in the same list, and which the program follows:
    * a variable that is repeatedly set to the entry at its own previous value (x = a[x]),
-   * and at least one entry that names itself. This reads the recorded values, not the
-   * source. A list of positions that is only written, or never followed (the columns
+   * and at least one entry that names itself. The values are the recording's, and each step
+   * counts only on a statement that ran and reads this list there. A list of positions that is only written, or never followed (the columns
    * of a board), stays a list.
    */
+  private followed?: Followed;
+
   private referenceLists(): number[] {
     const candidates = this.panels.filter((p) => p.kind === "array" && p.oids.length === 1).map((p) => p.oids[0]);
     if (!candidates.length) return [];
@@ -426,6 +429,7 @@ export class Engine {
     for (const oid of candidates) {
       const last = new Map<string, number>();
       const per = new Map<string, { hops: number; sets: number }>();
+      const tables = (this.followed ??= new Followed(this.stream.events)).namesOf(oid);
       let selfNamed = false, looked = 0, seen = 0;
       for (const e of this.stream.events) {
         // A parameter is a first value: the first step of a lookup may be its only one.
@@ -436,11 +440,12 @@ export class Engine {
         const now = intValue(e.v);
         const before = last.get(key);
         last.set(key, now);
-        if (before === undefined) continue;
+        // Binding a name again to what it already holds is neither a step nor a move elsewhere.
+        if (before === undefined || before === now) continue;
         // Calls make fresh frames, so a name is judged over all of them; a step is counted within one.
         const stat = per.get(e.name) ?? per.set(e.name, { hops: 0, sets: 0 }).get(e.name)!;
         stat.sets++;
-        if (before === now || before < 0) continue;
+        if (before < 0) continue;
         const list = this.replay.seek(e.seq).objects.get(oid);
         looked++;
         if (!list || list.items.length < 3 || list.items.length > CAP_NODES) continue; // bound the work before reading items
@@ -448,31 +453,16 @@ export class Engine {
         const ints = list.items.map((x) => (x.t === "int" ? intValue(x) : NaN));
         if (n < 3 || n > CAP_NODES || !ints.every((x) => Number.isInteger(x) && x >= -1 && x < n)) continue;
         if (ints.some((x, k) => x === k)) selfNamed = true;
-        if (before < n && ints[before] === now) stat.hops++;
+        // Lining up is not enough: the statement that ran has to be one that reads this list there.
+        const read = before < n && ints[before] === now ? this.followed.stepsBy(e.name, e.loc, tables) : "";
+        if (read && this.followed.holds(this.replay.seek(e.seq), e.fr, tables, read, oid)) stat.hops++;
       }
-      const follows = [...per].some(([name, s]) => s.hops >= 2 && s.hops >= 0.6 * s.sets && this.steppedBySubscript(name));
+      // Every step counted was taken by value and by a statement that ran, so one is enough:
+      // asking for more would draw one program as links on a long input and not on a short one.
+      const follows = [...per.values()].some((s) => s.hops >= 1);
       if (follows && selfNamed) found.push(oid);
     }
     return found;
-  }
-
-  /**
-   * Whether the source moves `name` through a list: `x = L[x]`, or `y = L[x]` handed back with `x = y`.
-   * Flags and counts are small numbers that line up with positions by chance; the code says which was meant.
-   */
-  private steppedBySubscript(name: string): boolean {
-    const lines = [...this.stream.sources.values()].flatMap((s) => analysisLines(s.text ?? "").map((l) => l.slice(0, MAX_FOLLOW_LINE)));
-    const n = name.replace(/[$]/g, "\\$&");
-    const same = `(?<![\\w$.])${n}(?![\\w$])`;
-    const direct = new RegExp(`${same}\\s*(?:,[^=;]{0,60})?=(?!=)[^;]{0,80}?(?:\\[|\\.get\\()[^;]{0,80}?${same}`);
-    if (lines.some((l) => direct.test(l))) return true;
-    const via = new RegExp(`(?<![\\w$.])([A-Za-z_]\\w*)\\s*=(?!=)\\s*[\\w.$]{1,60}(?:\\[|\\.get\\()\\s*${same}`);
-    return lines.some((l) => {
-      const next = via.exec(l)?.[1];
-      if (!next) return false;
-      const back = new RegExp(`${same}\\s*=(?!=)\\s*${next}(?![\\w$\\[(])`);
-      return lines.some((x) => back.test(x));
-    });
   }
 
   private tracedString(): boolean {
@@ -1311,6 +1301,14 @@ export class Engine {
           const cellId = itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], o.items.length)[k];
           // A slot outside a tree has no node: the cursor goes on its cell in the list underneath.
           const c = marks.find((m) => m.id === cellId) ?? (p.tree ? marks.find((m) => m.id === `${cellId}#row`) : undefined);
+          // In a forest the links to a node's children run below it, so its name goes beside it.
+          if (c && p.links && c.kind === "circle") {
+            const slot = `${p.id}:${k}`;
+            const row = taken.get(slot) ?? 0;
+            taken.set(slot, row + 1);
+            marks.push({ id: `cur:${name}`, kind: "text", panel: p.id, w: 0, h: 0, role: "current", fs: 12, ...pointerSpot(c, name, boxes.get(p.id), marks, row) });
+            break;
+          }
           // Bars hang below zero as well as standing on it: a cursor goes under the lowest the run ever draws.
           const box = boxes.get(p.id);
           const floor = box ? barBottom(box, this.range.get(p.oids[0])?.[0] ?? 0) : 0;
@@ -2122,7 +2120,12 @@ export class Engine {
     // a helper called once per test case keeps what its latest call built.
     const kept = present.filter((p) => !this.gone(p.oids, state));
     const live = kept.some((p) => p.kind !== "callstack" && p.kind !== "calltree") ? kept : present;
-    const boxes = this.layoutBoxes(live, this.idlePanels(live, state));
+    const boxes = new Map(this.layoutBoxes(live, this.idlePanels(live, state)));
+    // Once every call has returned, the stack needs room for that one word and no more.
+    if (!state.frames.length) for (const p of live) {
+      const box = p.kind === "callstack" ? boxes.get(p.id) : undefined;
+      if (box) boxes.set(p.id, { ...box, h: Math.min(box.h, EMPTY_STACK_H) });
+    }
     for (const p of this.panels) {
       const oid = p.oids[0];
       // A list becomes a heap at the first heap call, including while the panel is hidden or only a chip.
@@ -2227,7 +2230,7 @@ export class Engine {
     }
     this.pointers(state, marks, panels);
     this.cursorMarks(state, ids, marks, boxes);
-    this.iterationMarks(step, state, ids, marks);
+    this.iterationMarks(step, state, ids, marks, boxes);
     // A label anchored below or beside its structure stays inside the panel that owns it.
     const stay = new Map(panels.map((q) => [q.id, q]));
     for (const m of marks) {
@@ -2246,12 +2249,17 @@ export class Engine {
   }
 
   /** The loop variable, under the item its loop is on, for the whole iteration. */
-  private iterationMarks(step: EngineStep, state: State, ids: Map<number, string[]>, marks: Mark[]) {
+  private iterationMarks(step: EngineStep, state: State, ids: Map<number, string[]>, marks: Mark[], boxes: ReadonlyMap<string, Box>) {
     for (const it of step.iters ?? []) {
       const length = state.objects.get(it.oid)?.items.length ?? 0;
       const id = itemIds({ state, ids, hl: new Map(), panel: "" }, it.oid, length)[it.k];
       const cell = marks.find((m) => m.id === id);
       if (!cell) continue;
+      if (cell.kind === "circle" && this.panels.some((p) => p.id === cell.panel && p.links)) {
+        marks.push({ id: `iter:${it.item}`, kind: "text", panel: cell.panel, w: 0, h: 0, role: "current", fs: 12, ...pointerSpot(cell, it.item, boxes.get(cell.panel), marks) });
+        if (cell.role === "idle") cell.role = "current";
+        continue;
+      }
       const taken = marks.filter((m) => m.role === "current" && m.kind === "text" && Math.abs(m.x - (cell.x + cell.w / 2)) < 1).length;
       marks.push({ id: `iter:${it.item}`, kind: "text", panel: cell.panel, x: cell.x + cell.w / 2, y: cell.y + cell.h + 34 + taken * 14, w: 0, h: 0, label: `↑ ${it.item}`, role: "current", fs: 12, anchor: "middle" });
       if (cell.role === "idle") cell.role = "current";

@@ -164,14 +164,18 @@ export class Program {
   readonly defined: string;
   readonly params = new Map<string, string[]>();
   private read?: ReturnType<typeof readLinks>;
-  private readonly answers = new Map<Question, Map<string, boolean>>();
+  private readonly answers = new Map<Function, Map<string, unknown>>();
   private questions = 0;
+  /** Set when a limit left something unread, so that the analysis can say so. */
+  partial = false;
 
   /** `ran` counts lines through the files in order. */
   constructor(files: SourceLines[], readonly calls: Set<string>, ran?: ReadonlySet<number>) {
     const room = { left: 4 * MAX_TEXT };
     const all = inScope(files.flatMap((file) => masked(file, room)));
-    this.lines = capped(ran ? all.filter((_, i) => ran.has(i)) : all);
+    const kept = ran ? all.filter((_, i) => ran.has(i)) : all;
+    this.lines = capped(kept);
+    this.partial = this.lines.length < kept.filter(Boolean).length;
     this.text = this.lines.join("\n");
     this.defined = capped(all).join("\n");
   }
@@ -185,13 +189,13 @@ export class Program {
    * thousands of lists under the same names, or under ever new ones: a set of names
    * is read for once, and past the limit a new one finds no evidence.
    */
-  once(question: Question, names: Set<string>): boolean {
+  once<T = boolean>(question: (names: Set<string>, program: Program) => T, names: Set<string>, none = false as T): T {
     const key = JSON.stringify([...names].sort());
     let asked = this.answers.get(question);
     if (!asked) this.answers.set(question, (asked = new Map()));
-    let known = asked.get(key);
+    let known = asked.get(key) as T | undefined;
     if (known === undefined) {
-      if (this.questions >= MAX_QUESTIONS) return false;
+      if (this.questions >= MAX_QUESTIONS) { this.partial = true; return none; }
       this.questions++;
       asked.set(key, (known = question(names, this)));
     }
@@ -504,14 +508,23 @@ function walked(names: Set<string>, { text }: Program): boolean {
 }
 
 /**
- * Whether a list of records is read as edges: the two leading fields of a record
- * are linked, as a parent and child, two ends of appended lists, two roots joined,
- * or a table's value at one worked out from its value at the other.
+ * How a list's records are used as edges: the two leading fields of a record are linked, as two ends
+ * of appended lists, by a matrix, or by a table's value at one worked out from its value at the other
+ * (`stated`). Storing one end at the other says less: a parent table and any lookup table are written
+ * alike. Those are only candidates, for the run to bear out: `stored` tables must be followed, and
+ * `joined` ones read by the function that found the two roots.
  */
-export const recordsAreEdges: Question = (names, program) => program.once(edges, names);
-function edges(names: Set<string>, program: Program): boolean {
+export interface EdgeUse { stated: boolean; stored: string[]; joined: { table: string; finds: string[] }[] }
+const NO_EDGES: EdgeUse = { stated: false, stored: [], joined: [] };
+export const edgeUse = (names: Set<string>, program: Program): EdgeUse => program.once(edges, names, NO_EDGES);
+/** Whether the source alone leaves the records able to be edges. A plain store does not. */
+export const recordsAreEdges: Question = (names, program) => {
+  const use = edgeUse(names, program);
+  return use.stated || use.joined.length > 0;
+};
+function edges(names: Set<string>, program: Program): EdgeUse {
   const listed = listing(names);
-  if (!listed) return false;
+  if (!listed) return NO_EDGES;
   const { text, calls } = program;
   const over = String.raw`(?:enumerate\s*\(\s*)?(?<![\w$])(?:${listed})(?![\w$])`;
   const first = new Set<string>(), second = new Set<string>();
@@ -539,31 +552,43 @@ function edges(names: Set<string>, program: Program): boolean {
   }
   const firsts = some(first, MAX_SIDE), seconds = some(second, MAX_SIDE);
   const links = program.links;
-  const tables = new Set<string>();
+  const tables = new Set<string>(), stored = new Set<string>();
+  const joined = new Map<string, Set<string>>();
+  const STATED: EdgeUse = { stated: true, stored: [], joined: [] };
+  const unscoped = (t: string) => t.replace(SCOPED, "");
+  const join = (at: string, finds: Iterable<string>) => {
+    for (const t of links.stored.get(at) ?? []) {
+      const by = joined.get(unscoped(t)) ?? joined.set(unscoped(t), new Set()).get(unscoped(t))!;
+      for (const f of finds) by.add(f);
+    }
+  };
   for (const a of firsts) {
     for (const b of seconds) {
       if (a === b) continue;
-      if (links.stored.has(key(a, b)) || links.stored.has(key(b, a))) return true; // parent[v] = u
+      for (const at of [key(a, b), key(b, a)]) for (const t of links.stored.get(at) ?? []) stored.add(unscoped(t)); // parent[v] = u
+      if (links.closed.has(key(a, b)) || links.closed.has(key(b, a))) return STATED; // a matrix filled both ways, or closed
       const there = links.appended.get(key(a, b)), back = links.appended.get(key(b, a));
-      if (there && back && [...there].some((t) => back.has(t))) return true; // appended both ways
+      if (there && back && [...there].some((t) => back.has(t))) return STATED; // appended both ways
       for (const t of [...(there ?? []), ...(back ?? [])]) tables.add(t);
-      if (links.worked.has(key(a, b)) || links.worked.has(key(b, a))) return true; // dist[b] = dist[a] + w
+      if (links.worked.has(key(a, b)) || links.worked.has(key(b, a))) return STATED; // dist[b] = dist[a] + w
       // parent[ra] = rb, or parent[find(a)] = find(b): the two ends' roots are joined.
       const x = links.roots.get(a), y = links.roots.get(b);
       if (!x || !y) continue;
-      if ([...x.calls].some((f) => y.calls.has(f) && (links.stored.has(key(`${f}(${a})`, `${f}(${b})`)) || links.stored.has(key(`${f}(${b})`, `${f}(${a})`))))) return true;
-      if (some(x.names, MAX_SIDE).some((n) => some(y.names, MAX_SIDE).some((m) => n !== m && (links.stored.has(key(n, m)) || links.stored.has(key(m, n)))))) return true;
+      for (const f of x.calls) if (y.calls.has(f)) for (const at of [key(`${f}(${a})`, `${f}(${b})`), key(`${f}(${b})`, `${f}(${a})`)]) join(at, [f]);
+      for (const n of some(x.names, MAX_SIDE)) for (const m of some(y.names, MAX_SIDE)) if (n !== m) for (const at of [key(n, m), key(m, n)]) join(at, [...x.calls, ...y.calls]);
     }
   }
   // Appended one way only: an edge when the lists built this way are used as neighbour lists.
-  return some(tables, MAX_SIDE).some((t) => rowsAreNeighbours(new Set([t.replace(SCOPED, "")]), program));
+  if (some(tables, MAX_SIDE).some((t) => rowsAreNeighbours(new Set([unscoped(t)]), program))) return STATED;
+  return { stated: false, stored: some(stored, MAX_SIDE), joined: some(joined.keys(), MAX_SIDE).map((table) => ({ table, finds: some(joined.get(table)!, MAX_SIDE) })) };
 }
 
 const key = (a: string, b: string) => `${a}\0${b}`;
 
 /** What the program's statements link, read once: every pair of ends is then only looked up. */
 function readLinks(text: string, own: Set<string>) {
-  const stored = new Set<string>(); // [x] = y
+  const stored = new Map<string, Set<string>>(); // t[x] = y -> the tables
+  const closed = new Set<string>(); // the ends of a matrix filled both ways, or closed over a middle
   const worked = new Set<string>(); // t[y] worked out from t[x]
   const appended = new Map<string, Set<string>>(); // [x].append(… y …) -> the tables
   const roots = new Map<string, { calls: Set<string>; names: Set<string> }>();
@@ -580,15 +605,20 @@ function readLinks(text: string, own: Set<string>) {
   const calling = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\(\s*(${ID})\s*\)`, "g");
   const appending = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*(?:\[\s*(${ID})\s*\]|(?:\.|->)\s*(?:get|computeIfAbsent|setdefault)\s*\(\s*(${ID})\s*(?:,(?:[^()\n]|\([^()\n]*\)){0,80})?\))\s*(?:\.|->)\s*(?:${PUSH})\s*\(([^\n]{0,200})`, "g");
   const writing = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\[\s*(${ID})\s*\]\s*([-+*/|&^]?)=(?!=)\s*(.*)`);
+  // The table is looked for before the bracket, not matched with it: a long name is then read once.
   const stores = new RegExp(String.raw`\[\s*(${ID}(?:\s*\(\s*${ID}\s*\))?)\s*\]\s*=(?!=)\s*(${ID}(?:\s*\(\s*${ID}\s*\))?)(?![\w\[(])`, "g");
+  const tableBefore = /([A-Za-z_]\w*)\s*$/;
   // `m[a][b]`: a matrix. One entry per record is a list of coordinates; an edge shows as
   // `m[b][a]` stored too, or as `m[a][b]` worked out from `m[a][k]` and `m[k][b]`.
   const cell = new RegExp(String.raw`(?<![\w$])([A-Za-z_]\w*)\s*\[\s*([A-Za-z_]\w*)\s*\]\s*\[\s*([A-Za-z_]\w*)\s*\](\s*=(?!=))?`, "g");
-  const cells = new Map<string, Set<string>>(), stores2 = new Set<string>(), closed = new Set<string>();
+  const cells = new Map<string, Set<string>>(), stores2 = new Set<string>(), middles = new Set<string>();
   const naming = /(?<![\w$.\]])([A-Za-z_]\w*)\s*=(?!=)([^\n]{0,200})/g;
   const compact = (expr: string) => expr.replace(/\s+/g, "");
   for (const line of statements) {
-    for (const m of line.matchAll(stores)) stored.add(key(compact(m[1]), compact(m[2])));
+    for (const m of line.matchAll(stores)) {
+      const table = tableBefore.exec(line.slice(Math.max(0, m.index - 80), m.index))?.[1];
+      if (table) add(stored, key(compact(m[1]), compact(m[2])), table);
+    }
     for (const m of line.matchAll(appending)) {
       for (const n of m[4].matchAll(new RegExp(String.raw`(?<![\w$.])(?=(${ID}))`, "g"))) add(appended, key(m[2] ?? m[3], n[1]), m[1]);
     }
@@ -598,7 +628,7 @@ function readLinks(text: string, own: Set<string>) {
       if (!store) continue;
       stores2.add(`${t}\0${a}\0${b}`);
       add(cells, key(a, b), t);
-      if (a !== b && here.some(([, u, x, k]) => u === t && x === a && k !== a && k !== b && read.has(`${t}\0${k}\0${b}`))) closed.add(t);
+      if (a !== b && here.some(([, u, x, k]) => u === t && x === a && k !== a && k !== b && read.has(`${t}\0${k}\0${b}`))) middles.add(t);
     }
     for (const m of line.matchAll(naming)) if (works.test(m[2])) for (const r of reads(m[2])) add(through, m[1], key(r[1], r[2]));
     const assigned = /^([^=]*?)(?<![<>!+\-*/|&^])=(?!=)(.*)$/.exec(line);
@@ -624,8 +654,8 @@ function readLinks(text: string, own: Set<string>) {
   for (const [ends, tablesOf] of cells) {
     const [a, b] = ends.split("\0");
     for (const t of tablesOf) {
-      if (stores2.has(`${t}\0${b}\0${a}`) || closed.has(t)) stored.add(ends);
+      if (stores2.has(`${t}\0${b}\0${a}`) || middles.has(t)) closed.add(ends);
     }
   }
-  return { stored, worked, appended, roots };
+  return { stored, closed, worked, appended, roots };
 }

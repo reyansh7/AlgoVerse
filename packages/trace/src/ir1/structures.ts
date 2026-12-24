@@ -26,7 +26,10 @@ export const opRef = (o: SemanticOpV1): OpRef => ({ op: o.op, p: o.p, basis: o.b
 /** The one local variable that holds object `oid`, innermost call first; undefined when none does or several different names do. */
 function holderName(s: State, oid: number): string | undefined {
   // The innermost few calls: a name from further out would be a different variable of a different call.
-  for (let i = s.frames.length - 1; i >= Math.max(0, s.frames.length - 3); i--) {
+  // The two outermost are where a program's globals and captured lists live, however deep the call.
+  const n = s.frames.length;
+  const near = [...new Set([n - 1, n - 2, n - 3, 1, 0])].filter((i) => i >= 0 && i < n);
+  for (const i of near) {
     const names = Object.entries(s.frames[i].locals).filter(([, v]) => v.t === "ref" && v.oid === oid).map(([n]) => n);
     if (names.length === 1) return names[0];
     if (names.length > 1) return undefined;
@@ -438,7 +441,10 @@ export function describe(o: SemanticOpV1, s: State, before: State): { sentence: 
           return { label, sentence: `${verb} ${who ? `${who}[${changed[0]}]` : `slot ${changed[0]}`} to ${short(s, now[changed[0]])}` };
         }
       }
-      return { label, sentence: `${verb} a value` };
+      // Several cells at once (a sort, a move, a whole-row store): say which list, at least.
+      const who = t0 ? listName(s, t0.oid) : undefined;
+      if (!who) return { label, sentence: `${verb} a value` };
+      return { label, sentence: now && !now.length ? `Empty ${who}` : `${verb} the items of ${who}` };
     }
     case "visit": {
       const k = t0?.path?.[0];

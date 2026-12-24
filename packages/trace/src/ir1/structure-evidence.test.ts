@@ -42,12 +42,17 @@ test("a removal from the back of a deque is not narrated as a removal from the f
 
 test("an edge list draws its own edges and no other node, without claiming a direction", () => {
   // A record `[u, v]` says two vertices are linked; nothing in it says v cannot reach u.
-  assert.deepEqual(graph("edge-list"), { nodes: ["1", "2", "3"], edges: ["1-2", "1-3", "2-3"] });
-  const meta = engineOf(analysed("edge-list"))!.graphMeta()!;
+  assert.deepEqual(graph("edge-list-followed"), { nodes: ["1", "2", "3"], edges: ["1-2", "1-3", "2-3"] });
+  const meta = engineOf(analysed("edge-list-followed"))!.graphMeta()!;
   assert.equal(meta.directed, false);
   assert.equal(meta.directionKnown, false);
   assert.ok(meta.uncertain!.some((u) => /edge list does not say/.test(u)), String(meta.uncertain));
 });
+
+// The same two programs without the walk: a parent table that is only filled is not a graph.
+for (const name of ["edge-list", "edge-list-directed"]) {
+  test(`${name}: a parent table that is only filled draws no graph`, () => assert.equal(analysed(name).graph, undefined));
+}
 
 test("an adjacency matrix draws an edge per non-zero cell, not the cell values as nodes", () => {
   assert.deepEqual(graph("adj-matrix"), { nodes: ["0", "1", "2"], edges: ["0-1", "1-2"] });
@@ -67,7 +72,7 @@ test("the adjacency a program builds is drawn, not the pair list it was built fr
 });
 
 test("an edge list that closes a cycle is still drawn without arrowheads: the records do not say which way a link runs", () => {
-  assert.deepEqual(graph("edge-list-directed"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1-2", "1-4", "1-5", "2-3", "3-4"] });
+  assert.deepEqual(graph("edge-list-directed-followed"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1-2", "1-4", "1-5", "2-3", "3-4"] });
 });
 
 test("a weighted tuple names its neighbour in one position, the same for every edge", () => {
@@ -94,7 +99,10 @@ test("a plan cut at the step cap ends on the last recorded state, and says what 
   const engine = new Engine(stream, recognize(stream), { done: false, maxSteps: 6 });
   const last = engine.steps[engine.steps.length - 1];
   assert.match(last.sentence, /steps are not drawn/);
-  const cells = engine.sceneAt(engine.steps.length - 1).marks.filter((m) => m.kind === "rect" && m.panel.startsWith("array")).map((m) => m.label);
+  const scene = engine.sceneAt(engine.steps.length - 1);
+  // The pairs are a list of their own here; the parents are the second list.
+  const parents = scene.panels.filter((p) => p.kind === "array").at(-1)!.id;
+  const cells = scene.marks.filter((m) => m.kind === "rect" && m.panel === parents).map((m) => m.label);
   assert.deepEqual(cells, ["0", "4", "1", "2", "3", "1"]);
 });
 
@@ -165,8 +173,9 @@ test("tree nodes that hold no value are not all labelled with their type", () =>
 });
 
 test("a list of numbers that are not flags does not mark graph nodes visited", () => {
-  const engine = engineOf(analysed("edge-list-directed"))!;
+  const engine = engineOf(analysed("edge-list-directed-followed"))!;
   const marks = engine.sceneAt(engine.steps.length - 1).marks;
+  assert.ok(marks.some((m) => m.id.startsWith("g:")), "no graph to judge");
   assert.deepEqual(marks.filter((m) => m.id.startsWith("g:") && m.role === "visited").map((m) => m.label), []);
 });
 
@@ -204,7 +213,7 @@ test("an analysis is complete only when the recording says it is", () => {
 });
 
 test("graph metadata names the nodes and edges that are drawn", () => {
-  for (const name of ["edge-list-directed", "weighted-sink", "graph-returned"]) {
+  for (const name of ["edge-list-directed-followed", "weighted-sink", "graph-returned"]) {
     const a = analysed(name);
     const engine = engineOf(a)!;
     const marks = engine.sceneAt(engine.steps.length - 1).marks;
