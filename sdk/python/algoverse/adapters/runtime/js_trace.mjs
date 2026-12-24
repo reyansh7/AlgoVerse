@@ -207,24 +207,6 @@ async function freePort() {
   return port;
 }
 
-async function waitForWs(port, timeoutMs = 8000) {
-  const start = Date.now();
-  let last = "";
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/json/list`);
-      const list = await res.json();
-      const url = list?.[0]?.webSocketDebuggerUrl;
-      if (url) return url;
-      last = JSON.stringify(list);
-    } catch (err) {
-      last = String(err && err.message ? err.message : err);
-    }
-    await delay(30);
-  }
-  throw new Error(`inspector did not come up on 127.0.0.1:${port} (${last})`);
-}
-
 class Cdp {
   constructor(ws) {
     this.ws = ws;
@@ -450,19 +432,27 @@ async function main() {
   const env = { ...process.env };
   delete env.NODE_OPTIONS;
   delete env.NODE_INSPECTOR_IPC;
-  const child = spawn(process.execPath, [`--inspect-brk=127.0.0.1:${port}`, scriptAbs, ...opts.scriptArgs], {
+  // The inspector asks for no password, so its address goes to this pipe only, not also to /json/list.
+  const flags = ["--inspect-publish-uid=stderr", `--inspect-brk=127.0.0.1:${port}`];
+  const child = spawn(process.execPath, [...flags, scriptAbs, ...opts.scriptArgs], {
     stdio: ["inherit", "inherit", "pipe"],
     env,
   });
   let childErr = "";
   const banner = /^(Debugger listening on |For help, see: |Debugger attached|Waiting for the debugger to disconnect|Debugger ending on )/;
   let partial = "";
+  let announce;
+  const announced = new Promise((resolve) => { announce = resolve; });
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (s) => {
     childErr += s;
     const lines = (partial + s).split("\n");
     partial = lines.pop();
-    for (const line of lines) if (!banner.test(line)) process.stderr.write(`${line}\n`);
+    for (const line of lines) {
+      const url = /^Debugger listening on (ws:\/\/\S+)/.exec(line);
+      if (url) announce(url[1]);
+      if (!banner.test(line)) process.stderr.write(`${line}\n`);
+    }
     // A prompt without a newline must not wait, unless it may still become a banner.
     if (partial && !"Debugger For help, Waiting for".includes(partial.slice(0, 8))) {
       process.stderr.write(partial);
@@ -476,15 +466,14 @@ async function main() {
     child.on("exit", (code, signal) => resolve({ code, signal }));
   });
 
-  let wsUrl;
-  try {
-    wsUrl = await waitForWs(port); dbg("ws", wsUrl);
-  } catch (err) {
+  const wsUrl = await Promise.race([announced, childExit.then(() => null), delay(8000, null, { ref: false })]);
+  if (!wsUrl) {
     const exited = await Promise.race([childExit, delay(200).then(() => null)]);
-    console.error(`js_trace: ${err.message}`);
+    console.error(`js_trace: inspector did not come up on 127.0.0.1:${port}`);
     if (childErr.trim()) console.error(childErr.trim());
     process.exit(exited && exited.code != null ? exited.code : 2);
   }
+  dbg("ws", wsUrl);
 
   const ws = new WebSocket(wsUrl);
   await new Promise((res, rej) => {
