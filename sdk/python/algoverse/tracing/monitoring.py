@@ -919,6 +919,7 @@ class MonitoringBackend:
         self.finalizers = False  # the source defines __del__, so object lifetime shows
         self.released_unseen = False  # said once: a finaliser ran while recording paused
         self.headroom = 0  # how far the recursion limit was raised for the recorder
+        self.raised_to = 0  # the limit that made; any other value is one the program set
         # Stack entries under the program's frames that exist only because of tracing;
         # None means the first frame entered is a script's module.
         self.overhead: int | None = 1
@@ -1991,7 +1992,9 @@ class MonitoringBackend:
                             cst.line = caller.f_lineno
                     # The raised limit is the recorder's room, not the program's.
                     if backend.headroom:
-                        limit = sys.getrecursionlimit() - backend.headroom
+                        limit = sys.getrecursionlimit()
+                        if limit == backend.raised_to:
+                            limit -= backend.headroom
                         if backend.overhead is None:
                             backend.overhead = _stack_depth() - 1
                         elif len(frames) * 2 >= limit:
@@ -2459,6 +2462,9 @@ class MonitoringBackend:
         self.reg.clear()  # holding these would delay the program's own finalisers
         self.oreg.clear()
         if not self.headroom or _get_ident() != self.owner:
+            return
+        if sys.getrecursionlimit() != self.raised_to:  # the program chose its own: it is not ours to adjust
+            self.headroom = 0
             return
         # The frames under the program stay; the callback that was among them no longer runs.
         native = sys.getrecursionlimit() - self.headroom + max((self.overhead or 0) - 1, 0)

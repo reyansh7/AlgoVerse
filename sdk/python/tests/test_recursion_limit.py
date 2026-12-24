@@ -60,3 +60,38 @@ def test_a_tracer_failure_is_never_called_complete(monkeypatch):
     events = list(trace.last.events())
     assert any(e["k"] == "gap" and e["reason"] == "tracer_error" for e in events)
     assert events[-1]["complete"] is False
+
+
+@pytest.mark.parametrize("max_events", [50, 1_000_000])
+def test_a_limit_the_program_chose_is_the_one_it_keeps(max_events):
+    """Whether recording stops early or not, the recorder does not adjust a limit it did not set."""
+    before = sys.getrecursionlimit()
+
+    def chooses():
+        sys.setrecursionlimit(before + 4000)
+        total = 0
+        for i in range(200):
+            total += i
+        return total
+
+    try:
+        assert trace(open=False, max_events=max_events)(chooses)() == 19900
+        assert sys.getrecursionlimit() == before + 4000
+    finally:
+        sys.setrecursionlimit(before)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="exact limit needs sys.monitoring")
+def test_a_limit_the_program_chose_is_not_shortened_while_recording():
+    before = sys.getrecursionlimit()
+
+    def dives():
+        sys.setrecursionlimit(before + 1000)
+        return _down(before + 960)
+
+    try:
+        assert dives() == before + 960  # untraced
+        sys.setrecursionlimit(before)
+        assert trace(open=False)(dives)() == before + 960
+    finally:
+        sys.setrecursionlimit(before)

@@ -464,6 +464,7 @@ class _Session:
             sys.setrecursionlimit(self._limit + _TRACER_FRAMES)
             if name == "sys.monitoring":
                 self.backend.headroom = _TRACER_FRAMES  # the program's own limit is still enforced
+                self.backend.raised_to = self._limit + _TRACER_FRAMES
                 # Under the program: this recorder's callback, and a decorator's wrapper.
                 self.backend.overhead = None if o.get("_script") else 1 if attach_frame is not None else 2
         return ok
