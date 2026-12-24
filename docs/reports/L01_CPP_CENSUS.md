@@ -17,6 +17,31 @@ recording. Line stops needed were counted with gcov.
 The other gap reasons are limits the recording states, among them: only the first 256 elements of a large
 container, a return value of a recursive one-line function, a name declared in two nested scopes.
 
+## What limits it, and the options
+
+A line step with nothing read costs **0.61 ms over the MI pipe and 0.53 ms from GDB's own Python** (same
+machine, a 3,000-step loop). Two things follow for the 34 cases still cut off.
+
+| Stops needed | Cases | Median time per recorded line | What stops them |
+|---|---:|---:|---|
+| under 10,000 | 21 | 20 ms | reading the program's state at each stop |
+| 10,000 to 73,000 | 9 | 17 ms | the same |
+| over 73,000 (CF580D, CF979D, LC0037 x2) | 4 | 7 ms | stepping alone would use more than the 45 s budget |
+
+The medians are the 45 s budget divided by the line events recorded, so they include stepping.
+
+| Option | What it could do | Cost and risk |
+|---|---|---|
+| A. Keep GDB, tune the protocol | At most about 15% of the stepping cost (the gap between the two figures above) | Small; does not close L-01 |
+| B. Read memory in bulk and decode only what changed, optionally using Linux soft-dirty page bits to skip untouched pages | Could close much of the gap for the 30 cases under 73,000 stops | Stays sound, because it compares real memory. Not prototyped, so the gain is unknown |
+| C. Guess what a line can write from its text and read only that | Fast | Misses writes through pointers and aliases, so a recording could claim to be complete while wrong. Rejected |
+| D. Record from inside the program (instrument at compile time) | The only option here that could cover the 4 largest cases | A new C++ front-end dependency, a second tracer to keep truthful, and the traced binary is no longer the user's binary |
+
+B is the next step worth trying; its first task is to measure it. Even if it works, the 4 largest cases stay
+cut off without D, or without a longer limit that the user chooses.
+
+## Per case
+
 | Case | Input | Stops needed | Before: line events | After: line events | After |
 |---|---|---:|---:|---:|---|
 | CF1006F | 08_large | 2,706 | 1,000 | 1,830 | cut off by budget |
