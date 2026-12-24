@@ -1197,6 +1197,13 @@ public class JavaTrace {
         return !isJdk(name) && !name.contains("$$");
     }
 
+    /** A StringTokenizer is its text, delimiters and position: recorded as those, like an object of the program. */
+    private boolean isTokenizer(ObjectReference obj) {
+        return obj.referenceType().name().equals("java.util.StringTokenizer");
+    }
+
+    private static final List<String> TOKENIZER_STATE = List.of("str", "delimiters", "currentPosition", "retDelims");
+
     /** The object's id. A new object is announced before anything refers to it. */
     private Ref refTo(ObjectReference obj) {
         long uid = obj.uniqueID();
@@ -1231,9 +1238,17 @@ public class JavaTrace {
                 List<Field> fields = objectFields.get(type);
                 if (fields == null) {
                     fields = new ArrayList<>();
-                    for (Field f : type.allFields()) {
-                        if (f.isStatic() || f.isSynthetic() || isJdk(f.declaringType().name())) continue;
-                        fields.add(f);
+                    if (isTokenizer(obj)) {
+                        for (String wanted : TOKENIZER_STATE) {
+                            Field f = type.fieldByName(wanted);
+                            if (f != null) fields.add(f);
+                            else unrecorded("the " + wanted + " of a StringTokenizer");
+                        }
+                    } else {
+                        for (Field f : type.allFields()) {
+                            if (f.isStatic() || f.isSynthetic() || isJdk(f.declaringType().name())) continue;
+                            fields.add(f);
+                        }
                     }
                     objectFields.put(type, fields);
                 }
@@ -1770,7 +1785,7 @@ public class JavaTrace {
         Object boxed = unbox(val);
         if (boxed != null) return boxed;
         if (!(val instanceof ObjectReference user)) return unread(val.type().name());
-        if (isUserObject(user)) return refTo(user);
+        if (isUserObject(user) || isTokenizer(user)) return refTo(user);
         ReferenceType type = user.referenceType();
         String name = type.name();
         // A bare Object has no state, so its opaque reference leaves nothing out.
