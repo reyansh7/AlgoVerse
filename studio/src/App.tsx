@@ -432,19 +432,20 @@ export function App() {
     loadText(text);
   }, [loadText]);
 
-  // A mouse click leaves no button focused, so Space still plays and pauses. A button
-  // reached by keyboard keeps focus, and Space presses it. The focused button is read once the
-  // click is handled: handling it can replace the icon that was hit, or move focus itself. The
-  // listener captures, because the dialog stops its clicks from bubbling.
+  // A mouse press does not move focus onto a button, so Space still plays and pauses and
+  // Home still goes to the start, however soon the key follows. A button reached by keyboard
+  // keeps focus and its own keys. The listener captures, because the dialog stops its clicks
+  // from bubbling; inside the dialog, focus stays where the dialog put it.
   useEffect(() => {
-    const release = (e: MouseEvent) => {
-      if (e.detail > 0) setTimeout(() => {
-        const at = document.activeElement;
-        if (at instanceof HTMLButtonElement && !at.closest(".help-card")) at.blur();
-      });
+    const keepFocusOff = (e: MouseEvent) => {
+      const button = (e.target as Element | null)?.closest?.("button");
+      if (!button || button.closest(".help-card")) return;
+      e.preventDefault(); // the click still happens
+      const at = document.activeElement;
+      if (at instanceof HTMLElement && at !== document.body && !at.closest(".help-card")) at.blur();
     };
-    window.addEventListener("click", release, true);
-    return () => window.removeEventListener("click", release, true);
+    window.addEventListener("mousedown", keepFocusOff, true);
+    return () => window.removeEventListener("mousedown", keepFocusOff, true);
   }, []);
 
   // keyboard

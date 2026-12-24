@@ -26,6 +26,23 @@ test("space, buttons and breakpoint lines by keyboard", async ({ page }) => {
     await page.keyboard.press("Space");
     await expect(play).toHaveAttribute("aria-label", "Play");
 
+    // A clicked line number does not keep Home for itself, however soon the key comes.
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByTestId("counter")).not.toHaveText(/^Step 1 /);
+    await page.locator(".code-line .ln").first().click();
+    await page.keyboard.press("Home");
+    await expect(page.getByTestId("counter")).toHaveText(/^Step 1 \/ /);
+
+    // A control that had focus gives it up when a button is clicked.
+    await page.getByTestId("grain").focus();
+    await page.getByTestId("theme").click();
+    await page.keyboard.press("Space");
+    await expect(play).toHaveAttribute("aria-label", "Pause");
+    await page.keyboard.press("Space");
+    await expect(play).toHaveAttribute("aria-label", "Play");
+    await page.getByTestId("theme").click(); // back to the theme the next check expects
+
     // A button focused by keyboard is pressed by Space.
     await page.getByTestId("theme").focus();
     await page.keyboard.press("Space");
