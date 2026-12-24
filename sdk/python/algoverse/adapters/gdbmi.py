@@ -31,6 +31,7 @@ from .cxx_budget import Limits, RecordingSpent, interrupt_process, kill_process
 from .cxx_callables import find_callables, lambda_name
 from .cxx_direct import VectorReads
 from .cxx_loops import _QUOTED_OR_COMMENT, _code, backward_jumps, inner_names, line_ranges, loop_lines, through_loop
+from .cxx_memo import ReadMemo
 from .cxx_objects import ObjectGraph, Places
 from .cxx_scopes import Declaration, Scopes, declarators
 from .cxx_values import (CUT_TEXT, NOT_TEXT, TypeBook, array_type, array_values, bare_type, is_handle, literal_bytes,
@@ -1276,6 +1277,8 @@ class GdbSession:
     load_error: str = field(default="", init=False, repr=False)  # why the program was not loaded
     _startup_err: bytes = field(default=b"", init=False, repr=False)  # the debugger's own messages
     ready: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)  # see prefetch
+    moves: int = field(default=0, init=False)  # times the program has been run on
+    ahead_answers: list[dict[str, Any]] = field(default_factory=list, repr=False)  # see resume
     record_until: float | None = None  # ``time.monotonic``; a wait that reaches it raises RecordingSpent
     inferior_pid: int | None = field(default=None, init=False)
     running: bool = field(default=False, init=False)  # the program is running, as the debugger last said
@@ -1377,6 +1380,7 @@ class GdbSession:
         """Send an MI command. If ``running``, wait for *stopped or ^error after the prompt."""
         if running:
             self.ready.clear()  # the program moves, so earlier answers are stale
+            self.moves += 1
         assert self.proc is not None and self.proc.stdin is not None
         if command.startswith("-exec-run"):
             self.launched = True
@@ -1398,18 +1402,23 @@ class GdbSession:
             self._emit_inferior(recs, leftover)
         return recs
 
-    def resume(self, command: str, queries: list[str], timeout: float = 8.0) -> list[dict[str, Any]]:
+    def resume(self, command: str, queries: list[str], timeout: float = 8.0,
+               ahead: list[str] | None = None) -> list[dict[str, Any]]:
         """Run the program on, with the next stop's read-only queries queued behind.
 
         GDB runs commands in order, so each query is answered at the new stop, as if
         it had been sent after it. Sent apart, each would wait for the debugger's
         next look at its input pipe (about 15 ms on Windows). Returns only the
-        records of ``command``; the answers wait in ``ready``.
+        records of ``command``; the answers wait in ``ready``. The read-only
+        commands in ``ahead`` are answered before the program moves, into
+        ``ahead_answers``.
         """
         self.ready.clear()
+        self.moves += 1
+        before = len(ahead or [])
         assert self.proc is not None and self.proc.stdin is not None
         lines = []
-        for one in (command, *queries):
+        for one in (*(ahead or []), command, *queries):
             self._token += 1
             lines.append(f"{self._token}{one}\n")
         self.proc.stdin.write("".join(lines).encode("utf-8"))
@@ -1420,8 +1429,9 @@ class GdbSession:
         silent = 0
         try:
             while silent < 2:
-                stopped = last_stop(records) is not None or (answers and answers[0].get("cls") == "error")
-                if stopped and len(answers) > len(queries):
+                stopped = last_stop(records) is not None or (
+                    len(answers) > before and answers[before].get("cls") == "error")
+                if stopped and len(answers) > before + len(queries):
                     break
                 blob = self._wait_prompt(timeout=timeout)
                 silent = 0 if blob else silent + 1
@@ -1430,14 +1440,15 @@ class GdbSession:
                 for record in recs:
                     if record.get("kind") == "^":
                         answers.append(record)
-                        if len(answers) == 1:
+                        if len(answers) == before + 1:
                             records.append(record)
                     else:
                         records.append(record)
         finally:  # what was read holds the program's output, however the wait ends
             self._emit_inferior(records, leftover)
-        if len(answers) > len(queries):
-            self.ready = dict(zip(queries, answers[1:]))
+        self.ahead_answers = answers[:before]
+        if len(answers) > before + len(queries):
+            self.ready = dict(zip(queries, answers[before + 1:]))
         return records
 
     def prefetch(self, commands: list[str], timeout: float = 8.0) -> None:
@@ -2279,6 +2290,7 @@ def trace_native(
         history: dict[tuple[str, str], dict[str, str | None]] = {}
         follows: dict[tuple[str, str], tuple[str, str]] = {}  # the place reached after each, last time
         place_now: list[tuple[str, str] | None] = [None]
+        memo = ReadMemo()  # answers reused while the memory behind them is unchanged
         never_read: set[tuple[int, str]] = set()  # standard containers no stop could read
         named: dict[tuple[int, str], int] = {}  # (frame, or 0 for a global, name) -> the container recorded for it
         named_as: dict[tuple[int, str], str] = {}  # ... and the type it was declared with then
@@ -2659,8 +2671,13 @@ def trace_native(
             # from here, what this stop asked is the best guess.
             expected = history.get(follows[place_now[0]], {}) if place_now[0] in follows else asked
             frames_query = _TOP_FRAMES if len(cached_frames) > _DEEP_STACK else "-stack-list-frames"
-            queries = ["-stack-info-depth", frames_query, listing, *list(expected)[:400]]
-            return sess.resume(command, list(dict.fromkeys(queries)), timeout=run_timeout)
+            settled = memo.before_moving(sess)
+            next_function = follows[place_now[0]][0] if place_now[0] in follows else scope[0]
+            wanted, reads = memo.split(next_function, list(expected))
+            queries = ["-stack-info-depth", frames_query, listing, *wanted[:400], *reads]
+            records = sess.resume(command, list(dict.fromkeys(queries)), timeout=run_timeout, ahead=settled)
+            memo.moved(sess.ahead_answers, settled)
+            return records
 
         def stack_depth() -> str | None:
             known = sess.ready.get("-stack-info-depth")
@@ -2697,6 +2714,8 @@ def trace_native(
                     val = (rec.get("results") or {}).get("value")
                     if val is None:
                         return None
+                    if again and not (known and (known.get("memo") or known.get("direct"))):
+                        memo.note((scope[0], command), expr, rec, sess.moves)
                     return fold_strings(str(val)) if "_M_dataplus" in str(val) else str(val)
                 if rec.get("kind") == "^" and _ILL_TYPED.search(str((rec.get("results") or {}).get("msg") or "")):
                     ill_typed.add(probe)
@@ -4074,7 +4093,9 @@ def trace_native(
                     follows[place_now[0]] = place
                 asked.clear()
                 place_now[0] = place
-                sess.prefetch(list(history.get(place, {}))[:400])  # what the resume did not bring
+                expected_here = list(history.get(place, {}))
+                memo.serve(fn, expected_here, sess)
+                sess.prefetch([c for c in expected_here if c not in sess.ready][:400])  # what the resume did not bring
                 # Recursion keeps the function name, so the depth decides whether
                 # the cached stack is still the live one.
                 depth = stack_depth()
@@ -4577,6 +4598,7 @@ def trace_native(
         except RecordingSpent:
             spent = True
         sess.record_until = None
+        memo.report()
         if spent:
             cut_short = True
             if deadline is not None and time.monotonic() >= deadline:
