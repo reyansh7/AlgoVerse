@@ -33,6 +33,7 @@ from .cxx_direct import VectorReads
 from .cxx_loops import _QUOTED_OR_COMMENT, _code, backward_jumps, inner_names, line_ranges, loop_lines, through_loop
 from .cxx_memo import ReadMemo
 from .cxx_objects import ObjectGraph, Places
+from .cxx_relayout import Written
 from .cxx_scopes import Declaration, Scopes
 from .cxx_values import (CUT_TEXT, NOT_TEXT, TypeBook, array_type, array_values, bare_type, is_handle, literal_bytes,
                          scalar_value, template_parts, typed_items, utf8_text)
@@ -1291,8 +1292,12 @@ def trace_native(
     exception_kind: str | None = None,
     env: dict[str, str] | None = None,
     stdin_path: Path | None = None,
+    user_file: Written | None = None,
 ) -> int:
-    """Trace ``binary`` compiled from ``source``. Returns the program exit status."""
+    """Trace ``binary`` compiled from ``source``. Returns the program exit status.
+
+    ``user_file`` is the file the user wrote, when ``source`` is a copy of it with its packed lines split.
+    """
     _UNRENDERED.clear()  # what an earlier run could not decode is not this run's gap
     src_text = source.read_text(encoding="utf-8", errors="replace")
     user_files = {_norm_path(str(source.resolve()))}
@@ -4077,6 +4082,8 @@ def trace_native(
         "dropped": 0,
         "exit_code": exit_code,
     })
+    if user_file:
+        user_file.restore(log.events)
     log.save(out)
     if refused:
         _write_stderr(f"ERROR the debugger could not run the program\n{refused}\n".encode("utf-8"))

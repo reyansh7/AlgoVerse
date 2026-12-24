@@ -38,8 +38,11 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
   shows its output there.
 - C++: in a called function, a loop variable is no longer shown as `null` because the next line shifts
   by it (`(x >> b) & 1`).
-- C++: a line holding eight or more statements (a minified program), or changing the same variable or
-  container twice, is reported: it is recorded as one step, and the recording is incomplete.
+- C and C++: a line holding eight or more statements (a minified program), or changing the same
+  variable or container twice with no loop on it, is now recorded statement by statement. A copy of
+  the file with those lines split is what gets traced; the recording shows your own text and line
+  numbers. A program that can tell how it is laid out (`__LINE__`, `assert`, `__FILE__`, a quoted
+  include) is traced as written, and the recording says the line was recorded as one step.
 - Java: a `StringTokenizer` is recorded as its text and position instead of being a gap.
 - Studio: the finished card shows the program's output; the list of structures to keep in view is
   folded away instead of repeating the buttons above the drawing; notes about nodes left out of a

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from algoverse.diagnostics import format_location
 
+from .cxx_relayout import Written, planned
 from .tools import compatible_compiler, compiler_std, pe_is_64bit, which_all
 from algoverse.notice import notice as _stderr
 
@@ -101,7 +102,9 @@ def parse_compile_errors(script: Path, blob: str) -> list[str]:
     return out
 
 
-def compile_c(cc: str, script: Path, out_dir: Path, *, std: str = C_STD) -> tuple[Path | None, list[str], bool]:
+def compile_c(
+    cc: str, script: Path, out_dir: Path, *, std: str = C_STD, cached: bool = True
+) -> tuple[Path | None, list[str], bool]:
     """Compile ``script``. The third value is True when a cached binary was reused."""
     from .compile_cache import cached_compile
 
@@ -124,10 +127,29 @@ def compile_c(cc: str, script: Path, out_dir: Path, *, std: str = C_STD) -> tupl
         errors.extend(parse_compile_errors(script, blob))
         return False
 
-    ok, hit = cached_compile(cc, script, exe, std=std, flags=flags, build=build)
+    if cached:
+        ok, hit = cached_compile(cc, script, exe, std=std, flags=flags, build=build)
+    else:
+        ok, hit = build(exe), False
     if ok and exe.is_file():
         return exe, [], hit
     return None, errors or ["ERROR compile error: compile failed"], False
+
+
+def _statement_by_statement(cc: str, script: Path, work: Path, std: str) -> tuple[Path, Path, Written] | None:
+    """``script`` with its packed lines split, compiled, and the way back to the user's lines.
+    None when no line needs it, or the copy does not compile: the file is then traced as written."""
+    plan = planned(script.read_bytes().decode("latin-1"))  # every byte survives, whatever the encoding
+    if plan is None:
+        return None
+    text, lines = plan
+    copy = work / "split" / script.name
+    copy.parent.mkdir()
+    copy.write_bytes(text.encode("latin-1"))
+    exe, _, _ = compile_c(cc, copy, copy.parent, std=std, cached=False)  # a new path each run: never a hit
+    if exe is None:
+        return None
+    return copy, exe, Written(str(script.resolve()), script.read_text(encoding="utf-8", errors="replace"), lines)
 
 
 def _how_it_ended(out: Path, rc: int) -> str:
@@ -203,13 +225,18 @@ def run_c(
 
         from . import stdin_is_console
 
+        source, user_file = script, None
+        if split := _statement_by_statement(cc, script, work, std):
+            source, exe, user_file = split
+
         interactive = stdin_path is None and stdin_is_console()
         status("Running — enter program input" if interactive else "Running...")
         try:
             rc = trace_native(
                 gdb=gdb,
                 binary=exe,
-                source=script,
+                source=source,
+                user_file=user_file,
                 argv=argv,
                 out=out,
                 lang=lang,
