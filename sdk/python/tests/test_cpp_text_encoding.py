@@ -98,6 +98,7 @@ def test_a_program_records_its_texts(tmp_path):
     for name in ("bad", "one", "cells"):
         assert named[name] == NOT_TEXT, (name, named)
     assert named["letter"] == {"t": "str", "v": "q"}
+    assert named["wide"] == {"t": "int", "v": 233}, named
     details = [e["detail"] for e in events if e["k"] == "gap"]
     assert details == ["a text holds bytes that are not UTF-8 and is shown as opaque"], details
     assert events[-1]["complete"] is False  # ``bad`` holds no text

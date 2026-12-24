@@ -117,7 +117,7 @@ def scalar_value(raw: str, kind: str) -> Any:
     if kind == "bool":
         return {"true": True, "false": False}.get(text)
     if kind == "int":
-        hit = re.match(r"(-?\d+)($| ')", text)
+        hit = re.match(r"(-?\d+)($| (?:u8|[LuU])?')", text)  # a wide character: 233 U'\351'
         return int(hit[1]) if hit else None
     if kind == "char":
         hit = re.match(r"(-?\d+) '", text)

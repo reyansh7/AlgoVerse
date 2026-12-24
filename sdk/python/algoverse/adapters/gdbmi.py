@@ -608,6 +608,48 @@ class EventLog:
         path.write_text(text, encoding="utf-8")
 
 
+def credit_callee(events: list[dict[str, Any]], mark: int) -> None:
+    """``finish`` stops right after the call, before the caller runs on. What the stop at
+    ``events[mark:]`` found changed in objects and globals, the finished frame did, on its last line."""
+    new = events[mark:]
+    exits = [at for at, event in enumerate(new) if event["k"] == "frame.exit"]
+    if len(exits) != 1:
+        return
+    at = exits[0]
+    leaving = new[at]
+    theirs, after = [], []
+    for event in new[at + 1:]:
+        made = event["k"] in {"obj.new", "obj.mut"} or (event["k"] == "var.set" and event.get("scope") == "global")
+        (theirs if made else after).append(event)
+    ran = next((e["loc"] for e in reversed(events[:mark]) if e["k"] == "line" and e["fr"] == leaving["fr"]), None)
+    if not theirs or ran is None:
+        return
+    for event in theirs:
+        event["fr"], event["loc"] = leaving["fr"], ran
+    times = sorted(event["t"] for event in new)
+    events[mark:] = [*new[:at], *theirs, leaving, *after]
+    for seq, t in enumerate(times, start=mark):
+        events[seq]["seq"], events[seq]["t"] = seq, t
+
+
+def unrecorded_includes(source: Path) -> list[str]:
+    """The local files ``source`` includes that hold function bodies. Only ``source`` is stepped."""
+    found, seen, todo = [], {source.resolve()}, [source]
+    while todo:
+        current = todo.pop()
+        text = current.read_text(encoding="utf-8", errors="replace")
+        for name in re.findall(r'^\s*#\s*include\s*"([^"]+)"', text, re.M):
+            path = (current.parent / name).resolve()
+            if path in seen or not path.is_file():
+                continue  # already read, or a system header written in quotes
+            seen.add(path)
+            todo.append(path)
+            code = " ".join(_code(line) for line in path.read_text(encoding="utf-8", errors="replace").splitlines())
+            if re.search(r"\)\s*(?:const\b\s*)?(?:noexcept\b\s*)?(?::[^;{}]*)?\{", code):
+                found.append(name)
+    return found
+
+
 def parse_mi_results(payload: str) -> dict[str, Any]:
     """Parse the ``k=v,k=v`` tail of a GDB/MI record into a dict."""
     values, _ = _parse_tuple_body(payload, 0, end_char=None)
@@ -1074,6 +1116,20 @@ def splice_frames(top: list[dict[str, Any]], cached: list[dict[str, Any]], depth
         return None
     joined = top[:-1] + cached[start:]
     return [{**frame, "level": str(level)} for level, frame in enumerate(joined)]
+
+
+# How a line begins when its braces belong to a statement and not to a function.
+_BLOCK_STATEMENT = re.compile(r"(?:if|else|for|while|switch|do|case|default|try|catch)\b|\{")
+
+
+def _heads_function(text: str, func: str) -> bool:
+    """Whether the one-line block in ``text`` is the body of ``func``, not of a guard or loop in it."""
+    if _BLOCK_STATEMENT.match(text):
+        return False
+    name = _fn_stem(func).rsplit("::", 1)[-1].split("<", 1)[0]
+    if name.startswith("operator"):
+        return "operator" in text
+    return bool(re.search(rf"\b{re.escape(name)}\s*(?:<[^()]*>)?\s*\(", text))
 
 
 @lru_cache(maxsize=4096)
@@ -1831,6 +1887,12 @@ def trace_native(
     global _clipped
     _clipped = False
     log.add("lane.start", "observed", {"lane": 0, "kind": "main", "name": "main"})
+    if lang in {"c", "cpp"} and (hidden := unrecorded_includes(source)):
+        log.add("gap", "observed", {
+            # Not unsupported/events: that pair is C's note and leaves a trace complete.
+            "lane": 0, "reason": "unsupported", "scope": "values",
+            "detail": "what code in included files does is not recorded line by line: " + ", ".join(hidden),
+        })
 
     src_lines = src_text.splitlines()
     # Functions defined in this file. Step into those; step over library calls.
@@ -3485,6 +3547,7 @@ def trace_native(
                 reason = _stop_reason(stop)
                 results = (stop.get("results") or {}) if stop else {}
                 queries_before = queries[0]
+                mark = len(log.events)
                 if reason in {"exited-normally", "exited", "exited-signalled"} or _exit_from(current) is not None:
                     maybe = _exit_from(current)
                     if maybe is not None:
@@ -4000,8 +4063,11 @@ def trace_native(
                                 continue
                         kind = typed_kind(str(item.get("type") or ""), raw)
                         if kind:
-                            value = scalar_value(raw, kind) if is_arg or name in written.get(fr_id, ()) else None
+                            assigned = is_arg or name in written.get(fr_id, ())
+                            value = scalar_value(raw, kind) if assigned else None
                             encoded = {"t": "none"} if value is None else enc_value(value)
+                            if assigned and value is None:  # it holds something that could not be read
+                                encoded = {"t": "opaque", "type": str(item.get("type") or "")}
                             shown_key = json.dumps(encoded)
                             if objects.get(key) != shown_key:
                                 objects[key] = shown_key  # type: ignore[assignment]
@@ -4074,6 +4140,9 @@ def trace_native(
                         # the debugger is showing for it.
                         log.add("line", "observed", {"lane": 0, "fr": fr_id, "loc": pending_line[0]})
                         pending_line[0] = None
+
+                if reason == "function-finished":
+                    credit_callee(log.events, mark)
 
                 turned = loop_stops.get(number, (None, 0))[0]
                 if turned:
@@ -4163,9 +4232,19 @@ def trace_native(
                         is_return = bool(
                             re.fullmatch(r"[^;{}]*\{(?:[^{}]*;)?\s*return\b[^;{}]*;\s*\}", text)
                             and len(re.findall(r"\breturn\b", text)) == 1
+                            and (_heads_function(text, str(top_user.get("func") or "")) or (
+                                # ``{ return x; }`` alone below its header is the body too.
+                                text.startswith("{")
+                                and closes_function(str(top_user.get("func") or ""), int(loc_of(top_user).get("l") or 0))))
                         ) or (
                             text.startswith("}")
                             and closes_function(str(top_user.get("func") or ""), int(loc_of(top_user).get("l") or 0))
+                        ) or bool(
+                            # ``void f() { total++; }``: stepped, its writes would be seen in the
+                            # caller, after it had run on. A one-line loop is stepped for its turns.
+                            re.fullmatch(r"[^;{}]*\)[^;{}]*\{[^{}]*;[^{}]*\}", text)
+                            and not re.search(r"\b(?:for|while|do)\b", text)
+                            and _heads_function(text, str(top_user.get("func") or ""))
                         )
                     if lang == "cpp" and not is_return and len(users) > 1:
                         # An empty one-line constructor called from ``return T(...)``:
@@ -4173,6 +4252,7 @@ def trace_native(
                         # value is then never read. Finish back into the caller.
                         is_return = bool(
                             re.fullmatch(r"[^;{}]*\)\s*(?::[^;{}]*)?\{\s*\}\s*;?", text)
+                            and not _BLOCK_STATEMENT.match(text)
                             and re.search(r"\breturn\b[^;{}]*;\s*\}", source_line(users[1]))
                         )
                     if lang == "rust" and not is_return:
