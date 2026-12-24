@@ -745,7 +745,7 @@ public class JavaTrace {
         // The JDK throws and catches its own exceptions; those are not the program's.
         if (capped || (catchLoc != null && !thrownHere && !caughtHere)) return;
         String typeName = "Throwable";
-        String msg = "exception";
+        String msg = null;  // stated only when read: an exception may have none
         try {
             ObjectReference ex = ev.exception();
             if (ex != null) {
@@ -755,9 +755,9 @@ public class JavaTrace {
                 try {
                     Value v = ex.getValue(ex.referenceType().fieldByName("detailMessage"));
                     if (v instanceof StringReference s) msg = s.value();
-                } catch (Exception ignored) {}
+                } catch (Exception e) { unrecorded("an exception's message"); }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) { unrecorded("an exception's type"); }
         int fr = currentFr(ev.thread());
         if (thrownHere && fr != 0) {
             walked.clear();
@@ -765,7 +765,7 @@ public class JavaTrace {
         }
         Map<String, Object> exc = new LinkedHashMap<>();
         exc.put("type", typeName);
-        exc.put("msg", msg);
+        if (msg != null) exc.put("msg", msg);
         Map<String, Object> raise = new LinkedHashMap<>();
         raise.put("lane", 0);
         raise.put("fr", fr);
@@ -958,7 +958,7 @@ public class JavaTrace {
                 Location loc = frame.location();
                 if (loc != null && isUserLocation(loc) && loc.method() != null) at.add(loc);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) { unrecorded("the call stack"); }
         return at;
     }
 
@@ -993,7 +993,7 @@ public class JavaTrace {
                         args = encodeArgs(top);
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) { unrecorded("the arguments of " + name); }
             int line = own == null || own.lineNumber() < 1 ? 1 : own.lineNumber();
             Map<String, Object> fn = new LinkedHashMap<>();
             fn.put("name", name);
@@ -1024,7 +1024,7 @@ public class JavaTrace {
             for (int i = 0; i < vars.size(); i++) {
                 out.add(mapOf("name", vars.get(i).name(), "v", encValue(decodeValue(values.get(i)))));
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) { unrecorded("a call's arguments"); }
         return out;
     }
 
@@ -1041,7 +1041,7 @@ public class JavaTrace {
                 drainObjects();
                 return;
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) { unrecorded("a caller's locals"); }
     }
 
     private void snapshotLocals(ThreadReference thread, int index, int fr, Map<String, Object> loc) {
@@ -1098,7 +1098,8 @@ public class JavaTrace {
             // A frame's first stop is at its entry, before the method has run a bytecode. What the
             // debugger shows there is not always the frame's own, so the next stop reads it all again.
             if (state != null && state.looks++ == 0) state.values.clear();
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            unrecorded("a frame's locals");
             // A snapshot that failed part way leaves nothing to trust for the next stop.
             if (gate != null) { gate.frame().values.clear(); gate.frame().method = null; gate.frame().scope = null; }
             lastStopFr = -1;
@@ -1125,7 +1126,7 @@ public class JavaTrace {
                 try { recordValue(fr, f.name(), "global", batch != null ? batch.get(f) : type.getValue(f), loc); }
                 catch (Exception e) { unrecorded("the field " + f.name()); }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) { unrecorded("the static fields"); }
     }
 
     private void recordValue(int fr, String name, String scope, Value val, Map<String, Object> loc) {
@@ -1449,7 +1450,7 @@ public class JavaTrace {
             }
             Value right = got.get(1);
             if (right instanceof ObjectReference o) inorder(o, entries, seen);
-        } catch (Exception ignored) {}
+        } catch (Exception e) { unrecorded("the entries of a TreeMap"); }
     }
 
     /** The id of an array or JDK collection. Announced when new, compared again once per stop. */
