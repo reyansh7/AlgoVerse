@@ -39,7 +39,8 @@ def bare_type(type_text: str) -> str:
 
 def array_type(type_text: str) -> tuple[str, list[int]]:
     """(element type, dimensions) of ``T [2][3]``; no dimensions for anything else."""
-    text, dims = bare_type(type_text), []
+    text = bare_type(type_text)
+    dims: list[int] = []
     while (hit := _DIMENSION.search(text)) is not None:
         dims.insert(0, int(hit[1]))
         text = text[: hit.start()]

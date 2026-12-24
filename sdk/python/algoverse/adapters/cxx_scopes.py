@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
+from typing import Literal
 
 _BLANKED = re.compile(
     r"//[^\n]*|/\*.*?\*/|R\"\((?:.*?)\)\"|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])+'|^[ \t]*#(?:[^\n]*\\\n)*[^\n]*",
@@ -79,6 +80,7 @@ def declarators(statement: str) -> list[tuple[str, bool]]:
         else:
             break
     stars = re.compile(r"[\s*&]*(?:\bconst\b[\s*&]*)*").match(text, at)
+    assert stars is not None  # every part of the pattern is optional
     separated = stars.end() > at
     at = stars.end()
     if first[1] == "auto" and text.startswith("[", at):  # a structured binding
@@ -115,10 +117,14 @@ def declarators(statement: str) -> list[tuple[str, bool]]:
         found.append((name[1], initialised))
         if not more:
             return found
-        at = re.compile(r"[\s*&]*").match(text, at).end()
+        gap = re.compile(r"[\s*&]*").match(text, at)
+        assert gap is not None  # the pattern matches the empty string
+        at = gap.end()
 
 
 class _Block:
+    line_number: int  # the barrier's number; set for lambda and type blocks
+
     def __init__(self, kind: str, line: int, start: int = 0, paren: int = 0) -> None:
         self.kind, self.line = kind, line
         self.declared: list[Declaration] = []  # in this block
@@ -269,7 +275,7 @@ class Scopes:
         inside = [(low, number) for number, (low, high) in self._barriers.items() if low < line < high]
         return max(inside)[1] if inside else 0
 
-    def declaration(self, name: str, line: int, returning: bool = False) -> Declaration | None | bool:
+    def declaration(self, name: str, line: int, returning: bool = False) -> Declaration | None | Literal[False]:
         """The declaration of ``name`` in scope on ``line``; False when none is, None when unknown.
 
         ``returning``: the program came back to this line from further down, so

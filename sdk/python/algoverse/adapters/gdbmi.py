@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .cxx_budget import Limits, RecordingSpent, interrupt_process, kill_process
 from .cxx_callables import find_callables, lambda_name
@@ -140,8 +140,9 @@ def new_blocks(line: str, evaluate, unread: list[str] | None = None) -> list[tup
                     parts[-1] += char
             values = [_eval_int(evaluate, part) for part in (parts[1:] if call == "realloc" else parts)]
             size = None
-            if values and None not in values:
-                size = values[0] * values[1] if call == "calloc" and len(values) == 2 else values[0]
+            known = [value for value in values if value is not None]
+            if known and len(known) == len(values):
+                size = known[0] * known[1] if call == "calloc" and len(known) == 2 else known[0]
         if size is None and unread is not None:
             unread.append(target)
         if size and size > 0:
@@ -184,9 +185,10 @@ def released_by(line: str, evaluate) -> list[str] | None:
     if not counted:
         return None
     bounds = [_eval_int(evaluate, text) for text in (counted[2], counted[4])]
-    if None in bounds:
+    first, last = bounds
+    if first is None or last is None:
         return None
-    start, end = bounds[0], bounds[1] + (1 if counted[3] else 0)
+    start, end = first, last + (1 if counted[3] else 0)
     if not 0 <= end - start <= MAX_ITEMS:
         return None
     return [f"{counted[5]}[{index}]" for index in range(start, end)]
@@ -370,13 +372,21 @@ class _WindowsConsoleBridge:
     of the next keystroke.
     """
 
+    name: str
+    _kernel: Any
+    _handle: int | None
+
     def __init__(self) -> None:
+        if sys.platform != "win32":  # made only on Windows; stated for the type checker
+            raise OSError("the console bridge needs Windows")
         self.name = rf"\\.\pipe\algoverse-tty-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self._kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         self._handle = self._open()
         self._ready = threading.Event()
 
     def _open(self) -> int | None:
+        if sys.platform != "win32":  # made only on Windows; stated for the type checker
+            raise OSError("the console bridge needs Windows")
         kernel = self._kernel
         kernel.CreateNamedPipeW.argtypes = [
             ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint,
@@ -409,6 +419,8 @@ class _WindowsConsoleBridge:
         return self.name
 
     def _serve(self) -> None:
+        if sys.platform != "win32":  # made only on Windows; stated for the type checker
+            raise OSError("the console bridge needs Windows")
         kernel = self._kernel
         kernel.ConnectNamedPipe.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         kernel.ConnectNamedPipe.restype = ctypes.c_int
@@ -617,7 +629,8 @@ def credit_callee(events: list[dict[str, Any]], mark: int) -> None:
         return
     at = exits[0]
     leaving = new[at]
-    theirs, after = [], []
+    theirs: list[dict[str, Any]] = []
+    after: list[dict[str, Any]] = []
     for event in new[at + 1:]:
         made = event["k"] in {"obj.new", "obj.mut"} or (event["k"] == "var.set" and event.get("scope") == "global")
         (theirs if made else after).append(event)
@@ -653,7 +666,7 @@ def unrecorded_includes(source: Path) -> list[str]:
 def parse_mi_results(payload: str) -> dict[str, Any]:
     """Parse the ``k=v,k=v`` tail of a GDB/MI record into a dict."""
     values, _ = _parse_tuple_body(payload, 0, end_char=None)
-    return values
+    return cast("dict[str, Any]", values)  # a record's tail is ``k=v`` pairs
 
 
 def _skip_ws(s: str, i: int) -> int:
@@ -962,8 +975,8 @@ def parse_gdb_value(text: str) -> Any:
         literal = _PRINTED_TEXT.fullmatch(s)
         if literal and literal[2]:
             return dict(CUT_TEXT)
-        text = utf8_text(literal_bytes(literal[1])) if literal else None
-        return dict(NOT_TEXT) if text is None else text
+        decoded = utf8_text(literal_bytes(literal[1])) if literal else None
+        return dict(NOT_TEXT) if decoded is None else decoded
     if s.startswith("{") and s.endswith("}"):
         inner = s[1:-1].strip()
         if not inner:
@@ -1887,11 +1900,11 @@ def trace_native(
     global _clipped
     _clipped = False
     log.add("lane.start", "observed", {"lane": 0, "kind": "main", "name": "main"})
-    if lang in {"c", "cpp"} and (hidden := unrecorded_includes(source)):
+    if lang in {"c", "cpp"} and (included := unrecorded_includes(source)):
         log.add("gap", "observed", {
             # Not unsupported/events: that pair is C's note and leaves a trace complete.
             "lane": 0, "reason": "unsupported", "scope": "values",
-            "detail": "what code in included files does is not recorded line by line: " + ", ".join(hidden),
+            "detail": "what code in included files does is not recorded line by line: " + ", ".join(included),
         })
 
     src_lines = src_text.splitlines()
@@ -2018,8 +2031,8 @@ def trace_native(
         inserts = [f"-break-insert {_mi_quote(f'{source.name}:{body.first}')}" for body in callable_bodies]
         inserts += [f"-break-insert --source {_mi_quote(source.name)} --function {fn}" for fn in entry_fns]
         inserts.append(f"-break-insert {_mi_quote(entry)}")
-        answered = sess.cmd_many(inserts)
-        for body, records in zip(callable_bodies, answered):
+        replies = sess.cmd_many(inserts)
+        for body, records in zip(callable_bodies, replies):
             mark_entry(records)
             if not body.is_lambda:
                 continue
@@ -2037,11 +2050,11 @@ def trace_native(
         for pat in ("^std::", "^__gnu_cxx::", "^__cxxabiv1::"):
             sess.cli(f"skip -rfunction {pat}")
         entry_points: set[str] = set()
-        for fn_name, inserted in zip(entry_fns, answered[len(callable_bodies):]):
+        for fn_name, inserted in zip(entry_fns, replies[len(callable_bodies):]):
             if any(r.get("kind") == "^" and r.get("cls") == "done" for r in inserted):
                 entry_points.add(fn_name)
                 mark_entry(inserted)
-        recs = answered[-1]
+        recs = replies[-1]
         entry_said = [_breakpoint_answer(recs), *([sess.load_error] if sess.load_error else [])]
         if last_error(recs):
             # Fall back to an unquoted insert or the C ABI main.
@@ -2067,7 +2080,7 @@ def trace_native(
             # GDB starts the inferior in a new session, which has no controlling
             # terminal, so "/dev/tty" cannot be opened there (ENXIO). Name the device.
             try:
-                tty_path = os.ttyname(sys.stdin.fileno())
+                tty_path = getattr(os, "ttyname")(sys.stdin.fileno())  # not on Windows
             except (OSError, ValueError, AttributeError):
                 tty_path = "/dev/tty"
             sess.cli(f"set inferior-tty {tty_path}")
@@ -2104,12 +2117,12 @@ def trace_native(
             exited_immediately = True
             recs = []
         elif not last_stop(recs):
-            err = last_error(recs)
+            died = last_error(recs)
             gdb_failed = True
-            gdb_detail = err or "inferior produced no stop after run"
-            if err:
+            gdb_detail = died or "inferior produced no stop after run"
+            if died:
                 said = sess.startup_complaints()
-                refused = f"{said}\n{err}" if said else err
+                refused = f"{said}\n{died}" if said else died
                 gdb_detail = refused
             log.add("diag", "observed", {
                 "level": "error",
@@ -2118,7 +2131,7 @@ def trace_native(
                 "component": "adapter",
                 "data": {"category": "runtime", "certainty": "confirmed"},
             })
-        frames_open: dict[str, int] = {}  # key -> fr
+        frames_open = {}  # key -> fr
         next_fr = 1
         last_user_stack: list[str] = []
         last_line_at: dict[int, int] = {}
@@ -2135,8 +2148,8 @@ def trace_native(
         ill_typed: set[tuple[str, str]] = set()
         # Queries made at the current stop, and at each place what its last visit
         # made: a line asks for the same things every time it is reached.
-        asked: dict[str, None] = {}
-        history: dict[tuple[str, str], dict[str, None]] = {}
+        asked: dict[str, str | None] = {}  # an ordered set of this stop's commands
+        history: dict[tuple[str, str], dict[str, str | None]] = {}
         follows: dict[tuple[str, str], tuple[str, str]] = {}  # the place reached after each, last time
         place_now: list[tuple[str, str] | None] = [None]
         never_read: set[tuple[int, str]] = set()  # standard containers no stop could read
@@ -2172,7 +2185,7 @@ def trace_native(
             text = src_lines[line - 1] if 0 < line <= len(src_lines) else ""
             return bool(re.search(rf"\bfor\s*\([^;]*\b{re.escape(name)}\b[^;:]*:(?!:)", text))
 
-        objects: dict[str, dict[str, Any]] = {}  # key -> {oid, items}
+        objects: dict[str, Any] = {}  # key -> {oid, items}, or what a plain name last showed
         next_oid = 1
         # C++: storage address of each observed container -> its key in
         # ``objects``, so a reference parameter shares the caller's object.
@@ -2182,7 +2195,7 @@ def trace_native(
         bound_aliases: dict[tuple[int, str], int] = {}
         untracked_array = [False]
         stack_top: dict[int, int] = {}  # fr -> its stack pointer while it runs
-        pending_return: dict[str, Any] = {}
+        pending_return = {}
         return_candidate: tuple[str, Any] | None = None
         raised = False
         handled = False
@@ -2797,9 +2810,9 @@ def trace_native(
                         break
                 if count is None:
                     continue
-                raw = evaluate(f"*{name}@{count}")
-                if raw:
-                    parsed = parse_gdb_value(raw)
+                printed = evaluate(f"*{name}@{count}")
+                if printed:
+                    parsed = parse_gdb_value(printed)
                     if isinstance(parsed, list):
                         arrays.append((name, parsed, "array"))
             declared_types = {str(v.get("name") or ""): str(v.get("type") or "") for v in variables}
@@ -2881,25 +2894,25 @@ def trace_native(
                     if len(dims) == 1 and dims[0] <= 32 and element.startswith("std::"):
                         rows = [field_items(f"{expr}[{i}]", f"type = {element}", fr_id, loc) for i in range(dims[0])]
                         if all(row is not None for row in rows):
-                            publish(fr_id, loc, f"g:{name}", [row[0] for row in rows], "array", name)
+                            publish(fr_id, loc, f"g:{name}", [row[0] for row in rows if row is not None], "array", name)
                     continue
                 if len(dims) == 1 and dims[0] > MAX_ITEMS:
                     _clip(dims[0])
                     expr = f"{expr}[0]@{MAX_ITEMS}"
-                raw = evaluate(expr)
-                if raw is None:
+                printed = evaluate(expr)
+                if printed is None:
                     continue
                 if dims and not (kind == "char" and len(dims) == 1):
-                    values = parse_gdb_value(raw) if kind == "char" else array_values(raw, kind, len(dims))
+                    values = parse_gdb_value(printed) if kind == "char" else array_values(printed, kind, len(dims))
                     if isinstance(values, list):
                         publish(fr_id, loc, f"g:{name}", values, "array", name)
                     continue
-                value = parse_gdb_value(raw) if dims else scalar_value(raw, kind)
+                value = parse_gdb_value(printed) if dims else scalar_value(printed, kind)
                 if value is None:
                     continue
                 encoded = enc_value(value)
                 if objects.get(f"global:{name}") != json.dumps(encoded):
-                    objects[f"global:{name}"] = json.dumps(encoded)  # type: ignore[assignment]
+                    objects[f"global:{name}"] = json.dumps(encoded)
                     log.add("var.set", "observed", {
                         "lane": 0, "fr": fr_id, "loc": loc, "scope": "global", "name": name, "v": encoded,
                     })
@@ -3174,7 +3187,7 @@ def trace_native(
                     args.append({"name": name, "v": {"t": "opaque", "type": type_text}})
                     continue
                 if isinstance(parsed, int) and not kind:
-                    objects[f"var:{fr_id}:{name}"] = parsed  # type: ignore[assignment]
+                    objects[f"var:{fr_id}:{name}"] = parsed
                 args.append({"name": name, "v": enc_value(parsed)})
             return args
 
@@ -3202,7 +3215,7 @@ def trace_native(
                 written.setdefault(fr_id, set()).add(name)
                 key = f"var:{fr_id}:{name}"
                 if objects.get(key) != value:
-                    objects[key] = value  # type: ignore[assignment]
+                    objects[key] = value
                     log.add("var.set", "observed", {
                         "lane": 0, "fr": fr_id, "loc": loc_of(caller), "scope": "local",
                         "name": name, "v": enc_value(value),
@@ -3308,7 +3321,7 @@ def trace_native(
             items = typed_items(got[0], type_text, book, lambda t, v: graph.pointer(t, v, fr, loc))
             return (items if got[1] in {"map", "set"} else _plain_items(items)), got[1]
 
-        def string_text(printed: str) -> str | None:
+        def string_text(printed: str) -> str | dict[str, Any] | None:
             """A std::string, whether or not ``evaluate`` already folded its dump to text."""
             if printed.startswith('"') and printed.endswith('"'):
                 text = parse_gdb_value(printed)
@@ -3505,7 +3518,7 @@ def trace_native(
             while not sess.ended:
                 command = "-exec-continue"
                 if _stop_reason(stop) == "signal-received":
-                    name = str((stop.get("results") or {}).get("signal-name") or "")
+                    name = str(((stop or {}).get("results") or {}).get("signal-name") or "")
                     if sess.interrupts and name == ("SIGTRAP" if os.name == "nt" else "SIGINT"):
                         sess.interrupts -= 1  # our own interrupt, not the program's doing
                     else:
@@ -3530,7 +3543,7 @@ def trace_native(
                 exit_code = code
             if _stop_reason(how) == "exited-signalled":
                 uncaught = True
-                last_signal = str((how.get("results") or {}).get("signal-name") or last_signal or "SIGABRT")
+                last_signal = str(((how or {}).get("results") or {}).get("signal-name") or last_signal or "SIGABRT")
             if last_signal and (uncaught or exit_code):
                 uncaught = True
                 exit_code = _fatal_status(last_signal, last_fault, exit_code)
@@ -3675,7 +3688,7 @@ def trace_native(
                     # Stepping out of library code also finishes a function; that
                     # value belongs to the library, not to a user frame.
                     if user_finish[0] and last_user_stack and rv is not None:
-                        finished = last_user_stack[0]
+                        left = last_user_stack[0]
                         result_type = ""
                         if results.get("gdb-result-var"):
                             shown = "".join(
@@ -3686,11 +3699,11 @@ def trace_native(
                         parsed = returned_value(str(rv), result_type)
                         if parsed is None and result_type:
                             parsed = compound_return(
-                                results["gdb-result-var"], result_type, finished,
+                                results["gdb-result-var"], result_type, left,
                                 user_site().get("loc") or loc_of(_stop_frame(stop) or {}),
                             )
                         if parsed is not None:
-                            pending_return[finished] = parsed
+                            pending_return[left] = parsed
 
                 # C++ exception catchpoints
                 if exception_kind == "cpp":
@@ -3746,11 +3759,11 @@ def trace_native(
                             stop_now = last_stop(current)
                             reason_now = _stop_reason(stop_now)
                             if reason_now == "signal-received":
-                                last_signal = str((stop_now.get("results") or {}).get("signal-name") or last_signal or "SIGABRT")
+                                last_signal = str(((stop_now or {}).get("results") or {}).get("signal-name") or last_signal or "SIGABRT")
                                 continue
                             if reason_now == "exited-signalled":
                                 exit_code = _fatal_status(
-                                    str((stop_now.get("results") or {}).get("signal-name") or last_signal or "SIGABRT"),
+                                    str(((stop_now or {}).get("results") or {}).get("signal-name") or last_signal or "SIGABRT"),
                                     last_fault,
                                     maybe if maybe is not None else exit_code,
                                 )
@@ -3893,7 +3906,7 @@ def trace_native(
                 current_frame = frames[0] if frames else _stop_frame(stop)
                 in_user = bool(current_frame and is_user_frame(current_frame, user_files))
 
-                detour = bool(lang in {"c", "cpp"} and in_user and top_user) and detour_to_end(
+                detour = lang in {"c", "cpp"} and in_user and top_user is not None and detour_to_end(
                     src_lines, str(top_user.get("func") or ""),
                     last_line_at.get(frames_open.get(stack_keys(users)[0], 0)), int(top_user.get("line") or 0),
                 )
@@ -3962,9 +3975,9 @@ def trace_native(
                             if str(v.get("arg")) in {"1", "true"}
                             or rust_declared(str(v.get("name") or ""), line_now)
                         ]
-                        for v in variables:
-                            if not str(v.get("name") or "__").startswith("__") and re.search(rf"\b{re.escape(str(v['name']))}\b", src_text):
-                                locals_seen[fr_id, str(v["name"])] = str(v.get("type") or "type not reported")
+                        for var in variables:
+                            if not str(var.get("name") or "__").startswith("__") and re.search(rf"\b{re.escape(str(var['name']))}\b", src_text):
+                                locals_seen[fr_id, str(var["name"])] = str(var.get("type") or "type not reported")
                     if lang in {"c", "cpp"}:
                         listed = [str(v.get("name") or "") for v in variables]
                         line_now = int(loc.get("l") or 0)
@@ -3980,8 +3993,8 @@ def trace_native(
                                 "detail": f"{name} is declared in two nested scopes; its values are not recorded there",
                             })
                         first: dict[str, dict[str, Any]] = {}  # GDB lists the innermost block first
-                        for v in variables:
-                            first.setdefault(str(v.get("name") or ""), v)
+                        for var in variables:
+                            first.setdefault(str(var.get("name") or ""), var)
                         # None: none of them is declared yet, so there is nothing to record.
                         variables = [v for n, v in first.items() if n not in shadowed and seen_by.get(n, True)]
                         variables = in_scope(fr_id, variables, line_now, came_from, turn)
@@ -4042,23 +4055,23 @@ def trace_native(
                                 locals_seen[fr_id, name] = type_text
                         pointer_type = bare_type(str(item.get("type") or ""))
                         if lang in {"c", "cpp"} and pointer_type.endswith("*") and (is_arg or name in written.get(fr_id, ())):
-                            held = _POINTER_VALUE.match(raw)
-                            text = None
-                            if held and not int(held[1], 16):
-                                text = {"t": "none"}
-                            elif held and held[2] and pointer_type == "char *":
-                                text = enc_value(parse_gdb_value(held[2]))
-                            elif held and pointer_type.count("*") == 1 and lang == "cpp" and name != "this":
+                            pointer_held = _POINTER_VALUE.match(raw)
+                            pointed = None
+                            if pointer_held and not int(pointer_held[1], 16):
+                                pointed = {"t": "none"}
+                            elif pointer_held and pointer_held[2] and pointer_type == "char *":
+                                pointed = enc_value(parse_gdb_value(pointer_held[2]))
+                            elif pointer_held and pointer_type.count("*") == 1 and lang == "cpp" and name != "this":
                                 target = pointer_type[:-1].strip()
                                 if target.startswith("std::"):
-                                    text = shared_container(int(held[1], 16), target, f"*{name}", fr_id, stored)
-                                elif (owner := places.find(int(held[1], 16), canonical(target))) in objects:
-                                    text = {"t": "ref", "oid": objects[owner]["oid"]}
-                            if text is not None:
-                                if objects.get(key) != json.dumps(text):
-                                    objects[key] = json.dumps(text)  # type: ignore[assignment]
+                                    pointed = shared_container(int(pointer_held[1], 16), target, f"*{name}", fr_id, stored)
+                                elif (owner := places.find(int(pointer_held[1], 16), canonical(target))) in objects:
+                                    pointed = {"t": "ref", "oid": objects[owner]["oid"]}
+                            if pointed is not None:
+                                if objects.get(key) != json.dumps(pointed):
+                                    objects[key] = json.dumps(pointed)
                                     log.add("var.set", "observed", {
-                                        "lane": 0, "fr": fr_id, "loc": stored, "scope": "local", "name": name, "v": text,
+                                        "lane": 0, "fr": fr_id, "loc": stored, "scope": "local", "name": name, "v": pointed,
                                     })
                                 continue
                         kind = typed_kind(str(item.get("type") or ""), raw)
@@ -4070,25 +4083,25 @@ def trace_native(
                                 encoded = {"t": "opaque", "type": str(item.get("type") or "")}
                             shown_key = json.dumps(encoded)
                             if objects.get(key) != shown_key:
-                                objects[key] = shown_key  # type: ignore[assignment]
+                                objects[key] = shown_key
                                 log.add("var.set", "observed", {
                                     "lane": 0, "fr": fr_id, "loc": stored, "scope": "local",
                                     "name": name, "v": encoded,
                                 })
                             continue
                         if lang == "rust" and str(item.get("type") or "") in {"bool", "char", "f32", "f64"}:
-                            value = None
+                            scalar: Any = None
                             if str(item.get("type")) == "char":
-                                code = raw.split(" ", 1)[0]
-                                value = chr(int(code)) if code.isdigit() and int(code) < 0x110000 else None
+                                codepoint = raw.split(" ", 1)[0]
+                                scalar = chr(int(codepoint)) if codepoint.isdigit() and int(codepoint) < 0x110000 else None
                             elif str(item.get("type")) == "bool":
-                                value = {"true": True, "false": False}.get(raw)
+                                scalar = {"true": True, "false": False}.get(raw)
                             else:
-                                value = scalar_value(raw, "double")
-                            if value is not None:
-                                encoded = enc_value(value)
+                                scalar = scalar_value(raw, "double")
+                            if scalar is not None:
+                                encoded = enc_value(scalar)
                                 if objects.get(key) != json.dumps(encoded):
-                                    objects[key] = json.dumps(encoded)  # type: ignore[assignment]
+                                    objects[key] = json.dumps(encoded)
                                     log.add("var.set", "observed", {
                                         "lane": 0, "fr": fr_id, "loc": stored, "scope": "local", "name": name, "v": encoded,
                                     })
@@ -4114,26 +4127,26 @@ def trace_native(
                                 })
                             continue
                         if isinstance(parsed, int):
-                            prev = objects.get(key)
-                            if prev != parsed:
-                                objects[key] = parsed  # type: ignore[assignment]
+                            was = objects.get(key)
+                            if was != parsed:
+                                objects[key] = parsed
                                 log.add("var.set", "observed", {
                                     "lane": 0, "fr": fr_id, "loc": stored, "scope": "local",
                                     "name": name, "v": enc_value(parsed),
                                 })
                         else:
-                            shown = parsed if isinstance(parsed, str) and len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"' else None
+                            parsed_text: Any = parsed if isinstance(parsed, str) and len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"' else None
                             if parsed == NOT_TEXT or parsed == CUT_TEXT:
-                                shown = parsed
-                            if shown is None and lang in {"c", "cpp"}:
-                                shown = libstd_string(raw)
+                                parsed_text = parsed
+                            if parsed_text is None and lang in {"c", "cpp"}:
+                                parsed_text = libstd_string(raw)
                             if lang in {"c", "cpp"} and not is_arg and not constructed(fr_id, name, int(loc.get("l") or 0)):
-                                shown = None
-                            if shown is not None and objects.get(key) != shown:
-                                objects[key] = shown
+                                parsed_text = None
+                            if parsed_text is not None and objects.get(key) != parsed_text:
+                                objects[key] = parsed_text
                                 log.add("var.set", "observed", {
                                     "lane": 0, "fr": fr_id, "loc": stored, "scope": "local",
-                                    "name": name, "v": enc_value(shown),
+                                    "name": name, "v": enc_value(parsed_text),
                                 })
                     if pending_line[0] is not None:
                         # After the snapshot, so a comparison on this line sees the values
@@ -4174,16 +4187,16 @@ def trace_native(
                             graph.allocating()
                             here = int(loc_of(top_user).get("l") or 0)
                             fr_here = frames_open.get(last_user_stack[0], 0) if last_user_stack else 0
-                            unread: list[str] = []
-                            sized = new_blocks(text, evaluate, unread)
+                            unsized: list[str] = []
+                            sized = new_blocks(text, evaluate, unsized)
                             blocks_due.extend((fr_here, here, target, size) for target, size in sized)
-                            if unread:
+                            if unsized:
                                 alloc_gap("an allocation whose size could not be read before the line ran")
                             # An allocation that is not ``name = new T`` (``v.push_back(new T)``, ``return new T``,
                             # ``f(new T)``) has no address to follow. That only misleads once memory is released,
                             # because only then can an address be reused: so the gap is said when a release happens.
-                            code = re.sub(r'//.*|"(?:\\.|[^"\\])*"', "", text)
-                            if len(_ALLOCATES.findall(code)) > len(_NEW_BLOCK.findall(code)):
+                            bare = re.sub(r'//.*|"(?:\\.|[^"\\])*"', "", text)
+                            if len(_ALLOCATES.findall(bare)) > len(_NEW_BLOCK.findall(bare)):
                                 pending_alloc[0] = "an allocation whose address is not stored into a variable the tracer can follow"
                         released = released_by(text, evaluate)
                         if released is None and not untracked_release[0]:
@@ -4257,8 +4270,8 @@ def trace_native(
                         )
                     if lang == "rust" and not is_return:
                         stem = frame_stem(top_user)
-                        line_here = loc_of(top_user).get("l")
-                        if stem != "main" and line_here and rust_ends.get(stem) == line_here:
+                        returned_line = loc_of(top_user).get("l")
+                        if stem != "main" and returned_line and rust_ends.get(stem) == returned_line:
                             is_return = True
                     calls = set(re.findall(r"\b([A-Za-z_]\w*)\s*(?:<(?:[^;()<>]|<[^;()<>]*>)*>)?\s*\(", text))
                     # C++ reaches user code through lambdas, functors and
@@ -4348,9 +4361,9 @@ def trace_native(
             if event["k"] == "frame.enter":
                 entered[event["fr"]] = event["fn"]
             elif event["k"] == "frame.exit" and event.get("how") == "return" and "v" not in event:
-                fn = entered.get(event["fr"]) or {}
-                if fn.get("name") != "main" and returns_a_value(int(fn.get("line") or 1)):
-                    unreturned.add(str(fn.get("name")))
+                entered_fn = entered.get(event["fr"]) or {}
+                if entered_fn.get("name") != "main" and returns_a_value(int(entered_fn.get("line") or 1)):
+                    unreturned.add(str(entered_fn.get("name")))
         for name in sorted(unreturned):
             log.add("gap", "observed", {
                 "lane": 0, "reason": "unsupported", "scope": "values",
@@ -4363,7 +4376,7 @@ def trace_native(
                 "hint": "What they refer to is recorded where it lives.",
                 "data": {"category": "note", "certainty": "confirmed"},
             })
-        bound: set[tuple[int, str]] = set()
+        bound: set[tuple[Any, str]] = set()
         for event in log.events:
             if event["k"] == "var.set":
                 if event["v"].get("t") != "opaque" or event["v"] in (NOT_TEXT, CUT_TEXT):
@@ -4395,10 +4408,10 @@ def trace_native(
             })
             _UNRENDERED.clear()
         if never_read:
-            names = ", ".join(sorted({name for _, name in never_read}))
+            unseen_names = ", ".join(sorted({name for _, name in never_read}))
             log.add("gap", "observed", {
                 "lane": 0, "reason": "unsupported", "scope": "values",
-                "detail": f"the contents of these containers could not be read: {names}",
+                "detail": f"the contents of these containers could not be read: {unseen_names}",
             })
         if not catch_exceptions and exception_kind is None and lang == "c":
             log.add("gap", "observed", {
@@ -4442,7 +4455,7 @@ def trace_native(
     # Frames still open when the program ended. After a cap, a timeout or a
     # tracer failure nobody saw them end, so nothing is said about them.
     for name, fr_id in [] if cut_short or timed_out else reversed(list(frames_open.items())):
-        payload = {"lane": 0, "fr": fr_id, "how": "unwind" if exited_by_call or uncaught else "return"}
+        payload: dict[str, Any] = {"lane": 0, "fr": fr_id, "how": "unwind" if exited_by_call or uncaught else "return"}
         if exited_by_call:
             payload["x"] = {lang: {"exit": exit_code}}
         elif not uncaught and pending_return.get(name) is not None:

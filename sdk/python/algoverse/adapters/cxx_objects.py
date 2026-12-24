@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Sequence
 
 from .cxx_values import (NOT_TEXT, TypeBook, array_type, array_values, is_handle, literal_bytes, map_entries,
                          scalar_value, template_parts, utf8_text)
@@ -161,7 +161,9 @@ def c_string(raw: str) -> str | dict[str, str] | None:
     """The text of a printed ``char[n]``, up to its terminator; an opaque value
     when its bytes are not UTF-8."""
     hit = re.match(r'^"((?:\\.|[^"\\])*)"(\.\.\.)?', raw.strip())
-    data = None if hit is None else literal_bytes(hit[1])
+    if hit is None:
+        return None
+    data = literal_bytes(hit[1])
     if data is None:
         return None
     text, ended, _ = data.partition(b"\0")
@@ -235,7 +237,7 @@ class ObjectGraph:
         encode: Callable[[Any], dict[str, Any]],
         new_oid: Callable[[], int],
         book: TypeBook,
-        string_of: Callable[[str], str | None],
+        string_of: Callable[[str], str | dict[str, Any] | None],
         located: Callable[[Any, str], None],
         alias: Callable[..., "dict[str, Any] | None"],
         forget_places: Callable[[int], None],
@@ -248,7 +250,7 @@ class ObjectGraph:
         self._forget_places, self._forget_range = forget_places, forget_range
         # Objects a frame holds by value: (type, address) -> size. They end with it.
         self._held: dict[int, dict[tuple[str, int], int]] = {}
-        self._members: dict[str, list[tuple[str, str, int, bool]] | None] = {}
+        self._members: dict[str, list[tuple[str, str, int, tuple[int, ...]]] | None] = {}
         self._objects: dict[tuple[str, int], tuple[int, dict[str, Any]]] = {}
         self._bound: dict[tuple[int, str], dict[str, Any]] = {}
         # Where each pointer variable pointed when it was last bound: an unchanged
@@ -257,7 +259,7 @@ class ObjectGraph:
         self._reported: set[str] = set()
         # Members whose latest read failed. An object read while its constructor
         # runs is not lost, so these become gaps only if they are never read.
-        self._unread: dict[tuple[int, str], str] = {}
+        self._unread: dict[tuple[Any, ...], str] = {}  # (object, member) or (scope, frame, name)
         #: whether ``name`` is being declared on ``line``, so it holds nothing yet
         self.declaring: Callable[[str, int], bool] = lambda name, line: False
         self.handles_skipped = False
@@ -409,11 +411,11 @@ class ObjectGraph:
 
     def snapshot(
         self, fr: int, roots: list[tuple[str, str, str]], loc: dict[str, int],
-        global_roots: list[tuple[str, str, str]] = (),
+        global_roots: Sequence[tuple[str, str, str]] = (),
         assigned: frozenset[str] = frozenset(),
     ) -> None:
         """Report the objects reachable from ``roots`` (name, type, address)."""
-        where = {"lane": 0, "fr": fr, "loc": loc}
+        where: dict[str, Any] = {"lane": 0, "fr": fr, "loc": loc}
 
         def ref(type_name: str, raw: str) -> dict[str, Any]:
             return self._ref(type_name, raw, where)
@@ -422,7 +424,7 @@ class ObjectGraph:
             found = _ADDRESS.search(self._evaluate(f"&({lvalue})") or "")
             return ref(type_name, found[0]) if found else {"t": "opaque", "type": type_name}
 
-        def sequence(kind: str, items: list[dict[str, Any]], length: int) -> dict[str, Any]:
+        def sequence(kind: str, items: list[Any], length: int) -> dict[str, Any]:
             if length > len(items):
                 self._incomplete(f"a sequence of {length} was cut at {len(items)}")
             return {"snap": {"kind": kind, "items": items, "len": length}}
@@ -442,9 +444,11 @@ class ObjectGraph:
                     if raw is None:
                         return None
                 if kind == "char" and len(dims) == 1:
+                    assert raw is not None  # read above when the element has a kind
                     text = c_string(raw)
                     return None if text is None else self._encode(text)
                 if kind and kind != "char":
+                    assert raw is not None  # read above when the element has a kind
                     values = array_values(raw, kind, len(dims))
                     if values is None:
                         return None
@@ -545,6 +549,7 @@ class ObjectGraph:
             if base is not None:
                 if self.members(base) is None:
                     continue
+                value: dict[str, Any] | None
                 value = ref(base, raw)
                 hit = _ADDRESS.match(raw.strip().removeprefix("(" + self._spelled(base) + " *) "))
                 address = int(hit[0], 16) if hit else 0
@@ -604,13 +609,13 @@ class ObjectGraph:
             oid, known = self._objects[(type_name, address)]
             pending = list(printed.items())
             while pending:  # inherited members print as ``<Base> = {...}``
-                key, text = pending.pop()
-                if key.startswith("<"):
+                label, text = pending.pop()
+                if label.startswith("<"):
                     inner = split_fields(text)
                     printed.update(inner)
                     pending += inner.items()
             for name, member_type, stars, dims in self.members(type_name) or []:
-                raw = printed.get(name)
+                member = printed.get(name)
                 base = member_type.removeprefix("struct ").removeprefix("class ")
                 missing = f"the member {name} of {type_name} is not recorded"
                 if stars < 0 and (base == "function pointer" or is_handle(base)):
@@ -619,7 +624,7 @@ class ObjectGraph:
                 if is_handle(base):
                     self.handles_skipped = True
                     continue
-                if raw is None or stars < 0:
+                if member is None or stars < 0:
                     self._unread[oid, name] = missing
                     continue
                 lvalue = f"{expr}->{name}"
@@ -631,7 +636,7 @@ class ObjectGraph:
                     if reference:
                         value = aliased(lvalue, base)
                     else:
-                        hit = _ADDRESS.match(raw)
+                        hit = _ADDRESS.match(member)
                         address = int(hit[0], 16) if hit else 0
                         value = {"t": "none"} if hit and not address else (
                             self._alias(address, base, f"*({lvalue})", fr, loc) if address else None)
@@ -642,15 +647,16 @@ class ObjectGraph:
                     value = at(base, lvalue)
                 elif stars == 1 and not base.startswith("std::") and self.members(base) is not None:
                     if dims:  # an array of pointers is a list of its own (a trie node's children)
-                        parts = _ADDRESS.findall(raw)
+                        parts = _ADDRESS.findall(member)
                         if len(parts) > MAX_ELEMENTS:
                             self._incomplete(f"an array of {len(parts)} pointers was cut at {MAX_ELEMENTS}")
                         snap = {"kind": "list", "items": [ref(base, p) for p in parts[:MAX_ELEMENTS]], "len": len(parts)}
                         value = self._materialize(("obj", oid, name), {"snap": snap}, where)
                     else:
-                        value = ref(base, raw)
+                        value = ref(base, member)
                 elif stars:
-                    if dims or _ADDRESS.match(raw) is None or int(_ADDRESS.match(raw)[0], 16):
+                    pointed = _ADDRESS.match(member)
+                    if dims or pointed is None or int(pointed[0], 16):
                         self._unread[oid, name] = missing
                         continue
                     value = {"t": "none"}
@@ -659,7 +665,7 @@ class ObjectGraph:
                         self._unread[oid, name] = missing
                         continue
                     text = base + "".join(f" [{n}]" for n in dims)
-                    found = read(lvalue, text, raw if self._book.kind(base) else None)
+                    found = read(lvalue, text, member if self._book.kind(base) else None)
                     if found is None and base.startswith("std::") and not dims:
                         got = self._container(lvalue, f"type = {base}", fr, loc)
                         found = None if got is None else self._container_value(*got)
@@ -700,7 +706,7 @@ class ObjectGraph:
         got = self._container(lvalue, f"type = {type_text}", fr, loc)
         if got is None:
             return {"t": "ref", "oid": known[0]}
-        where = {"lane": 0, "fr": fr, "loc": loc}
+        where: dict[str, Any] = {"lane": 0, "fr": fr, "loc": loc}
         value = self._materialize(key, self._nest(self._container_value(*got)), where)
         self._located(key, lvalue)
         return value
@@ -725,8 +731,8 @@ class ObjectGraph:
                 self._drop(key)
         for key in [k for k in self._containers if k[:2] == ("fr", fr)]:
             del self._containers[key]
-        for key in [k for k in self._bound if k[0] == fr]:
-            del self._bound[key]
+        for bound in [k for k in self._bound if k[0] == fr]:
+            del self._bound[bound]
 
     def retire_range(self, low: int, high: int) -> None:
         """A frame's stack is gone: so is every object in it, however it was reached."""
@@ -773,7 +779,7 @@ class ObjectGraph:
             if value is None:
                 return None
             fields.append((name, value))
-        where = {"lane": 0, "fr": fr, "loc": loc}
+        where: dict[str, Any] = {"lane": 0, "fr": fr, "loc": loc}
         oid = self._new_oid()
         self._log.add("obj.new", "reconstructed", {
             **where, "oid": oid, "gen": 1, "type": {"name": type_name, "kind": "object"},

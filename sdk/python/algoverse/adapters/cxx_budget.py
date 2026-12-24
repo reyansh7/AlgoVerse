@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import os
 import signal
+import sys
 from dataclasses import dataclass
 
 
@@ -45,7 +46,7 @@ class Limits:
 def interrupt_process(pid: int) -> bool:
     """Make the debugger stop a program that is running. The program is not told."""
     try:
-        if os.name != "nt":
+        if sys.platform != "win32":
             os.kill(pid, signal.SIGINT)  # GDB stops on it and does not pass it on
             return True
         import ctypes
