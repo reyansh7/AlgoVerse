@@ -6,7 +6,7 @@
  */
 import { executedLines } from "./followed";
 import { literal } from "./graph-evidence";
-import { endOfCall, namesEndCalls } from "./language";
+import { blocksByIndent, codeOf, endOfCall, namesEndCalls } from "./language";
 import { analysisLines } from "./stream";
 import type { IrEvent } from "./types";
 
@@ -19,8 +19,44 @@ export type EndUse = "stack" | "front stack" | "queue";
 const MAX_LINE = 400, MAX_LINES = 5000, MAX_NAMES = 16, MAX_QUESTIONS = 64;
 
 
+/**
+ * ``lines`` with the body of every function none of whose lines ran left out. A branch not taken
+ * stays: another input takes it. A function nobody called says nothing about this run.
+ */
+function entered(lang: string, lines: string[], ran: ReadonlySet<number>): string[] {
+  const code = lines.map((l) => codeOf(lang, l));
+  const dropped = new Set<number>();
+  if (blocksByIndent(lang)) {
+    const indent = (l: string) => l.length - l.trimStart().length;
+    code.forEach((head, i) => {
+      if (!/^\s*(?:async\s+)?def\b/.test(head)) return;
+      let end = i + 1;
+      while (end < code.length && (!code[end].trim() || indent(code[end]) > indent(head))) end++;
+      const body = [...Array(end - i - 1).keys()].map((k) => i + 1 + k);
+      if (body.length && !body.some((k) => ran.has(k + 1))) body.forEach((k) => dropped.add(k));
+    });
+  } else {
+    code.forEach((head, i) => {
+      const named = /([A-Za-z_]\w*)\s*\([^;]*\)\s*(?:const\s*|noexcept\s*|override\s*|throws\s+[\w.,\s]+)?\{/.exec(head);
+      if (!named || /^(?:if|for|while|switch|catch)$/.test(named[1])) return;
+      let depth = 0, end = i, opened = false;
+      for (let at = i; at < code.length; at++) {
+        for (const ch of at === i ? code[at].slice(named.index) : code[at]) {
+          if (ch === "{") { depth++; opened = true; }
+          else if (ch === "}") depth--;
+        }
+        end = at;
+        if (opened && depth <= 0) break;
+      }
+      const body = [...Array(end - i + 1).keys()].map((k) => i + k);
+      if (!body.some((k) => ran.has(k + 1))) body.forEach((k) => dropped.add(k));
+    });
+  }
+  return lines.filter((_, i) => !dropped.has(i));
+}
+
 export class SourceUse {
-  private read?: { lang: string; lines: string[]; ran: string[] }[];
+  private read?: { fid: number; lang: string; lines: string[]; ran: string[]; live: string[] }[];
   private readonly known = new Map<string, unknown>();
 
   constructor(private readonly events: readonly IrEvent[]) {}
@@ -32,7 +68,9 @@ export class SourceUse {
     return (this.read = this.events.flatMap((e) => {
       if (e.k !== "source") return [];
       const lines = analysisLines(e.text ?? "").slice(0, MAX_LINES).map((l) => (comment.test(l) ? "" : l.slice(0, MAX_LINE)));
-      return [{ lang: e.lang, lines, ran: lines.filter((l, i) => l && at.has(`${e.fid}:${i + 1}`)) }];
+      const numbers = new Set(lines.flatMap((_, i) => (at.has(`${e.fid}:${i + 1}`) ? [i + 1] : [])));
+      return [{ fid: e.fid, lang: e.lang, lines, ran: lines.filter((l, i) => l && numbers.has(i + 1)),
+        live: entered(e.lang, lines, numbers) }];
     }).slice(0, 8));
   }
 
@@ -46,19 +84,28 @@ export class SourceUse {
     return found;
   }
 
-  /** Which ends the calls that ran against any of `names` add to and take from. */
-  ends(names: Iterable<string>): EndUse | null {
+  /**
+   * Which ends the calls against any of `names` add to and take from, on the lines ("file:line")
+   * that ran in the functions that changed the container: a container of the same name in
+   * another function is another container.
+   */
+  ends(names: Iterable<string>, ranThere: Iterable<string>): EndUse | null {
     const wanted = [...new Set(names)].sort().slice(0, MAX_NAMES);
-    return this.once<EndUse | null>(`ends ${JSON.stringify(wanted)}`, null, () => this.readEnds(wanted));
+    const at = [...new Set(ranThere)].sort().slice(0, MAX_LINES);
+    return this.once<EndUse | null>(`ends ${JSON.stringify([wanted, at])}`, null, () => this.readEnds(wanted, at));
   }
 
-  private readEnds(names: string[]): EndUse | null {
+  private readEnds(names: string[], at: string[]): EndUse | null {
     if (!names.length) return null;
     const call = new RegExp(String.raw`(?<![\w$])(?:${names.map(literal).join("|")})\s*(?:\.|->)\s*(\w+)\s*\(([^()]{0,40})`, "g");
     const added = new Set<boolean>(), removed = new Set<boolean>();
-    for (const { lang, ran } of this.sources()) {
-      if (!namesEndCalls(lang)) continue;
-      for (const line of ran) {
+    const files = new Map(this.sources().map((s) => [s.fid, s]));
+    for (const where of at) {
+      const [fid, number] = where.split(":").map(Number);
+      const file = files.get(fid);
+      if (!file || !namesEndCalls(file.lang)) continue;
+      const { lang } = file;
+      for (const line of [codeOf(lang, file.lines[number - 1] ?? "")]) {
         for (const m of line.matchAll(call)) {
           const [, method, args] = m;
           const end = endOfCall(lang, method, args);
@@ -103,7 +150,7 @@ export class SourceUse {
   private readFields(leaf: string, candidates: string[]): string[] {
     const made = String.raw`(?:new\s+)?(?:[\w]+\.)?${leaf}\s*[({]`;
     const built = new RegExp(String.raw`(?<![\w$.])([A-Za-z_]\w*)\s*=(?!=)\s*${made}`);
-    const lines = this.sources().flatMap((s) => s.lines);
+    const lines = this.sources().flatMap((s) => s.live);
     const nodes = [...new Set(lines.flatMap((l) => built.exec(l)?.[1] ?? []))].slice(0, MAX_NAMES);
     const value = nodes.length ? `(?:${made}|(?:${nodes.map(literal).join("|")})(?![\\w$.(\\[]))` : made;
     const ran = this.sources().flatMap((s) => s.ran);

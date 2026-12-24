@@ -214,3 +214,18 @@ links("union-object-java", "a union-find held by an object is links, and its for
 links("same-name-py", "a table climbed elsewhere under the same name proves nothing about this one", { graph: false });
 links("unrun-relax-py", "a relaxation that never runs proves nothing", { graph: false });
 links("unrun-append-py", "neighbour lists that are never appended to prove nothing", { graph: false });
+
+test("two deques that share a name are each what their own calls make them", () => {
+  const found = kinds("two-deques-java.one.avtrace");
+  assert.ok(found.includes("stack") && found.includes("queue"), found.join(" "));
+});
+
+test("a call written only in a comment says nothing about which ends are used", () => {
+  const found = kinds("commented-call-py.one.avtrace");
+  assert.ok(found.includes("stack") && !found.includes("queue"), found.join(" "));
+});
+
+test("a back link set only by a function that never ran does not make a list a tree", () => {
+  const found = kinds("unused-back-link-py.one.avtrace");
+  assert.ok(found.includes("linked_list") && !found.includes("tree"), found.join(" "));
+});

@@ -27,6 +27,17 @@ export function emitsBranches(lang: string | undefined, path: string | undefined
   return /^(python|py|javascript|js|typescript|ts|ruby)$/.test(named);
 }
 
+/** A function's body is the lines indented under its header, not what braces enclose. */
+export const blocksByIndent = (lang: string): boolean => lang === "python";
+
+const STRING = String.raw`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`;
+const HASH_NOISE = new RegExp(`(${STRING})|#.*`, "g");
+const SLASH_NOISE = new RegExp(String.raw`(${STRING})|//.*|/\*.*?(?:\*/|$)`, "g");
+
+/** A line without what its comments and strings say: ``x = d.pop()  # not d.popleft()`` calls ``pop``. */
+export const codeOf = (lang: string, line: string): string =>
+  line.replace(lang === "python" ? HASH_NOISE : SLASH_NOISE, (_, string) => (string ? '""' : ""));
+
 /** A call's end (the front or the back) and whether it adds. */
 export type End = [front: boolean, adds: boolean];
 const BACK_IN: End = [false, true], BACK_OUT: End = [false, false], FRONT_IN: End = [true, true], FRONT_OUT: End = [true, false];

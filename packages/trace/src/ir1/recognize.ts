@@ -1353,6 +1353,22 @@ function classify(
     else byType.set(tk, [o]);
   }
   const mutsBy = new Map<number, Mut[]>();
+  let uses: { byChange: Map<number, string>; lines: Map<string, Set<string>> } | undefined;
+  /** The lines, "file:line", that ran in the functions that made these changes. */
+  const ranWhere = (ms: readonly Mut[]): string[] => {
+    if (!uses) {
+      const byChange = new Map<number, string>(), lines = new Map<string, Set<string>>(), fnOf = new Map<number, string>();
+      for (const e of events) {
+        if (e.k === "frame.enter") fnOf.set(e.fr, `${e.fn.fid}:${e.fn.line}:${e.fn.name}`);
+        if (e.k === "source" || !("loc" in e) || !e.loc) continue;
+        const fn = fnOf.get((e as { fr?: number }).fr ?? -1) ?? "";
+        (lines.get(fn) ?? lines.set(fn, new Set()).get(fn)!).add(`${e.loc.f}:${e.loc.l}`);
+        if (e.k === "obj.mut") byChange.set(e.seq, fn);
+      }
+      uses = { byChange, lines };
+    }
+    return [...new Set(ms.map((m) => uses!.byChange.get(m.seq) ?? ""))].flatMap((fn) => [...(uses!.lines.get(fn) ?? [])]);
+  };
   const mutBatch = new Map<number, Batch>();
   for (const b of batches) for (const m of b.muts) { (mutsBy.get(m.oid) ?? mutsBy.set(m.oid, []).get(m.oid)!).push(m); mutBatch.set(m.seq, b); }
   const readOids = new Set<number>();
@@ -1789,7 +1805,7 @@ function classify(
     if (declaredLeaf === "stack") { role.set(oid, "stack"); continue; }
     if (declaredLeaf === "queue" || declaredLeaf === "deque" || declaredLeaf === "arraydeque") {
       // The type allows both ends. The calls the program writes say which it uses, on every input.
-      const used = written.ends(calledBy.get(oid) ?? []);
+      const used = written.ends(calledBy.get(oid) ?? [], ranWhere(ms));
       if (used) {
         role.set(oid, used === "queue" ? "queue" : "stack");
         if (used === "front stack") frontStacks.add(oid);
@@ -1856,7 +1872,7 @@ function classify(
     const decisive = rems.some((m) => m.lenBefore >= 2);
     if (!decisive) {
       // Never two elements at once: both ends are the same place, and only the calls say which was meant.
-      const used = written.ends(calledBy.get(oid) ?? []);
+      const used = written.ends(calledBy.get(oid) ?? [], ranWhere(ms));
       if (used === "stack" && atEndAdd && atEndRem) role.set(oid, "stack");
       else if (used === "queue" && atEndAdd && atFrontRem) role.set(oid, "queue");
       continue;
