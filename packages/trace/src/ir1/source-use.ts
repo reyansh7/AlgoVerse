@@ -4,7 +4,7 @@
  * one program is drawn one way on one input and another way on the next. The source only narrows
  * what the run left open: a statement the run never reached counts for nothing.
  */
-import { endOfCall, namesEndCalls, type End } from "./language";
+import { endOfCall, namesEndCalls } from "./language";
 import { analysisLines } from "./stream";
 import type { IrEvent } from "./types";
 
