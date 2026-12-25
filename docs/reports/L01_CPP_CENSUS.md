@@ -54,6 +54,11 @@ Run again on `9bd184f` (no change to how Linux records): 81 of 81 match, 24 comp
 incomplete for another reason, 201,923 line events, longest 46.3 s. **57 of the 81 cases are not recorded
 completely.** Cases near the budget move between runs.
 
+Run once more on `4d24f1b` (one-line methods with a braced loop now report their return value): 81 of 81
+match, **25 complete, 33 cut off, 23 incomplete for another reason**, 187,925 line events, longest 46.4 s.
+This run recorded 7% fewer lines, and so did the 70 cases whose source the change does not touch, so
+the extra cut-offs are run-to-run variation. **56 of the 81 cases are not recorded completely.**
+
 ## What limits it, and the options
 
 A line step with nothing read costs **0.61 ms over the MI pipe and 0.53 ms from GDB's own Python** (same
