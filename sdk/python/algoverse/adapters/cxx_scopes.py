@@ -25,7 +25,7 @@ _LAMBDA = re.compile(r"\]\s*(?:<[^;{}]*>\s*)?(?:\((?:[^()]|\((?:[^()]|\([^()]*\)
                      r"(?:(?:mutable|noexcept|constexpr)\b\s*)*(?:->\s*[\w:<>,\*&\s]+?)?\s*$")
 _TYPE_BLOCK = re.compile(r"^\s*(?:template\s*<.*>\s*)?(?:typedef\s+)?(?:class|struct|union|enum|namespace|extern)\b[^()=]*$", re.S)
 _CODE_HEADER = re.compile(r"(?:\)|\belse|\bdo|\btry)\s*(?:(?:const|noexcept|override|final|mutable)\b\s*)*(?:->\s*[^{}();=]+)?$")
-_CONTROL = re.compile(r"^\s*(for|if|while|switch)(?:\s+constexpr)?\s*$")
+_CONTROL = re.compile(r"^\s*(for|if|while|switch|catch)(?:\s+constexpr)?\s*$")
 _FOR_MACRO = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)\(([^)]*)\)((?:[^\n]*\\\n)*[^\n]*)", re.M)
 
 
@@ -180,7 +180,7 @@ class Scopes:
                     cut, ranged = index, True
                     break
             for name, initialised in declarators(inside[:cut]):
-                declare(name, at_line, True, initialised or ranged)
+                declare(name, at_line, True, initialised or ranged or keyword == "catch")  # what was thrown
 
         index = 0
         while index < len(text):

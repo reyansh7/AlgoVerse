@@ -79,7 +79,9 @@ def _value(record: Record) -> str | None:
 
 def _layout_query(root: str, expr: str) -> str:
     # One answer: where the object and the value are, and how big.
-    text = "{(long)&(%s), (long)sizeof(%s), (long)&(%s), (long)sizeof(%s)}" % (root, root, expr, expr)
+    # ``long`` is 32 bits on Windows: an address above 4 GB would be cut short.
+    text = ("{(unsigned long long)&(%s), (unsigned long long)sizeof(%s), "
+            "(unsigned long long)&(%s), (unsigned long long)sizeof(%s)}" % (root, root, expr, expr))
     return f"-data-evaluate-expression {_mi_quote(text)}"
 
 

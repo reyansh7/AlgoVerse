@@ -14,7 +14,7 @@ from .cxx_source import DENSE_LINE, rewritten_on, statements_on
 
 # What lets a program tell where its own text sits, or depend on a file beside it.
 _SEES_LAYOUT = re.compile(
-    r"__LINE__|__FILE__|__builtin_(?:LINE|FILE|COLUMN)|source_location|\bassert\s*\(|assert\.h|<cassert>"
+    r"__LINE__|__FILE__|__BASE_FILE__|__builtin_(?:LINE|FILE|COLUMN)|source_location|\bassert\s*\(|assert\.h|<cassert>"
     r"""|#[ \t]*include[ \t]*"|//[^\n]*\\[ \t\r]*$""", re.M)
 
 # Text that newlines must not enter (comments, literals, preprocessor lines), and the marks that matter.

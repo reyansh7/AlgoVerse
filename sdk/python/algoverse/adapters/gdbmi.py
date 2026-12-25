@@ -517,9 +517,11 @@ class EventLog:
         path.write_text(text, encoding="utf-8")
 
 
-def credit_callee(events: list[dict[str, Any]], mark: int) -> None:
-    """``finish`` stops right after the call, before the caller runs on. What the stop at
-    ``events[mark:]`` found changed in objects and globals, the finished frame did, on its last line."""
+def credit_callee(events: list[dict[str, Any]], mark: int, keep: frozenset[int] = frozenset()) -> None:
+    """``finish`` stops right after the call, before the caller runs on, and a call that follows
+    another at once is first seen on its way in. Either way, what the stop at ``events[mark:]``
+    found changed in objects and globals, the frame that left did, on its last line. ``keep`` are
+    the objects the new call was given, which are its own."""
     new = events[mark:]
     exits = [at for at, event in enumerate(new) if event["k"] == "frame.exit"]
     if len(exits) != 1:
@@ -530,7 +532,7 @@ def credit_callee(events: list[dict[str, Any]], mark: int) -> None:
     after: list[dict[str, Any]] = []
     for event in new[at + 1:]:
         made = event["k"] in {"obj.new", "obj.mut"} or (event["k"] == "var.set" and event.get("scope") == "global")
-        (theirs if made else after).append(event)
+        (theirs if made and event.get("oid", (event.get("v") or {}).get("oid")) not in keep else after).append(event)
     if not theirs:
         return
     ran = next((events[i]["loc"] for i in range(mark - 1, -1, -1)
@@ -1608,6 +1610,7 @@ def trace_native(
         lost: dict[tuple[int, str], int] = {}  # names whose recorded container cannot be read now
         reported_shadows: set[str] = set()
         previous_line = [""]  # the source line of the last user stop
+        previous_at: list[tuple[str, int]] = [("", 0)]  # and its function and line number
         unwinding = [False]  # an exception was thrown and has not been caught
         user_finish = [False]  # the last resume was a ``finish`` of a user frame
         handles_skipped = [False]
@@ -1742,7 +1745,14 @@ def trace_native(
                 now = declaration_of(key[1], line, returning)
                 if now is None or now == declared_at[key]:
                     continue
-                del declared_at[key]
+                was = declared_at.pop(key)
+                if now is False and not (was and re.search(r"\bstatic\b", _code(src_lines[was - 1]))):
+                    # Its scope ended: the next one of this name starts with nothing known of it.
+                    # A ``static`` one is the same variable when the line is reached again.
+                    for seen in (written, ran, sure):
+                        seen.get(fr_id, set()).discard(key[1])
+                    for stale in [k for k in blank if k[:2] == key]:
+                        del blank[stale]
                 if forget_local(*key):
                     log.add("var.del", "observed", {
                         "lane": 0, "fr": fr_id, "loc": loc, "scope": "local", "name": key[1],
@@ -1833,6 +1843,11 @@ def trace_native(
 
         def closes_function(func: str, line: int) -> bool:
             """Whether ``line`` is the closing brace of ``func``, which every return passes."""
+            start = body_closed_at(func, line)
+            return start is not None and returns_a_value(start)
+
+        def body_closed_at(func: str, line: int) -> int | None:
+            """The line ``func`` starts on, when ``line`` is the one its body closes on."""
             start = function_start(src_lines, func, line)
             depth, opened = 0, False
             for number in range(start, len(src_lines) + 1):
@@ -1840,8 +1855,8 @@ def trace_native(
                 depth += code.count("{") - code.count("}")
                 opened = opened or "{" in code
                 if opened and depth <= 0:
-                    return number == line and returns_a_value(start)
-            return False
+                    return start if number == line else None
+            return None
 
         def user_stack(frames: list[dict[str, Any]]) -> list[dict[str, Any]]:
             return [f for f in frames if is_user_frame(f, user_files)]
@@ -3435,10 +3450,15 @@ def trace_native(
                 again = user_stack(frames) if hit in entry_breakpoints else []
                 # A stop in library code is not a call, though a breakpoint on
                 # ``empty`` also lands in ``std::vector::empty``.
-                if (again and last_user_stack
-                        and is_user_frame(frames[0], user_files)
-                        and stack_keys(again)[0] == last_user_stack[0]
-                        and re.search(r"\breturn\b|^\s*\}", previous_line[0])):
+                reentered = bool(
+                    again and last_user_stack
+                    and is_user_frame(frames[0], user_files)
+                    and stack_keys(again)[0] == last_user_stack[0]
+                    # The last stop was where a call ends: a ``return``, a closing brace, or the
+                    # line the body closes on (``g += k; }``). A loop going round is none of these.
+                    and (re.search(r"\breturn\b|^\s*\}", previous_line[0])
+                         or body_closed_at(*previous_at[0]) is not None))
+                if reentered:
                     if return_candidate is not None and return_candidate[0] == last_user_stack[0]:
                         pending_return.setdefault(*return_candidate)
                         return_candidate = None
@@ -3457,6 +3477,8 @@ def trace_native(
                     src_lines, str(top_user.get("func") or ""),
                     last_line_at.get(frames_open.get(stack_keys(users)[0], 0)), int(top_user.get("line") or 0),
                 )
+                # False when this stop is back in the middle of a line, after a call it made.
+                line_begins = True
                 if in_user and top_user and not detour:
                     scope[0] = str(top_user.get("func") or "")
                     fr_id = frames_open.get(stack_keys(users)[0], 0)
@@ -3472,6 +3494,7 @@ def trace_native(
                     # A turn of a one-line loop: the line ran again without being left.
                     turn = bool(line_no) and loop_stops.get(number, (None, 0))[0] == line_no
                     came_from = last_line_at.get(fr_id)
+                    line_begins = turn or came_from != line_no
                     if line_no and (turn or last_line_at.get(fr_id) != line_no):
                         prev = last_line_at.get(fr_id)
                         if lang in {"c", "cpp"} and prev and 1 <= prev <= len(src_lines):
@@ -3723,6 +3746,11 @@ def trace_native(
 
                 if reason == "function-finished":
                     credit_callee(log.events, mark)
+                elif reentered:
+                    given = frozenset(
+                        arg["v"]["oid"] for event in log.events[mark:] if event["k"] == "frame.enter"
+                        for arg in event.get("args", ()) if "oid" in arg.get("v", {}))
+                    credit_callee(log.events, mark, given)
 
                 turned = loop_stops.get(number, (None, 0))[0]
                 if turned:
@@ -3757,8 +3785,11 @@ def trace_native(
                             unsized: list[str] = []
                             sized = new_blocks(text, evaluate, unsized)
                             may_skip = bool(_CONDITIONAL.search(_code(text)))
-                            blocks_due.extend((fr_here, here, target, size, held_at(target) if may_skip else None,
-                                               graph.births) for target, size in sized)
+                            # Back from a constructor into the middle of the line, this allocation is
+                            # already waiting to be read: asked for again, it would count as a new one.
+                            if line_begins:
+                                blocks_due.extend((fr_here, here, target, size, held_at(target) if may_skip else None,
+                                                   graph.births) for target, size in sized)
                             if unsized:
                                 alloc_gap("an allocation whose size could not be read before the line ran")
                             # An allocation that is not ``name = new T`` (``v.push_back(new T)``, ``return new T``,
@@ -3788,6 +3819,7 @@ def trace_native(
                                                   "objects died with it is not known",
                                     })
                     previous_line[0] = text
+                    previous_at[0] = (str(top_user.get("func") or ""), int(loc_of(top_user).get("l") or 0))
                     # The statement must be the only way the line leaves the function:
                     # ``return x;``, alone or behind one condition.
                     returned = re.fullmatch(
@@ -3827,6 +3859,11 @@ def trace_native(
                             re.fullmatch(r"[^;{}]*\)[^;{}]*\{[^{}]*;[^{}]*\}", text)
                             and not re.search(r"\b(?:for|while|do)\b", text)
                             and _heads_function(text, str(top_user.get("func") or ""))
+                        ) or bool(
+                            # ``g += k; }``: the last statements, on the line the body closes on.
+                            re.fullmatch(r"[^{}]*;\s*\}", text)
+                            and not re.search(r"\b(?:for|while|do)\b", text)
+                            and body_closed_at(str(top_user.get("func") or ""), int(loc_of(top_user).get("l") or 0))
                         )
                     if lang == "cpp" and not is_return and len(users) > 1:
                         # An empty one-line constructor called from ``return T(...)``:
