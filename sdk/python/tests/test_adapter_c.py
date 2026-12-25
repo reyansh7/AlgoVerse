@@ -87,5 +87,7 @@ def test_a_file_name_the_compiler_could_take_for_an_option_is_compiled(tmp_path,
     Path("main.c").write_text("-fsyntax-only\n", encoding="utf-8")  # what ``@main.c`` would read
     out = tmp_path / "out"
     out.mkdir()
-    exe, errors, _ = compile_c(find_cc(), Path(name), out, cached=False)
+    cc = find_cc()
+    assert cc
+    exe, errors, _ = compile_c(cc, Path(name), out, cached=False)
     assert exe is not None, errors
