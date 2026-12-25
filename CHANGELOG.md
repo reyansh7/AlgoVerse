@@ -128,15 +128,43 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
 - The publish workflow refuses a tag that is not an ancestor of `origin/main`.
 - Engine: unified step planning, pointer and range animations, graph and tree layout fixes, narration
   that names the structure it touches. See `docs/architecture/engine-overhaul/DEFECT_LEDGER.md`.
+- The legacy viewer reads a cached trace back after a restart only when `ALGOVERSE_TRACE_CACHE` names
+  the file.
+
+### Fixed after review
+
+- C++: two calls of one function on one line are two calls, not one; each `new` through a one-line
+  constructor makes one object; an allocation on a shared line is counted once; a loop body that ends
+  on its closing brace is no longer read as a new call.
+- C++: a variable whose block ended starts the next one with nothing known of it; a `catch` parameter is
+  a value; addresses above 4 GB are no longer cut short on Windows; a program using `__BASE_FILE__` is
+  traced as written.
+- C++: less time per step on a deep stack, and where a value lies is asked only when it can have moved.
+- Python: a recursion limit the program set itself is left alone; a property that writes on an `x += ...`
+  line is seen; a trace hook removed and put back leaves the run incomplete; modules beside the script
+  named `linecache` or `tokenize` are the program's own.
+- JavaScript (experimental): the debugger's address is no longer readable by other local users.
+- Studio: a deque is read as a queue or a stack from the calls that changed that one; a field assigned
+  only by a function that never ran no longer turns a linked list into a tree; positions grouped with
+  `setdefault` are a map; a page that is not the last no longer says how the run ended; "Finished" says
+  when one list stands for several of one name.
+- Studio: a compressed recording that unpacks to more than 512 MiB is refused.
 
 ### Known
 
+- C and C++: a struct member or array element the program never set shows what the memory held. An
+  unset array of pointers can be drawn as objects that do not exist.
+- C++: a constructor with only an initialiser list is recorded without a call of its own.
+- Python: a program that sets its own recursion limit and then exceeds it stops about ten frames
+  earlier while traced, and the recording says it is incomplete. `sys.getrecursionlimit()` reads 50
+  higher inside a traced script.
 - No language records what other threads do; this is declared in the recording, not hidden.
 - C++: `return new T`, `f(new T)` or `push_back(new T)` followed by a free makes the recording
   incomplete (binary search tree inserts).
 - Cross-language parity of the animation is partial: every difference among the twelve paired programs is
-  explained in the ledger (two were defects and are fixed). One limitation remains: statements that share a
-  source line are one C++ debugger stop, so intermediate values on that line are not recorded.
+  explained in the ledger (two were defects and are fixed). One limitation remains: where a program can
+  tell how its text is laid out, statements that share a source line are one C++ debugger stop, so
+  intermediate values on that line are not recorded.
 - Seek in Studio is as fast as in the previous candidate; its wall-clock test (500 ms for 300 seeks) now
   runs as its own step, apart from the other tests.
 
