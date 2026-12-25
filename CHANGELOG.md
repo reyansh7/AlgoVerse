@@ -148,16 +148,22 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
   only by a function that never ran no longer turns a linked list into a tree; positions grouped with
   `setdefault` are a map; a page that is not the last no longer says how the run ended; "Finished" says
   when one list stands for several of one name.
-- Studio: a compressed recording that unpacks to more than 512 MiB is refused.
+- Studio: a compressed recording that unpacks to more than 512 MiB is refused, and a refused file
+  is reported while another recording is on screen.
+- Python 3.12+: a program that lowers the recursion limit and overflows it is recorded to the end;
+  a source file over 2 MB is read line by line like any other.
+- C++: a loop that closes a function is followed turn by turn without inventing calls; a `static`
+  local declared over two lines keeps its value; a caught value is shown inside its handler.
+- Studio: `setdefault` appending each end of an edge to the other is a graph.
 
 ### Known
 
 - C and C++: a struct member or array element the program never set shows what the memory held. An
   unset array of pointers can be drawn as objects that do not exist.
 - C++: a constructor with only an initialiser list is recorded without a call of its own.
-- Python: a program that sets its own recursion limit and then exceeds it stops about ten frames
-  earlier while traced, and the recording says it is incomplete. `sys.getrecursionlimit()` reads 50
-  higher inside a traced script.
+- Python 3.11: a program that sets its own recursion limit and then exceeds it stops about ten frames
+  earlier while traced, and the recording says it is incomplete. On every version,
+  `sys.getrecursionlimit()` reads 50 higher inside a traced script.
 - No language records what other threads do; this is declared in the recording, not hidden.
 - C++: `return new T`, `f(new T)` or `push_back(new T)` followed by a free makes the recording
   incomplete (binary search tree inserts).

@@ -108,11 +108,12 @@ marked `lossy`.
   a call of its own.
 - **C++ pairs inside containers** (`vector<pair<int,int>>`) of plain values are
   recorded as the text `"first, second"`, which Studio reads as a weighted edge.
-- **Python recursion:** the program reaches the same depth and fails the same way
-  as untraced, except that a program which sets the limit itself and then exceeds it
-  stops about ten frames earlier and the recording is incomplete. Inside a traced
-  script, `sys.getrecursionlimit()` reads 50 higher, the room the tracer uses. On CPython 3.11 the limit is not enforced exactly: a program can
-  recurse up to about 50 calls deeper than untraced.
+- **Python recursion:** on CPython 3.12 and later the program reaches the same depth
+  and fails the same way as untraced, also under a limit it set itself. Inside a traced
+  script, `sys.getrecursionlimit()` reads 50 higher, the room the tracer uses. On
+  CPython 3.11 the limit is not enforced exactly: a program can recurse up to about
+  50 calls deeper than untraced, and one that sets the limit itself and then exceeds
+  it stops about ten frames earlier and the recording is incomplete.
 - **Python lifetime:** a `__del__` that runs
   while the tracer releases its object is not recorded and marks the trace
   incomplete.
