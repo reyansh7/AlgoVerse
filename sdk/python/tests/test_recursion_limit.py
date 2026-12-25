@@ -100,3 +100,52 @@ def test_a_limit_the_program_chose_is_not_shortened_while_recording():
         assert trace(open=False)(dives)(nearly) == nearly
     finally:
         sys.setrecursionlimit(before)
+
+
+def _forever(n):
+    return _forever(n + 1)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="exact limit needs sys.monitoring")
+def test_recording_goes_on_after_an_overflow_under_a_limit_the_program_lowered():
+    """The recorder needs its room on top of that limit too, or its own frames overflow."""
+    before = sys.getrecursionlimit()
+
+    def lowers():
+        sys.setrecursionlimit(200)
+        try:
+            _forever(0)
+        except RecursionError:
+            pass
+        total = 0
+        for i in (1, 2, 3):
+            total += i
+        return total
+
+    try:
+        assert trace(open=False)(lowers)() == 6
+    finally:
+        chosen = sys.getrecursionlimit()
+        sys.setrecursionlimit(before)
+    events = list(trace.last.events())
+    assert not [e for e in events if e["k"] == "gap"], [e for e in events if e["k"] == "gap"]
+    assert [e["v"]["v"] for e in events if e["k"] == "var.set" and e["name"] == "total"] == [0, 1, 3, 6]
+    assert chosen == 200
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="exact limit needs sys.monitoring")
+def test_a_limit_saved_and_put_back_around_calls_does_not_creep():
+    before = sys.getrecursionlimit()
+
+    def borrows():
+        kept = sys.getrecursionlimit()
+        sys.setrecursionlimit(before + 3000)
+        _down(1)
+        sys.setrecursionlimit(kept)
+        return _down(1)
+
+    try:
+        trace(open=False)(borrows)()
+        assert sys.getrecursionlimit() == before
+    finally:
+        sys.setrecursionlimit(before)

@@ -925,6 +925,8 @@ class MonitoringBackend:
         self.released_unseen = False  # said once: a finaliser ran while recording paused
         self.headroom = 0  # how far the recursion limit was raised for the recorder
         self.raised_to = 0  # the limit that made; any other value is one the program set
+        self.made_limits: set[int] = set()  # every limit the recorder has set, for a program that puts one back
+        self.chosen_limit: int | None = None  # the program's own limit under a later raise
         # Stack entries under the program's frames that exist only because of tracing;
         # None means the first frame entered is a script's module.
         self.overhead: int | None = 1
@@ -2014,6 +2016,8 @@ class MonitoringBackend:
                         limit = sys.getrecursionlimit()
                         if limit == backend.raised_to:
                             limit -= backend.headroom
+                        else:
+                            limit = backend._adopt_limit(limit)
                         if backend.overhead is None:
                             backend.overhead = _stack_depth() - 1
                         elif len(frames) * 2 >= limit:
@@ -2474,6 +2478,21 @@ class MonitoringBackend:
                        component="trace", hint="raise the limit, e.g. @trace(max_events=...), or trace a smaller input")
         self.checkpoint()
         self._release()
+
+    def _adopt_limit(self, limit: int) -> int:
+        """The program set ``limit`` itself: the recorder's room goes on top of it. Returns the
+        limit the program means."""
+        self.made_limits.add(self.raised_to)
+        if limit not in self.made_limits:  # one it read while traced already has the room
+            try:
+                sys.setrecursionlimit(limit + self.headroom)
+            except (RecursionError, ValueError, OverflowError):
+                return limit
+            limit += self.headroom
+            self.made_limits.add(limit)
+        self.raised_to = limit
+        self.chosen_limit = limit - self.headroom
+        return self.chosen_limit
 
     def _release(self) -> None:
         """Nothing more is recorded: let go of the program's objects and give it back its own recursion limit."""

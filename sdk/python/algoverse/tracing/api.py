@@ -525,9 +525,13 @@ class _Session:
                 b._fail(err)
             if b.failed and b.error is not None and outcome == "return":
                 outcome = "tracer_error"
-        if self._limit is not None and sys.getrecursionlimit() in (
-                self._limit + _TRACER_FRAMES, getattr(b, "native_limit", None)):
-            sys.setrecursionlimit(self._limit)  # unless the program chose its own
+        if self._limit is not None:
+            current = sys.getrecursionlimit()
+            if current == self._limit + _TRACER_FRAMES:
+                sys.setrecursionlimit(self._limit)
+            elif current in (getattr(b, "native_limit", None), getattr(b, "raised_to", None)):
+                # Unless the program chose its own, which it keeps.
+                sys.setrecursionlimit(getattr(b, "chosen_limit", None) or self._limit)
         log = rec._log
         if b is not None and b.failed and b.error is not None \
                 and not any(g.get("reason") == "tracer_error" for g in log.of_kind("gap")):
