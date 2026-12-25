@@ -3,6 +3,13 @@
   "events": [
     {
       "data": {
+        "entry": "binary_search"
+      },
+      "timestamp": 1,
+      "type": "program.start"
+    },
+    {
+      "data": {
         "args": {
           "arr": [
             1,
@@ -16,7 +23,7 @@
         "frame": "binary_search"
       },
       "line": 64,
-      "timestamp": 1,
+      "timestamp": 2,
       "type": "call"
     },
     {
@@ -26,7 +33,7 @@
         "name": "binary_search"
       },
       "line": 64,
-      "timestamp": 2,
+      "timestamp": 3,
       "type": "scope.enter"
     },
     {
@@ -35,7 +42,7 @@
         "value": 0
       },
       "line": 66,
-      "timestamp": 3,
+      "timestamp": 4,
       "type": "assign"
     },
     {
@@ -44,7 +51,7 @@
         "value": 4
       },
       "line": 66,
-      "timestamp": 4,
+      "timestamp": 5,
       "type": "assign"
     },
     {
@@ -54,7 +61,7 @@
         "label": "lo <= hi"
       },
       "line": 66,
-      "timestamp": 5,
+      "timestamp": 6,
       "type": "loop.enter"
     },
     {
@@ -63,7 +70,7 @@
         "n": 0
       },
       "line": 66,
-      "timestamp": 6,
+      "timestamp": 7,
       "type": "loop.iteration"
     },
     {
@@ -72,7 +79,7 @@
         "value": 2
       },
       "line": 68,
-      "timestamp": 7,
+      "timestamp": 8,
       "type": "assign"
     },
     {
@@ -82,7 +89,7 @@
         "taken": false
       },
       "line": 68,
-      "timestamp": 8,
+      "timestamp": 9,
       "type": "branch"
     },
     {
@@ -92,7 +99,7 @@
         "taken": true
       },
       "line": 70,
-      "timestamp": 9,
+      "timestamp": 10,
       "type": "branch"
     },
     {
@@ -101,7 +108,7 @@
         "value": 3
       },
       "line": 66,
-      "timestamp": 10,
+      "timestamp": 11,
       "type": "assign"
     },
     {
@@ -110,7 +117,7 @@
         "n": 1
       },
       "line": 66,
-      "timestamp": 11,
+      "timestamp": 12,
       "type": "loop.iteration"
     },
     {
@@ -119,7 +126,7 @@
         "value": 3
       },
       "line": 68,
-      "timestamp": 12,
+      "timestamp": 13,
       "type": "assign"
     },
     {
@@ -129,7 +136,7 @@
         "taken": true
       },
       "line": 68,
-      "timestamp": 13,
+      "timestamp": 14,
       "type": "branch"
     },
     {
@@ -138,7 +145,7 @@
         "iterations": 2
       },
       "line": 66,
-      "timestamp": 14,
+      "timestamp": 15,
       "type": "loop.exit"
     },
     {
@@ -146,7 +153,7 @@
         "id": "S64c0"
       },
       "line": 64,
-      "timestamp": 15,
+      "timestamp": 16,
       "type": "scope.exit"
     },
     {
@@ -155,8 +162,15 @@
         "value": 3
       },
       "line": 74,
-      "timestamp": 16,
+      "timestamp": 17,
       "type": "return"
+    },
+    {
+      "data": {
+        "status": "success"
+      },
+      "timestamp": 18,
+      "type": "program.end"
     }
   ],
   "language": "python",
@@ -170,6 +184,9 @@
         9
       ]
     }
+  },
+  "outcome": {
+    "status": "success"
   },
   "version": "0.3"
 }

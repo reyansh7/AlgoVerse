@@ -47,7 +47,10 @@ def record(program: Program) -> dict:
             f"{program.name}: control-flow rewrite declined "
             f"({session.control_flow.reason})"
         )
-    return session.trace.to_dict()
+    document = session.trace.to_dict()
+    # Wall-clock time differs on every recording, so --check could never match it.
+    document.get("outcome", {}).pop("durationMs", None)
+    return document
 
 
 def main() -> int:

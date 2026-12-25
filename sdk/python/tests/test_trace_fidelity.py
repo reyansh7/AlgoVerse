@@ -191,7 +191,8 @@ int main() {
     assert contents["s"] == text("gh")
     assert contents["m"] == [[*text("ij"), {"t": "int", "v": 1}]]
     assert contents["h"] == [[*text("kl"), {"t": "int", "v": 2}]]
-    assert contents["p"] == text("mn, 3")
+    [pair] = contents["p"]  # a std::pair is a tuple object, as Python's is
+    assert held[pair["oid"]] == {"kind": "tuple", "items": [*text("mn"), {"t": "int", "v": 3}], "len": 2}
     assert contents["q"] == [{"t": "int", "v": 4}, {"t": "int", "v": 5}]
     assert contents["st"] == [{"t": "int", "v": 6}]
     assert events[-1]["complete"] is True

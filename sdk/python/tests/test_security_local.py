@@ -62,6 +62,8 @@ def test_the_hub_port_cannot_be_shared():
     from algoverse.runtime.hub import HubServer
 
     server = HubServer(("127.0.0.1", 0), persist=False)
+    if sys.platform != "win32":  # an if, not an assert: mypy narrows on this form inside a function
+        raise AssertionError("Windows only: skipped elsewhere")
     assert server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE)
     other = socket.socket()
     other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

@@ -20,9 +20,11 @@ import keyword
 import os
 import re
 import sys
-from typing import Any
+from types import TracebackType
+from typing import Any, Callable
 
-_TB = BaseException.__traceback__.__get__  # type: ignore[attr-defined]
+# The descriptor itself, so a subclass that overrides __traceback__ is not run.
+_TB: Callable[[BaseException], TracebackType | None] = vars(BaseException)["__traceback__"].__get__
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _MISSING = object()
 
@@ -35,7 +37,8 @@ def safe_repr(v: Any, depth: int = 0, limit: int = 12) -> str:
         return repr(v if len(v) <= 60 else v[:60]) + ("…" if len(v) > 60 else "")
     if t in (list, tuple, set, frozenset, dict):
         if depth >= 2:
-            return {list: "[…]", tuple: "(…)", dict: "{…}"}.get(t, "{…}")
+            elided: dict[type, str] = {list: "[…]", tuple: "(…)"}
+            return elided.get(t, "{…}")
         if t is dict:
             items = list(dict.items(v))[:limit]
             body = ", ".join(f"{safe_repr(k, depth + 1)}: {safe_repr(x, depth + 1)}" for k, x in items)
@@ -161,7 +164,7 @@ def build_report(*, name: str, exc: BaseException, events: list[dict], complete:
             msg = ""
     red, dim, cyan, off = _colors()
     srcs = {e["fid"]: e for e in events if e["k"] == "source"}
-    paths = {s.get("path") for s in srcs.values()}
+    paths = {s["path"] for s in srcs.values() if isinstance(s.get("path"), str)}
     out = [f"{red}ERROR{off} {tname}" + (f": {msg}" if msg else "") + f"  {dim}(in traced function {name}){off}"]
     tb = _user_tb(exc, paths) if paths else None
     names: dict[str, Any] = {}

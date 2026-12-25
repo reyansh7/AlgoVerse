@@ -24,6 +24,7 @@
   "files": ["src", "dist"],
   "sideEffects": false,
   "scripts": {
+    "prepack": "npm run build",
     "build": "tsup src/index.ts --format esm --dts --clean --sourcemap",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },

@@ -20,4 +20,4 @@ extend-exclude = [
 ]
 
 [lint]
-select = ["E9", "F"]
+select = ["E9", "F", "S110", "S112"]  # S11x: a silent handler states its reason

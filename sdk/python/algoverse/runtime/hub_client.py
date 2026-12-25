@@ -22,7 +22,7 @@ import secrets
 import subprocess
 import sys
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .hub import HUB_PROTOCOL, token_proof
@@ -37,6 +37,8 @@ class HubInfo:
     token: str
     pid: int
     spawned: bool = False
+    # the handle of a hub this process started; an owned child
+    _proc: subprocess.Popen[bytes] | None = field(default=None, init=False, repr=False, compare=False)
 
     def studio_url(self, session_id: str) -> str:
         # Token travels in the fragment: never sent in requests, never logged.
@@ -152,29 +154,31 @@ def ensure_hub(home: Path | None = None, idle: float | None = None, timeout: flo
     except OSError:
         proc = subprocess.Popen(args, env=env, **spawn_kwargs(breakaway=False))
     line: list[bytes] = []
+    stdout = proc.stdout
+    assert stdout is not None, "spawn_kwargs pipes the hub's stdout"
 
     def _read():
         try:
-            line.append(proc.stdout.readline())
-        except Exception:  # noqa: BLE001
+            line.append(stdout.readline())
+        except (OSError, ValueError):  # no line is read; the caller reports that the hub did not start
             pass
 
     reader = threading.Thread(target=_read, daemon=True)
     reader.start()
     reader.join(timeout)
     try:
-        proc.stdout.close()
-    except Exception:  # noqa: BLE001
+        stdout.close()
+    except OSError:  # nothing more is read from it
         pass
     if not line or not line[0]:
         try:
             proc.kill()
-        except Exception:  # noqa: BLE001
+        except OSError:  # it has already exited
             pass
         raise RuntimeError("hub did not become ready")
     d = json.loads(line[0].decode("utf-8"))
     info = HubInfo(int(d["port"]), str(d["token"]), int(d["pid"]), spawned=True)
-    info._proc = proc  # type: ignore[attr-defined]  # keep the handle: owned child
+    info._proc = proc
     return info
 
 

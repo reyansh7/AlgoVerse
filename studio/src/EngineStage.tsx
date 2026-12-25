@@ -12,10 +12,31 @@ import { CanvasMarks, SvgMarks, SVG_MAX_MARKS } from "./marksRender";
 
 const NARROW = 720;
 
+/** One button for each name: several structures can be called the same, one after another. */
+export function pinGroups(panels: { id: string; title: string; caption?: string }[]): { label: string; ids: string[] }[] {
+  const groups = new Map<string, { label: string; ids: string[] }>();
+  for (const p of panels) {
+    const label = p.caption ? `${p.title} · ${p.caption}` : p.title;
+    const g = groups.get(label);
+    if (g) g.ids.push(p.id); else groups.set(label, { label, ids: [p.id] });
+  }
+  return [...groups.values()];
+}
+
+/**
+ * The order panels are stacked in on a narrow screen, where only the first is in view: the chosen
+ * one, then those that are open, then those collapsed to a chip.
+ */
+export function stackOrder<P extends { id: string }>(panels: P[], marks: { id: string; panel?: string }[], focus: string | null): P[] {
+  const collapsed = new Set(marks.filter((m) => m.id.startsWith("chip:")).map((m) => m.panel));
+  const rank = (p: P) => (p.id === focus ? 0 : collapsed.has(p.id) ? 2 : 1);
+  return [...panels].sort((a, b) => rank(a) - rank(b));
+}
+
 export type Renderer = "auto" | "svg" | "canvas";
 type Fetch = (ver: number, steps: number[]) => Promise<{ ver: number; scenes: [number, Scene][] }>;
 
-const PREFETCH = 8;
+const PREFETCH = 16;
 const KEEP = 400;
 
 interface Props {
@@ -85,11 +106,15 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
   }, [narrow]);
   const sa = cache.current.get(a), sb = cache.current.get(b);
   const ready = !!(sa && sb);
-  const f = useMemo<Frame | null>(() => {
+  const painted = useRef<{ ver: number; frame: Frame } | null>(null);
+  const current = useMemo<Frame | null>(() => {
     if (!sb) return null;
     return reduced || !sa ? still(sb) : interpolate(sa, sb, frame.t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sa, sb, frame.t, reduced, tick]);
+  // Quick steps can outrun the worker: keep the last drawing of this recording up, not an empty stage.
+  if (current) painted.current = { ver, frame: current };
+  const f = current ?? (painted.current?.ver === ver ? painted.current.frame : null);
   const marks = f?.marks.length ?? 0;
   const use: "svg" | "canvas" = renderer === "auto" ? (marks > SVG_MAX_MARKS ? "canvas" : "svg") : renderer;
   useEffect(() => { if (f) onRenderer?.(use, marks); }, [use, marks, f, onRenderer]);
@@ -99,11 +124,11 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
   const fit = () => { setZoom(1); setPan({ x: 0, y: 0 }); setFocus(null); };
   // A panel for a structure that does not exist yet has no box, so it gets no title and no chip.
   const drawn = { ...f, panels: visible };
-  const surface = !visible.length && !f.marks.length ? <p className="engine-empty">Nothing to draw yet. Press Play, or the right arrow, to run the first statement.</p>
+  const surface = !visible.length && !f.marks.length ? <p className="engine-empty">{f.step > 0 ? "No structure to draw yet: the program has not created one at this step." : "Nothing to draw yet. Press Play, or the right arrow, to run the first statement."}</p>
     : use === "canvas" ? <CanvasMarks frame={drawn} label={label} />
     : narrow ? (
       <div className="engine-stack">
-        {visible.map((p, i) => (
+        {stackOrder(visible, f.marks, focus).map((p, i) => (
           <SvgMarks key={p.id} frame={drawn} label={p.title} panelId={p.id} marker={`s${i}`} tight />
         ))}
       </div>
@@ -112,6 +137,8 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
         <SvgMarks frame={drawn} label={label} panelId={focus ?? undefined} />
       </div>
     );
+  // The first statements build nothing to draw: say so rather than leave the stage blank.
+  const bare = visible.length > 0 && visible.every((p) => p.kind === "callstack");
   return (
     <div
       className="engine-wrap"
@@ -139,13 +166,18 @@ export function EngineStage({ frame, ver, fetch, pinKey, reduced, renderer, onRe
         <button type="button" className="chip" onClick={() => setZoom((z) => Math.min(4, z * 1.25))} aria-label="Zoom in">+</button>
         <button type="button" className="chip" onClick={() => setZoom((z) => Math.max(0.6, z / 1.25))} aria-label="Zoom out">−</button>
         <button type="button" className="chip" onClick={fit} aria-label="Fit to view">Fit</button>
-        {visible.map((p) => (
-          <button type="button" key={p.id} className={`chip ${focus === p.id ? "on" : ""}`} onClick={() => { setFocus(focus === p.id ? null : p.id); setZoom(1); setPan({ x: 0, y: 0 }); }} aria-pressed={focus === p.id}>
-            {p.title}
-          </button>
-        ))}
+        {visible.length > 1 && <span className="pin-label">Show only</span>}
+        {pinGroups(visible).map(({ label, ids }) => {
+          const on = ids.includes(focus ?? "");
+          return (
+            <button type="button" key={label} className={`chip ${on ? "on" : ""}`} onClick={() => { setFocus(on ? null : ids[ids.length - 1]); setZoom(1); setPan({ x: 0, y: 0 }); }} aria-pressed={on}>
+              {ids.length > 1 ? `${label} ×${ids.length}` : label}
+            </button>
+          );
+        })}
       </div>
       {surface}
+      {bare && <p className="engine-hint">Only the call stack to draw at this step.</p>}
     </div>
   );
 }

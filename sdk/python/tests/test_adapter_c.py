@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from algoverse.adapters.c import find_cc, find_gdb
+from algoverse.adapters.c import compile_c, find_cc, find_gdb
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "adapters" / "conformance" / "fixtures" / "c"
@@ -77,3 +77,17 @@ def test_c_compile_error_is_confirmed_and_does_not_run(tmp_path):
     if rec.is_file():
         text = rec.read_text(encoding="utf-8")
         assert "session.end" not in text
+
+
+@pytest.mark.parametrize("name", ["@main.c", "-main.c"])
+def test_a_file_name_the_compiler_could_take_for_an_option_is_compiled(tmp_path, monkeypatch, name):
+    """``@file`` names a file of options to GCC, and ``-…`` an option."""
+    monkeypatch.chdir(tmp_path)
+    Path(name).write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    Path("main.c").write_text("-fsyntax-only\n", encoding="utf-8")  # what ``@main.c`` would read
+    out = tmp_path / "out"
+    out.mkdir()
+    cc = find_cc()
+    assert cc
+    exe, errors, _ = compile_c(cc, Path(name), out, cached=False)
+    assert exe is not None, errors

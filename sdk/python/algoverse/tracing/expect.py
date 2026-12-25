@@ -125,7 +125,7 @@ def invariant_diag(rec: Any, message: str, context: dict, frame: Any) -> dict:
             if k.startswith("_") or len(locs) >= 12:
                 continue
             locs[k] = safe_repr(v)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110 - context for a message; the failed invariant is recorded either way
         pass
     ctx = {str(k): safe_repr(v) for k, v in list(context.items())[:12]}
     where = f"{fname.rsplit('/', 1)[-1].rsplit(chr(92), 1)[-1]}:{line}"

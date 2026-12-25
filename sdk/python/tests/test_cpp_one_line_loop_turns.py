@@ -36,6 +36,7 @@ def test_every_removal_is_recorded_on_its_own_line(tmp_path):
     events, result = _record(tmp_path, "main.cpp", POPS)
     assert result.split() == [b"30"]
     (made,) = [e for e in events if e["k"] == "obj.new" and e["type"]["name"] == "deque"]
+    seen: list[int]
     seen, removals = [], []
     for e in events:
         if e.get("oid") == made["oid"] and e["k"] == "obj.mut":

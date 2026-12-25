@@ -56,7 +56,9 @@ def test_cxx_uncaught_exception_ends_as_it_does_untraced_and_is_not_caught(tmp_p
     # Linked as the tracer links it. A dynamic build on Windows loads whichever
     # toolchain's runtime DLLs come first on PATH, and they end differently.
     link = ["-static"] if os.name == "nt" else []
-    subprocess.run([find_cxx(), *link, "-std=c++17", "main.cpp", "-o", "native.exe"], cwd=tmp_path, check=True)
+    cxx = find_cxx()
+    assert cxx is not None
+    subprocess.run([cxx, *link, "-std=c++17", "main.cpp", "-o", "native.exe"], cwd=tmp_path, check=True)
     native = subprocess.run([str(tmp_path / "native.exe")], cwd=tmp_path, capture_output=True, timeout=60)
     assert (code & 0xFFFFFFFF, out) == (native.returncode & 0xFFFFFFFF, b"before\n"), err
     assert native.stderr.replace(b"\r", b"") in err
@@ -216,7 +218,9 @@ def test_cxx_gcc_exception_left_to_the_runtime_filter_continues_as_untraced(tmp_
               'int main() { RaiseException(0x20474343, 0, 0, nullptr);\n'
               '    std::puts("continued");\n    return 7; }\n')
     code, out, _, events = _run(tmp_path, "main.cpp", source)
-    subprocess.run([find_cxx(), "-std=c++17", "main.cpp", "-o", "native.exe"], cwd=tmp_path, check=True)
+    cxx = find_cxx()
+    assert cxx is not None
+    subprocess.run([cxx, "-std=c++17", "main.cpp", "-o", "native.exe"], cwd=tmp_path, check=True)
     native = subprocess.run([str(tmp_path / "native.exe")], cwd=tmp_path, capture_output=True, timeout=60)
     assert (native.returncode, native.stdout.replace(b"\r", b"")) == (7, b"continued\n")
     assert (code, out) == (7, b"continued\n")

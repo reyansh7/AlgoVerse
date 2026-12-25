@@ -117,7 +117,7 @@ def materialise(objs: dict[int, Any], oid: int, depth: int = 4) -> Any:
 
 def validate_lines(events: list[dict]) -> list[str]:
     """Validate each event against the IR v1 line schema. Returns error strings."""
-    import jsonschema  # dev/test dependency only
+    import jsonschema  # type: ignore[import-untyped]  # dev/test dependency only; types-jsonschema is not one
 
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     validator = jsonschema.Draft202012Validator(schema)

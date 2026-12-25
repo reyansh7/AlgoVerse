@@ -4,8 +4,11 @@
  * are inlined. Blob URLs for the module worker are created when the file is
  * opened, not at export time, so the file stays portable.
  */
-/** Vite emits `new URL("worker-HASH.js", import.meta.url)` for both the Worker constructor and `?worker&url`. */
-const WORKER_URL_REF = /new URL\("worker-[^"]+\.js",import\.meta\.url\)/g;
+/**
+ * Vite emits `new URL("worker-HASH.js", import.meta.url)` for both the Worker constructor and `?worker&url`.
+ * Any quote, `./` and spacing are read, as the CLI export reads them (fixtures/worker-url-cases.json).
+ */
+const WORKER_URL_REF = /new\s+URL\(\s*(["'`])(?:\.\/)?worker-[^"'`]+\.js\1\s*,\s*import\.meta\.url\s*,?\s*\)/g;
 export const WORKER_TOKEN = "%%AV_WORKER_URL%%";
 
 export function rewriteWorkerConstructor(js: string, workerUrl: string): string {

@@ -5,10 +5,10 @@ import json
 
 import pytest
 
+from algoverse.adapters.c import find_gdb
 from algoverse.adapters.gdbmi import trace_native
-from algoverse.adapters.tools import which
 
-GDB = which("gdb", env_var="ALGOVERSE_GDB")
+GDB = find_gdb()  # the one a run uses; the first on PATH may be too old to be used at all
 
 
 @pytest.mark.skipif(not GDB, reason="needs gdb")
@@ -18,6 +18,7 @@ def test_a_program_gdb_cannot_load_is_a_failed_run_with_the_reason(tmp_path, cap
     binary = tmp_path / "broken.exe"
     binary.write_bytes(b"not an executable\n")
     out = tmp_path / "t.avtrace"
+    assert GDB is not None
     rc = trace_native(gdb=GDB, binary=binary, source=source, argv=[], out=out, lang="cpp",
                       adapter="algoverse-cpp", runtime="test", catch_exceptions=True, std="c++17")
     said = capfd.readouterr().err

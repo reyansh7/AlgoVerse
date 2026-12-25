@@ -3,7 +3,8 @@
  * CanvasMarks and the 50k-mark paint bench share this function so the
  * measured FPS is the real paint path, not interpolate alone.
  */
-import type { Frame, FrameMark, Role, Scene } from "@ir1/engine/marks";
+// A relative path: the paint benchmark imports this file without the Vite alias.
+import { CHIP_H, fitHeader, type Frame, type FrameMark, type Role, type Scene } from "../../packages/trace/src/ir1/engine/marks";
 
 /** Structural 2D context so this module typechecks without the DOM lib. */
 export interface Canvas2D {
@@ -40,7 +41,7 @@ export interface PaintPalette {
 export const DEFAULT_PALETTE: PaintPalette = {
   text: "#e8edf4", muted: "#7f8b9b", faint: "#7f8b9b", idle: "#7c88f2", active: "#3ee0c5",
   hl: "rgba(62, 224, 197, 0.1)", nodeIdle: "#1a2230", visited: "#3d5470", visitedStroke: "#8fb0d4",
-  frontier: "#7c88f2", onFrontier: "#f4f6ff", path: "#f5b85a", edge: "#263041", line: "#273140",
+  frontier: "#7c88f2", onFrontier: "#0a0e13", path: "#f5b85a", edge: "#263041", line: "#273140",
   panel2: "#121821", onActive: "#0a0e13", mono: "monospace", font: "sans-serif",
   err: "#ff6b6b",
 };
@@ -110,8 +111,14 @@ export function paintFrame(
     g.strokeStyle = pal.line;
     g.lineWidth = 1;
     g.stroke();
+    if (pb.h <= CHIP_H) continue; // a chip names itself
+    const head = fitHeader(pb.title, pb.note, pb.w);
     g.fillStyle = pal.muted; g.font = `600 12px ${pal.font}`; g.textAlign = "left";
-    g.fillText(pb.title.toUpperCase(), pb.x, pb.y - 12);
+    g.fillText(head.title.toUpperCase(), pb.x, pb.y - 12);
+    if (head.note) {
+      g.font = `400 12px ${pal.font}`; g.textAlign = "right";
+      g.fillText(head.note, pb.x + pb.w, pb.y - 12);
+    }
   }
   const marks = frame.marks as FrameMark[];
   const many = marks.length > 4000;
@@ -171,7 +178,7 @@ export function paintFrame(
       g.fillStyle = c0.text; g.font = `600 ${m.fs ?? 14}px ${pal.mono}`;
       const start = m.anchor === "start";
       g.textAlign = start ? "left" : "center";
-      g.fillText(m.label, start ? m.x + 12 : m.x + m.w / 2, m.kind === "bar" ? m.y - 8 : m.y + m.h / 2);
+      g.fillText(m.label, start ? m.x + 12 : m.x + m.w / 2, m.kind === "bar" ? m.labelY ?? m.y - 8 : m.y + m.h / 2);
     }
     g.globalAlpha = 1;
     return;
@@ -194,7 +201,7 @@ export function paintFrame(
       g.fillStyle = c0.text; g.font = `600 ${m.fs ?? 14}px ${pal.mono}`;
       const start = m.anchor === "start";
       g.textAlign = start ? "left" : "center";
-      g.fillText(m.label, start ? m.x + 12 : m.x + m.w / 2, m.kind === "bar" ? m.y - 8 : m.y + m.h / 2);
+      g.fillText(m.label, start ? m.x + 12 : m.x + m.w / 2, m.kind === "bar" ? m.labelY ?? m.y - 8 : m.y + m.h / 2);
       if (m.sub) { g.textAlign = "right"; g.fillStyle = pal.muted; g.font = `500 ${Math.max(10, (m.fs ?? 14) - 2)}px ${pal.mono}`; g.fillText(m.sub, m.x + m.w - 10, m.y + m.h / 2); }
     }
   }

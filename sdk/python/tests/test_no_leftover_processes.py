@@ -83,12 +83,17 @@ INTERRUPTS = ["CTRL_BREAK_EVENT"] if os.name == "nt" else ["SIGINT", "SIGTERM"]
 @pytest.mark.parametrize("sent", INTERRUPTS)
 @pytest.mark.parametrize("name", CASES)
 def test_nothing_survives_an_interrupted_run(tmp_path, name, sent):
-    group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    if sys.platform == "win32":
+        group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    else:
+        group = {"start_new_session": True}
     run = _start(tmp_path, name, **group)
     beat = tmp_path / "beat"
     _wait_for_beat(run, beat)
     number = getattr(signal, sent)
     if sent == "SIGINT":
+        if sys.platform == "win32":  # an if, not an assert: mypy narrows on this form inside a function
+            raise AssertionError("INTERRUPTS lists SIGINT only off Windows")
         os.killpg(run.pid, number)  # the terminal signals the whole foreground group
     else:
         run.send_signal(number)

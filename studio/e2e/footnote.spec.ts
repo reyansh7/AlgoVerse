@@ -42,7 +42,7 @@ async function overlaps(page: Page): Promise<string[]> {
 
 for (const script of SCRIPTS) {
   test(`footnotes clear of title and edge: ${script}`, async ({ page }) => {
-    const run = await openRun(page, join(root, script));
+    const run = await openRun(page, join(root, script), "detail=semantic");
     try {
       expect(await run.exited).toBe(0);
       await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });

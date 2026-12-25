@@ -27,6 +27,7 @@ SDK = ROOT / "sdk" / "python"
 def _load(name: str):
     path = ROOT / "examples" / "m2" / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"m2f_{name}", path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -86,7 +87,7 @@ def test_exception_object_identity_type_args_preserved():
         made["e"] = Custom("bad", 42)
         raise made["e"]
 
-    data = []
+    data: list[int] = []
     with pytest.raises(Custom) as ei:
         boom(data)
     assert ei.value is made["e"]
@@ -229,7 +230,7 @@ def test_limits_never_interrupt_a_slow_program_and_timeout_defaults_to_none():
         time.sleep(1.2)
         return len(xs)
 
-    xs = []
+    xs: list[int] = []
     assert slow(xs) == 30 and xs == list(range(30))
     rec, ev = _last()
     assert rec.outcome == "return"

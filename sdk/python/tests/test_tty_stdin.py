@@ -35,6 +35,8 @@ JAVA = (
 def run_in_pty(args: list[str], typed: bytes, *, ready: bytes, timeout: float = 120.0) -> tuple[int | None, str]:
     """Run ``args`` on a pty, type ``typed`` once ``ready`` has been printed; return (exit code, screen)."""
     import pty  # POSIX only: imported here so Windows can collect the file and skip it
+    if sys.platform == "win32":  # an if, not an assert: mypy narrows on this form inside a function
+        raise AssertionError("POSIX only: every caller is skipped on Windows")
 
     pid, master = pty.fork()
     if pid == 0:  # child: controlling terminal is the pty slave

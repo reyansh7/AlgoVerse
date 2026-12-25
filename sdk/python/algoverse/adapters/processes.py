@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any, Iterable
 
-if os.name == "nt":
+if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
 
@@ -54,7 +54,7 @@ def check_batch_arguments(command: list[str]) -> None:
     ``subprocess`` quotes only what has a space, so ``& | < > ^`` in an
     unquoted argument would run as commands; ``%`` and ``"`` do even when quoted.
     """
-    if os.name != "nt" or not command or not str(command[0]).lower().endswith((".cmd", ".bat")):
+    if sys.platform != "win32" or not command or not str(command[0]).lower().endswith((".cmd", ".bat")):
         return
     for argument in command[1:]:
         text = str(argument)
@@ -67,10 +67,10 @@ def spawn(command: list[str], **kwargs: Any) -> subprocess.Popen:
     """``subprocess.Popen`` for a debugger whose children must not be left behind."""
     check_batch_arguments(command)
     proc = subprocess.Popen(command, **kwargs)
-    if os.name == "nt":
+    if sys.platform == "win32":
         job = _kernel.CreateJobObjectW(None, None)
         # Failing to contain the tree is not a reason to refuse to run it.
-        if job and _limit(job, _KILL_ON_JOB_CLOSE) and _kernel.AssignProcessToJobObject(job, int(proc._handle)):  # pyright: ignore[reportAttributeAccessIssue]
+        if job and _limit(job, _KILL_ON_JOB_CLOSE) and _kernel.AssignProcessToJobObject(job, int(proc._handle)):  # type: ignore[attr-defined]  # the Windows handle has no public accessor
             proc.algoverse_job = job  # type: ignore[attr-defined]  # open until this process ends
     else:
         _watch_over(proc)
@@ -100,9 +100,9 @@ def _watch_over(proc: subprocess.Popen) -> None:
 def kill_tree(proc: subprocess.Popen) -> None:
     """Stop the debugger, the program and everything the program started."""
     job = getattr(proc, "algoverse_job", None)
-    if job:
+    if sys.platform == "win32" and job:
         _kernel.TerminateJobObject(job, 1)
-    elif os.name != "nt":
+    elif sys.platform != "win32":
         _kill(reversed(_descendants(proc.pid)))
     proc.kill()
 
@@ -125,6 +125,8 @@ def _process_table() -> str:
 
 
 def _kill(pids: Iterable[int]) -> None:
+    if sys.platform == "win32":
+        return  # POSIX watcher only; Windows ends the tree through its job object
     for pid in pids:
         try:
             os.kill(pid, signal.SIGKILL)

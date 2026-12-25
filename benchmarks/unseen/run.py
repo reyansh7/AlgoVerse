@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -21,8 +22,9 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any, Iterator
 
-import jsonschema
+import jsonschema  # type: ignore[import-untyped]  # types-jsonschema is not a dev dependency
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -35,7 +37,7 @@ SCHEMA = jsonschema.validators.validator_for(
 FILES = {"py": ("programs.py.txt", "main.py"), "cpp": ("programs.cpp.txt", "main.cpp"), "java": ("programs.java.txt", "Main.java")}
 
 
-def programs(lang: str):
+def programs(lang: str) -> Iterator[tuple[str, str, str]]:
     text = (HERE / FILES[lang][0]).read_text(encoding="utf-8")
     prelude, *blocks = re.split(r"^=== ", text, flags=re.M)
     for block in blocks:
@@ -61,6 +63,8 @@ def native(lang, work: Path, name, stdin):
         from algoverse.adapters.tools import compiler_std
 
         cxx = find_cxx()
+        if not cxx:
+            raise RuntimeError("no C++ compiler found")
         built = subprocess.run([cxx, f"-std={compiler_std(cxx, 'cpp')}", "-O0", name, "-o", "native.exe"],
                                cwd=work, capture_output=True, timeout=120)
         if built.returncode:
@@ -69,14 +73,18 @@ def native(lang, work: Path, name, stdin):
         return run([str(work / "native.exe")], work, stdin, 60, env)
     from algoverse.adapters.java import find_javac
 
-    javac = Path(find_javac())
+    found = find_javac()
+    if not found:
+        raise RuntimeError("no Java compiler found")
+    javac = Path(found)
     subprocess.run([str(javac), "-d", "native", name], cwd=work, check=True, capture_output=True, timeout=120)
     return run([str(javac.with_name("java" + javac.suffix)), "-cp", "native", "Main"], work, stdin, 60)
 
 
 def final_array(events, name="r"):
     """The last contents of the list bound to ``name``, replayed from the events."""
-    objects, bound, last = {}, None, None
+    objects: dict[Any, Any] = {}
+    bound, last = None, None
 
     def plain(v):
         if v.get("t") == "ref":
@@ -150,7 +158,8 @@ def refs(node):
 
 def invariants(events):
     """Properties of the event stream that a correct final state can hide."""
-    announced, lists, attrs, stack, seq = set(), {}, {}, [], -1
+    attrs: dict[Any, Any] = {}
+    announced, lists, stack, seq = set(), {}, [], -1
     for e in events:
         k = e["k"]
         if e["seq"] <= seq:
@@ -198,6 +207,41 @@ def invariants(events):
     return f"frames never exited: {stack}" if stack else None
 
 
+# What names a secret, in an assignment, a header or a URL; and the variables whose values are one.
+_SECRET_NAME = r"(?:token|secret|password|passwd|api_?key|access_?key|authorization)"
+_SECRET_SAID = re.compile(rf"(?i)({_SECRET_NAME}[\"']?\s*[=:]\s*)(?:(?:bearer|basic|token)\s+)?[\"']?[^\s&\"']+")
+# Any other absolute path: the folders go, the file's name stays.
+_FOLDERS = re.compile(r"(?<![\w<>./\\-])(?:[A-Za-z]:(?:\\{1,2}|/)|/)(?:[^\\/\s\"':<>|()]+(?:\\{1,2}|/))+")
+
+
+def shareable(text: str, work: Path) -> str:
+    """``text`` with this machine's folders named rather than spelled out: the report is committed or uploaded."""
+    for real, name in ((str(work), "<work>"), (str(REPO), "<repo>"), (str(Path.home()), "<home>")):
+        for spelled in (real, real.replace("\\", "/"), real.replace("\\", "\\\\")):
+            text = text.replace(spelled, name)
+    for variable, value in os.environ.items():
+        if len(value) >= 6 and re.search(rf"(?i){_SECRET_NAME}|_KEY$|_PAT$", variable):
+            text = text.replace(value, "<redacted>")
+    text = _SECRET_SAID.sub(r"\1<redacted>", text)
+    for mine, label in ((os.environ.get("USERNAME") or os.environ.get("USER"), "<user>"), (platform.node(), "<host>")):
+        if mine and len(mine) >= 4:
+            text = re.sub(rf"(?<!\w){re.escape(mine)}(?!\w)", label, text)
+    return _FOLDERS.sub("<path>/", text)
+
+
+def differed(work: Path, untraced, traced) -> dict:
+    """What a report may say about a program that behaved differently. It is committed or uploaded, so the
+    machine's own folders are not written into it, and of a JVM crash log only the ``#`` header naming the
+    fault: below it the log lists the environment, the command line and the machine."""
+
+    def side(code, out, err) -> dict:
+        return {"exit": code, "stdout": shareable(out.decode(errors="replace"), work)[-4000:], "stderr": shareable(err.decode(errors="replace"), work)[-4000:]}
+
+    crash = next(work.glob("hs_err*"), None)
+    header = "\n".join(line for line in crash.read_text(errors="replace").splitlines() if line.startswith("#")) if crash else ""
+    return {"untraced": side(*untraced), "traced": side(*traced), "crash_log": shareable(header, work)[:6000] or None}
+
+
 def check(lang, name, source, stdin, env):
     result = {"lang": lang, "name": name, "fail": [], "native_s": None, "traced_s": None, "events": 0}
     with tempfile.TemporaryDirectory(prefix="av-bench-", ignore_cleanup_errors=True) as tmp:
@@ -207,7 +251,7 @@ def check(lang, name, source, stdin, env):
         try:
             code, out, err, result["native_s"] = native(lang, work, file, stdin)
         except Exception as exc:  # noqa: BLE001 - a broken benchmark program is reported, not hidden
-            result["fail"].append(f"native: {exc}")
+            result["fail"].append(shareable(f"native: {exc}", work))
             return result
         tcode, tout, terr, result["traced_s"] = run(
             [sys.executable, "-m", "algoverse", "run", "--no-open", "--save", "t.avtrace", file], work, stdin, 240, env)
@@ -221,9 +265,15 @@ def check(lang, name, source, stdin, env):
             result["fail"].append("stdout")
         if mine != err:
             result["fail"].append("stderr")
+        if result["fail"]:
+            # The work directory is deleted: keep what differed, or an intermittent fault leaves no evidence.
+            result["differed"] = differed(work, (code, out, err), (tcode, tout, terr))
+            if env.get("BENCH_KEEP"):  # a local directory, never uploaded: the crash log there is whole
+                for crash in work.glob("hs_err*"):
+                    shutil.copy(crash, Path(env["BENCH_KEEP"]) / f"{lang}_{name}.{crash.name}")
         trace = work / "t.avtrace"
         if not trace.is_file():
-            result["fail"].append("no trace: " + terr.decode(errors="replace")[-300:])
+            result["fail"].append("no trace: " + shareable(terr.decode(errors="replace"), work)[-300:])
             return result
         events = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
         result["events"] = len(events)
@@ -231,7 +281,7 @@ def check(lang, name, source, stdin, env):
             shutil.copy(trace, Path(env["BENCH_KEEP"]) / f"{lang}_{name}.avtrace")
         bad = next((x for x in events if not SCHEMA.is_valid(x)), None)
         if bad:
-            result["fail"].append(f"schema: {json.dumps(bad)[:160]}")
+            result["fail"].append(f"schema: {shareable(json.dumps(bad), work)[:160]}")
         broken = invariants(events)
         if broken:
             result["fail"].append(broken[:200])
@@ -268,11 +318,12 @@ def main() -> int:
     if args.keep:
         args.keep.mkdir(parents=True, exist_ok=True)
         env["BENCH_KEEP"] = str(args.keep.resolve())
-    todo = [(lang, *p) for lang in args.langs for p in programs(lang) if not args.only or args.only == p[0]]
+    todo = [(lang, name, source, stdin) for lang in args.langs for name, source, stdin in programs(lang)
+            if not args.only or args.only == name]
     part, parts = map(int, args.shard.split("/"))
     todo = todo[part - 1::parts]
     with ThreadPoolExecutor(args.jobs) as pool:
-        results = list(pool.map(lambda t: check(*t, env), todo))
+        results = list(pool.map(lambda t: check(t[0], t[1], t[2], t[3], env), todo))
     Path(args.out).write_text(json.dumps(results, indent=1), encoding="utf-8")
     for lang in args.langs:
         mine = [r for r in results if r["lang"] == lang]

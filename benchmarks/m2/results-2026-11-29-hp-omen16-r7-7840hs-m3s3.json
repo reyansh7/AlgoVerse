@@ -2,7 +2,7 @@
   "label": "M2 measurements of algoverse.trace (sys.monitoring backend) - measured on this machine",
   "method": "benchmarks/m2/bench_m2.py (reuses benchmarks/m1-baseline/bench_m1.py timing + workloads)",
   "started_local": "2026-11-29T20:04:23+0530",
-  "command": "python.exe benchmarks\\m2\\bench_m2.py --out benchmarks\\m2\\results-2026-11-29-hp-omen16-r7-7840hs-m3s3.json --m1 C:\\Users\\reyan\\Algoverse-dev\\benchmarks\\m1-baseline\\results-2026-11-29-hp-omen16-r7-7840hs.json",
+  "command": "python.exe benchmarks\\m2\\bench_m2.py --out benchmarks\\m2\\results-2026-11-29-hp-omen16-r7-7840hs-m3s3.json --m1 C:\\Users\\user\\Algoverse-dev\\benchmarks\\m1-baseline\\results-2026-11-29-hp-omen16-r7-7840hs.json",
   "hardware": {
     "platform": "Windows-11-10.0.26300-SP0",
     "machine": "AMD64",

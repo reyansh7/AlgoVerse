@@ -25,7 +25,7 @@ Reproduce from the repo root:
 | GPU | NVIDIA GeForce RTX 4060 Laptop GPU; AMD Radeon 780M (integrated) |
 | Power | On AC (Win32_Battery status 2), battery 100 %, plan "Razer Cortex Power Plan" |
 | Python | CPython 3.13.11 (MSC v.1944, AMD64), in the dev venv |
-| Repo | `C:\Users\reyan\Algoverse-dev` (not under OneDrive) |
+| Repo | `<home>\Algoverse-dev` (not under OneDrive) |
 
 Background load was not controlled (normal desktop session).
 
@@ -75,3 +75,7 @@ Notes:
 - Traced runs of the `session` API also suffer the transparency bugs in
   `tests_gate/README.md`; these timings describe today's behaviour, not a
   correct tracer.
+
+---
+
+Local paths in this file are redacted: `<repo>` is the checkout, `<home>` the user's home folder.

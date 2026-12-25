@@ -12,9 +12,12 @@
  * captions. Playback is independent of the traced program: nothing here runs
  * user code or delays it.
  */
-import type { IrStream } from "../stream";
-import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex } from "../cursors";
-import { apply, emptyState, numeric, Replay, valueKey, type State, exitStatus } from "../replay";
+import { interpretGraph } from "./graphModel";
+import type { GraphMeta } from "../semantics";
+import { Followed } from "../followed";
+import { analysisLines, type IrStream } from "../stream";
+import { cursorTargets, discoverCursors, discoverWindows, inclusiveWindows, boundsIndex, walkedFields } from "../cursors";
+import { apply, boundNames, emptyState, frameOf, numeric, Replay, running, valueKey, type FrameState, type ObjState, type State, exitStatus } from "../replay";
 import type { IrEvent, Value } from "../types";
 import { evaluateIn, explainAssignment, explainBranch, explainLoopLine, recognize, STR_CELL, type Recognition, type SemanticOpV1, type OpTarget } from "../recognize";
 import { causalLoc, assignsName } from "../attribution";
@@ -27,15 +30,35 @@ function scalarShown(v: Value): string {
   if (v.t === "int" || v.t === "float") return v.s;
   return "";
 }
-import { choosePanels, describe, streamHasString } from "../structures";
-import type { Mark, PanelBox, Primitive, Role, Scene } from "./marks";
-import { absorb, finishNote, snapLive, type LiveBind, type StepChange, type StepNote, type StepRead } from "./note";
+import { listName, choosePanels, describe, streamHasString } from "../structures";
+import { CHIP_H, isActiveRole, type Mark, type PanelBox, type Primitive, type Role, type Scene } from "./marks";
+import { ScopeTracker, type Scope } from "./scope";
+import type { IndexTree } from "../index-tree";
+import { absorb, finishNote, snapLive, type LiveBind, type PendingChange, type StepNote, type StepRead } from "./note";
+import { checkEvents } from "../validate";
 import {
-  adjacency, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_NODES, itemIds, heapKey, heapOk, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList,
-  intValue, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, nodeSlots, packStage, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
+  adjacency, BAND_KINDS, endpointPosition, type GraphForm, CAP_CELLS, CAP_FRAMES, CAP_GRID, CAP_NODES, itemIds, heapKey, heapOk, barBottom, layoutBars, layoutCallStack, layoutCallTree, type CallNode, layoutGraph, layoutGraphLayers, layoutHeap, layoutList, layoutIndexTree, emptySlot,
+  intValue, nodeLabel, layoutForest, layoutMap, layoutMatrix, layoutRow, layoutSet, layoutStack, layoutString, layoutTree, liveNodes, mutualSlots, nodeSlots, packStage, pointerSlots, pointerSpot, refOid, short, type Box, type Ctx, type GraphLayout, type PanelKind,
 } from "./layout";
 
-export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; heat?: number; writes?: number; links?: boolean }
+/** The object a path of names reaches from a frame; a member may be named without its `this`. */
+function reached(state: State, frame: FrameState, path: readonly string[]): number | undefined {
+  let v: Value | undefined = frame.locals[path[0]];
+  let i = 1;
+  if (!v) { v = frame.locals.this; i = 0; }
+  for (; v && i < path.length; i++) {
+    const oid = refOid(v);
+    v = oid === undefined ? undefined : state.objects.get(oid)?.entries.find(([k]) => k.t === "str" && k.v === path[i])?.[1];
+  }
+  return v && refOid(v);
+}
+
+/** Height of a call stack with no frames left in it: enough to be a panel, not a chip. */
+const EMPTY_STACK_H = 56;
+/** A field that names itself the way back. */
+const BACK_LINK = /^_*(?:prev|prv|previous|pre|prior|before|pprev|back|backward)(?:_?(?:node|link|ptr))?_*$/i;
+
+export interface PanelSpec { id: string; kind: PanelKind; oids: number[]; title: string; caption?: string; bars?: boolean; base?: 0 | 1; slots?: string[]; extent?: number; grid?: [number, number]; heat?: number; writes?: number; links?: boolean; twoWay?: boolean; tree?: IndexTree }
 
 const NOT_PROGRESS = new Set(["and", "or", "not", "in", "is", "if", "elif", "else", "while", "for", "len", "range", "True", "False", "None", "return", "max", "min", "Math", "std"]);
 const code = (line: string) => line.replace(/\/\/.*$/, "").replace(/#.*$/, "");
@@ -74,6 +97,10 @@ export interface EngineStep {
   note?: StepNote;
   /** `for` loops this step runs inside: the item each one is on. */
   iters?: Iteration[];
+  /** The calls and loop passes this step ran inside, outermost first. */
+  scope?: Scope[];
+  /** The step shows a variable or object that changed. */
+  drew?: boolean;
 }
 
 export interface EngineOptions {
@@ -110,6 +137,26 @@ export interface EngineOptions {
   presentation?: "structure" | "generic";
 }
 
+/** A collapsed structure's chip: its title and count inside the box. The title gives way, never the count. */
+export function chipLabel(title: string, count: number, width: number): string {
+  const room = Math.floor((width - 16) / (13 * 0.6));
+  const tail = ` · ${count}`;
+  if (title.length + tail.length <= room) return title + tail;
+  // The variable's name says more than the kind of structure does: the kind gives way first.
+  const at = title.indexOf(" · ");
+  if (at >= 0) return chipLabel(title.slice(at + 3), count, width);
+  const keep = room - tail.length - 1;
+  return keep >= 0 ? `${title.slice(0, keep).trimEnd()}…${tail}` : String(count);
+}
+
+/** The frames a name is looked for in, innermost first: the nearest 64 and the outermost, however deep the stack. */
+function nearFrames(state: State): FrameState[] {
+  const n = state.frames.length;
+  const out = state.frames.slice(Math.max(0, n - 64)).reverse();
+  if (n > 64) out.push(state.frames[0]);
+  return out;
+}
+
 const OP_PRIMITIVE: Record<string, Primitive> = {
   swap: "swap", compare: "compare", read: "read", write: "write", push: "push", pop: "pop", enqueue: "enqueue", dequeue: "dequeue",
   insert: "insert", delete: "delete", link: "link", unlink: "unlink", visit: "visit", relax: "write", cell_update: "cell-update",
@@ -118,6 +165,61 @@ const OP_ROLE: Record<string, Role> = {
   swap: "swap", compare: "compare", read: "focus", write: "write", relax: "write", cell_update: "write", push: "write", enqueue: "write",
   insert: "write", pop: "focus", dequeue: "focus", delete: "focus", link: "link", unlink: "link", visit: "visit",
 };
+/**
+ * Frames of functions that handed back a value at least once: for them "returns None"
+ * says something. A function is where it is defined, so two with one name stay apart.
+ */
+function returning(events: readonly IrEvent[]): Set<number> {
+  const defined = new Map<number, string>(), gave = new Set<string>();
+  for (const e of events) {
+    if (e.k === "frame.enter") defined.set(e.fr!, `${e.fn.fid}:${e.fn.line}:${e.fn.qualname}`);
+    else if (e.k === "frame.exit" && e.v && e.v.t !== "none") gave.add(defined.get(e.fr!) ?? "");
+  }
+  return new Set([...defined].flatMap(([fr, at]) => (gave.has(at) ? [fr] : [])));
+}
+
+/** What a finished constructor made: `Node 3`, or just the type for an object that is no node. */
+function builtName(state: State, o: ObjState): string {
+  const label = nodeLabel(state, o);
+  return state.plain?.has(o.oid) || label === o.type.name ? label : `${o.type.name} ${label}`;
+}
+
+/** The one object a child map or list holds now and did not before, with the key or index it sits at. */
+function addedChild(before: State, after: State, oid: number): { at: number | Value; child: number } | undefined {
+  const was = before.objects.get(oid), now = after.objects.get(oid);
+  if (!now) return undefined;
+  const had = new Set([...(was?.items ?? []), ...(was?.entries ?? []).map(([, v]) => v)].map(refOid));
+  const added: { at: number | Value; child: number }[] = [];
+  now.items.forEach((v, i) => { const r = refOid(v); if (r !== undefined && !had.has(r)) added.push({ at: i, child: r }); });
+  for (const [k, v] of now.entries) { const r = refOid(v); if (r !== undefined && !had.has(r)) added.push({ at: k, child: r }); }
+  return added.length === 1 ? added[0] : undefined;
+}
+
+/** Where a row is in its container: usually where it was last, or newest, so looking there keeps a build of many rows linear. */
+function findRow<T>(list: readonly T[], is: (x: T) => boolean, last: number | undefined): number {
+  for (const at of [last, list.length - 1]) if (at !== undefined && at >= 0 && at < list.length && is(list[at])) return at;
+  return list.findIndex(is);
+}
+
+/** Primitives that change what is drawn even when no variable did. */
+const CHANGES = new Set<Primitive>(["create", "remove", "move", "swap", "write", "link", "unlink", "push", "pop", "enqueue", "dequeue", "insert", "delete", "allocate", "release", "cell-update"]);
+
+// How Python spells the two frames that are not calls. Only Python marks a receiver or runs a class body.
+const CONSTRUCTOR = /^\s*def\s+__init__\s*\(/;
+
+/** Objects whose type has no node in a recognised list, tree or graph, each with whether there are several of it. */
+function plainObjects(events: readonly IrEvent[], rec: Recognition): Map<number, boolean> {
+  const nodes = new Set(rec.structures.filter((x) => x.kind === "linked_list" || x.kind === "tree" || x.kind === "graph").flatMap((x) => x.oids));
+  const byType = new Map<string, number[]>();
+  for (const e of events) {
+    if (e.k !== "obj.new" || e.snap.kind !== "object") continue;
+    (byType.get(e.type.name) ?? byType.set(e.type.name, []).get(e.type.name)!).push(e.oid);
+  }
+  const out = new Map<number, boolean>();
+  for (const oids of byType.values()) if (!oids.some((oid) => nodes.has(oid))) for (const oid of oids) out.set(oid, oids.length > 1);
+  return out;
+}
+
 const TITLE: Record<PanelKind, string> = { array: "List", stack: "Stack", queue: "Queue", heap: "Heap", matrix: "Table", linked_list: "Linked list", tree: "Tree", graph: "Graph", callstack: "Call stack", calltree: "Call tree", string: "Text", set: "Set", map: "Map" };
 const keyPart = (p: number | Value | undefined): string | undefined =>
   p === undefined ? undefined : typeof p === "number" ? String(p) : p.t === "int" ? String((p as { v: unknown }).v) : p.t === "str" ? `s:${(p as { v: string }).v}` : undefined;
@@ -176,7 +278,12 @@ export class Engine {
   private graphEndAssumed = false;
   private frontStacks = new Set<number>();
   private maxAbs = new Map<number, number>();
+  /** Lowest and highest value each list ever held, zero included: the bar scale. */
+  private range = new Map<number, [number, number]>();
   private matrixCells = new Map<number, number>();
+  private matrixShape = new Map<number, [number, number]>();
+  /** for a list drawn as a tree: the highest slot the run ever changed or filled */
+  private changed = new Map<number, number>();
   private sourceLines = new Map<number, string[]>();
   private rowOf = new Map<number, [number, number]>();
   /** int variables that index a drawn sequence: used inside a subscript in the executed source AND in range (evidence, never names) */
@@ -186,6 +293,9 @@ export class Engine {
   /** matrix cell key -> seq of its first observed write, so computed cells stay distinct from the initial fill */
   private cellWritten = new Map<string, number>();
   private targets = new Map<string, Set<string>>();
+  private fnTargets = new Map<string, Map<string, Set<string>>>();
+  /** frame -> the definition it runs */
+  private defOf = new Map<number, string>();
   private inclusive = new Set<string>();
   private accumulated = new Set<string>();
   private totals = new Map<string, string>();
@@ -200,10 +310,13 @@ export class Engine {
   /** First heapq or priority-queue call for a list. Earlier steps are still an array. */
   private heapFrom = new Map<number, number>();
 
+  private plain: ReadonlyMap<number, boolean>;
   constructor(private stream: IrStream, private rec: Recognition, private opts: EngineOptions = {}) {
+    checkEvents(stream);
     this.width = opts.width ?? 1000;
     this.height = opts.height ?? 560;
     this.replay = new Replay(stream.events, opts.checkpointEvery ?? 2048);
+    this.plain = plainObjects(stream.events, rec);
     for (const e of stream.events) {
       if (e.k !== "call.native" || !(e.fn.startsWith("heapq.heap") || e.fn.startsWith("std.priority_queue."))) continue;
       const a = e.args?.[0];
@@ -235,22 +348,29 @@ export class Engine {
     return [...(o?.items ?? []), ...(o?.entries.map(([, v]) => v) ?? [])].some((v) => refOid(v) === list);
   }
 
+  /** Rows, matrix or edge list as a graph at a state, with slot 0 judged on the whole run. */
+  private adj(state: State, oid: number) {
+    this.graphZero ??= (() => {
+      const last = adjacency(this.replay.seek(this.stream.events.at(-1)?.seq ?? 0), oid, this.graphForm, this.graphEnd, false);
+      return last.edges.some(([a, b]) => a === "i:0" || b === "i:0");
+    })();
+    return adjacency(state, oid, this.graphForm, this.graphEnd, this.graphZero);
+  }
+  private graphZero?: boolean;
+  private graphWhole?: ReturnType<typeof interpretGraph>;
+  /** The graph as the whole run leaves it; its direction is the one every step is drawn with. */
+  private finalGraph(oid: number) {
+    return (this.graphWhole ??= interpretGraph(this.adj(this.replay.seek(this.stream.events.at(-1)?.seq ?? 0), oid), this.graphForm));
+  }
+
   /** The graph as it is drawn at the end: the one reading of it every consumer gets. */
-  graphMeta(): { oid: number; directed: boolean; nodes: { key: string; label: string }[]; edges: [string, string][] } | undefined {
+  graphMeta(): GraphMeta | undefined {
     const oid = this.panels.find((p) => p.kind === "graph")?.oids[0];
     if (oid === undefined) return undefined;
-    const g = adjacency(this.replay.seek(this.stream.events.at(-1)?.seq ?? 0), oid, this.graphForm, this.graphEnd);
-    const arrows = new Set(g.edges.map(([a, b]) => `${a}>${b}`));
-    const directed = g.edges.some(([a, b]) => a !== b && !arrows.has(`${b}>${a}`));
-    // An undirected graph lists each link once; a directed one lists every arrow.
-    const seen = new Set<string>();
-    const edges: [string, string][] = [];
-    for (const [a, b] of g.edges) {
-      if (a === b) continue; // a link to itself is not drawn, so the API does not claim it as an edge
-      const id = directed ? `${a}>${b}` : a < b ? `${a}|${b}` : `${b}|${a}`;
-      if (!seen.has(id)) { seen.add(id); edges.push([a, b]); }
-    }
-    return { oid, directed, nodes: g.keys.map((key) => ({ key, label: g.labels.get(key) ?? key })), edges };
+    const model = this.finalGraph(oid);
+    // `edges` are the links between two vertices; a vertex linking to itself is in `logical`.
+    const edges: [string, string][] = model.edges.filter((e) => e.a !== e.b).map((e) => [e.a, e.b]);
+    return { oid, directed: model.directed, directionKnown: model.directionKnown, nodes: model.keys.map((key) => ({ key, label: model.labels.get(key) ?? key })), edges, logical: model.edges, uncertain: model.uncertain };
   }
 
   // ---------------------------------------------------------------- panels
@@ -287,14 +407,20 @@ export class Engine {
       const p = this.panels.find((x) => x.kind === "array" && x.oids.length === 1 && x.oids[0] === oid);
       if (p) { p.links = true; p.title = "References"; }
     }
+    for (const tree of rec.indexTrees ?? []) {
+      const p = this.panels.find((x) => x.kind === "array" && x.oids.length === 1 && x.oids[0] === tree.oid);
+      if (p) { p.tree = tree; p.links = false; p.title = "Tree in a list"; }
+    }
     if (opts.callStack ?? rec.structures.some((s) => s.kind === "call_tree")) this.panels.push({ id: "callstack", kind: "callstack", oids: [], title: TITLE.callstack });
   }
+
+  private followed?: Followed;
 
   /**
    * Lists whose entries are positions in the same list, and which the program follows:
    * a variable that is repeatedly set to the entry at its own previous value (x = a[x]),
-   * and at least one entry that names itself. This reads the recorded values, not the
-   * source. A list of positions that is only written, or never followed (the columns
+   * and at least one entry that names itself. The values are the recording's, and each step
+   * counts only on a statement that ran and reads this list there. A list of positions that is only written, or never followed (the columns
    * of a board), stays a list.
    */
   private referenceLists(): number[] {
@@ -304,6 +430,7 @@ export class Engine {
     for (const oid of candidates) {
       const last = new Map<string, number>();
       const per = new Map<string, { hops: number; sets: number }>();
+      const tables = (this.followed ??= new Followed(this.stream.events)).namesOf(oid);
       let selfNamed = false, looked = 0, seen = 0;
       for (const e of this.stream.events) {
         // A parameter is a first value: the first step of a lookup may be its only one.
@@ -314,21 +441,27 @@ export class Engine {
         const now = intValue(e.v);
         const before = last.get(key);
         last.set(key, now);
-        if (before === undefined) continue;
+        // Binding a name again to what it already holds is neither a step nor a move elsewhere.
+        if (before === undefined || before === now) continue;
         // Calls make fresh frames, so a name is judged over all of them; a step is counted within one.
         const stat = per.get(e.name) ?? per.set(e.name, { hops: 0, sets: 0 }).get(e.name)!;
         stat.sets++;
-        if (before === now || before < 0) continue;
-        const list = this.replay.seek(e.seq).objects.get(oid);
+        if (before < 0) continue;
+        const state = this.replay.seek(e.seq);
+        const list = state.objects.get(oid);
         looked++;
         if (!list || list.items.length < 3 || list.items.length > CAP_NODES) continue; // bound the work before reading items
         const n = list.items.length;
         const ints = list.items.map((x) => (x.t === "int" ? intValue(x) : NaN));
         if (n < 3 || n > CAP_NODES || !ints.every((x) => Number.isInteger(x) && x >= -1 && x < n)) continue;
         if (ints.some((x, k) => x === k)) selfNamed = true;
-        if (before < n && ints[before] === now) stat.hops++;
+        // Lining up is not enough: the statement that ran has to be one that reads this list there.
+        const read = before < n && ints[before] === now ? this.followed.stepsBy(e.name, e.loc, tables) : "";
+        if (read && this.followed.holds(state, e.fr, tables, read, oid)) stat.hops++;
       }
-      const follows = [...per.values()].some((s) => s.hops >= 2 && s.hops >= 0.6 * s.sets);
+      // Every step counted was taken by value and by a statement that ran, so one is enough:
+      // asking for more would draw one program as links on a long input and not on a short one.
+      const follows = [...per.values()].some((s) => s.hops >= 1);
       if (follows && selfNamed) found.push(oid);
     }
     return found;
@@ -383,6 +516,7 @@ export class Engine {
 
     const state = emptyState();
     const before = emptyState();
+    state.plain = before.plain = this.plain;
     let bi = 0;
     const ids = new Map<number, string[]>();
     let mint = 0;
@@ -390,6 +524,8 @@ export class Engine {
     const heapVotes = new Map<number, [number, number]>();
     const slotSeen = new Map<string, string[]>();
     const forwardVotes = new Map<string, Map<string, number>>();
+    const pairSeen = new Map<string, string[]>();
+    const walked = walkedFields(events.flatMap((e) => (e.k === "line" ? [this.lineOf(e.loc.f, e.loc.l) ?? ""] : [])));
     const created = new Set<number>();
     let sawLine = false;
     const linked = new Set<number>(); // nodes that have been part of the structure (a pointer in or out)
@@ -408,8 +544,9 @@ export class Engine {
     let capped = false;
     let resultText = "";
     let resultSeq: number | undefined;
-    const liveBinds: Map<string, LiveBind> = new Map();
-    const pending: Map<string, StepChange> = new Map();
+    let unsaid = ""; // a return not yet told: the first step after it says it, later ones do not
+    const liveBinds: Map<number, Map<string, LiveBind>> = new Map();
+    const pending: Map<string, PendingChange> = new Map();
 
     const grain = this.opts.grain ?? "semantic";
     const cursors = new Set(discoverCursors(events, this.stream.sources.values()));
@@ -422,6 +559,12 @@ export class Engine {
     );
     const from = this.opts.from ?? 0;
     let sawInput = false;
+    const scopes = new ScopeTracker(
+      (f, l) => this.lineOf(f, l),
+      (f) => { this.lineOf(f, 1); return this.sourceLines.get(f) ?? []; },
+    );
+    // Where the event being planned ran. A return has left the stack, so it is read from just before.
+    let ran: { at: State; fr: number | undefined } = { at: state, fr: undefined };
     // Steps before the page are planned, for what later steps build on, and then
     // let go of a whole identity checkpoint at a time.
     const drop = () => {
@@ -437,13 +580,16 @@ export class Engine {
       if (this.steps.length >= maxSteps) return false;
       if (s.label === "Input") sawInput = true;
       if (this.steps.length % this.K === 0) this.idCheckpoints.push(new Map([...ids].map(([k, v]) => [k, v.slice()])));
-      const live = this.pickString(state);
+      const live = hasString ? this.pickString(state) : undefined;
       this.stringAt.push(live || this.stringAt[this.stringAt.length - 1] || "");
-      const running = loops.current(state);
-      const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, resultText,
-        this.standing(state, running, s.label === "Done"));
-      this.steps.push({ ...s, note, i: this.steps.length, ...(running.length ? { iters: running.slice() } : {}) });
+      const looping = loops.current(state);
+      const note = finishNote(pending, state, s.op?.decision?.expression ?? this.lineOf(s.fid, s.line), s.sentence, unsaid,
+        this.standing(state, looping, s.label === "Done"));
+      const scope = s.label === "Done" ? [] : scopes.path(ran.at, ran.fr);
+      const drew = !!note?.changes.length || CHANGES.has(s.primitive);
+      this.steps.push({ ...s, note, i: this.steps.length, scope, drew, ...(looping.length ? { iters: looping.slice() } : {}) });
       anchored.add(s.seq);
+      unsaid = "";
       for (const op of s.ids) applyId(ids, op);
       drop();
       return true;
@@ -471,6 +617,15 @@ export class Engine {
       }
     };
 
+    const rowAt = new Map<number, number>(); // where a row was last found in its container
+    const building = new Map<number, number>(); // constructing frame -> the object it makes
+    const classes = new Set<number>(); // frames that are a class statement running, not a call
+    const returnsValue = returning(events);
+    // Events an operation already tells, and the containers whose other changes still need a step of their own.
+    const told = new Set([...opAt.values()].flatMap((l) => l.flatMap((o) => o.evidence)));
+    const containers = this.panels.filter((p) => p.kind !== "linked_list" && p.kind !== "tree" && p.kind !== "callstack" && p.kind !== "calltree" && p.kind !== "string");
+    let alone: EngineStep | undefined;
+
     // CR-05: reads keyed by frame:line so transfer checks do not scan every op.
     const lineStops = new Map<string, number[]>();
     for (const ev of events) {
@@ -494,18 +649,38 @@ export class Engine {
       const e = events[q];
       while (bi < events.length && events[bi].seq < e.seq) apply(before, events[bi++]);
       apply(state, e);
-      if (e.k === "frame.exit" && e.how === "return" && e.v && e.v.t !== "none") {
+      const fr = (e as { fr?: number }).fr;
+      ran = { at: e.k === "frame.exit" ? before : state, fr };
+      if (e.k === "frame.enter") {
+        const given = (e.args ?? []).filter((a) => !a.receiver);
+        // A class statement runs as a frame, but nobody called it and what it hands back is not a result.
+        if (this.classBody(e.fn.fid, e.fn.line, e.fn.name)) classes.add(e.fr!);
+        scopes.call(e.fr!, e.fn.name, !!e.fn.implicit || classes.has(e.fr!)).args = given.slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 12)}`).join(", ") + (given.length > 3 ? ", …" : "");
+      } else if (e.k === "frame.exit") {
+        const left = before.frames.find((f) => f.fr === e.fr);
+        const call = left && scopes.call(left.fr, left.name, !!left.implicit);
+        if (call && e.how === "unwind") call.unwound = true;
+        else if (call && !classes.has(e.fr!) && e.how === "return" && e.v && (e.v.t !== "none" || returnsValue.has(e.fr!))) call.result = short(state, e.v, 16);
+      } else if (e.k === "line" && fr !== undefined) {
+        scopes.step(fr, e.loc.f, e.loc.l, (name) => {
+          const v = state.frames.find((f) => f.fr === fr)?.locals[name];
+          return v && short(state, v, 16);
+        });
+      }
+      if (e.k === "frame.exit" && e.how === "return" && e.v && e.v.t !== "none" && !classes.has(e.fr!)) {
         const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "";
         if (name && !name.startsWith("<")) {
           resultText = `${name} returns ${short(state, e.v, 96)}`;
           resultSeq = e.seq;
+          unsaid = resultText;
         }
       }
+      if (e.k === "frame.exit" && e.how !== "yield" && e.fr !== undefined) liveBinds.delete(e.fr);
       absorb(liveBinds, pending, snapLive(state));
       this.track(e, state, panelOids, maxLen);
       if (hasFrames) this.noteCall(e, state);
       // obj.* events carry no location: use the line the active frame is on
-      const top = state.frames[state.frames.length - 1];
+      const top = running(state);
       const loc = e.loc ?? (top?.line !== undefined ? { f: top.fid ?? 0, l: top.line } : undefined);
       if (e.k === "line" && e.fr !== undefined) {
         const it = loops.step(e.fr, e.loc.f, e.loc.l, state);
@@ -528,7 +703,7 @@ export class Engine {
         reconcile(out);
         push({ seq: e.seq, primitive: "none", label: "Start", sentence: "Start", evidence: [], fid: loc?.f, line: loc?.l, hl: [], ids: out });
       }
-      if (deferInput && !sawLine && e.k === "frame.enter" && !sawInput) {
+      if (deferInput && !sawLine && e.k === "frame.enter" && !e.fn.implicit && !sawInput) {
         const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
         const out: IdOp[] = [];
         reconcile(out);
@@ -563,11 +738,13 @@ export class Engine {
           evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: node ? [[`n:${e.oid}`, "focus"]] : [], ids: out });
       }
       // A node put into another node's child map or list is a link being made.
-      if (e.k === "obj.mut" && childMaps.has(e.oid) && e.v && nodePanelOids.has(refOid(e.v) ?? -1)) {
-        const child = refOid(e.v)!;
+      // A native map or list is often recorded as replaced whole: the child is the one it did not hold before.
+      const linkedChild = e.k !== "obj.mut" || !childMaps.has(e.oid) ? undefined : e.v ? { at: e.path?.[0], child: refOid(e.v) } : addedChild(before, state, e.oid);
+      if (e.k === "obj.mut" && linkedChild?.child !== undefined && nodePanelOids.has(linkedChild.child)) {
+        const child = linkedChild.child;
         for (const [owner, o] of state.objects) {
           const field = nodePanelOids.has(owner) ? o.entries.find(([, v]) => refOid(v) === e.oid)?.[0] : undefined;
-          const at = e.path?.[0];
+          const at = linkedChild.at;
           if (field?.t !== "str" || at === undefined) continue;
           const key = typeof at === "number" ? String(at) : short(state, at, 6);
           push({ seq: e.seq, primitive: "link", label: "Link", sentence: `Link ${o.type.name}.${field.v}[${key}] → ${state.objects.get(child)!.type.name}`,
@@ -627,31 +804,45 @@ export class Engine {
         if (r !== undefined && nodePanelOids.has(r)) { linked.add(e.oid); linked.add(r); }
       }
       // ---- frames
-      if (hasFrames && (e.k === "frame.enter" || e.k === "frame.exit") && e.seq > firstSeq) {
+      if (e.seq > firstSeq && (e.k === "frame.enter" || (e.k === "frame.exit" && e.how !== "yield"))) {
         const depth = state.frames.length;
         if (e.k === "frame.enter") {
+          const self = refOid(e.args?.find((a) => a.receiver)?.v);
+          if (self !== undefined && this.definedAt(e.fn.fid, e.fn.line, CONSTRUCTOR)) building.set(e.fr!, self);
           const cs = this.panels.find((p) => p.kind === "callstack");
-          if (cs) cs.heat = (cs.heat ?? 0) + 1;
-          const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
-          const collapse = depth === CAP_FRAMES + 1;
-          // Highlight the call site (the caller's current line), not the callee's `def`.
-          // A top-level entry has no caller, so the function's own line still stands.
-          const caller = before.frames[before.frames.length - 1];
-          const callFid = caller ? caller.fid : (e.fn.fid ?? loc?.f);
-          const callLine = caller ? caller.line : (e.fn.line ?? loc?.l);
-          push({ seq: e.seq, primitive: collapse ? "collapse" : "frame-enter", label: collapse ? "Collapse" : "Call", sentence: `Call ${e.fn.name}(${args})${collapse ? " — older frames fold away" : ""}`,
-            evidence: [e.seq], fid: callFid, line: callLine, hl: [[`f:${e.fr}`, "frame-top"]], ids: [] });
-        } else if (e.how !== "yield") {
-          const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "frame";
-          const expand = depth === CAP_FRAMES;
-          const out = e.how === "unwind" ? leftEarly(name, e) : e.v ? `${name} returns ${short(state, e.v, 12)}` : `Return from ${name}`;
-          push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
-            evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
+          // Without a call-stack panel a call still says why the locals change. Making an object is told by
+          // its allocation, the outermost call by Start, and an input's call by its own step.
+          const shown = cs ? true : depth > 1 && !e.fn.implicit && !classes.has(e.fr!) && !building.has(e.fr!) && !this.steps.at(-1)?.evidence.includes(e.seq);
+          if (shown) {
+            if (cs) cs.heat = (cs.heat ?? 0) + 1;
+            const args = (e.args ?? []).filter((a) => !a.receiver).slice(0, 3).map((a) => `${a.name}=${short(state, a.v, 8)}`).join(", ");
+            const collapse = !!cs && depth === CAP_FRAMES + 1;
+            // Highlight the call site (the caller's current line), not the callee's `def`.
+            // A top-level entry has no caller, so the function's own line still stands.
+            const caller = running(before);
+            const callFid = caller ? caller.fid : (e.fn.fid ?? loc?.f);
+            const callLine = caller ? caller.line : (e.fn.line ?? loc?.l);
+            push({ seq: e.seq, primitive: collapse ? "collapse" : "frame-enter", label: collapse ? "Collapse" : "Call", sentence: `Call ${e.fn.name}(${args})${collapse ? " — older frames fold away" : ""}`,
+              evidence: [e.seq], fid: callFid, line: callLine, hl: hasFrames ? [[`f:${e.fr}`, "frame-top"]] : [], ids: [] });
+          }
+        } else {
+          const leaving = before.frames.find((f) => f.fr === e.fr);
+          const name = leaving?.name ?? "The function";
+          const made = building.get(e.fr!);
+          const own = before.frames.length > 1 && !classes.has(e.fr!) && (!leaving?.implicit || made !== undefined);
+          const shown = hasFrames || own || returnedIndex(e.v).length > 0 || holdsText(e.fr);
+          if (shown) {
+            const expand = hasFrames && depth === CAP_FRAMES;
+            const nothing = !e.v || e.v.t === "none";
+            const object = made === undefined ? undefined : state.objects.get(made);
+            const out = e.how === "unwind" ? leftEarly(name, e)
+              : object && nothing ? `${builtName(state, object)} is ready`
+              : nothing && (!e.v || !returnsValue.has(e.fr!)) ? `Return from ${name}`
+              : `${name} returns ${short(state, e.v, hasFrames ? 12 : 16)}`;
+            push({ seq: e.seq, primitive: expand ? "expand" : "frame-exit", label: expand ? "Expand" : "Return", sentence: out + (expand ? " — folded frames return to view" : ""),
+              evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
+          }
         }
-      } else if (e.k === "frame.exit" && e.seq > firstSeq && e.how !== "yield" && (nodePanelOids.size > 0 || returnedIndex(e.v).length > 0 || holdsText(e.fr))) {
-        const name = before.frames.find((f) => f.fr === e.fr)?.name ?? "The function";
-        const out = e.how === "unwind" ? leftEarly(name, e) : e.v ? `${name} returns ${short(state, e.v, 16)}` : `Return from ${name}`;
-        push({ seq: e.seq, primitive: "frame-exit", label: "Return", sentence: out, evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: returnedIndex(e.v), ids: [] });
       }
       // ---- semantic ops landing on this event
       for (const o of opAt.get(e.seq) ?? []) {
@@ -707,7 +898,9 @@ export class Engine {
           );
           if (matches.length === 1) {
             shift = { oid: t0.oid, from: matches[0], to: k };
-            primitive = "move"; lab = "Shift"; sent = `Slot ${k} now holds ${short(state, nv)}, matching slot ${matches[0]}`;
+            const list = listName(state, t0.oid);
+            const slot = (i: number) => (list ? `${list}[${i}]` : `slot ${i}`);
+            primitive = "move"; lab = "Shift"; sent = `${slot(k)} now holds ${short(state, nv)}, matching ${slot(matches[0])}`.replace(/^s/, "S");
           }
         }
         // a node with no pointer in or out has left the structure
@@ -729,7 +922,7 @@ export class Engine {
           if (o.op !== "read" && o.op !== "compare") spec.writes = (spec.writes ?? 0) + 1;
         }
         const role: Role = o.decision ? (o.decision.outcome ? "match" : "differ") : o.op === "compare" ? compareRole(o.why) : (OP_ROLE[o.op] ?? "focus");
-        const graphKeys = graphPanel ? new Set(adjacency(state, graphPanel.oids[0], this.graphForm, this.graphEnd).keys) : null;
+        const graphKeys = graphPanel ? new Set(this.adj(state, graphPanel.oids[0]).keys) : null;
         for (const t of o.targets) {
           const parent = this.rowParent(t.oid);
           if (parent && typeof t.path?.[0] === "number") {
@@ -779,6 +972,25 @@ export class Engine {
         const marks = this.opts.presentation === "generic" ? [] : hl;
         if (push({ seq: e.seq, primitive, shift, label: lab, sentence: sent, op: o, evidence: o.evidence, fid: o.fid ?? loc?.f, line: o.line ?? loc?.l, hl: marks, ids: out })) usedOps++;
       }
+      // ---- a drawn container, or one written inside it, changed and no operation will say so
+      if (e.k === "obj.mut" && e.seq > firstSeq && !told.has(e.seq) && this.steps.at(-1)?.seq !== e.seq && this.opts.presentation !== "generic") {
+        const change = this.containerChange(state, containers, e, rowAt);
+        if (change) {
+          const prev = this.steps.at(-1);
+          // Several changes on one stop of one line are one step.
+          if (alone && prev === alone && prev.line === loc?.l && e.seq - prev.seq <= 4) {
+            prev.seq = e.seq;
+            anchored.add(e.seq);
+            prev.evidence.push(e.seq);
+            prev.sentence += `, ${change.sentence[0].toLowerCase()}${change.sentence.slice(1)}`;
+            prev.hl.push(...change.hl);
+          } else {
+            const out: IdOp[] = [];
+            reconcile(out);
+            if (push({ seq: e.seq, primitive: change.primitive, label: change.label, sentence: change.sentence, evidence: [e.seq], fid: loc?.f, line: loc?.l, hl: change.hl, ids: out })) alone = this.steps.at(-1);
+          }
+        }
+      }
       // ---- run-wide facts for stable layout: heap root slot, slots, bar scale
       if (e.k === "obj.mut" || e.k === "obj.new") {
         const oid = (e as { oid: number }).oid;
@@ -789,12 +1001,30 @@ export class Engine {
           if (vals.length >= 3) { if (heapOk(vals, 0)) votes[0]++; if (heapOk(vals, 1)) votes[1]++; }
           heapVotes.set(oid, votes);
         }
+        if (spec?.tree) {
+          // A write names its slot. A list recorded whole (a C++ vector) shows its changes as what it holds.
+          const slot = e.k === "obj.mut" ? e.path?.[0] : undefined;
+          let top = typeof slot === "number" ? slot : -1;
+          if (top < 0) { const items = state.objects.get(oid)?.items ?? []; top = items.length - 1; while (top >= 0 && emptySlot(items[top])) top--; }
+          this.changed.set(oid, Math.max(this.changed.get(oid) ?? -1, top));
+        }
         if (spec && (spec.kind === "array" || spec.kind === "stack" || spec.kind === "queue")) {
           const items = state.objects.get(oid)?.items ?? [];
-          for (const v of items) { const n = numeric(v); if (n !== null) this.maxAbs.set(oid, Math.max(this.maxAbs.get(oid) ?? 0, Math.abs(n))); }
+          for (const v of items) {
+            const n = numeric(v);
+            if (n === null) continue;
+            this.maxAbs.set(oid, Math.max(this.maxAbs.get(oid) ?? 0, Math.abs(n)));
+            const [low, high] = this.range.get(oid) ?? [0, 0];
+            this.range.set(oid, [Math.min(low, n), Math.max(high, n)]);
+          }
         }
         if (spec && (spec.kind === "linked_list" || spec.kind === "tree")) {
           const nodes = new Set(spec.oids.filter((x) => state.objects.has(x)));
+          if (spec.kind === "linked_list") {
+            const fields = pointerSlots(state, nodes);
+            const pair = pairSeen.get(spec.id);
+            if (!pair && fields.length === 2 && mutualSlots(state, nodes, fields[0], fields[1])) pairSeen.set(spec.id, fields);
+          }
           const s = nodeSlots(state, spec.kind === "linked_list" ? liveNodes(state, nodes) : nodes);
           if (spec.kind === "linked_list" && s.length === 1) {
             // Settled states agree on the forward field; a half-rewired one offers both.
@@ -853,26 +1083,38 @@ export class Engine {
     if (this.panels.some((p) => p.kind === "array" || p.kind === "string")) {
       this.cursors = discoverCursors(events, this.stream.sources.values());
       this.targets = cursorTargets(this.stream.sources.values());
+      this.fnTargets = this.targetsByFunction(events);
       this.windows = discoverWindows(this.stream.sources.values());
       this.inclusive = inclusiveWindows(this.stream.sources.values());
     }
     for (const p of this.panels) {
       if (p.kind === "heap") { const [b0, b1] = heapVotes.get(p.oids[0]) ?? [0, 0]; p.base = b1 > b0 ? 1 : 0; }
-      if (p.kind === "array") p.bars = (maxLen.get(p.oids[0]) ?? 0) > 24 && (this.maxAbs.get(p.oids[0]) ?? 0) > 0;
+      if (p.kind === "array") p.bars = !p.tree && (maxLen.get(p.oids[0]) ?? 0) > 24 && (this.maxAbs.get(p.oids[0]) ?? 0) > 0;
       if (p.kind === "linked_list" || p.kind === "tree") p.slots = slotSeen.get(p.id) ?? [];
       const forward = [...(forwardVotes.get(p.id) ?? [])].sort((a, b) => b[1] - a[1])[0];
-      if (forward) p.slots = [forward[0]];
+      const pair = pairSeen.get(p.id);
+      if (pair) {
+        // Neither field order nor a walk backwards says which way a doubly linked list runs. The
+        // program's own walk does when it advances a cursor along one field, unless that field is
+        // named as the link back: then both links are drawn and no start is claimed.
+        const along = pair.filter((f) => walked.has(f));
+        p.twoWay = along.length !== 1 || BACK_LINK.test(along[0]);
+        // Both ways: the order the boxes are laid in claims nothing, so it only has to be stable.
+        const ahead = pair.filter((f) => !BACK_LINK.test(f));
+        const first = ahead.length === 1 ? ahead[0] : forward && pair.includes(forward[0]) ? forward[0] : pair[0];
+        p.slots = p.twoWay ? [first, ...pair.filter((f) => f !== first)] : along;
+      } else if (forward) p.slots = [forward[0]];
       p.caption = this.captionFor(p);
     }
     if (graphPanel) {
       const oid = graphPanel.oids[0];
       ({ at: this.graphEnd, assumed: this.graphEndAssumed } = endpointPosition(state, oid));
-      const adj = adjacency(state, oid, this.graphForm, this.graphEnd);
+      const adj = this.adj(state, oid);
       this.graphPositions = layoutGraphLayers(adj.keys, adj.edges);
     }
     for (const p of this.panels) {
       if (p.kind === "graph") p.extent = Math.max(1, this.graphPositions?.size ?? 1);
-      else if (p.kind === "matrix") p.extent = Math.max(1, this.matrixCells.get(p.oids[0]) ?? 1);
+      else if (p.kind === "matrix") { p.extent = Math.max(1, this.matrixCells.get(p.oids[0]) ?? 1); p.grid = this.matrixShape.get(p.oids[0]); }
       else if (p.kind === "tree" || p.kind === "linked_list") p.extent = Math.max(1, p.oids.length);
       else if (p.kind === "array") p.extent = Math.max(1, Math.min(CAP_CELLS, maxLen.get(p.oids[0]) ?? (p.oids.length || 1)));
       else p.extent = Math.max(1, maxLen.get(p.oids[0]) ?? (p.oids.length || 1));
@@ -882,7 +1124,7 @@ export class Engine {
       // takes the last slot of the budget and shows the last recorded state.
       const cut = this.steps.length >= maxSteps ? this.steps.pop()! : this.steps.at(-1)!;
       if (this.steps.at(-1) !== cut) omitted += 1;
-      this.steps.push({ ...cut, i: this.steps.length, seq: events.at(-1)?.seq ?? cut.seq, primitive: "none", label: "More", evidence: [], hl: [], ids: [], op: undefined, note: undefined,
+      this.steps.push({ ...cut, i: this.steps.length, seq: events.at(-1)?.seq ?? cut.seq, primitive: "none", label: "More", evidence: [], hl: [], ids: [], op: undefined, note: undefined, scope: [], drew: false,
         sentence: `${omitted} further steps are not drawn (step cap). This is the last recorded state; the events and inspector have the rest` });
     }
     this.steps.forEach((s, i) => { s.i = i; });
@@ -926,10 +1168,105 @@ export class Engine {
     this.panels.unshift({ id: "calltree", kind: "calltree", oids: [], title: TITLE.calltree, extent: nodes.length, heat: nodes.length });
   }
 
+  /** Whether the source line a frame starts at, past any decorators, is of this form. */
+  private definedAt(fid: number | undefined, line: number | undefined, form: RegExp): boolean {
+    if (fid === undefined || line === undefined) return false;
+    return form.test(this.headerOf(fid, line));
+  }
+
+  private headers = new Map<string, string>();
+  /**
+   * The line a frame starting at `line` is declared on, past its decorators. Looked
+   * up once, and not far: a recording's source can be any number of `@` lines.
+   */
+  private headerOf(fid: number, line: number): string {
+    const key = `${fid}:${line}`;
+    let text = this.headers.get(key);
+    if (text === undefined) {
+      // Counted, not compared with `line`: a recording's line number can be text.
+      let at = Number(line);
+      for (let past = 0; past < 64 && /^\s*@/.test(this.lineOf(fid, at) ?? ""); past++) at++;
+      this.headers.set(key, (text = this.lineOf(fid, at) ?? ""));
+    }
+    return text;
+  }
+
+  /** A class statement running: the frame is named for the class its own line declares. */
+  private classBody(fid: number | undefined, line: number | undefined, name: string): boolean {
+    if (fid === undefined || line === undefined) return false;
+    return /^\s*class\s+([A-Za-z_]\w*)/.exec(this.headerOf(fid, line))?.[1] === name;
+  }
+
+  /** A change to a drawn container, or to a list, set or map held in one, told from the recorded operation. */
+  private containerChange(state: State, panels: PanelSpec[], e: Extract<IrEvent, { k: "obj.mut" }>, rowAt: Map<number, number>): { sentence: string; label: string; primitive: Primitive; hl: [string, Role][] } | undefined {
+    for (const p of panels) {
+      const root = p.oids[0];
+      const o = root === undefined ? undefined : state.objects.get(root);
+      if (!o) continue;
+      const hl: [string, Role][] = [];
+      let at = "";
+      if (e.oid !== root) {
+        const kind = state.objects.get(e.oid)?.kind;
+        if (kind !== "list" && kind !== "set" && kind !== "dict" && kind !== "deque") continue;
+        const index = findRow(o.items, (v) => refOid(v) === e.oid, rowAt.get(e.oid));
+        const slot0 = findRow(o.entries, ([, v]) => refOid(v) === e.oid, rowAt.get(e.oid));
+        const entry = o.entries[slot0];
+        if (index >= 0 || slot0 >= 0) rowAt.set(e.oid, index >= 0 ? index : slot0);
+        if (entry) {
+          at = `[${short(state, entry[0], 12)}]`;
+          hl.push([`o:${root}:${valueKey(entry[0])}`, "write"]);
+          if (p.kind === "graph") hl.push([`gk:${valueKey(entry[0])}`, "write"]);
+        } else if (index >= 0) {
+          at = `[${index}]`;
+          hl.push([`o:${root}:${index}`, "write"]);
+          if (p.kind === "graph") hl.push([`gk:${valueKey({ t: "int", v: index })}`, "write"]);
+        } else continue;
+      }
+      const target = (listName(state, root) ?? `the ${TITLE[p.kind].toLowerCase()}`) + at;
+      const v = e.v ? short(state, e.v, 16) : undefined;
+      const key = e.path?.[0];
+      const slot = key === undefined ? "" : `[${typeof key === "number" ? key : short(state, key, 12)}]`;
+      if ((e.op === "append" || e.op === "insert") && v !== undefined) return { sentence: `Add ${v} to ${target}`, label: "Add", primitive: "insert", hl };
+      if (e.op === "set" && v !== undefined) return { sentence: `Set ${target}${slot} to ${v}`, label: "Set", primitive: "write", hl };
+      if (e.op === "pop" || e.op === "delete") return { sentence: `Remove from ${target}`, label: "Remove", primitive: "delete", hl };
+      return { sentence: `Change ${target}`, label: "Change", primitive: "write", hl };
+    }
+    return undefined;
+  }
+
+  /**
+   * What each function's own lines index, by path: two functions' `i` need not walk the same list, and
+   * `self.cells[i]` is not every object's `cells`. Keyed by definition: two classes may both have `add`.
+   */
+  private targetsByFunction(events: readonly IrEvent[]): Map<string, Map<string, Set<string>>> {
+    const lines = new Map<string, Set<string>>();
+    for (const e of events) {
+      if (e.k === "frame.enter") this.defOf.set(e.fr!, `${e.fn.fid}:${e.fn.line}:${e.fn.qualname}`);
+      else if (e.k === "line" && e.fr !== undefined) {
+        const def = this.defOf.get(e.fr);
+        if (def !== undefined) (lines.get(def) ?? lines.set(def, new Set()).get(def)!).add(this.lineOf(e.loc.f, e.loc.l) ?? "");
+      }
+    }
+    return new Map([...lines].map(([def, own]) => [def, cursorTargets([{ text: [...own].join("\n") }], true)]));
+  }
+
+  /**
+   * The names among `paths` under which the running frame indexes the list `oid`. A path that can be
+   * followed from here names one object only; one that cannot (a global, a static) goes by its last name.
+   */
+  private indexedAs(state: State, top: FrameState, paths: Iterable<string>, oid: number, bound: Set<string>): boolean {
+    for (const path of paths) {
+      const parts = path.split(/\.|->/);
+      const at = reached(state, top, parts) ?? (parts[0] in top.locals ? undefined : state.frames.map((f) => reached(state, f, parts)).find((x) => x !== undefined));
+      if (at !== undefined ? at === oid : bound.has(parts[parts.length - 1])) return true;
+    }
+    return false;
+  }
+
   /** Slide a labelled marker under the cell each cursor currently names (same id every step: it glides). */
-  private cursorMarks(state: State, ids: Map<number, string[]>, marks: Mark[]) {
+  private cursorMarks(state: State, ids: Map<number, string[]>, marks: Mark[], boxes: ReadonlyMap<string, { x: number; y: number; w: number; h: number }>) {
     if (!this.cursors.length && !this.windows.length) return;
-    const top = state.frames[state.frames.length - 1];
+    const top = running(state);
     if (!top) return;
     const taken = new Map<string, number>();
     for (const name of this.cursors) {
@@ -938,13 +1275,24 @@ export class Engine {
       const k = Number((v as { v: unknown }).v);
       if (!Number.isInteger(k) || k < 0) continue;
       for (const p of this.panels) {
-        let ax: number | undefined, ay: number | undefined;
-        const tg = this.targets.get(name);
+        let ax: number | undefined, ay: number | undefined, aboveY: number | undefined;
+        // What this function's lines index by the name; the whole program's only where it ran no lines of its own.
+        const own = this.fnTargets.get(this.defOf.get(top.fr) ?? "");
+        const tg = own ? own.get(name) : this.targets.get(name);
+        if (own && !tg) continue;
         // names the panel's sequence is bound to in any live frame (a helper's parameter is not the caller's variable)
         const bound = new Set<string>();
         const txt = p.kind === "string" ? this.pickStringVar(state)?.[1] : undefined;
-        for (const f of state.frames) for (const [n, v] of Object.entries(f.locals)) if ((p.kind === "array" && refOid(v) === p.oids[0]) || (txt !== undefined && v.t === "str" && v.v === txt)) bound.add(n);
-        if (tg && bound.size && ![...bound].some((n) => tg.has(n))) continue;
+        // A name the running frame has is that one; another frame's counts only for a name this one reads from outside.
+        for (const f of state.frames) for (const [n, v] of Object.entries(f.locals)) if (f === top || !(n in top.locals)) {
+          if ((p.kind === "array" && refOid(v) === p.oids[0]) || (txt !== undefined && v.t === "str" && v.v === txt)) bound.add(n);
+        }
+        if (tg) {
+          const shown = !own ? [...bound].some((n) => tg.has(n))
+            : p.kind === "array" ? this.indexedAs(state, top, tg, p.oids[0], bound)
+            : [...tg].some((path) => bound.has(path.split(/\.|->/).at(-1)!));
+          if (!shown) continue;
+        }
         if (p.kind === "string") {
           const c = marks.find((m) => m.id === `s:${k}`);
           if (c) {
@@ -955,14 +1303,29 @@ export class Engine {
           const o = state.objects.get(p.oids[0]);
           if (!o || k >= o.items.length || k >= CAP_CELLS * (p.bars ? 40 : 1)) continue;
           const cellId = itemIds({ state, ids, hl: new Map(), panel: p.id }, p.oids[0], o.items.length)[k];
-          const c = marks.find((m) => m.id === cellId);
-          if (c) { ax = c.x + c.w / 2; ay = c.kind === "bar" ? c.y + c.h + 26 : c.y + c.h + 32; }
+          // A slot outside a tree has no node: the cursor goes on its cell in the list underneath.
+          const c = marks.find((m) => m.id === cellId) ?? (p.tree ? marks.find((m) => m.id === `${cellId}#row`) : undefined);
+          // In a forest the links to a node's children run below it, so its name goes beside it.
+          if (c && p.links && c.kind === "circle") {
+            const slot = `${p.id}:${k}`;
+            const row = taken.get(slot) ?? 0;
+            taken.set(slot, row + 1);
+            marks.push({ id: `cur:${name}`, kind: "text", panel: p.id, w: 0, h: 0, role: "current", fs: 12, ...pointerSpot(c, name, boxes.get(p.id), marks, row) });
+            break;
+          }
+          // Bars hang below zero as well as standing on it: a cursor goes under the lowest the run ever draws.
+          const box = boxes.get(p.id);
+          const floor = box ? barBottom(box, this.range.get(p.oids[0])?.[0] ?? 0) : 0;
+          if (c) { ax = c.x + c.w / 2; ay = c.kind === "bar" ? floor + 26 : c.y + c.h + (p.tree && c.kind === "circle" ? 27 : 32); aboveY = c.kind === "bar" ? undefined : c.y - 6; }
         }
         if (ax === undefined || ay === undefined) continue;
+        // The first cursor on a cell points up at it from below. A second points down at it from above, so
+        // two never stack out of the panel; a third and later stack below the first.
         const slot = `${p.id}:${k}`;
         const q = taken.get(slot) ?? 0;
         taken.set(slot, q + 1);
-        marks.push({ id: `cur:${name}`, kind: "text", panel: p.id, x: ax, y: ay + q * 14, w: 0, h: 0, label: `▲ ${name}`, role: "current", fs: 12, anchor: "middle" });
+        const above = q === 1 && aboveY !== undefined;
+        marks.push({ id: `cur:${name}`, kind: "text", panel: p.id, x: ax, y: above ? aboveY! : ay + (q > 1 || aboveY === undefined ? q - (aboveY === undefined ? 0 : 1) : 0) * 14, w: 0, h: 0, label: `${above ? "▼" : "▲"} ${name}`, role: "current", fs: 12, anchor: "middle" });
         break;
       }
     }
@@ -1004,7 +1367,7 @@ export class Engine {
 
   /** The slots a `while lo <= hi` range has ruled out. */
   private dimOutside(state: State, ids: Map<number, string[]>, marks: Mark[], a: string, b: string, lo: number, hi: number) {
-    const frame = state.frames.at(-1);
+    const frame = running(state);
     const text = frame?.fid === undefined ? "" : (this.stream.sources.get(frame.fid)?.text ?? "");
     for (const p of this.panels) {
       if (p.kind !== "array") continue;
@@ -1027,16 +1390,30 @@ export class Engine {
     const cur = this.names.get(oid);
     if (!cur || depth < cur[0]) this.names.set(oid, [depth, name]);
   }
+  /** The object and field that hold a drawn list, for a title like `book.tree`. */
+  private fieldOf = new Map<number, [number, string]>();
+  private held(owner: number, key: Value | number | undefined, v: Value | undefined, panelOids: Set<number>) {
+    const r = refOid(v);
+    if (r !== undefined && panelOids.has(r) && typeof key === "object" && key.t === "str" && !this.fieldOf.has(r)) this.fieldOf.set(r, [owner, key.v]);
+  }
   private track(e: IrEvent, state: State, panelOids: Set<number>, maxLen: Map<number, number>) {
-    if (e.k === "var.set") { const r = refOid(e.v); const d = state.frames.findIndex((f) => f.fr === e.fr); if (r !== undefined && panelOids.has(r)) this.name(r, d < 0 ? 0 : d + 1, e.name); }
-    if (e.k === "frame.enter") for (const a of e.args ?? []) { const r = refOid(a.v); if (r !== undefined && panelOids.has(r)) this.name(r, state.frames.length, a.name); }
+    if (e.k === "var.set") { const r = refOid(e.v); const d = state.frames.findIndex((f) => f.fr === e.fr); if (r !== undefined) this.name(r, d < 0 ? 0 : d + 1, e.name); }
+    if (e.k === "frame.enter") for (const a of e.args ?? []) { const r = refOid(a.v); if (r !== undefined) this.name(r, state.frames.length, a.name); }
+    if (e.k === "obj.new" && state.objects.get(e.oid)?.kind === "object") for (const [k, v] of state.objects.get(e.oid)!.entries) this.held(e.oid, k, v, panelOids);
+    if (e.k === "obj.mut" && e.op === "attr.set") this.held(e.oid, e.path?.[0], e.v, panelOids);
     if (e.k === "obj.new" || e.k === "obj.mut") {
       const oid = (e as { oid: number }).oid;
       const o = state.objects.get(oid);
       if (o && panelOids.has(oid)) maxLen.set(oid, Math.max(maxLen.get(oid) ?? 0, o.items.length));
       if (o && this.panelOf(oid)?.kind === "matrix") {
-        let cells = 0;
-        for (const v of o.items) cells += state.objects.get(refOid(v) ?? -1)?.items.length ?? 1;
+        let cells = 0, cols = 1;
+        for (const v of o.items) {
+          const width = state.objects.get(refOid(v) ?? -1)?.items.length ?? 1;
+          cells += width;
+          cols = Math.max(cols, width);
+        }
+        const [wasRows, wasCols] = this.matrixShape.get(oid) ?? [1, 1];
+        this.matrixShape.set(oid, [Math.min(CAP_GRID, Math.max(wasRows, o.items.length)), Math.min(CAP_GRID, Math.max(wasCols, cols))]);
         this.matrixCells.set(oid, Math.max(this.matrixCells.get(oid) ?? 0, cells));
       }
       // matrix rows: remember which (matrix, row) a row list is, so a write to the row lights the right cell
@@ -1048,7 +1425,15 @@ export class Engine {
     if (p.kind === "graph" && this.graphEndAssumed) return "pairs read as (neighbour, weight)";
     // node structures: the pointer labels already name head/cur/...; a single caption would pick one arbitrarily
     if (p.kind === "callstack" || p.kind === "linked_list" || p.kind === "tree") return undefined;
-    const got = p.oids.map((o) => this.names.get(o)).filter((x): x is [number, string] => !!x).sort((a, b) => a[0] - b[0]);
+    // An outermost variable first, then a field of a named object, then a name a helper gave it.
+    const ranked = (oid: number): [number, string] | undefined => {
+      const own = this.names.get(oid), field = this.fieldOf.get(oid);
+      if (own && own[0] <= 1) return [0, own[1]];
+      const owner = field && this.names.get(field[0]);
+      if (owner) return [1, `${owner[1]}.${field![1]}`];
+      return own && [own[0], own[1]];
+    };
+    const got = p.oids.map(ranked).filter((x): x is [number, string] => !!x).sort((a, b) => a[0] - b[0]);
     if (!got.length) return undefined;
     const name = got[0][1];
     if (name.toLowerCase() === p.kind || name.toLowerCase() === p.title.toLowerCase()) return undefined;
@@ -1069,7 +1454,7 @@ export class Engine {
     if (!v || !this.panels.some((p) => p.kind === "graph")) return undefined;
     const tup = state.objects.get(refOid(v) ?? -1);
     if (tup && tup.kind === "tuple") {
-      const keys = new Set(adjacency(state, this.panels.find((p) => p.kind === "graph")!.oids[0], this.graphForm, this.graphEnd).keys);
+      const keys = new Set(this.adj(state, this.panels.find((p) => p.kind === "graph")!.oids[0]).keys);
       for (const x of tup.items) if (keys.has(valueKey(x))) return valueKey(x);
       return undefined;
     }
@@ -1079,9 +1464,9 @@ export class Engine {
   /** Longest string local in the topmost frame that has one (string panels have no object id). */
   private pickString(state: State): string | undefined { return this.pickStringVar(state)?.[1]; }
   private pickStringVar(state: State): [string, string] | undefined {
-    for (let i = state.frames.length - 1; i >= 0; i--) {
+    for (const f of nearFrames(state)) {
       let best: [string, string] | undefined;
-      for (const [k, v] of Object.entries(state.frames[i].locals)) {
+      for (const [k, v] of boundNames(f)) {
         if (v.t === "str" && v.v.length >= 1 && (!best || v.v.length > best[1].length)) best = [k, v.v];
       }
       if (best) return best;
@@ -1121,11 +1506,43 @@ export class Engine {
   }
   private flagSet?: Set<string>;
 
-  private layoutBoxes(live: PanelSpec[]): Map<string, Box> {
+  /** The first event at which each object held anything: a structure made empty and not yet used has nothing to show. */
+  private get filledAt(): Map<number, number> {
+    if (this.filled) return this.filled;
+    const at = new Map<number, number>();
+    const first = (oid: number, seq: number) => { if (!at.has(oid)) at.set(oid, seq); };
+    for (const e of this.stream.events) {
+      if (e.k === "obj.new") { if ((e.snap.items?.length ?? 0) + (e.snap.entries?.length ?? 0) > 0 || (e.snap.attrs && Object.keys(e.snap.attrs).length > 0)) first(e.oid, e.seq); }
+      else if (e.k === "obj.mut") {
+        if (e.op === "pop" || e.op === "delete" || e.op === "clear") continue;
+        if (e.op === "replace" && e.snap && (e.snap.items?.length ?? 0) + (e.snap.entries?.length ?? 0) === 0) continue;
+        first(e.oid, e.seq);
+      }
+    }
+    return this.filled = at;
+  }
+  private filled?: Map<number, number>;
+
+  /** Panels whose structures are empty now and have never held anything: placed after the ones that show something. */
+  private idlePanels(live: PanelSpec[], state: State): Set<string> {
+    const idle = new Set<string>();
+    for (const p of live) {
+      if (!p.oids.length || !BAND_KINDS.has(p.kind)) continue;
+      const empty = p.oids.every((id) => {
+        const o = state.objects.get(id);
+        return !!o && !o.trunc && o.items.length === 0 && o.entries.length === 0 && (this.filledAt.get(id) ?? Infinity) > state.seq;
+      });
+      if (empty) idle.add(p.id);
+    }
+    return idle;
+  }
+
+  private layoutBoxes(live: PanelSpec[], idle: Set<string> = new Set()): Map<string, Box> {
     return packStage(live.map((p) => ({
+      idle: idle.has(p.id),
       flags: this.flagPanels.has(p.id) && (p.writes ?? 0) > 0,
       // A list drawn as the forest its entries make needs the room of a two-dimensional structure.
-      id: p.id, kind: p.links ? "heap" : p.kind, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0, writes: p.writes ?? 0,
+      id: p.id, kind: p.links || p.tree ? "heap" : p.kind, grid: p.grid, extent: Math.max(1, p.extent ?? 1), heat: p.heat ?? 0, writes: p.writes ?? 0,
     })), this.pinned, this.width, this.height);
   }
 
@@ -1148,8 +1565,8 @@ export class Engine {
    * totals, and elements a loop keeps testing against (`a[k - 1]`, an index the
    * loop item does not take part in). The last step repeats the final totals.
    */
-  private standing(state: State, running: Iteration[], done: boolean): StepRead[] {
-    const frame = state.frames.at(-1);
+  private standing(state: State, loops: Iteration[], done: boolean): StepRead[] {
+    const frame = running(state);
     const out: StepRead[] = [];
     if (done && this.printed === null) {
       const text = this.stream.events.map((ev) => (ev.k === "x-io" && ev.stream === "stdout" ? String(ev.text ?? "") : "")).join("").trimEnd();
@@ -1164,7 +1581,7 @@ export class Engine {
       const value = now ?? (done ? this.totals.get(name) : undefined);
       if (value !== undefined) out.push({ name, value });
     }
-    for (const it of done ? [] : running) {
+    for (const it of done ? [] : loops) {
       for (let l = it.head + 1; frame && l <= it.end; l++) {
         for (const [expr, index] of code(this.lineOf(frame.fid, l) ?? "").matchAll(/\b[A-Za-z_]\w*\[([^[\]]+)\]/g)) {
           if (new RegExp(`(?<![\\w.])${it.item}(?!\\w)`).test(index) || out.some((r) => r.name === expr)) continue;
@@ -1347,7 +1764,7 @@ export class Engine {
     const exiting = e.k === "frame.exit" ? before.frames.find((f) => f.fr === e.fr)?.locals : undefined;
     const leavingAt = e.k === "frame.exit"
       ? (() => {
-          const f = before.frames.find((x) => x.fr === e.fr) ?? before.frames[before.frames.length - 1];
+          const f = before.frames.find((x) => x.fr === e.fr) ?? running(before);
           return f && f.fid !== undefined && f.line !== undefined ? { f: f.fid, l: f.line } : undefined;
         })()
       : undefined;
@@ -1409,13 +1826,13 @@ export class Engine {
 
   /** Local / attribute name for an oid (generic captions only). */
   private genericNameOf(state: State, fr: number | undefined, oid: number): string | undefined {
-    const frames = fr ? state.frames.filter((f) => f.fr === fr) : state.frames.slice().reverse();
-    const order = frames.concat(state.frames.slice().reverse());
+    const own = fr ? frameOf(state, fr) : undefined;
+    const order = own ? [own, ...nearFrames(state)] : nearFrames(state);
     for (const f of order) {
-      for (const [k, v] of Object.entries(f.locals)) if (v.t === "ref" && v.oid === oid) return k;
+      for (const [k, v] of boundNames(f)) if (v.t === "ref" && v.oid === oid) return k;
     }
     for (const f of order) {
-      for (const [k, v] of Object.entries(f.locals)) {
+      for (const [k, v] of boundNames(f)) {
         if (v.t !== "ref") continue;
         const o = state.objects.get(v.oid);
         if (!o || (o.kind !== "object" && o.kind !== "dict")) continue;
@@ -1552,7 +1969,7 @@ export class Engine {
     if (!this.sourceLines.has(fid)) {
       const text = this.stream.sources.get(fid)?.text;
       if (!text) return undefined;
-      this.sourceLines.set(fid, text.split(/\r\n?|\n/));
+      this.sourceLines.set(fid, analysisLines(text));
     }
     return this.sourceLines.get(fid)?.[line - 1];
   }
@@ -1580,7 +1997,7 @@ export class Engine {
       if (e.k !== "frame.exit" || e.how !== "return" || !e.v || e.v.t === "none") continue;
       const fn = names.get(e.fr);
       const label = fn?.name;
-      if (!fn || !label || label.startsWith("<")) continue;
+      if (!fn || !label || label.startsWith("<") || this.classBody(fn.fid, fn.line, label)) continue;
       const loc = at.get(e.fr);
       // Freeze the value at return. The caller can mutate the same object later.
       hit = { text: resultText, fr: e.fr, fid: loc?.f ?? fn.fid, line: loc?.l ?? fn.line };
@@ -1695,6 +2112,7 @@ export class Engine {
 
   private draw(step: EngineStep, k: number, raw = false): Scene {
     const state = this.replay.seek(step.seq);
+    state.plain = this.plain;
     const ids = k < 0 ? new Map<number, string[]>() : this.idsAt(k);
     const hl = new Map(step.hl);
     for (const [cell, seq] of this.cellWritten) if (seq <= step.seq && !hl.has(cell)) hl.set(cell, "visited");
@@ -1711,8 +2129,20 @@ export class Engine {
     // Per-call locals that have returned are retired, but never the last structure drawn:
     // a helper called once per test case keeps what its latest call built.
     const kept = present.filter((p) => !this.gone(p.oids, state));
-    const live = kept.some((p) => p.kind !== "callstack" && p.kind !== "calltree") ? kept : present;
-    const boxes = this.layoutBoxes(live);
+    const inScope = kept.some((p) => p.kind !== "callstack" && p.kind !== "calltree") ? kept : present;
+    // Once every call has returned, earlier copies of one structure say nothing more: each name is
+    // drawn once, the last of them, and whatever is pinned.
+    const name = (p: PanelSpec) => `${p.title} ${p.caption ?? ""}`;
+    const last = new Map(inScope.map((p) => [name(p), p]));
+    const copies = new Map<string, number>();
+    for (const p of inScope) copies.set(name(p), (copies.get(name(p)) ?? 0) + 1);
+    const live = state.frames.length ? inScope : inScope.filter((p) => last.get(name(p)) === p || this.pinned.includes(p.id));
+    const boxes = new Map(this.layoutBoxes(live, this.idlePanels(live, state)));
+    // Once every call has returned, the stack needs room for that one word and no more.
+    if (!state.frames.length) for (const p of live) {
+      const box = p.kind === "callstack" ? boxes.get(p.id) : undefined;
+      if (box) boxes.set(p.id, { ...box, h: Math.min(box.h, EMPTY_STACK_H) });
+    }
     for (const p of this.panels) {
       const oid = p.oids[0];
       // A list becomes a heap at the first heap call, including while the panel is hidden or only a chip.
@@ -1723,20 +2153,24 @@ export class Engine {
         panels.push({ id: p.id, kind: drawnKind, title: drawnKind === "array" && p.kind === "heap" ? "List" : p.title, x: 0, y: 0, w: 0, h: 0, hidden: true });
         continue;
       }
-      const caption = raw ? Object.entries(state.frames.at(-1)?.locals ?? {}).find(([, v]) => refOid(v) === p.oids[0] && v.t === "ref")?.[0] : p.caption;
-      const title = caption ? `${p.title} · ${caption}` : p.title;
+      const caption = raw ? Object.entries(running(state)?.locals ?? {}).find(([, v]) => refOid(v) === p.oids[0] && v.t === "ref")?.[0] : p.caption;
+      // Where one stands for several of its name, it says so: they may not be copies of one another.
+      const several = state.frames.length || last.get(name(p)) !== p ? 1 : copies.get(name(p)) ?? 1; // a pinned earlier one says nothing
+      const title = `${caption ? `${p.title} · ${caption}` : p.title}${several > 1 ? ` · latest of ${several}` : ""}`;
       const drawnTitle = drawnKind === "array" && p.kind === "heap" ? "List" : title;
-      if (box.h <= 40) {
+      if (box.h <= CHIP_H) {
         const o = oid !== undefined ? state.objects.get(oid) : undefined;
         const n = o ? (p.kind === "map" ? o.entries.length : o.items.length) : 0;
-        marks.push({ id: `chip:${p.id}`, kind: "rect", panel: p.id, x: box.x, y: box.y, w: box.w, h: box.h, label: `${drawnTitle} · ${n}`, role: "muted", fs: 13, anchor: "start" });
+        marks.push({ id: `chip:${p.id}`, kind: "rect", panel: p.id, x: box.x, y: box.y, w: box.w, h: box.h, label: chipLabel(drawnTitle, n, box.w), role: "muted", fs: 13, anchor: "start" });
         panels.push({ id: p.id, kind: drawnKind, title: drawnTitle, ...box });
         continue;
       }
       const ctx: Ctx = { state, ids, hl, panel: p.id };
       let note: string | undefined;
       switch (p.kind) {
-        case "array": marks.push(...(p.links ? layoutForest(ctx, oid, box) : p.bars ? layoutBars(ctx, oid, box, this.maxAbs.get(oid) ?? 1) : layoutRow(ctx, oid, box))); break;
+        case "array": marks.push(...(p.tree ? layoutIndexTree(ctx, oid, box, p.tree, step.seq, this.changed.get(oid)) : p.links ? layoutForest(ctx, oid, box) : p.bars ? layoutBars(ctx, oid, box, ...(this.range.get(oid) ?? [0, 1])) : layoutRow(ctx, oid, box)));
+          if (p.links && !p.tree) note = "circles: the list below, drawn as links";
+          break;
         case "queue": marks.push(...layoutRow(ctx, oid, box, { ends: ["front", "back"] })); break;
         case "stack": marks.push(...layoutStack(ctx, oid, box, this.frontStacks.has(oid))); break;
         case "heap": {
@@ -1745,24 +2179,54 @@ export class Engine {
           break;
         }
         case "matrix": marks.push(...layoutMatrix(ctx, oid, box)); break;
-        case "linked_list": marks.push(...layoutList(ctx, p.oids, box, p.slots ?? [])); break;
+        case "linked_list": marks.push(...layoutList(ctx, p.oids, box, p.slots ?? [], p.twoWay)); break;
         case "tree": marks.push(...layoutTree(ctx, p.oids, box, p.slots ?? [])); break;
         case "graph": {
           // Keep a stable coordinate system but only draw edges that exist at this seq.
-          const adj = adjacency(state, oid, this.graphForm, this.graphEnd);
-          const pos = this.graphPositions && adj.keys.every((key) => this.graphPositions!.has(key))
-            ? this.graphPositions : layoutGraphLayers(adj.keys, adj.edges);
-          // Arrows run the way the data is written: row to neighbour, first field to second.
-          const graph = { ...adj, oid, pos, directed: true };
-          const { roles, order } = this.graphRoles(state, step, graph);
-          marks.push(...layoutGraph(ctx, oid, graph, roles, box, order));
+          const adj = this.adj(state, oid);
+          // The list can exist before any row of it does: a blank box would not say why.
+          if (!adj.keys.length) { marks.push({ id: `empty:${p.id}`, kind: "text", panel: p.id, x: box.x + box.w / 2, y: box.y + box.h / 2, w: 0, h: 0, label: "empty", role: "muted", fs: 13, anchor: "middle" }); break; }
+          // Whether there are arrows is the graph model's call, the same one the API reports.
+          const model = interpretGraph(adj, this.graphForm, this.finalGraph(oid));
+          // A panel holds as many vertices as stay readable; a bigger graph is the neighbourhood of what the
+          // algorithm is working on, and says so.
+          const capacity = Math.max(6, Math.min(50, Math.floor((box.w * box.h) / 4200)));
+          let shown = adj;
+          let all = this.graphRoles(state, step, { ...adj, oid, pos: new Map(), directed: model.directed });
+          if (adj.keys.length > capacity) {
+            const near = new Map<string, Set<string>>(adj.keys.map((k) => [k, new Set<string>()]));
+            for (const [a, b] of adj.edges) { near.get(a)?.add(b); near.get(b)?.add(a); }
+            const seeds = adj.keys.filter((k) => isActiveRole(all.roles.get(k) ?? "idle"));
+            const picked = new Set<string>();
+            for (let frontier = seeds.length ? seeds : [adj.keys[0]]; frontier.length && picked.size < capacity;) {
+              const next: string[] = [];
+              for (const k of frontier) {
+                if (picked.size >= capacity) break;
+                if (picked.has(k)) continue;
+                picked.add(k);
+                for (const m of near.get(k) ?? []) if (!picked.has(m)) next.push(m);
+              }
+              frontier = next;
+            }
+            const keys = adj.keys.filter((k) => picked.has(k));
+            shown = { ...adj, keys, edges: adj.edges.filter(([a, b]) => picked.has(a) && picked.has(b)) };
+            note = `${keys.length} of ${adj.keys.length} vertices, around the active one`;
+          } else if (model.uncertain.length) note = model.uncertain[0];
+          const pos = shown === adj && this.graphPositions && adj.keys.every((key) => this.graphPositions!.has(key))
+            ? this.graphPositions : layoutGraphLayers(shown.keys, shown.edges);
+          const graph = { ...shown, oid, pos, directed: model.directed };
+          if (shown !== adj) all = this.graphRoles(state, step, graph);
+          marks.push(...layoutGraph(ctx, oid, graph, all.roles, box, all.order));
           break;
         }
         case "callstack": marks.push(...layoutCallStack(ctx, box)); break;
         case "calltree": if (this.tree) marks.push(...layoutCallTree(ctx, this.tree.nodes, this.tree.leaves, this.tree.depth, step.seq, box)); break;
         case "string": {
-          marks.push(...layoutString(ctx, text, box, this.stringFocus(hl)));
-          if (text.length > CAP_CELLS) note = `${text.length} characters, first ${CAP_CELLS} drawn`;
+          const cells = layoutString(ctx, text, box, this.stringFocus(hl));
+          marks.push(...cells);
+          // The row is a window that moves with the active character: say which characters are in it.
+          const drawn = cells.flatMap((m) => (m.kind === "rect" && m.id.startsWith("s:") ? [Number(m.id.slice(2))] : []));
+          if (drawn.length && drawn.length < text.length) note = `${text.length} characters, ${drawn[0] ? `${drawn[0] + 1}–${drawn[drawn.length - 1] + 1}` : `first ${drawn.length}`} drawn`;
           break;
         }
         case "set": marks.push(...layoutSet(ctx, oid, box)); break;
@@ -1770,12 +2234,32 @@ export class Engine {
       }
       const obj = oid !== undefined ? state.objects.get(oid) : undefined;
       const len = p.kind === "map" ? obj?.entries.length : obj?.items.length;
-      if (p.kind !== "callstack" && p.kind !== "calltree" && p.kind !== "graph" && p.kind !== "string" && len !== undefined && len > CAP_CELLS && !p.bars) note = `${len} items, first ${CAP_CELLS} drawn`;
+      if (p.kind !== "callstack" && p.kind !== "calltree" && p.kind !== "graph" && p.kind !== "string" && len !== undefined && !p.bars) {
+        // One pass, no copies: a scrub draws this at every step.
+        // A list drawn as a tree shows its items in the row under the nodes, which are circles.
+        let cells = 0, rows = 0, clipped = false;
+        for (const m of marks) {
+          if (m.panel !== p.id) continue;
+          if (m.kind === "rect") { if (m.id.includes("#row")) rows++; else cells++; }
+          else if (m.id.startsWith("more:") || m.id.startsWith("before:")) clipped = true;
+        }
+        const inView = cells || rows;
+        if (len > CAP_CELLS) note = `${len} items, ${Math.min(inView, CAP_CELLS)} in view; only the first ${CAP_CELLS} are windowed`;
+        else if ((p.kind === "array" || p.kind === "queue") && inView < len && clipped) note = `${len} items, ${inView} in view around the active one`;
+      }
       panels.push({ id: p.id, kind: drawnKind, title: drawnTitle, ...box, note });
     }
-    this.pointers(state, marks);
-    this.cursorMarks(state, ids, marks);
-    this.iterationMarks(step, state, ids, marks);
+    this.pointers(state, marks, panels);
+    this.cursorMarks(state, ids, marks, boxes);
+    this.iterationMarks(step, state, ids, marks, boxes);
+    // A label anchored below or beside its structure stays inside the panel that owns it.
+    const stay = new Map(panels.map((q) => [q.id, q]));
+    for (const m of marks) {
+      const q = m.kind === "text" ? stay.get(m.panel) : undefined;
+      if (!q) continue;
+      m.y = Math.min(m.y, q.y + q.h - 4);
+      m.x = Math.max(q.x + 4, Math.min(m.x, q.x + q.w - 4));
+    }
     const scene: Scene = { step: step.i, primitive: step.primitive, width: this.width, height: this.height, panels, marks, available: live.map((p) => p.id) };
     if (step.shift) {
       const { oid, from, to } = step.shift;
@@ -1786,12 +2270,17 @@ export class Engine {
   }
 
   /** The loop variable, under the item its loop is on, for the whole iteration. */
-  private iterationMarks(step: EngineStep, state: State, ids: Map<number, string[]>, marks: Mark[]) {
+  private iterationMarks(step: EngineStep, state: State, ids: Map<number, string[]>, marks: Mark[], boxes: ReadonlyMap<string, Box>) {
     for (const it of step.iters ?? []) {
       const length = state.objects.get(it.oid)?.items.length ?? 0;
       const id = itemIds({ state, ids, hl: new Map(), panel: "" }, it.oid, length)[it.k];
       const cell = marks.find((m) => m.id === id);
       if (!cell) continue;
+      if (cell.kind === "circle" && this.panels.some((p) => p.id === cell.panel && p.links)) {
+        marks.push({ id: `iter:${it.item}`, kind: "text", panel: cell.panel, w: 0, h: 0, role: "current", fs: 12, ...pointerSpot(cell, it.item, boxes.get(cell.panel), marks) });
+        if (cell.role === "idle") cell.role = "current";
+        continue;
+      }
       const taken = marks.filter((m) => m.role === "current" && m.kind === "text" && Math.abs(m.x - (cell.x + cell.w / 2)) < 1).length;
       marks.push({ id: `iter:${it.item}`, kind: "text", panel: cell.panel, x: cell.x + cell.w / 2, y: cell.y + cell.h + 34 + taken * 14, w: 0, h: 0, label: `↑ ${it.item}`, role: "current", fs: 12, anchor: "middle" });
       if (cell.role === "idle") cell.role = "current";
@@ -1799,8 +2288,8 @@ export class Engine {
   }
 
   /** Local variables (top frame) that point at drawn nodes: small labels under the node. */
-  private pointers(state: State, marks: Mark[]) {
-    const top = state.frames[state.frames.length - 1];
+  private pointers(state: State, marks: Mark[], panels: Scene["panels"]) {
+    const top = running(state);
     if (!top) return;
     const byNode = new Map<number, string[]>();
     for (const [name, v] of Object.entries(top.locals)) {
@@ -1813,9 +2302,13 @@ export class Engine {
       const m = marks.find((x) => x.id === `n:${oid}`)!;
       // Under a rectangular node (a list cell); beside a round one, where the links to its children run below it.
       const round = m.kind === "circle";
-      names.sort().forEach((name, q) => marks.push(round
-        ? { id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w + 3, y: m.y + m.h / 2 - 2 + q * 14, w: 0, h: 0, label: `◂ ${name}`, role: "current", fs: 12, anchor: "start" }
-        : { id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w / 2, y: m.y + m.h + 16 + q * 14, w: 0, h: 0, label: `↑ ${name}`, role: "current", fs: 12, anchor: "middle" }));
+      // Beside a round node on its right, or on its left where the right would run out of the panel.
+      const panel = panels.find((p) => p.id === m.panel);
+      names.sort().forEach((name, q) => {
+        marks.push(round
+          ? { id: `ptr:${name}`, kind: "text", panel: m.panel, w: 0, h: 0, role: "current", fs: 12, ...pointerSpot(m, name, panel, marks, q) }
+          : { id: `ptr:${name}`, kind: "text", panel: m.panel, x: m.x + m.w / 2, y: m.y + m.h + 16 + q * 14, w: 0, h: 0, label: `↑ ${name}`, role: "current", fs: 12, anchor: "middle" });
+      });
     }
   }
 
@@ -1826,9 +2319,130 @@ export class Engine {
     const first = new Map<number, { items: Value[]; entries: [Value, Value][] }>();
     const other = new Set<number>(), nested = new Set<number>(), rewritten = new Set<number>();
     const flag = (v: Value) => v.t === "bool" || (v.t === "int" && "v" in v && (v.v === 0 || v.v === 1));
+    // When the program first wrote each key, and first made it truthy: a flag counts as a mark
+    // only if it was raised after the graph was built, never while the graph was being filled in.
+    const wrote = new Map<number, Map<string, number>>(), raised = new Map<number, Map<string, number>>();
+    const first1 = (m: Map<number, Map<string, number>>, oid: number, key: string, at: number) => {
+      let per = m.get(oid);
+      if (!per) m.set(oid, per = new Map());
+      if (!per.has(key)) per.set(key, at);
+    };
+    // Who did what, for the walk: the vertices a frame took (received as an argument, or removed from a
+    // work list) and every write that could mark one, with the frame that made it.
+    const taken = new Map<number, { at: number; key: string }[]>();
+    const marks = new Map<number, Map<string, { at: number; fr: number; raised: boolean; added?: boolean }[]>>();
+    const recent: { oid: number; key: string; at: number; fr: number }[] = [];
+    const lately: { key: string; at: number; fr: number }[] = []; // vertices just put on a work list or called with
+    // The vertices a value names: itself, or the numbers and names a record (a queued pair) holds.
+    const held = new Map<number, Value[]>();
+    const vertices = (v: Value | undefined): Value[] => {
+      if (!v) return [];
+      // A pair shown as text, "3, 1" (a C++ std::pair), is the numbers it holds.
+      if (v.t === "str" && /^-?\d+(\s*,\s*-?\d+){1,2}$/.test(v.v.trim())) return v.v.split(",").map((n) => ({ t: "int", v: Number(n) }) as Value);
+      if (v.t === "int" || v.t === "str") return [v];
+      // A queued record (a vertex and its distance), not a table: only a few fields.
+      const inner = v.t === "ref" ? held.get(v.oid) : undefined;
+      return inner && inner.length <= 3 ? inner.filter((x) => x.t === "int" || x.t === "str") : [];
+    };
+    // A call's arguments name the vertex it walks only where the function calls itself: any other function
+    // is handed numbers (a start, a size) that say nothing about what it has taken.
+    const recursive = new Set<string>();
+    {
+      const names: string[] = [], by = new Map<number, string>();
+      for (const e of this.stream.events) {
+        if (e.k === "frame.enter") { const at = `${e.fn.fid}:${e.fn.line}:${e.fn.qualname}`; if (names.includes(at)) recursive.add(at); names.push(at); by.set(e.fr, at); }
+        else if (e.k === "frame.exit") { const at = names.lastIndexOf(by.get(e.fr) ?? ""); if (at >= 0) names.splice(at, 1); }
+      }
+    }
+    const takeBy = (fr: number, v: Value | undefined, at: number) => {
+      for (const x of vertices(v)) {
+        const list = taken.get(fr) ?? [];
+        list.push({ at, key: valueKey(x) });
+        taken.set(fr, list);
+      }
+    };
+    // A vertex added to a work list, or called with, soon after a flag was set for it, was marked as it was queued.
+    const queued = (fr: number | undefined, v: Value | undefined, at: number) => {
+      if (fr === undefined) return;
+      for (const x of vertices(v)) {
+        const key = valueKey(x);
+        for (const r of recent) if (r.fr === fr && r.key === key && at - r.at <= 16) { const m = marks.get(r.oid)?.get(r.key)?.find((w) => w.at === r.at); if (m) m.added = true; }
+        lately.push({ key, at, fr });
+        if (lately.length > 64) lately.shift();
+      }
+    };
+    let atFr: number | undefined;
+    const write = (oid: number, key: string, v: Value | undefined, at: number) => {
+      first1(wrote, oid, key, at);
+      if (v && truthy(v)) first1(raised, oid, key, at);
+      if (atFr === undefined) return;
+      let per = marks.get(oid);
+      if (!per) marks.set(oid, per = new Map());
+      const list = per.get(key) ?? [];
+      const raisedNow = !!v && truthy(v);
+      // The start vertex is often queued first and flagged on the next line.
+      list.push({ at, fr: atFr, raised: raisedNow, added: raisedNow && lately.some((q) => q.fr === atFr && q.key === key && at - q.at <= 16) });
+      per.set(key, list);
+      recent.push({ oid, key, at, fr: atFr });
+      if (recent.length > 64) recent.shift();
+    };
+    // Each list as the program left it so far, to see which element a whole-list replacement removed.
+    const sameItems = (a: Value[], b: Value[]) => a.length === b.length && a.every((x, i) => valueKey(x) === valueKey(b[i]));
+    const open: number[] = [];
     for (const e of this.stream.events) {
+      // An object made without a frame was made by the innermost call still running.
+      atFr = e.k === "obj.mut" || e.k === "obj.new" ? (e as { fr?: number }).fr ?? open.at(-1) : undefined;
+      if (e.k === "frame.exit") { const at = open.lastIndexOf(e.fr); if (at >= 0) open.splice(at, 1); }
+      if (e.k === "frame.enter") {
+        open.push(e.fr);
+        if (recursive.has(`${e.fn.fid}:${e.fn.line}:${e.fn.qualname}`)) for (const arg of e.args ?? []) if (arg.v.t === "int" || arg.v.t === "str") takeBy(e.fr, arg.v, e.seq);
+      }
+      if (e.k === "obj.new" && e.snap.kind !== "dict") held.set(e.oid, [...(e.snap.items ?? [])]);
+      else if (e.k === "obj.mut" && !(e.snap?.kind === "dict")) {
+        const before = held.get(e.oid);
+        if (e.op === "replace" && e.snap) {
+          const now = e.snap.items ?? [];
+          if (before && now.length < before.length) {
+            if (sameItems(now, before.slice(1))) takeBy(e.fr ?? -1, before[0], e.seq);
+            else if (sameItems(now, before.slice(0, -1))) takeBy(e.fr ?? -1, before.at(-1), e.seq);
+          } else if (before && now.length > before.length && !nested.has(e.oid)) queued(e.fr, now.at(-1), e.seq);
+          held.set(e.oid, [...now]);
+        } else if ((e.op === "pop" || e.op === "delete") && before) {
+          const i = typeof e.path?.[0] === "number" ? e.path[0] : before.length - 1;
+          takeBy(e.fr ?? -1, e.old ?? before[i < 0 ? before.length + i : i], e.seq);
+          before.splice(i < 0 ? Math.max(0, before.length + i) : i, 1);
+        } else if ((e.op === "append" || e.op === "insert") && before) { if (e.v && !nested.has(e.oid)) queued(e.fr, e.v, e.seq); before.push(...(e.v ? [e.v] : [])); }
+        else if (e.op === "set" && before && typeof e.path?.[0] === "number" && e.v) before[e.path[0]] = e.v;
+      }
+      if (e.k === "obj.mut") {
+        const k0 = e.path?.[0];
+        if (e.op === "set" && k0 !== undefined) write(e.oid, typeof k0 === "number" ? valueKey({ t: "int", v: k0 } as Value) : valueKey(k0), e.v, e.seq);
+        else if ((e.op === "insert" || e.op === "append") && e.v) write(e.oid, valueKey(e.v), { t: "bool", v: true } as Value, e.seq);
+        else if (e.op === "replace" && e.snap) {
+          const was = first.get(e.oid);
+          // Looked up through maps: a long set or dict is replaced whole, and is not searched item by item.
+          const members = new Set(e.snap.kind === "set" || e.snap.kind === "frozenset" ? (was?.items ?? []).map(valueKey) : []);
+          const held0 = new Map<string, Value>();
+          for (const [bk, bv] of was?.entries ?? []) if (!held0.has(valueKey(bk))) held0.set(valueKey(bk), bv);
+          (e.snap.items ?? []).forEach((v, i) => {
+            const kind = e.snap!.kind;
+            const key = kind === "set" || kind === "frozenset" ? valueKey(v) : valueKey({ t: "int", v: i } as Value);
+            const before = was?.items[i];
+            if (kind === "set" || kind === "frozenset" ? !members.has(key) : !(before && truthy(before)) ) write(e.oid, key, kind === "set" || kind === "frozenset" ? ({ t: "bool", v: true } as Value) : v, e.seq);
+          });
+          for (const [k, v] of e.snap.entries ?? []) {
+            const before = held0.get(valueKey(k));
+            if (!(before && truthy(before))) write(e.oid, valueKey(k), v, e.seq);
+          }
+        }
+      }
       if (e.k === "obj.new") {
         const items = e.snap.items ?? [], entries = e.snap.entries ?? [];
+        // A work list born holding the start vertex ("queue = [start]", "deque([(start, 0)])"): that vertex was queued as it was marked.
+        if (e.snap.kind === "list" && !nested.has(e.oid) && items.length <= 2) for (const v of items) queued(atFr, v, e.seq);
+        // Born with members (a seen-set seeded with the start vertex): written when it was made.
+        if (e.snap.kind === "set" || e.snap.kind === "frozenset") for (const v of items) write(e.oid, valueKey(v), { t: "bool", v: true } as Value, e.seq);
+        for (const [k, v] of entries) write(e.oid, valueKey(k), v, e.seq);
         first.set(e.oid, { items, entries });
         if (!items.every(flag) || !entries.every(([, v]) => flag(v))) other.add(e.oid);
         if (e.snap.kind === "list" || e.snap.kind === "tuple") for (const v of items) { const r = refOid(v); if (r !== undefined) nested.add(r); }
@@ -1840,9 +2454,9 @@ export class Engine {
         if (r !== undefined) nested.add(r);
       }
     }
-    return this.history = { first, other, nested, rewritten };
+    return this.history = { first, other, nested, rewritten, wrote, raised, taken, marks };
   }
-  private history?: { first: Map<number, { items: Value[]; entries: [Value, Value][] }>; other: Set<number>; nested: Set<number>; rewritten: Set<number> };
+  private history?: { first: Map<number, { items: Value[]; entries: [Value, Value][] }>; other: Set<number>; nested: Set<number>; rewritten: Set<number>; wrote: Map<number, Map<string, number>>; raised: Map<number, Map<string, number>>; taken: Map<number, { at: number; key: string }[]>; marks: Map<number, Map<string, { at: number; fr: number; raised: boolean; added?: boolean }[]>> };
 
   /** lists the program added to while it ran */
   private get grown(): Set<number> {
@@ -1872,6 +2486,35 @@ export class Engine {
     // a set, raised a flag, or entered the key in a map it writes once per key
     // (parents, final distances). What an input already held says nothing.
     const facts = this.containerHistory;
+    // The adjacency is still being written until its last growth up to this step; a key
+    // marked before then belongs to the building (a data array indexed by vertex), not a walk.
+    const { firstGrow, grows } = this.touched;
+    const lastGrow = (oid: number | undefined) => {
+      const list = oid === undefined ? undefined : grows.get(oid);
+      if (!list) return -1;
+      let lo = 0, hi = list.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (list[mid] <= state.seq) lo = mid + 1; else hi = mid; }
+      return lo ? list[lo - 1] : -1;
+    };
+    const graphObj = state.objects.get(g.oid);
+    const rowOids = new Set([...(graphObj?.items ?? []), ...(graphObj?.entries.map(([, v]) => v) ?? [])].map(refOid));
+    // The whole run's last growth, not this step's: a flag raised while rows are still being
+    // appended is part of the building even though more rows are yet to come.
+    const lastEver = (oid: number | undefined) => (oid === undefined ? -1 : grows.get(oid)?.at(-1) ?? -1);
+    const builtAt = Math.max(lastEver(g.oid), ...[...rowOids].map(lastEver));
+    // A mark is the walk's own when a frame that had taken a vertex (been called with it, or removed it from a
+    // work list) wrote it or a neighbour of it, or when it was queued as it was marked. Where in the run it
+    // happened says nothing: a table of data written after the graph was built, or while it was being built,
+    // is not a walk unless a vertex was being taken.
+    const near = new Map<string, Set<string>>();
+    for (const [a, b] of g.edges) {
+      (near.get(a) ?? near.set(a, new Set()).get(a)!).add(b);
+      (near.get(b) ?? near.set(b, new Set()).get(b)!).add(a);
+    }
+    const caused = (oid: number, key: string, flagsOnly: boolean): boolean =>
+      (facts.marks.get(oid)?.get(key) ?? []).some((w) => (!flagsOnly || w.raised) && w.at <= state.seq && (w.added
+        || (facts.taken.get(w.fr) ?? []).some((t) => t.at <= w.at && (t.key === key || near.get(t.key)?.has(key)))));
+    void builtAt;
     const unreached = (v: Value) => v.t === "ref" || v.t === "none" || (v.t === "bool" && !v.v) || ((v.t === "int" || v.t === "float") && !(Number(numeric(v)) >= 0 && Number.isFinite(Number(numeric(v)))));
     const markVisited = (oid: number, o: { kind: string; items: Value[]; entries: [Value, Value][] }) => {
       const first = facts.first.get(oid);
@@ -1880,18 +2523,18 @@ export class Engine {
       if (o.kind === "set" || o.kind === "frozenset") {
         const had = new Set(first.items.map(valueKey));
         if (o.items.every((v) => had.has(valueKey(v)))) return;
-        for (const v of o.items) if (keys.has(valueKey(v))) roles.set(valueKey(v), "visited");
+        for (const v of o.items) if (keys.has(valueKey(v)) && caused(oid, valueKey(v), false)) roles.set(valueKey(v), "visited");
       } else if (o.kind === "dict") {
         const was = new Map(first.entries.map(([k, v]) => [valueKey(k), v]));
         for (const [k, v] of o.entries) {
           const key = valueKey(k), before = was.get(key);
           if (!keys.has(key)) continue;
-          if (flags ? truthy(v) && !(before && truthy(before)) : !before && !facts.rewritten.has(oid) && !unreached(v)) roles.set(key, "visited");
+          if (flags ? truthy(v) && !(before && truthy(before)) && caused(oid, key, true) : !facts.rewritten.has(oid) && !unreached(v) && caused(oid, key, false)) roles.set(key, "visited");
         }
       } else if (o.kind === "list" && flags && !facts.nested.has(oid)) {
         o.items.forEach((v, q) => {
           const k = valueKey({ t: "int", v: q } as Value);
-          if (keys.has(k) && q < first.items.length && truthy(v) && !truthy(first.items[q])) roles.set(k, "visited");
+          if (keys.has(k) && q < first.items.length && truthy(v) && !truthy(first.items[q]) && caused(oid, k, true)) roles.set(k, "visited");
         });
       }
     };
@@ -1915,15 +2558,7 @@ export class Engine {
     // filled while the adjacency was still being written is how it was built, not
     // how it was walked.
     // Growth up to this step only: removals (an Euler walk popping edges) are not building.
-    const { firstGrow, grows } = this.touched;
-    const lastGrowth = (oid: number | undefined) => {
-      const list = oid === undefined ? undefined : grows.get(oid);
-      if (!list) return -1;
-      let lo = 0, hi = list.length;
-      while (lo < hi) { const mid = (lo + hi) >>> 1; if (list[mid] <= state.seq) lo = mid + 1; else hi = mid; }
-      return lo ? list[lo - 1] : -1;
-    };
-    const built = Math.max(lastGrowth(g.oid), ...[...adjacencyRows].map(lastGrowth));
+    const built = Math.max(lastGrow(g.oid), ...[...adjacencyRows].map(lastGrow));
     for (const [oid, o] of state.objects) {
       // Only a list the program built up is a result: an input record that happens
       // to hold node ids is not an order of anything.

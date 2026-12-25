@@ -73,6 +73,8 @@ def test_async_body_is_observed(tracer):
 
 
 def test_threads_spawned_inside_traced_function_transparency(tracer):
+    plain: list[int]
+    under: list[int]
     plain, under = [], []
     assert_same_outcome(capture(threaded_fill, plain), capture(traced(tracer, threaded_fill), under))
     assert under == plain == [0, 1, 2, 3]

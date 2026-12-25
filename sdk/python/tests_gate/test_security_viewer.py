@@ -69,7 +69,8 @@ def request(httpd, method, path, *, headers=None, body=None):
 def load(httpd):
     body = json.dumps({"trace": SAMPLE}).encode()
     status, _, _ = request(httpd, "POST", "/api/load-trace",
-                           headers={"Content-Type": "application/json"}, body=body)
+                           headers={"Content-Type": "application/json",
+                                    "X-Algoverse-Token": service._session_token}, body=body)
     assert status == 200
 
 

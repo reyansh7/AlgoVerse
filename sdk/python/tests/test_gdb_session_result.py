@@ -24,6 +24,11 @@ def test_c_language_gap_is_not_a_failed_recording():
     assert complete is True
 
 
+def test_any_other_note_about_events_means_incomplete():
+    events = [{"k": "gap", "reason": "unsupported", "scope": "events", "detail": "another process"}]
+    assert session_result("return", 0, events) == ("return", False)
+
+
 def test_truncated_recording_is_incomplete_without_rewriting_a_real_exit():
     events = [{"k": "gap", "reason": "max_events"}]
     outcome, complete = session_result("exit", 3, events)

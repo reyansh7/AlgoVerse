@@ -1,6 +1,6 @@
 # Algoverse handover
 
-Canonical project: `C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse`
+Canonical project: `<repo>`
 Branch: `architecture/v1`
 Remote: `https://github.com/reyansh7/AlgoVerse.git` (not pushed from this handover)
 
@@ -10,9 +10,9 @@ Remote: `https://github.com/reyansh7/AlgoVerse.git` (not pushed from this handov
 | --- | --- |
 | `Desktop\Projects\AlgoVerse` | The only active checkout. `architecture/v1`. |
 | `recovery/desktop-uncommitted-v03-wip` @ `d708dc2` | Snapshot of the old Desktop v0.3 working tree, taken before the switch. |
-| `C:\Users\reyan\Algoverse-recovery\checkpoint-wt` | `recovery/pre-architecture-m0` @ `45be64c`. Keep. |
-| `C:\Users\reyan\Algoverse-dev` | Detached at `cdf4191`. Same commits as this branch before the pipeline fix. No unique work. |
-| `C:\Users\reyan\Algoverse-m2-staging\toolchains` | Compilers. Discovered through `~\.algoverse\config.toml`. Keep. |
+| `<home>\Algoverse-recovery\checkpoint-wt` | `recovery/pre-architecture-m0` @ `45be64c`. Keep. |
+| `<home>\Algoverse-dev` | Detached at `cdf4191`. Same commits as this branch before the pipeline fix. No unique work. |
+| `<home>\Algoverse-m2-staging\toolchains` | Compilers. Discovered through `~\.algoverse\config.toml`. Keep. |
 | `%LOCALAPPDATA%\Algoverse` | Hub state and session recordings. |
 
 `Algoverse-dev` can be archived after you approve deletion. Do not delete the recovery worktree, the staging toolchains, or `~\.algoverse`.
@@ -20,7 +20,7 @@ Remote: `https://github.com/reyansh7/AlgoVerse.git` (not pushed from this handov
 ## Install and run
 
 ```powershell
-cd C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse
+cd <repo>
 .\.venv\Scripts\python.exe -m pip install -e .\sdk\python
 cd .\studio; npm ci; npm run build
 .\scripts\quickstart.ps1
@@ -90,7 +90,7 @@ Generators, coroutines, and worker-thread frames are not traced. They run, and t
 Not tagged and not pushed.
 
 ```powershell
-pip install --force-reinstall C:\Users\reyan\OneDrive\Desktop\Projects\AlgoVerse\dist\algoverse-0.2.0-py3-none-any.whl
+pip install --force-reinstall <repo>\dist\algoverse-0.2.0-py3-none-any.whl
 ```
 
 That wheel is 410,791 bytes, sha256 `13c55f93efa13f384b868e6ee07f2927121a1b86f8ddf02277d9702a574e2637`. Studio bundle: `algoverse/_studio/assets/index-DYUStWvr.js`. Exported HTML no longer inlines a second copy of the replay session. `dist/` is build output and is not committed.
@@ -105,3 +105,7 @@ Installed into a clean venv at `%TEMP%\algoverse-accept2\venv` and checked there
 - `algoverse export --html` wrote a self-contained page. Opening that file as `file://` drew the stage with no page errors. HTTP playback is not the check that passed.
 
 `Algoverse-dev` is still detached at `cdf4191`, which is an ancestor of this branch, and `git status` there was clean. It has no unique commits. Deletion still needs your approval. Keep the recovery worktree and `Algoverse-m2-staging\toolchains`.
+
+---
+
+Local paths in this file are redacted: `<repo>` is the checkout, `<home>` the user's home folder.

@@ -125,7 +125,8 @@ def validate_story(
     doc = trace.to_dict()
     events = doc.get("events") or []
     meta = doc.get("metadata") or {}
-    story_meta = meta.get("story") if isinstance(meta.get("story"), dict) else {}
+    story = meta.get("story")
+    story_meta: dict[str, Any] = story if isinstance(story, dict) else {}
     prof = str(profile or story_meta.get("profile") or "generic")
     initial = meta.get("initial") if isinstance(meta.get("initial"), dict) else {}
     array = initial.get("array") if isinstance(initial, dict) else []

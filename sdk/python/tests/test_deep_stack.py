@@ -1,7 +1,8 @@
 """A deep stack is read from its top and the part that cannot have changed."""
 from __future__ import annotations
 
-from algoverse.adapters.gdbmi import _parse_cstring, splice_frames
+from algoverse.adapters.gdb_mi import _parse_cstring
+from algoverse.adapters.gdbmi import splice_frames
 
 
 def _stack(*lines):  # innermost first, as the debugger lists it

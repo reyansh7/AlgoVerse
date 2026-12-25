@@ -101,6 +101,13 @@ def main() -> int:
         tnames = t.getnames()
     if not any(n.endswith("algoverse/_studio/index.html") for n in tnames):
         raise SystemExit("sdist is missing algoverse/_studio/index.html")
+    # The legacy viewer is public API too, and ships its own prebuilt player.
+    for name in ("index.html", "player.js", "styles.css"):
+        member = f"algoverse/viewer/dist/{name}"
+        if member not in names:
+            raise SystemExit(f"wheel is missing {member}")
+        if not any(n.endswith(member) for n in tnames):
+            raise SystemExit(f"sdist is missing {member}")
 
     # Clean venv outside the checkout, no Node, offline install.
     venv = outside / "venv"
@@ -133,6 +140,10 @@ def main() -> int:
             if probe.returncode == 0:
                 argv = ["unshare", "-n", *argv]
         return run(argv, env=env, cwd=str(work), check=check)
+
+    # The installed commands themselves: ``-m`` working does not show that they start.
+    for command in ("algoverse", "algoverse-viewer"):
+        run([str(vpy.parent / (command + (".exe" if os.name == "nt" else ""))), "--help"], env=env, cwd=str(work))
 
     doctor = cli("doctor")
     inspect = subprocess.run([str(vpy), "-c", "import algoverse, inspect; print(algoverse.__version__, algoverse.__file__)"], check=True, env=env, capture_output=True, text=True)

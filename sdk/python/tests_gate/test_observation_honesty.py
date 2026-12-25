@@ -35,7 +35,7 @@ def first_over_five(xs):
 
 
 def handled_lookup(xs):
-    d = {}
+    d: dict[str, int] = {}
     try:
         d["x"]
     except KeyError:

@@ -10,6 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from algoverse.notice import notice as _stderr
 from algoverse.diagnostics import format_location
 
 from .tools import pe_is_64bit, toolchain_dirs, which, which_all
@@ -64,13 +65,6 @@ def _merge_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     if extra:
         env.update(extra)
     return env
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def _runtime_banner(rustc: str) -> str:
@@ -159,7 +153,8 @@ def compile_rust(rustc: str, script: Path, out_dir: Path, *, target: str | None 
     def build(dest: Path) -> bool:
         cmd = [
             rustc, "-g", "-C", "opt-level=0", "-C", "debuginfo=2",
-            "--edition", EDITION, "--crate-name", CRATE, "-o", str(dest), script.name,
+            "--edition", EDITION, "--crate-name", CRATE, "-o", str(dest),
+            str(script.resolve()) if script.name.startswith(("-", "@")) else script.name,
         ]
         if target:
             cmd[1:1] = ["--target", target]
@@ -215,7 +210,7 @@ def run_rust(
         # rustc's default Windows target is MSVC. GNU gdb cannot start that PE.
         # Prefer the matching gnu target when its standard library is installed,
         # and do not execute the program while choosing.
-        exe, errors = None, []
+        exe, errors = None, list[str]()
         host = _host_triple(rustc)
         if sys.platform == "win32" and (not host or host.endswith("-msvc")):
             # An unknown host is treated as MSVC: GDB reads nothing from what

@@ -40,9 +40,19 @@ test("a removal from the back of a deque is not narrated as a removal from the f
   assert.deepEqual(removals, ["Dequeue 1 from the back", "Dequeue 2 from the back", "Dequeue 3 from the back", "Dequeue 5 from the front"], removals.join(" | "));
 });
 
-test("an edge list draws its own edges and no other node, from first field to second", () => {
-  assert.deepEqual(graph("edge-list"), { nodes: ["1", "2", "3"], edges: ["1>2", "1>3", "2>3"] });
+test("an edge list draws its own edges and no other node, without claiming a direction", () => {
+  // A record `[u, v]` says two vertices are linked; nothing in it says v cannot reach u.
+  assert.deepEqual(graph("edge-list-followed"), { nodes: ["1", "2", "3"], edges: ["1-2", "1-3", "2-3"] });
+  const meta = engineOf(analysed("edge-list-followed"))!.graphMeta()!;
+  assert.equal(meta.directed, false);
+  assert.equal(meta.directionKnown, false);
+  assert.ok(meta.uncertain!.some((u) => /edge list does not say/.test(u)), String(meta.uncertain));
 });
+
+// The same two programs without the walk: a parent table that is only filled is not a graph.
+for (const name of ["edge-list", "edge-list-directed"]) {
+  test(`${name}: a parent table that is only filled draws no graph`, () => assert.equal(analysed(name).graph, undefined));
+}
 
 test("an adjacency matrix draws an edge per non-zero cell, not the cell values as nodes", () => {
   assert.deepEqual(graph("adj-matrix"), { nodes: ["0", "1", "2"], edges: ["0-1", "1-2"] });
@@ -61,8 +71,8 @@ test("the adjacency a program builds is drawn, not the pair list it was built fr
   assert.deepEqual(graph("built-beats-input"), { nodes: ["0", "1", "2", "3"], edges: ["0-1", "0-2", "1-2", "1-3"] });
 });
 
-test("an edge list points from its first field to its second, as recorded", () => {
-  assert.deepEqual(graph("edge-list-directed"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1>2", "1>5", "2>3", "3>4", "4>1"] });
+test("an edge list that closes a cycle is still drawn without arrowheads: the records do not say which way a link runs", () => {
+  assert.deepEqual(graph("edge-list-directed-followed"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1-2", "1-4", "1-5", "2-3", "3-4"] });
 });
 
 test("a weighted tuple names its neighbour in one position, the same for every edge", () => {
@@ -89,7 +99,10 @@ test("a plan cut at the step cap ends on the last recorded state, and says what 
   const engine = new Engine(stream, recognize(stream), { done: false, maxSteps: 6 });
   const last = engine.steps[engine.steps.length - 1];
   assert.match(last.sentence, /steps are not drawn/);
-  const cells = engine.sceneAt(engine.steps.length - 1).marks.filter((m) => m.kind === "rect" && m.panel.startsWith("array")).map((m) => m.label);
+  const scene = engine.sceneAt(engine.steps.length - 1);
+  // The pairs are a list of their own here; the parents are the second list.
+  const parents = scene.panels.filter((p) => p.kind === "array").at(-1)!.id;
+  const cells = scene.marks.filter((m) => m.kind === "rect" && m.panel === parents).map((m) => m.label);
   assert.deepEqual(cells, ["0", "4", "1", "2", "3", "1"]);
 });
 
@@ -139,6 +152,45 @@ test("a node the program unlinked and let go of is not drawn", () => {
   assert.deepEqual(marks.filter((m) => m.kind === "rect").map((m) => m.label).sort(), ["1", "2"]);
 });
 
+function listMarks(links: [number, number][], alsoHeld: number[] = []) {
+  const rows: Record<string, unknown>[] = [];
+  const add = (e: Record<string, unknown>) => rows.push({ seq: rows.length + 1, t: rows.length, p: "observed", lane: 0, ...e });
+  add({ k: "frame.enter", fr: 1, fn: { name: "f", fid: 1, line: 1 }, args: [] });
+  [1, 2, 3].forEach((v) => add({ k: "obj.new", oid: v, gen: 1, type: { name: "Node", kind: "object" }, snap: { kind: "object", len: 2, attrs: { value: { t: "int", v }, next: { t: "none" } } } }));
+  for (const oid of [1, ...alsoHeld]) add({ k: "var.set", fr: 1, scope: "local", name: `head${oid}`, v: { t: "ref", oid } });
+  for (const [from, to] of links) add({ k: "obj.mut", oid: from, op: "attr.set", path: [{ t: "str", v: "next" }], v: { t: "ref", oid: to } });
+  const stream = new IrStream();
+  const head = readFileSync(new URL("../../fixtures/regress/trie-dict-children.avtrace", import.meta.url), "utf8").split("\n")[0];
+  stream.pushText([head, ...rows.map((r) => JSON.stringify(r))].join("\n") + "\n");
+  const state = new Replay(stream.events).seek(rows.length);
+  return layoutList({ state, panel: "p", hl: new Map(), ids: new Map() } as never, [1, 2, 3], { x: 0, y: 0, w: 600, h: 300 }, ["next"]);
+}
+
+const arrows = (marks: ReturnType<typeof listMarks>) =>
+  marks.filter((m) => m.kind === "edge" && m.arrow).map((m) => (m.logical ?? m.id).slice(3)).sort();
+
+test("a list that links back to an earlier node draws that link", () => {
+  assert.deepEqual(arrows(listMarks([[1, 2], [2, 3], [3, 2]])), ["1>2", "2>3", "3>2"]);
+  assert.deepEqual(arrows(listMarks([[1, 2], [2, 3], [3, 1]])), ["1>2", "2>3", "3>1"]);
+  assert.deepEqual(arrows(listMarks([[1, 2], [2, 3], [3, 3]])), ["1>2", "2>3", "3>3"]);
+  // two lists that join: the second one's link into the first is recorded too
+  assert.deepEqual(arrows(listMarks([[1, 2], [3, 2]], [3])), ["1>2", "3>2"]);
+  // a node nothing refers to any more has left the list, and so has its link
+  assert.deepEqual(arrows(listMarks([[1, 2], [3, 2]])), ["1>2"]);
+});
+
+test("a back link is routed clear of the nodes it passes", () => {
+  const marks = listMarks([[1, 2], [2, 3], [3, 1]]);
+  const boxes = marks.filter((m) => m.kind === "rect");
+  const back = marks.filter((m) => m.logical === "ne:3>1");
+  assert.equal(back.length, 3);
+  assert.equal(back.filter((m) => m.arrow).length, 1, "one arrowhead, at the target");
+  const bottom = Math.max(...boxes.map((b) => b.y + b.h));
+  const across = back.find((m) => m.y === m.y2)!;
+  assert.ok(across.y > bottom, `the long piece at ${across.y} runs under boxes ending at ${bottom}`);
+  assert.ok(across.y < 300, "inside the card");
+});
+
 test("a program that exits is not told as one that threw", () => {
   const said = sentences("java-system-exit");
   assert.equal(said.filter((t) => /exception|unwind|raised/i.test(t)).length, 0, said.join(" | "));
@@ -160,8 +212,9 @@ test("tree nodes that hold no value are not all labelled with their type", () =>
 });
 
 test("a list of numbers that are not flags does not mark graph nodes visited", () => {
-  const engine = engineOf(analysed("edge-list-directed"))!;
+  const engine = engineOf(analysed("edge-list-directed-followed"))!;
   const marks = engine.sceneAt(engine.steps.length - 1).marks;
+  assert.ok(marks.some((m) => m.id.startsWith("g:")), "no graph to judge");
   assert.deepEqual(marks.filter((m) => m.id.startsWith("g:") && m.role === "visited").map((m) => m.label), []);
 });
 
@@ -177,13 +230,15 @@ test("a doubly linked list stays a list after evicted nodes keep stale pointers"
   assert.ok(kinds.includes("linked_list") && !kinds.includes("tree"), kinds.join());
 });
 
-test("a doubly linked list is drawn forward, without the nodes the program dropped", () => {
+test("a doubly linked list never walked is drawn with both links, without the nodes the program dropped", () => {
   const engine = engineOf(analysed("lru-evictions"))!;
   const marks = engine.sceneAt(engine.steps.length - 1).marks;
   const boxes = marks.filter((m) => m.id.startsWith("n:")).sort((a, b) => a.y - b.y || a.x - b.x);
   assert.deepEqual(boxes.map((m) => m.label), ["0", "4", "3", "0"]);
+  // lru.py never traverses its list, so nothing says which field leads forward.
   const edges = marks.filter((m) => m.id.startsWith("ne:")).map((m) => m.id.slice(3).split(">").map((oid) => `n:${oid}`));
-  assert.deepEqual(edges, boxes.slice(0, -1).map((m, i) => [m.id, boxes[i + 1].id]));
+  assert.deepEqual(edges, boxes.slice(0, -1).flatMap((m, i) => [[m.id, boxes[i + 1].id], [boxes[i + 1].id, m.id]]));
+  assert.equal(marks.filter((m) => m.id.startsWith("head:")).length, 0);
 });
 
 test("an analysis is complete only when the recording says it is", () => {
@@ -197,7 +252,7 @@ test("an analysis is complete only when the recording says it is", () => {
 });
 
 test("graph metadata names the nodes and edges that are drawn", () => {
-  for (const name of ["edge-list-directed", "weighted-sink", "graph-returned"]) {
+  for (const name of ["edge-list-directed-followed", "weighted-sink", "graph-returned"]) {
     const a = analysed(name);
     const engine = engineOf(a)!;
     const marks = engine.sceneAt(engine.steps.length - 1).marks;
@@ -207,12 +262,13 @@ test("graph metadata names the nodes and edges that are drawn", () => {
   }
 });
 
-const run = (...events: object[]) => {
+const runAs = (lang: string, ...events: object[]) => {
   const stream = new IrStream();
-  const header = { seq: 0, k: "session", p: "observed", schema: "algoverse.ir", version: "1.0", session: "s", clock: { unit: "ns", kind: "monotonic" }, producer: { lang: "python", runtime: "x", adapter: "t", adapter_version: "0", backend: "x", capabilities: [] }, requires: [], options: {}, limits: {}, entry: "m.py" };
+  const header = { seq: 0, k: "session", p: "observed", schema: "algoverse.ir", version: "1.0", session: "s", clock: { unit: "ns", kind: "monotonic" }, producer: { lang, runtime: "x", adapter: "t", adapter_version: "0", backend: "x", capabilities: [] }, requires: [], options: {}, limits: {}, entry: "m.py" };
   stream.pushText([header, ...events].map((e, i) => JSON.stringify({ p: "observed", t: i, lane: 0, ...e, seq: i })).join("\n") + "\n");
   return stream;
 };
+const run = (...events: object[]) => runAs("python", ...events);
 const int = (v: number) => ({ t: "int", v });
 const to = (oid: number) => ({ t: "ref", oid });
 const listNew = (oid: number, items: object[]) => ({ k: "obj.new", oid, type: { name: "list", kind: "list" }, snap: { kind: "list", len: items.length, items } });
@@ -220,9 +276,13 @@ const listNew = (oid: number, items: object[]) => ({ k: "obj.new", oid, type: { 
 test("only a flag the program raised marks a graph node visited", () => {
   // graph {0:[1], 1:[0]}; an input pair [0, 1], a distance list [1, 0], a flag list the run raises at 1
   const dict = { k: "obj.new", oid: 1, type: { name: "dict", kind: "dict" }, snap: { kind: "dict", len: 2, entries: [[int(0), to(2)], [int(1), to(3)]] } };
+  // The run takes vertex 1 off a work list (pop) and raises the flag in that same call: evidence of a walk.
   const stream = run(listNew(2, [int(1)]), listNew(3, [int(0)]), dict, listNew(4, [int(0), int(1)]), listNew(5, [int(7), int(0)]), listNew(6, [int(0), int(0)]),
-    { k: "obj.mut", oid: 6, op: "set", path: [1], v: int(1), old: int(0) });
-  assert.deepEqual([stream.problems, stream.events.length], [[], 7]);
+    listNew(7, [int(1)]),
+    { k: "frame.enter", fr: 1, fn: { name: "walk", qualname: "walk", fid: 1, line: 1 }, args: [] },
+    { k: "obj.mut", fr: 1, oid: 7, op: "pop", path: [0], old: int(1) },
+    { k: "obj.mut", fr: 1, oid: 6, op: "set", path: [1], v: int(1), old: int(0) });
+  assert.deepEqual([stream.problems, stream.events.length], [[], 10]);
   const state = new Replay(stream.events).seek(stream.events.length);
   const engine = new Engine(stream, recognize(stream), { done: true, graphOid: 1 });
   const { roles } = (engine as unknown as { graphRoles(s: unknown, step: unknown, g: unknown): { roles: Map<string, string> } })
@@ -350,7 +410,7 @@ test("a board of real values is drawn full size beside the flag tables that serv
 
 test("an edge list is a graph when the program records the parents it finds with whole-vector writes (C++ parent array)", () => {
   // D19: `parent[e[1]] = e[0]` arrives as a `replace` of the whole vector, not an element `set`.
-  assert.deepEqual(graph("cpp-parent-edges"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1>2", "1>3", "2>3", "3>4", "4>5"] });
+  assert.deepEqual(graph("cpp-parent-edges"), { nodes: ["1", "2", "3", "4", "5"], edges: ["1-2", "1-3", "2-3", "3-4", "4-5"] });
 });
 
 test("a pair of node ids assigned in one go is a candidate, not the order the graph was visited in", () => {
@@ -417,3 +477,64 @@ test("a cut word keeps its full text in the tooltip; a word shown whole has none
   assert.equal(exactTip(state, word, "internati…"), "internationalisation");
   assert.equal(exactTip(state, word, "internationalisation"), undefined);
 });
+
+test("a data array filled while the graph is built is not a record of which vertices were visited", () => {
+  // `cats[u] = 1` for every edge read, between the adjacency appends: 0/1 flags indexed by vertex.
+  const engine = engineOf(analysed("flags-while-building"))!;
+  const firstWalk = engine.steps.findIndex((s) => /^Call dfs/.test(s.sentence));
+  assert.ok(firstWalk > 10, "the walk starts after the graph is built");
+  for (let i = 0; i < firstWalk; i++) {
+    const painted = engine.sceneAt(i).marks.filter((m) => m.kind === "circle" && m.id.startsWith("g:") && m.role === "visited");
+    assert.equal(painted.length, 0, `step ${i} (${engine.steps[i].sentence}) paints ${painted.map((m) => m.label)} as visited`);
+  }
+  const end = engine.sceneAt(engine.steps.length - 1).marks.filter((m) => m.kind === "circle" && m.id.startsWith("g:") && m.role === "visited");
+  assert.equal(end.length, 5, "the walk itself still marks what it visited");
+});
+
+test("a whole-list replace that changes one slot is that slot being written, as it is in the other languages", () => {
+  // A C++ vector is published whole after each line: [0,0,0] then [1,0,0] is `v[0] = 1`.
+  const stream = runAs("cpp",
+    listNew(1, [int(0), int(0), int(0)]),
+    { k: "frame.enter", fr: 1, fn: { name: "f", qualname: "f", fid: 1, line: 1 }, args: [] },
+    { k: "obj.mut", fr: 1, oid: 1, op: "replace", snap: { kind: "list", len: 3, items: [int(1), int(0), int(0)] } },
+    { k: "obj.mut", fr: 1, oid: 1, op: "replace", snap: { kind: "list", len: 3, items: [int(1), int(0), int(0)] } },
+    { k: "obj.mut", fr: 1, oid: 1, op: "replace", snap: { kind: "list", len: 3, items: [int(1), int(2), int(0)] } },
+  );
+  assert.deepEqual(stream.problems, []);
+  const writes = recognize(stream).ops.filter((o) => o.op === "write" || o.op === "cell_update");
+  assert.deepEqual(writes.map((o) => o.targets?.[0]?.path?.map((p) => (p as { v?: number }).v ?? p)), [[0], [1]], "two writes: slot 0 then slot 1; the unchanged republish is nothing");
+});
+
+test("a Python list that is replaced whole is not read as a one-slot write, and an identical replace is still an operation", () => {
+  const events = [
+    listNew(1, [int(0), int(0), int(0)]),
+    { k: "frame.enter", fr: 1, fn: { name: "f", qualname: "f", fid: 1, line: 1 }, args: [] },
+    { k: "obj.mut", fr: 1, oid: 1, op: "replace", snap: { kind: "list", len: 3, items: [int(0), int(0), int(0)] } },
+    { k: "obj.mut", fr: 1, oid: 1, op: "replace", snap: { kind: "list", len: 3, items: [int(0), int(5), int(0)] } },
+  ];
+  const ops = recognize(runAs("python", ...events)).ops;
+  assert.equal(ops.filter((o) => o.op === "cell_update").length, 0, "only a C or C++ recording publishes vectors whole; Python's replace is its own operation");
+  assert.ok(ops.length >= 2, "both replaces stay visible as operations");
+});
+
+// A read names the container it read, also when two variables lead to it or the lookup records no key.
+test("a dict lookup says which dict", () => {
+  const all = sentences("unnamed-lookup").join(" | ");
+  assert.ok(/Read from freq/.test(all), all);
+  assert.ok(!/Read a value/.test(all), all);
+});
+
+test("a slot of a list reached through two names says which field it is", () => {
+  const all = sentences("unnamed-branch").join(" | ");
+  assert.ok(/Read ch\[\d\]|Read [A-Za-z_]+\.ch\[\d\]/.test(all), all);
+  assert.ok(!/\bslot \d/.test(all), all);
+});
+
+test("after the program returns, structures with one name are drawn once", () => {
+  const engine = engineOf(analysed("returned-arrays"))!;
+  const marks = engine.sceneAt(engine.steps.length - 1);
+  const titles = marks.panels.filter((p) => !p.hidden && p.title.startsWith("List")).map((p) => p.title);
+  assert.ok(titles.length > 0);
+  assert.equal(new Set(titles).size, titles.length, titles.join(", "));
+});
+

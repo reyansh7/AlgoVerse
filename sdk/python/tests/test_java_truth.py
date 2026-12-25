@@ -221,6 +221,7 @@ def made(events: list[dict], type_name: str) -> int:
 @pytest.mark.parametrize("k", [3, 7])
 def test_every_window_removal_is_its_own_change_on_its_line(tmp_path: Path, k: int) -> None:
     nums = [5, 4, 3, 2, 6, 1, 7]
+    window: list[int]
     expected, window = [], []
     for i, n in enumerate(nums):
         if window and window[0] <= i - k:

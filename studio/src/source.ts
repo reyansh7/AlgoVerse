@@ -164,11 +164,28 @@ export async function follow(
   }
 }
 
+/** A recording larger than this, unpacked, is not opened: a few bytes of gzip can hold gigabytes. */
+const MAX_FILE_BYTES = 512 * 1024 * 1024;
+
 /** Read a dropped or opened trace. Supports gzip when the browser does. */
-export async function readFileText(file: File): Promise<string> {
-  if (file.name.endsWith(".gz") && "DecompressionStream" in window) {
-    const ds = file.stream().pipeThrough(new DecompressionStream("gzip"));
-    return await new Response(ds).text();
+export async function readFileText(file: File, limit = MAX_FILE_BYTES): Promise<string> {
+  const tooLarge = () => new Error(`${file.name} holds more than ${Math.ceil(limit / 1048576)} MiB and was not opened.`);
+  if (file.name.endsWith(".gz") && "DecompressionStream" in globalThis) {
+    let size = 0;
+    const bounded = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, out) {
+        size += chunk.byteLength;
+        if (size > limit) out.error(tooLarge());
+        else out.enqueue(chunk);
+      },
+    });
+    try {
+      return await new Response(file.stream().pipeThrough(new DecompressionStream("gzip")).pipeThrough(bounded)).text();
+    } catch (err) {
+      // A browser reports a failed stream in its own words ("Failed to fetch"), not in ours.
+      throw size > limit ? tooLarge() : err;
+    }
   }
+  if (file.size > limit) throw tooLarge();
   return await file.text();
 }

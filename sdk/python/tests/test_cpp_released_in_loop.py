@@ -38,7 +38,19 @@ def test_a_counted_release_loop_keeps_the_last_values(tmp_path):
 
 @needs_cxx
 def test_an_untracked_release_loop_is_reported(tmp_path):
-    body = "std::vector<Node*> all(nodes, nodes + 4);\n    for (Node* p : all) delete p;"
+    # A loop the tracer cannot list the releases of (a ``while`` with a moving index) stays a declared gap.
+    body = "int k = 0; while (k < 4) delete nodes[k++];"
     events, _ = _record(tmp_path, "main.cpp", PROGRAM % body)
     assert any(e["k"] == "gap" and "released" in e.get("detail", "") for e in events)
     assert events[-1]["complete"] is False
+
+
+@needs_cxx
+def test_a_range_for_release_loop_over_a_vector_of_pointers_is_followed(tmp_path):
+    # This program was the example of an untracked loop until the pointers of a range-for were read from the
+    # vector before the loop runs. Now every release is known, nothing is read afterwards, and the recording is whole.
+    body = "std::vector<Node*> all(nodes, nodes + 4);\n    for (Node* p : all) delete p;"
+    events, _ = _record(tmp_path, "main.cpp", PROGRAM % body)
+    assert _values(events) <= {0, 10, 20, 30}
+    assert not any(e["k"] == "gap" for e in events)
+    assert events[-1]["complete"] is True

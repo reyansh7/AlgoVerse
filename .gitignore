@@ -83,6 +83,9 @@ sdk/python/*.egg-info/
 /dist/
 /sdk/python/build/
 
+# Workspace package builds: the workspace imports ./src, and `npm pack` builds (prepack)
+/packages/*/dist/
+
 # Algoverse Studio (ADR-0007: build output is never committed)
 /studio/node_modules/
 /studio/dist/

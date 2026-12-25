@@ -521,8 +521,9 @@ def rewrite_function(
     :raises RewriteUnsupported: if the function cannot be safely rewritten.
     """
     source, tree = _prepare(fn)
-    func_def = tree.body[0]
-    assert isinstance(func_def, ast.FunctionDef)
+    node = tree.body[0]
+    assert isinstance(node, ast.FunctionDef)
+    func_def: ast.FunctionDef = node
 
     # Drop decorators: `@visualize` is already applied to the object we were
     # handed, and re-running it here would recurse.
@@ -580,9 +581,8 @@ def rewrite_function(
     # dict subclass's __getitem__/__setitem__, so a proxy namespace would
     # still hide `global` writes. Exec into the function's real module
     # globals and restore the original binding after the instrumented call.
-    namespace = getattr(fn, "__globals__", None)
-    if not isinstance(namespace, dict):
-        namespace = {}
+    declared: Any = getattr(fn, "__globals__", None)
+    namespace: dict[str, Any] = declared if isinstance(declared, dict) else {}
     _missing = object()
     previous_runtime = namespace.get(RUNTIME_NAME, _missing)
     previous_fn = namespace.get(func_def.name, _missing)
@@ -594,7 +594,7 @@ def rewrite_function(
     except (SyntaxError, ValueError) as exc:  # pragma: no cover - defensive
         raise RewriteUnsupported(f"rewritten source failed to compile ({exc})") from exc
 
-    rewritten = None
+    rewritten: Any = None
     try:
         exec(code, namespace)  # noqa: S102 - compiling the user's own function
         rewritten = namespace.get(func_def.name)
@@ -644,7 +644,7 @@ def rewrite_function(
             self.__defaults__ = rewritten.__defaults__
             self.__kwdefaults__ = rewritten.__kwdefaults__
             self.__annotations__ = getattr(rewritten, "__annotations__", {})
-            self.__module__ = getattr(rewritten, "__module__", None)
+            self.__module__ = getattr(rewritten, "__module__", None)  # type: ignore[assignment]  # None for a function without a module name
 
         def __call__(self, *args: Any, **kwargs: Any) -> Any:
             namespace[RUNTIME_NAME] = emitter

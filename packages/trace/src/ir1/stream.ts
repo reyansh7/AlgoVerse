@@ -4,9 +4,18 @@
  * Integrity rules (spec sections 10-11): `seq` must be contiguous; a stream
  * without `session.end` is partial; producer events with `p: "inferred"` are
  * flagged (producers must never emit them); unknown kinds are counted and
- * ignored; a major version other than 1 is refused.
+ * ignored; a version other than "1.<minor>" and a header that requires any
+ * feature are refused. `algoverse inspect` reads the same way
+ * (fixtures/stream-cases.json is run by both).
  */
-import { compareVersion, type AvtraceLine, type IrEvent, type SessionHeader } from "./types";
+import type { AvtraceLine, IrEvent, SessionHeader } from "./types";
+
+/** An integer literal too long for the Python reader to convert. */
+const OVERLONG_INTEGER = /[:\[,]\s*-?[0-9]{4301,}(?![0-9.eE])/;
+const STRING_LITERAL = /"[^"\\]*(?:\\.[^"\\]*)*"/g;
+/** Digits inside a string (a program's output, a big integer spelled out) are text, not a number. */
+const overlongInteger = (line: string) =>
+  line.length > 4300 && OVERLONG_INTEGER.test(line) && OVERLONG_INTEGER.test(line.replace(STRING_LITERAL, '""'));
 
 export interface SourceFile { fid: number; path: string; text?: string; lang?: string }
 
@@ -26,6 +35,10 @@ export class IrStream {
     if (typeof line === "string") {
       const s = line.trim();
       if (!s) return true;
+      if (overlongInteger(s)) {
+        this.fail("a number too long to read");
+        return false;
+      }
       try {
         ev = JSON.parse(s) as AvtraceLine;
       } catch {
@@ -34,6 +47,10 @@ export class IrStream {
       }
     } else {
       ev = line;
+    }
+    if (ev === null || typeof ev !== "object" || Array.isArray(ev)) {
+      this.fail("a line is not a JSON object");
+      return false;
     }
     const expected = this.header ? this.events.length + 1 : 0;
     if (typeof ev.seq !== "number" || ev.seq < expected) {
@@ -52,16 +69,25 @@ export class IrStream {
         this.fail("first line is not an algoverse.ir session header");
         return false;
       }
-      if (compareVersion(h.version, "1.0") < 0 || Number(h.version.split(".")[0]) !== 1) {
+      if (typeof h.version !== "string") {
+        this.fail("the session header has no version");
+        return false;
+      }
+      if (!/^1\.[0-9]+$/.test(h.version)) {
         this.fail(`unsupported IR version ${h.version}`);
         return false;
       }
-      if (h.requires && h.requires.length) {
-        this.fail(`stream requires unknown features: ${h.requires.join(", ")}`);
+      const requires: unknown = h.requires;
+      if (requires !== undefined && !(Array.isArray(requires) && requires.length === 0)) {
+        this.fail(`stream requires unknown features: ${Array.isArray(requires) ? requires.join(", ") : JSON.stringify(requires)}`);
         return false;
       }
       this.header = h;
       return true;
+    }
+    if (typeof (ev as { k?: unknown }).k !== "string") {
+      this.fail(`seq ${ev.seq}: a record has no kind`);
+      return false;
     }
     const e = ev as IrEvent;
     if ((e as { p?: string }).p === "inferred") {
@@ -102,3 +128,11 @@ export class IrStream {
     this.problems.push(msg);
   }
 }
+
+/**
+ * A source's lines as analysis reads them. Patterns run over a line for every
+ * event on it, and a recording can hold a line of any length, so a line is cut,
+ * and a run of blanks longer than any indentation is shortened. The source shown
+ * is not changed.
+ */
+export const analysisLines = (text: string): string[] => text.split(/\r\n?|\n/).map((l) => l.replace(/[^\S\n]{257,}/g, " ".repeat(256)).slice(0, 2000));

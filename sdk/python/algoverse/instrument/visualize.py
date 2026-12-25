@@ -312,6 +312,7 @@ def _run_visualized(
             views=list(views_opt) if views_opt else None,
         )
         arrays.append(arr)
+        assert param_name is not None, "have_track implies a tracked parameter"
         bound.arguments[param_name] = arr
     else:
         initial: dict[str, Any] = {}

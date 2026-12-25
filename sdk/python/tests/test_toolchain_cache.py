@@ -79,7 +79,9 @@ def test_the_launch_check_accepts_a_working_compiler_and_debugger():
     compiler, debugger = find_cxx(), find_gdb()
     if not compiler or not debugger:
         pytest.skip("needs a C++ compiler and gdb")
-    exe, directory = tools._kept_probe(compiler, "cpp")
+    probe = tools._kept_probe(compiler, "cpp")
+    assert probe is not None
+    exe, directory = probe
     try:
         assert tools.gdb_can_start(debugger, exe)
     finally:

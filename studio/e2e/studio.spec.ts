@@ -91,7 +91,7 @@ for (const wl of WORKLOADS) {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-    const run = await openRun(page, join(root, wl.script));
+    const run = await openRun(page, join(root, wl.script), "detail=semantic");
     try {
       // the token is moved out of the address bar immediately
       await expect.poll(() => page.url()).not.toContain("token=");

@@ -35,6 +35,7 @@ def test_waiting_for_end_of_input_is_said_and_nothing_is_lost(monkeypatch, capsy
     monkeypatch.setattr(adapters, "STDIN_NOTICE_SECONDS", 0.05)
     threading.Timer(0.5, held.release.set).start()
     path = adapters.spool_piped_stdin(None)
+    assert path is not None
     try:
         assert path.read_bytes() == b"5 6\n"
     finally:
@@ -45,5 +46,6 @@ def test_waiting_for_end_of_input_is_said_and_nothing_is_lost(monkeypatch, capsy
 def test_input_that_is_already_there_is_not_announced(monkeypatch, capsys):
     monkeypatch.setattr(adapters.sys, "stdin", _Stdin(io.BytesIO(b"1\n")))
     path = adapters.spool_piped_stdin(None)
+    assert path is not None
     path.unlink()
     assert capsys.readouterr().err == ""

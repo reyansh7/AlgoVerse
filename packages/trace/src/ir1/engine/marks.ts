@@ -27,6 +27,8 @@ export interface Mark {
   x2?: number;
   y2?: number;
   label?: string;
+  /** A graph edge: the id of the logical edge this piece belongs to (a self-loop is three pieces). */
+  logical?: string;
   /** The exact value when the label is a shortened form of it; shown as a tooltip. */
   tip?: string;
   sub?: string;
@@ -35,9 +37,57 @@ export interface Mark {
   /** font size for text/labels */
   fs?: number;
   anchor?: "start" | "middle" | "end";
+  /** A bar's label baseline, when it is not above the bar. */
+  labelY?: number;
 }
 
+/** Roles of marks something is happening to: a view that follows the action centres on the first of these. */
+const ACTIVE: readonly Role[] = ["focus", "swap", "write", "compare", "match", "differ", "error", "link", "visit", "current", "frontier"];
+export const isActiveRole = (role: Role): boolean => ACTIVE.includes(role);
+
 export interface PanelBox { id: string; kind: string; title: string; x: number; y: number; w: number; h: number; note?: string; hidden?: boolean }
+
+/** Widths of one character of a panel's title (12px capitals, letter spaced) and of its note (12px). */
+export const TITLE_PX = 9, NOTE_PX = 6.4;
+
+const cut = (text: string, room: number, px: number) => {
+  const n = Math.floor(room / px);
+  return text.length <= n ? text : `${text.slice(0, Math.max(1, n - 1))}…`;
+};
+
+/** A panel's title in `room`: the kind of structure gives way before the variable's name does. */
+const cutTitle = (title: string, room: number) => {
+  const at = title.indexOf(" · ");
+  if (title.length * TITLE_PX <= room || at < 0) return cut(title, room, TITLE_PX);
+  const name = title.slice(at), left = room - name.length * TITLE_PX;
+  return left >= 4 * TITLE_PX ? cut(title.slice(0, at), left, TITLE_PX) + name : cut(title.slice(at + 3), room, TITLE_PX);
+};
+
+/** The same count, said shortly: what is out of view stays stated in a narrow panel. */
+const brief = (note: string) => {
+  const items = /^(\d+) items, (\d+) in view/.exec(note);
+  if (items) return `${items[2]}/${items[1]} shown`;
+  const some = /^(\d+) of (\d+) /.exec(note);
+  return some ? `${some[1]}/${some[2]} shown` : note;
+};
+
+/** A panel no taller than this is a chip: its one mark says what it is. */
+export const CHIP_H = 40;
+
+/**
+ * A panel's title and note share the line above it. Both are kept as written
+ * when they fit; otherwise the note is shortened, then the title, so that
+ * neither runs into the other or past the panel.
+ */
+export function fitHeader(title: string, note: string | undefined, width: number): { title: string; note?: string } {
+  if (!note) return { title: cutTitle(title, width) };
+  if (title.length * TITLE_PX + 12 + note.length * NOTE_PX <= width) return { title, note };
+  const short = brief(note);
+  // The title keeps at least 45% of the line; a note takes what the title leaves, and no less than the rest.
+  const forNote = width - 12 - Math.min(title.length * TITLE_PX, width * 0.45);
+  const shown = note.length * NOTE_PX <= forNote ? note : short.length * NOTE_PX <= forNote ? short : forNote >= 5 * NOTE_PX ? cut(short, forNote, NOTE_PX) : undefined;
+  return shown ? { title: cutTitle(title, width - 12 - shown.length * NOTE_PX), note: shown } : { title: cutTitle(title, width) };
+}
 
 export interface Scene {
   step: number;
@@ -128,6 +178,8 @@ export function interpolate(a: Scene, b: Scene, tRaw: number): Frame {
         opacity: 1,
       };
       if (src.label !== undefined) m.label = src.label;
+      // A label placed under its bar stays the same distance under it while the bar moves.
+      if (src.labelY !== undefined) m.labelY = m.y + m.h + (src.labelY - src.y - src.h);
       if (src.sub !== undefined) m.sub = src.sub;
       if (src.arrow !== undefined) m.arrow = src.arrow;
       if (src.fs !== undefined) m.fs = src.fs;

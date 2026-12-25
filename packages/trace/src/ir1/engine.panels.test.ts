@@ -113,7 +113,7 @@ function writeHeavy(writes: number): IrStream {
 test("Engine.plan early-exits on a huge write-heavy trace and does not add Done", () => {
   const WRITES = 12_000;
   const stream = writeHeavy(WRITES);
-  assert.ok(stream.events.length > WRITES * 2, stream.events.length);
+  assert.ok(stream.events.length > WRITES * 2, String(stream.events.length));
   const rec = recognize(stream);
   assert.ok(rec.ops.length >= WRITES / 2, `ops=${rec.ops.length}`);
   const t0 = performance.now();
@@ -127,14 +127,25 @@ test("Engine.plan early-exits on a huge write-heavy trace and does not add Done"
   console.log(`  early-exit: ${stream.events.length} events, ${rec.ops.length} ops, steps=${eng.steps.length}, omitted=${eng.omitted}, plan=${ms.toFixed(1)} ms`);
 });
 
-test("call-tree nodes carry their arguments and return values outside the circle", () => {
+test("call-tree nodes carry their arguments and return values: inside a wide node, beside a round one", () => {
   const { eng } = engine("m5-calls.avtrace");
-  const mid = eng.sceneAt(Math.min(8, eng.steps.length - 1));
-  const labels = mid.marks.filter((m) => m.id.startsWith("ctl:")).map((m) => m.label);
-  assert.ok(labels.some((l) => l?.startsWith("ways(")), `call labels=${labels}`);
-  const last = eng.sceneAt(eng.steps.length - 1);
-  const returns = last.marks.filter((m) => m.id.startsWith("ctr:")).map((m) => m.label);
-  assert.ok(returns.some((l) => l?.startsWith("→")), `returns=${returns}`);
+  // Every drawn node is named, and its tip has the call whole; no node is left for the reader to guess.
+  for (const i of [Math.min(8, eng.steps.length - 1), eng.steps.length - 1]) {
+    const marks = eng.sceneAt(i).marks;
+    const nodes = marks.filter((m) => m.id.startsWith("ct:"));
+    assert.ok(nodes.length > 0, `step ${i}: no call nodes`);
+    for (const node of nodes) {
+      const name = node.label ?? marks.find((m) => m.id === `ctl:${node.id.slice(3)}`)?.label;
+      assert.match(name ?? "", /^([A-Za-z_]\w*\(|<module>)/, `step ${i}: ${node.id} is named ${name}`);
+      assert.ok(node.tip?.startsWith(name!.split(" → ")[0]), `step ${i}: ${node.id} tip ${node.tip}`);
+    }
+  }
+  const mid = eng.sceneAt(Math.min(8, eng.steps.length - 1)).marks;
+  assert.ok(mid.some((m) => (m.id.startsWith("ct:") || m.id.startsWith("ctl:")) && m.label?.startsWith("ways(")), "no ways( call is named at step 8");
+  const last = eng.sceneAt(eng.steps.length - 1).marks;
+  const shown = last.filter((m) => m.id.startsWith("ct:") || m.id.startsWith("ctr:")).map((m) => m.label);
+  assert.ok(shown.some((l) => l?.includes("→")), `returns=${shown}`);
+  for (const node of last.filter((m) => m.id.startsWith("ct:") && m.tip?.startsWith("ways("))) assert.ok(node.tip!.includes("→"), `no return in ${node.tip}`);
 });
 
 test("graph final frame keeps visited nodes and a visit order, and a path stroke only for a real path", () => {

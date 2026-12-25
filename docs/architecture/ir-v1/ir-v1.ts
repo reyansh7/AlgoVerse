@@ -1,7 +1,8 @@
 /**
- * Algoverse Execution IR v1.0 — TypeScript types (DRAFT, not implemented).
+ * Algoverse Execution IR v1.0 — TypeScript types (normative).
  * Normative prose: ./README.md. Line schema: ./avtrace-v1.schema.json.
- * Intended to be adopted by @algoverse/trace as `ir/v1/types.ts` in M2.
+ * The engine reads with packages/trace/src/ir1/types.ts, whose declarations are
+ * identical; packages/trace/src/ir1/contract.test.ts fails if either drifts.
  */
 
 export type Provenance = "observed" | "reconstructed" | "inferred" | "annotated";
@@ -32,7 +33,7 @@ export interface Snapshot {
   trunc?: boolean;
   unordered?: boolean;
 }
-export interface FnRef { name: string; qualname?: string; fid?: number; line?: number }
+export interface FnRef { name: string; qualname?: string; fid?: number; line?: number; implicit?: boolean }
 export interface NamedValue { name: string; v: Value; /** instance receiver; set by the producer, never inferred from the name */ receiver?: boolean }
 /** Product module that raised a diagnostic (ADR-0015). */
 export type DiagComponent = "trace" | "adapter" | "hub" | "semantics" | "motion" | "studio" | "cli" | "core";
@@ -53,6 +54,7 @@ interface Envelope<K extends string, P extends Provenance = ProducerProvenance> 
 export interface SessionHeader {
   seq: 0;
   k: "session";
+  p?: Exclude<Provenance, "inferred">;
   schema: "algoverse.ir";
   version: `1.${number}`;
   session: string;

@@ -46,7 +46,23 @@ dev = [
     "hypothesis>=6",
     "jsonschema>=4",
     "ruff>=0.8",
+    "mypy==2.5.0",
 ]
+
+# In sdk/python, for each --platform of linux, win32 and darwin: `python -m mypy`, `python -m mypy tests`
+# and `python -m mypy tests_gate`. CI runs all nine.
+[tool.mypy]
+packages = ["algoverse"]
+# Helpers the tests import after extending sys.path; `python -m mypy tests` needs to find them.
+mypy_path = [
+    "$MYPY_CONFIG_FILE_DIR/../../adapters/conformance",
+    "$MYPY_CONFIG_FILE_DIR/../../benchmarks/oracle",
+    "$MYPY_CONFIG_FILE_DIR/../../benchmarks/unseen",
+]
+python_version = "3.11"
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
 
 [tool.pytest.ini_options]
 addopts = "-p no:cacheprovider -ra"

@@ -38,3 +38,11 @@ after a replacement exists; nothing is deleted in M1.
    `test_corpus.py`; the swallowed-timeout mechanism reproduced in 12/30
    standalone runs.
 3. Mojibake comes from the build output, not (only) the duplicate header.
+
+## Amendment (2026-12-24)
+
+The maintainer retained the legacy visualizer (ADR-0014). `TraceArray`,
+`story/profiles.py` and `InstrumentationSession` are therefore kept as its
+implementation; they stay off the `algoverse.trace` path. The write-back of
+copies into `f_locals` noted in difference 1 no longer happens
+(`test_legacy_public_api.py`).

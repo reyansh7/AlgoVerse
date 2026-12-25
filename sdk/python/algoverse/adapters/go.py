@@ -14,8 +14,9 @@ import time
 import uuid
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
+from algoverse.notice import notice as _stderr
 from algoverse.diagnostics import format_location
 
 from .gdbmi import MAX_ITEMS, MAX_STEPS, EventLog, enc_value
@@ -37,11 +38,20 @@ def find_dlv() -> str | None:
     return which("dlv", env_var="ALGOVERSE_DLV")
 
 
-def _stderr(msg: str) -> None:
+def replay_captured(path: Path, stream: BinaryIO) -> bytes:
+    """Pass the program's captured output to the user, saying so if any of it is lost."""
     try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
+        data = path.read_bytes()
+    except OSError as exc:
+        _stderr(f"could not replay the program's output ({exc})")
+        return b""
+    try:
+        if data:
+            stream.write(data)
+            stream.flush()
+    except OSError:
+        pass  # the reader closed the pipe, as it could on the untraced program
+    return data
 
 
 def _sha256_text(text: str) -> str:
@@ -708,7 +718,7 @@ def trace_go(
         if rpc is not None:
             try:
                 rpc.call("RPCServer.Detach", [{"Kill": True}])
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - kill_tree below ends Delve whether or not it answered
                 pass
             try:
                 rpc.sock.close()
@@ -717,24 +727,12 @@ def trace_go(
         try:
             kill_tree(proc)  # the debuggee is Delve's child
             proc.wait(timeout=3)
-        except Exception:  # noqa: BLE001
+        except (OSError, subprocess.TimeoutExpired):  # already gone, or slow to die after the kill
             pass
         # Replay captured inferior IO to the user
-        try:
-            out_b = stdout_f.read_bytes()
-            if out_b:
-                sys.stdout.buffer.write(out_b)
-                sys.stdout.buffer.flush()
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            err_b = stderr_f.read_bytes()
-            uncaught = exit_code == 2 and (err_b.startswith(b"panic: ") or b"\npanic: " in err_b)
-            if err_b:
-                sys.stderr.buffer.write(err_b)
-                sys.stderr.buffer.flush()
-        except Exception:  # noqa: BLE001
-            pass
+        replay_captured(stdout_f, sys.stdout.buffer)
+        err_b = replay_captured(stderr_f, sys.stderr.buffer)
+        uncaught = exit_code == 2 and (err_b.startswith(b"panic: ") or b"\npanic: " in err_b)
         for p in (stdout_f, stderr_f):
             try:
                 p.unlink()

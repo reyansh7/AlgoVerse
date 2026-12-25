@@ -39,4 +39,4 @@ algoverse run solution.py
   and queues are read; only three of twelve paired test programs match on every checked dimension (five of the nine that differ are explained in the defect ledger; four are not).
 
 Full list: [CHANGELOG.md](../CHANGELOG.md), [LANGUAGE_SUPPORT.md](../LANGUAGE_SUPPORT.md),
-[PERFORMANCE_REPORT.md](../PERFORMANCE_REPORT.md).
+[PERFORMANCE_REPORT.md](reports/PERFORMANCE_REPORT.md).

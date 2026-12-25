@@ -69,6 +69,7 @@ test.describe("full-motion playback", () => {
         // Re-open with motion=full so EngineStage interpolates (not still()).
         const u = new URL(page.url());
         u.searchParams.set("motion", "full");
+        u.searchParams.set("detail", "semantic");
         await page.goto(u.toString(), { waitUntil: "domcontentloaded" });
         await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
         await page.getByTestId("speed").selectOption("4");
@@ -178,6 +179,7 @@ test.describe("reduced-motion playback", () => {
       expect(await run.exited).toBe(0);
       const u = new URL(page.url());
       u.searchParams.set("motion", "reduce");
+      u.searchParams.set("detail", "semantic");
       await page.goto(u.toString(), { waitUntil: "domcontentloaded" });
       await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
       await expect(page.locator(".app")).toHaveClass(/reduced/);

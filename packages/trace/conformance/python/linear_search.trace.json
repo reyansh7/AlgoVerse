@@ -3,6 +3,13 @@
   "events": [
     {
       "data": {
+        "entry": "linear_search"
+      },
+      "timestamp": 1,
+      "type": "program.start"
+    },
+    {
+      "data": {
         "args": {
           "arr": [
             4,
@@ -14,7 +21,7 @@
         "frame": "linear_search"
       },
       "line": 54,
-      "timestamp": 1,
+      "timestamp": 2,
       "type": "call"
     },
     {
@@ -24,7 +31,7 @@
         "name": "linear_search"
       },
       "line": 54,
-      "timestamp": 2,
+      "timestamp": 3,
       "type": "scope.enter"
     },
     {
@@ -34,7 +41,7 @@
         "label": "i in range(len(arr))"
       },
       "line": 55,
-      "timestamp": 3,
+      "timestamp": 4,
       "type": "loop.enter"
     },
     {
@@ -44,28 +51,17 @@
         "value": 0
       },
       "line": 55,
-      "timestamp": 4,
+      "timestamp": 5,
       "type": "loop.iteration"
     },
     {
       "data": {
-        "kind": "if",
-        "label": "arr[i] == target",
-        "taken": false
+        "name": "i",
+        "value": 0
       },
       "line": 56,
-      "timestamp": 5,
-      "type": "branch"
-    },
-    {
-      "data": {
-        "id": "L55c4",
-        "n": 1,
-        "value": 1
-      },
-      "line": 55,
       "timestamp": 6,
-      "type": "loop.iteration"
+      "type": "assign"
     },
     {
       "data": {
@@ -80,12 +76,50 @@
     {
       "data": {
         "id": "L55c4",
-        "n": 2,
-        "value": 2
+        "n": 1,
+        "value": 1
       },
       "line": 55,
       "timestamp": 8,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 1
+      },
+      "line": 56,
+      "timestamp": 9,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "arr[i] == target",
+        "taken": false
+      },
+      "line": 56,
+      "timestamp": 10,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "id": "L55c4",
+        "n": 2,
+        "value": 2
+      },
+      "line": 55,
+      "timestamp": 11,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 2
+      },
+      "line": 56,
+      "timestamp": 12,
+      "type": "assign"
     },
     {
       "data": {
@@ -94,7 +128,7 @@
         "taken": true
       },
       "line": 56,
-      "timestamp": 9,
+      "timestamp": 13,
       "type": "branch"
     },
     {
@@ -103,7 +137,7 @@
         "iterations": 3
       },
       "line": 55,
-      "timestamp": 10,
+      "timestamp": 14,
       "type": "loop.exit"
     },
     {
@@ -111,7 +145,7 @@
         "id": "S54c0"
       },
       "line": 54,
-      "timestamp": 11,
+      "timestamp": 15,
       "type": "scope.exit"
     },
     {
@@ -120,8 +154,15 @@
         "value": 2
       },
       "line": 58,
-      "timestamp": 12,
+      "timestamp": 16,
       "type": "return"
+    },
+    {
+      "data": {
+        "status": "success"
+      },
+      "timestamp": 17,
+      "type": "program.end"
     }
   ],
   "language": "python",
@@ -133,6 +174,9 @@
         9
       ]
     }
+  },
+  "outcome": {
+    "status": "success"
   },
   "version": "0.3"
 }

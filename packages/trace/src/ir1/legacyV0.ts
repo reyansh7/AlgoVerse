@@ -89,6 +89,9 @@ export function loadLegacyV0(json: string): LegacyLoad {
   const graph = array ? null : graphScene(frames);
   const steps: Step[] = array?.steps ?? graph?.steps ?? genericSteps(frames);
   const last = frames[frames.length - 1];
+  // The recorder writes this when it failed part way (instrument/session.py).
+  const incomplete = typeof doc.metadata.incomplete === "string" ? doc.metadata.incomplete : null;
+  if (incomplete) problems.push(`This recording is incomplete: ${incomplete}`);
   const failed = (last.execution?.status && last.execution.status !== "success") || !!last.execution?.error || last.operation === "error";
   const analysis: Analysis = {
     scene: array ? "array" : graph ? "graph" : "generic",
@@ -100,10 +103,10 @@ export function loadLegacyV0(json: string): LegacyLoad {
       fid: sources[0]?.fid,
       line: firstLine(frames, sources[0]?.text),
     },
-    complete: true,
+    complete: !incomplete,
     outcome: failed ? "exception" : "return",
     events: doc.events.length,
-    gaps: 0,
+    gaps: incomplete ? 1 : 0,
     problems,
     legacy: { version: doc.version },
   };

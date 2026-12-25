@@ -101,13 +101,20 @@ marked `lossy`.
   its last recorded values. Memory released any other way (a destructor of a
   smart pointer, a custom allocator) is not detected.
 - **C and C++ scalars:** a variable that no line has written yet is shown as
-  `null`, not as whatever is on the stack.
+  `null`, not as whatever is on the stack. A struct member or an array element the
+  program never set is different: it shows what the memory holds, and an unset
+  array of pointers can be drawn as objects that do not exist.
+- **C++ constructors:** one that has only an initialiser list gets no breakpoint of
+  its own. It is recorded as a call only where stepping happens to enter it, so some
+  constructions show no call (the objects themselves are still recorded).
 - **C++ pairs inside containers** (`vector<pair<int,int>>`) of plain values are
   recorded as the text `"first, second"`, which Studio reads as a weighted edge.
-- **Python recursion:** the program reaches the same depth and fails the same way
-  as untraced. Inside it, `sys.getrecursionlimit()` reads 50 higher, the room the
-  tracer uses. On CPython 3.11 the limit is not enforced exactly: a program can
-  recurse up to about 50 calls deeper than untraced.
+- **Python recursion:** on CPython 3.12 and later the program reaches the same depth
+  and fails the same way as untraced, also under a limit it set itself. Inside a traced
+  script, `sys.getrecursionlimit()` reads 50 higher, the room the tracer uses. On
+  CPython 3.11 the limit is not enforced exactly: a program can recurse up to about
+  50 calls deeper than untraced, and one that sets the limit itself and then exceeds
+  it stops about ten frames earlier and the recording is incomplete.
 - **Python lifetime:** a `__del__` that runs
   while the tracer releases its object is not recorded and marks the trace
   incomplete.

@@ -7,7 +7,7 @@
  * entered on holds, at that position, the value the loop variable holds.
  * Anything else is silence.
  */
-import { valueKey, type State } from "../replay";
+import { frameIndex, running, valueKey, type State } from "../replay";
 
 export interface LoopHeader { item: string; source: string }
 
@@ -108,12 +108,12 @@ export class LoopTracker {
 
   /** The loops the innermost frame is inside right now, outermost first. */
   current(state: State): Iteration[] {
-    const top = state.frames[state.frames.length - 1];
+    const top = running(state);
     return top ? this.active.get(top.fr) ?? [] : [];
   }
 
   private resolve(fr: number, header: LoopHeader, k: number, state: State, entered: number | undefined): { oid: number; total: number } | null {
-    const at = state.frames.findIndex((f) => f.fr === fr);
+    const at = frameIndex(state, fr);
     if (at < 0) return null;
     const value = state.frames[at].locals[header.item];
     // Only this frame and the module's globals: a caller's local of the same name is another variable.

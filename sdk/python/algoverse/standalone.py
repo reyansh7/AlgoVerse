@@ -14,7 +14,9 @@ import json
 import re
 from pathlib import Path
 
-WORKER_URL_REF = re.compile(r'new URL\("worker-[^"]+\.js",import\.meta\.url\)')
+# Any quote, an optional ``./`` and any spacing: how a minifier spells it is not ours to fix.
+WORKER_URL_REF = re.compile(
+    r"""new\s+URL\(\s*(["'`])(?:\./)?worker-[^"'`]+\.js\1\s*,\s*import\.meta\.url\s*,?\s*\)""")
 WORKER_TOKEN = "%%AV_WORKER_URL%%"
 _INDEX_ASSET = re.compile(r'(?:src|href)="\./assets/(index-[^"]+\.(?:js|css))"')
 
@@ -64,6 +66,10 @@ def read_trace_text(path: Path) -> str:
         raise TraceError(f"recording is not UTF-8: {exc}") from exc
 
 
+def _not_json(constant: str) -> None:
+    raise ValueError(f"{constant} is not JSON")
+
+
 def classify_trace(text: str) -> dict:
     """Structural classification (same rules as packages/trace classify.ts)."""
     trimmed = text.lstrip("\ufeff")
@@ -72,12 +78,12 @@ def classify_trace(text: str) -> dict:
         return {"kind": "empty"}
     if t.startswith("{"):
         try:
-            obj = json.loads(t)
-        except json.JSONDecodeError:
+            obj = json.loads(t, parse_constant=_not_json)
+        except (ValueError, RecursionError):  # not one JSON value, or nested past reading
             obj = None
         if isinstance(obj, dict):
             ver = obj.get("version")
-            if isinstance(ver, str) and re.match(r"^0\.\d+", ver) and isinstance(obj.get("events"), list):
+            if isinstance(ver, str) and re.match(r"^0\.[0-9]+", ver) and isinstance(obj.get("events"), list):
                 return {"kind": "v0", "json": t, "version": ver, "obj": obj}
     return {"kind": "ir1", "lines": trimmed.replace("\r\n", "\n").split("\n")}
 
@@ -114,11 +120,9 @@ def export_standalone_html(trace_text: str, *, title: str = "Algoverse replay", 
     studio = require_studio()
     css = _asset(studio, "index-", ".css").read_text(encoding="utf-8")
     js = _asset(studio, "index-", ".js").read_text(encoding="utf-8")
-    # The main bundle already contains the replay session so a file:// page can
-    # run it. Inlining the worker as well would ship that session a second time,
-    # and a module worker cannot start from file://. A stub forces the same
-    # main-thread path when the page is served over HTTP.
-    worker = "throw new Error('algoverse: replay runs on the main thread');\n"
+    # Inlined and started from a blob URL, which also works from file://, so analysis of a large
+    # recording does not freeze the page.
+    worker = _asset(studio, "worker-", ".js").read_text(encoding="utf-8")
     rewritten = rewrite_worker_constructor(js, WORKER_TOKEN)
     safe_title = re.sub(r"[<>&]", "", title) or "Algoverse replay"
     if theme not in ("dark", "light"):
@@ -152,6 +156,38 @@ def export_standalone_html(trace_text: str, *, title: str = "Algoverse replay", 
         "  </body>\n"
         "</html>\n"
     )
+
+
+# IR v1: what each kind of record must carry besides ``seq`` and ``k`` (avtrace-v1.schema.json).
+# Of the header only what identifies the recording: the rest of it describes the run.
+RECORD_FIELDS: dict[str, tuple[str, ...]] = {
+    "session": ("schema", "version", "session"),
+    "source": ("fid", "path", "sha256", "lang"),
+    "session.end": ("outcome", "complete", "events", "dropped"),
+    "lane.start": ("lane", "kind", "name"),
+    "lane.end": ("lane",),
+    "frame.enter": ("fr", "fn", "lane"),
+    "frame.exit": ("fr", "how"),
+    "frame.resume": ("fr", "how"),
+    "line": ("fr", "loc"),
+    "branch": ("fr", "loc", "dir"),
+    "var.set": ("scope", "name", "v"),
+    "var.del": ("scope", "name"),
+    "obj.new": ("oid", "gen", "type", "snap"),
+    "obj.mut": ("oid", "op"),
+    "obj.free": ("oid", "gen"),
+    "call.native": ("fr", "fn", "args"),
+    "compare": ("fr", "loc", "op", "l", "r", "result"),
+    "annotate": ("label",),
+    "exc.raise": ("fr", "exc"),
+    "exc.reraise": ("fr", "exc"),
+    "exc.handled": ("fr", "exc"),
+    "checkpoint": ("objects", "lanes"),
+    "diag": ("level", "code", "message"),
+    "gap": ("reason", "scope"),
+}
+_IR_VERSION = re.compile(r"1\.[0-9]+")
+PARTIAL = "no session.end (partial recording)"
 
 
 def inspect_trace(path: Path, text: str | None = None) -> dict:
@@ -194,13 +230,17 @@ def _inspect_ir1(out: dict, lines: list[str]) -> dict:
     expected = 0
     seq_problems = 0
     parse_errors = 0
+    kindless = 0
+    lacking: dict[str, int] = {}
+    files: set = set()
+    used: list = []
     for raw in lines:
         s = raw.strip()
         if not s:
             continue
         try:
-            ev = json.loads(s)
-        except json.JSONDecodeError:
+            ev = json.loads(s, parse_constant=_not_json)
+        except (ValueError, RecursionError):  # also an integer too long to convert
             parse_errors += 1
             continue
         if not isinstance(ev, dict):
@@ -208,15 +248,25 @@ def _inspect_ir1(out: dict, lines: list[str]) -> dict:
             continue
         k = ev.get("k")
         seq = ev.get("seq")
+        if header is not None and type(seq) is int and seq < expected:
+            continue  # delivered twice: Studio ignores it
+        if not isinstance(k, str):
+            kindless += 1
+        # A kind this release does not know is read and ignored, as any 1.x reader must.
+        elif k in RECORD_FIELDS and any(name not in ev for name in RECORD_FIELDS[k]):
+            lacking[k] = lacking.get(k, 0) + 1
+        if k == "source" and type(ev.get("fid")) is int:
+            files.add(ev["fid"])
+        loc = ev.get("loc")
+        if isinstance(loc, dict) and type(loc.get("f")) is int:
+            used.append(loc["f"])
         if ev.get("p") == "inferred":
             inferred += 1
-        if isinstance(seq, int):
-            if seq != expected:
-                seq_problems += 1
-            expected = seq + 1 if seq + 1 > expected else expected + 1
-        if k == "session" and header is None:
+        if type(seq) is not int or seq != expected:
+            seq_problems += 1
+        expected = seq + 1 if type(seq) is int else expected + 1
+        if k == "session" and header is None and not events:
             header = ev
-            expected = 1
             continue
         events += 1
         if isinstance(k, str):
@@ -235,8 +285,27 @@ def _inspect_ir1(out: dict, lines: list[str]) -> dict:
         out["problems"].append("first record is not an algoverse.ir session header")
     elif header.get("schema") != "algoverse.ir":
         out["problems"].append(f"unexpected schema {header.get('schema')!r}")
+    else:
+        version = header.get("version")
+        if not (isinstance(version, str) and _IR_VERSION.fullmatch(version)):
+            out["problems"].append(f"unsupported IR version {version!r} (this release reads 1.x)")
+        if "requires" in header and header["requires"] != []:
+            out["problems"].append(f"requires features this release does not have: {header['requires']!r}")
+        wrong = [name for name, kind in (("session", str), ("created", str), ("producer", dict), ("clock", dict))
+                 if name in header and not isinstance(header[name], kind)]
+        if wrong:
+            out["problems"].append(f"session header has the wrong type for: {', '.join(wrong)}")
     if end is None:
-        out["problems"].append("no session.end (partial recording)")
+        out["problems"].append(PARTIAL)
+    if kindless:
+        out["problems"].append(f"{kindless} record(s) with no kind")
+    if lacking:
+        out["problems"].append("records lacking required fields: "
+                               + ", ".join(f"{k} ({n})" for k, n in sorted(lacking.items())))
+    # A capped recording may have dropped a source record, and says so with a gap.
+    nowhere = 0 if gaps else sum(1 for f in used if f not in files)
+    if nowhere:
+        out["problems"].append(f"{nowhere} record(s) point into a source file the recording does not describe")
     if parse_errors:
         out["problems"].append(f"{parse_errors} unreadable NDJSON line(s)")
     if seq_problems:

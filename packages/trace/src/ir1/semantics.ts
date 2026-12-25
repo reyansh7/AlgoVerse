@@ -20,7 +20,7 @@
  *   Frontier / visited / current come from container mutations on node keys.
  * - Generic scene (fallback): variable and container changes.
  */
-import { IrStream } from "./stream";
+import { IrStream, analysisLines } from "./stream";
 import { display, numeric, valueKey } from "./replay";
 import type { IrEvent, Value } from "./types";
 import { findFault, type Fault } from "./fault";
@@ -30,6 +30,9 @@ import { opRef, streamHasString, wantsStructureScene, choosePanels, type OpRef }
 import { Engine, type EngineStep } from "./engine/engine";
 import type { StepNote } from "./engine/note";
 import { discoverCursors, discoverWindows } from "./cursors";
+import { outline, type Card } from "./engine/outline";
+import { checkEvents } from "./validate";
+export { checkEvents };
 
 export type StepProvenance = "observed" | "reconstructed" | "inferred";
 export type SceneKind = "array" | "graph" | "structures" | "generic";
@@ -105,6 +108,8 @@ export interface StructureStep extends StepBase {
   label?: string;
   /** Replay-derived values for this step. Empty when the frame had no bindings. */
   note?: StepNote;
+  /** The step changes something drawn: playback gives it time, unchanged steps pass quickly. */
+  drew?: boolean;
 }
 
 export type Step = ArrayStep | GraphStep | StructureStep | GenericStep;
@@ -122,8 +127,15 @@ export interface ArrayMeta {
 export interface GraphMeta {
   oid: number;
   nodes: { key: string; label: string }[];
+  /** Links between two vertices, once each (a loop is in `logical`, not here). */
   edges: [string, string][];
   directed: boolean;
+  /** False when the data cannot say (an edge list): then `directed` is false and nothing is drawn with arrowheads. */
+  directionKnown?: boolean;
+  /** Every logical edge, loops included, with the id that its drawn pieces carry (`Mark.logical`). */
+  logical?: { id: string; a: string; b: string; times: number; weights: string[] }[];
+  /** What the recording does not settle about the graph. */
+  uncertain?: string[];
   frontierOid?: number;
   visitedOid?: number;
   name?: string;
@@ -195,6 +207,10 @@ export interface Analysis {
   engine?: { panels: { id: string; kind: string; title: string; caption?: string }[]; width: number; height: number; steps: number };
   /** structure scene only: recognised ops not turned into steps because of the step cap */
   omitted?: number;
+  /** What the drawing leaves out because the recording asks for more work than analysis does. */
+  limits?: string[];
+  /** The steps grouped into calls and loop passes, for Overview playback. */
+  outline?: Card[];
   /** Set when `steps` is one page of a longer plan: `first` steps come before it. */
   page?: { first: number; next?: number };
   /** Present when this Analysis was reduced from a legacy v0.x document, not IR v1 events. */
@@ -379,7 +395,8 @@ function programFate(outcome: string | undefined): string {
   return "";
 }
 
-function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number): void {
+/** ``more``: these steps are not the recording's last page, so how the run ended is not said here. */
+function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number, more = false): void {
   const failed = stream.end?.outcome === "exception" || stream.end?.outcome === "timeout";
   if (failed && steps.length > 1 && steps[steps.length - 1].tone === "done") steps.pop(); // replaced by the error step
   const last = steps[steps.length - 1];
@@ -394,17 +411,26 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
     return c;
   };
   const PROGRAM = new Set(["frame.enter", "frame.exit", "obj.new", "obj.mut", "var.set", "var.del", "line", "exc.raise", "exc.handled"]);
+  const stops = new Set<number>(); // the gaps whose sentence already says how the run ended
   for (const e of stream.events) {
     if (e.k !== "gap") continue;
     if (firstSeqShown !== undefined && e.seq < firstSeqShown) continue;
+    if (more && e.seq > steps[steps.length - 1].seq) continue; // a later page's
     const why = e.reason.replace(/_/g, " ");
     // Evidence-based: if program events were still recorded after the gap, recording
     // only lost some detail (e.g. a limit degraded line events); otherwise it stopped.
     const partial = stream.events.some((x) => x.seq > e.seq && PROGRAM.has(x.k));
     const lost = e.scope === "events" ? "Line-by-line detail" : `Some ${e.scope}`;
-    const sentence = partial
-      ? `${lost} no longer recorded (${why}); data changes are still recorded`
-      : `Recording stopped (${why})${programFate(stream.end?.outcome)}`;
+    // Something the tracer cannot do is one thing missed, and the gap says what. A missed value or object
+    // never ends a recording, wherever its note falls.
+    const missed = e.reason === "unsupported" && !!e.detail && (partial || e.scope === "values" || e.scope === "objects" || e.scope === "lanes");
+    const said = missed && e.detail!.length > 240 ? `${e.detail!.slice(0, 239)}…` : e.detail;
+    const sentence = missed
+      ? `Recording note: ${said}`
+      : partial
+        ? `${lost} no longer recorded (${why}); data changes are still recorded`
+        : `Recording stopped (${why})${programFate(stream.end?.outcome)}`;
+    if (!partial && !missed) stops.add(e.seq);
     // Decorate an existing raw/engine stop for this gap instead of appending a
     // duplicate that would send the scrubber backwards past session.end.
     const existing = steps.findIndex((s) => s.seq === e.seq && (s.tone === "gap" || s.evidence.includes(e.seq)));
@@ -424,7 +450,14 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
     steps.splice(pos, 0, { ...c, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [e.seq], seq: e.seq, sentence });
     steps.forEach((s, i) => { s.i = i; });
   }
+  if (more) return;
   const end = stream.end;
+  // A run that returned but was not fully recorded has no "Finished" step, and would otherwise
+  // end on the last thing seen ("… so the loop continues") as though that were where it stopped.
+  const tail = steps[steps.length - 1];
+  if (end?.outcome === "return" && !stream.complete && tail.tone !== "done" && !stops.has(tail.seq)) {
+    steps.push({ ...carry(), i: steps.length, tone: "gap", p: "inferred" as StepProvenance, confidence: 1, evidence: [end.seq], seq: end.seq, sentence: "The program returned. Not all of this run was recorded." });
+  }
   if (end?.outcome !== "exception" && end?.outcome !== "timeout") return;
   let exc = null as (IrEvent & { k: "exc.raise"; fr?: number; exc: { type: string; args?: Value[] } }) | null;
   let exit: IrEvent | null = null;
@@ -439,7 +472,7 @@ function terminalSteps(stream: IrStream, steps: Step[], firstSeqShown?: number):
   let fault: Fault | null = null;
   if (exc?.loc) {
     const text = stream.sources.get(exc.loc.f)?.text;
-    const line = text?.replace(/\r\n?/g, "\n").split("\n")[exc.loc.l - 1];
+    const line = text === undefined ? undefined : analysisLines(text)[exc.loc.l - 1];
     try {
       fault = findFault(name, line, exc.loc.c, exc.loc.ec, new Replay(stream.events).seek(exc.seq), exc.fr);
     } catch {
@@ -459,15 +492,26 @@ export interface AnalyseOptions {
 }
 
 export function analyse(stream: IrStream, opts: AnalyseOptions = {}): Analysis {
+  checkEvents(stream);
   let rec: Recognition | null = null;
+  let limits: string[] | undefined;
   try {
     rec = recognize(stream);
+    limits = rec.limits;
   } catch {
     rec = null; // recognition is optional; the evidence scenes never depend on it
+    limits = ["Structures in this recording could not be recognised, so only its variables and events are shown."];
   }
   const a = analyseScenes(stream, rec, opts);
-  terminalSteps(stream, a.steps, a.page?.first ? a.steps[0]?.seq : undefined);
+  if (limits?.length) a.limits = limits;
+  terminalSteps(stream, a.steps, a.page?.first ? a.steps[0]?.seq : undefined, a.page?.next !== undefined);
   assignProvenance(stream, a.steps);
+  // Cards are made of the steps as shown, so the ones added above for a gap or a failure are among them.
+  const engine = ENGINES.get(a.steps);
+  if (engine) a.outline = outline((a.steps as StructureStep[]).map((s) => {
+    const alone = s.tone === "gap" || s.tone === "error";
+    return { sentence: s.sentence, line: s.line, scope: engine.steps[s.es]?.scope, drew: !alone && s.drew, alone };
+  }));
   if (rec) {
     attachOps(a.steps, rec);
     a.recognition = { structures: rec.structures.map((x) => ({ kind: x.kind, oids: x.oids, confidence: x.confidence, basis: x.basis, why: x.why })), ops: rec.ops.length };
@@ -663,7 +707,7 @@ function engineScene(stream: IrStream, rec: Recognition, opts: { graphOid?: numb
   if ((engine.steps.length < 2 && !engine.first) || !engine.panels.length) return null;
   const steps: StructureStep[] = engine.steps.map((e: EngineStep) => ({
     i: e.i, scene: "structures", es: e.i, primitive: e.primitive, tone: PRIM_TONE[e.primitive] ?? "structure", p: "inferred", confidence: e.op?.confidence ?? 1,
-    evidence: e.evidence.slice(), seq: e.seq, fr: e.op?.fr, fid: e.fid, line: e.line, sentence: e.sentence, label: e.label, note: e.note, ops: e.op ? [opRef(e.op)] : undefined,
+    evidence: e.evidence.slice(), seq: e.seq, fr: e.op?.fr, fid: e.fid, line: e.line, sentence: e.sentence, label: e.label, note: e.note, ops: e.op ? [opRef(e.op)] : undefined, drew: e.drew,
   }));
   if (engine.omitted) steps[steps.length - 1].tone = "gap";
   ENGINES.set(steps, engine);

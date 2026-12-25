@@ -23,6 +23,7 @@ class Callable_:
     first: int  # first line of the body that holds code
     last: int  # line of the closing brace
     is_lambda: bool
+    header: int  # line that opens it
 
 
 def _blank(match: re.Match[str]) -> str:
@@ -53,11 +54,19 @@ def find_callables(source: str) -> list[Callable_]:
                 name = bound.group(1) if bound else "lambda"
             else:
                 name = "operator"
-            found.append(Callable_(name, first, text.count("\n", 0, closing) + 1, is_lambda))
+            found.append(Callable_(name, first, text.count("\n", 0, closing) + 1, is_lambda,
+                                   text.count("\n", 0, hit.start()) + 1))
     return found
 
 
 def lambda_name(callables: list[Callable_], line: int) -> str:
-    """The binding of the innermost lambda holding ``line``."""
-    inside = [c for c in callables if c.is_lambda and c.first <= line <= c.last]
+    """The binding of the innermost lambda holding ``line``.
+
+    A stop on the header line is that lambda's, before its first statement, unless
+    another lambda's body holds the line too: there it is taken to be the outer
+    one running the definition.
+    """
+    lambdas = [c for c in callables if c.is_lambda]
+    inside = [c for c in lambdas if c.first <= line <= c.last] \
+        or [c for c in lambdas if c.header <= line <= c.last]
     return min(inside, key=lambda c: c.last - c.first).name if inside else "lambda"

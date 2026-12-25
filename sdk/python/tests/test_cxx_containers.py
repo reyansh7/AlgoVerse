@@ -1,6 +1,7 @@
 """Field readers for libstdc++ deque, map and set. No inferior call."""
 
-from algoverse.adapters.gdbmi import _cxx_container, _cxx_deque, _cxx_hash, _cxx_list, _tmpl_args, line_idents
+from algoverse.adapters.cxx_containers import _cxx_deque, _cxx_list, _tmpl_args
+from algoverse.adapters.gdbmi import _cxx_container, _cxx_hash, line_idents
 
 
 def test_template_args_stop_at_the_matching_bracket():

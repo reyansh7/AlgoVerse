@@ -3,13 +3,20 @@
   "events": [
     {
       "data": {
+        "entry": "factorial"
+      },
+      "timestamp": 1,
+      "type": "program.start"
+    },
+    {
+      "data": {
         "args": {
           "n": 5
         },
         "frame": "factorial"
       },
       "line": 142,
-      "timestamp": 1,
+      "timestamp": 2,
       "type": "call"
     },
     {
@@ -19,7 +26,7 @@
         "name": "factorial"
       },
       "line": 142,
-      "timestamp": 2,
+      "timestamp": 3,
       "type": "scope.enter"
     },
     {
@@ -29,7 +36,7 @@
         "taken": false
       },
       "line": 143,
-      "timestamp": 3,
+      "timestamp": 4,
       "type": "branch"
     },
     {
@@ -40,7 +47,7 @@
         "frame": "factorial"
       },
       "line": 142,
-      "timestamp": 4,
+      "timestamp": 5,
       "type": "call"
     },
     {
@@ -50,7 +57,7 @@
         "name": "factorial"
       },
       "line": 142,
-      "timestamp": 5,
+      "timestamp": 6,
       "type": "scope.enter"
     },
     {
@@ -60,7 +67,7 @@
         "taken": false
       },
       "line": 143,
-      "timestamp": 6,
+      "timestamp": 7,
       "type": "branch"
     },
     {
@@ -71,7 +78,7 @@
         "frame": "factorial"
       },
       "line": 142,
-      "timestamp": 7,
+      "timestamp": 8,
       "type": "call"
     },
     {
@@ -81,7 +88,7 @@
         "name": "factorial"
       },
       "line": 142,
-      "timestamp": 8,
+      "timestamp": 9,
       "type": "scope.enter"
     },
     {
@@ -91,7 +98,7 @@
         "taken": false
       },
       "line": 143,
-      "timestamp": 9,
+      "timestamp": 10,
       "type": "branch"
     },
     {
@@ -102,7 +109,7 @@
         "frame": "factorial"
       },
       "line": 142,
-      "timestamp": 10,
+      "timestamp": 11,
       "type": "call"
     },
     {
@@ -112,7 +119,7 @@
         "name": "factorial"
       },
       "line": 142,
-      "timestamp": 11,
+      "timestamp": 12,
       "type": "scope.enter"
     },
     {
@@ -122,7 +129,7 @@
         "taken": false
       },
       "line": 143,
-      "timestamp": 12,
+      "timestamp": 13,
       "type": "branch"
     },
     {
@@ -133,7 +140,7 @@
         "frame": "factorial"
       },
       "line": 142,
-      "timestamp": 13,
+      "timestamp": 14,
       "type": "call"
     },
     {
@@ -143,7 +150,7 @@
         "name": "factorial"
       },
       "line": 142,
-      "timestamp": 14,
+      "timestamp": 15,
       "type": "scope.enter"
     },
     {
@@ -153,7 +160,7 @@
         "taken": true
       },
       "line": 143,
-      "timestamp": 15,
+      "timestamp": 16,
       "type": "branch"
     },
     {
@@ -161,7 +168,7 @@
         "id": "S142c0"
       },
       "line": 142,
-      "timestamp": 16,
+      "timestamp": 17,
       "type": "scope.exit"
     },
     {
@@ -170,7 +177,7 @@
         "value": 1
       },
       "line": 145,
-      "timestamp": 17,
+      "timestamp": 18,
       "type": "return"
     },
     {
@@ -178,7 +185,7 @@
         "id": "S142c0"
       },
       "line": 142,
-      "timestamp": 18,
+      "timestamp": 19,
       "type": "scope.exit"
     },
     {
@@ -187,7 +194,7 @@
         "value": 2
       },
       "line": 145,
-      "timestamp": 19,
+      "timestamp": 20,
       "type": "return"
     },
     {
@@ -195,7 +202,7 @@
         "id": "S142c0"
       },
       "line": 142,
-      "timestamp": 20,
+      "timestamp": 21,
       "type": "scope.exit"
     },
     {
@@ -204,7 +211,7 @@
         "value": 6
       },
       "line": 145,
-      "timestamp": 21,
+      "timestamp": 22,
       "type": "return"
     },
     {
@@ -212,7 +219,7 @@
         "id": "S142c0"
       },
       "line": 142,
-      "timestamp": 22,
+      "timestamp": 23,
       "type": "scope.exit"
     },
     {
@@ -221,7 +228,7 @@
         "value": 24
       },
       "line": 145,
-      "timestamp": 23,
+      "timestamp": 24,
       "type": "return"
     },
     {
@@ -229,7 +236,7 @@
         "id": "S142c0"
       },
       "line": 142,
-      "timestamp": 24,
+      "timestamp": 25,
       "type": "scope.exit"
     },
     {
@@ -238,13 +245,23 @@
         "value": 120
       },
       "line": 145,
-      "timestamp": 25,
+      "timestamp": 26,
       "type": "return"
+    },
+    {
+      "data": {
+        "status": "success"
+      },
+      "timestamp": 27,
+      "type": "program.end"
     }
   ],
   "language": "python",
   "metadata": {
     "initial": {}
+  },
+  "outcome": {
+    "status": "success"
   },
   "version": "0.3"
 }

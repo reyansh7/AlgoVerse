@@ -22,7 +22,7 @@
         "peak_dumps_bytes": 31301,
         "peak_write_bytes": 73735,
         "events_per_s_generate": 1063829,
-        "trace_path": "C:\\Users\\reyan\\OneDrive\\Desktop\\AlgoVerse\\benchmarks\\results\\bench_100.trace.json"
+        "trace_path": "C:\\Users\\user\\OneDrive\\Desktop\\AlgoVerse\\benchmarks\\results\\bench_100.trace.json"
       },
       {
         "events": 1000,
@@ -38,7 +38,7 @@
         "peak_dumps_bytes": 227184,
         "peak_write_bytes": 639272,
         "events_per_s_generate": 940822,
-        "trace_path": "C:\\Users\\reyan\\OneDrive\\Desktop\\AlgoVerse\\benchmarks\\results\\bench_1000.trace.json"
+        "trace_path": "C:\\Users\\user\\OneDrive\\Desktop\\AlgoVerse\\benchmarks\\results\\bench_1000.trace.json"
       },
       {
         "events": 10000,
@@ -54,7 +54,7 @@
         "peak_dumps_bytes": 2556432,
         "peak_write_bytes": 6326064,
         "events_per_s_generate": 1137100,
-        "trace_path": "C:\\Users\\reyan\\OneDrive\\Desktop\\AlgoVerse\\benchmarks\\results\\bench_10000.trace.json"
+        "trace_path": "C:\\Users\\user\\OneDrive\\Desktop\\AlgoVerse\\benchmarks\\results\\bench_10000.trace.json"
       },
       {
         "events": 100000,
@@ -70,7 +70,7 @@
         "peak_dumps_bytes": 29124167,
         "peak_write_bytes": 63509048,
         "events_per_s_generate": 811454,
-        "trace_path": "C:\\Users\\reyan\\OneDrive\\Desktop\\AlgoVerse\\benchmarks\\results\\bench_100000.trace.json"
+        "trace_path": "C:\\Users\\user\\OneDrive\\Desktop\\AlgoVerse\\benchmarks\\results\\bench_100000.trace.json"
       }
     ]
   },

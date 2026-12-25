@@ -9,6 +9,7 @@ import pytest
 # Loaded by path: tests_gate has a conftest.py too, and ``import conftest`` returns whichever
 # pytest loaded last.
 _SPEC = importlib.util.spec_from_file_location("toolchain_hook", Path(__file__).with_name("conftest.py"))
+assert _SPEC is not None and _SPEC.loader is not None
 conftest = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(conftest)
 
@@ -24,7 +25,7 @@ def test_missing_toolchain_aborts_when_required(monkeypatch):
         monkeypatch.setattr(conftest, present, lambda: "found")
     _hide(monkeypatch, "find_node", "find_dotnet")
     with pytest.raises(pytest.UsageError, match=r"required toolchains not found: node, dotnet"):
-        conftest.pytest_configure(None)  # type: ignore[arg-type]
+        conftest.pytest_configure(None)
 
 
 def test_every_listed_toolchain_is_checked(monkeypatch):
@@ -35,4 +36,4 @@ def test_every_listed_toolchain_is_checked(monkeypatch):
 def test_missing_toolchain_is_tolerated_when_not_required(monkeypatch):
     monkeypatch.delenv("ALGOVERSE_REQUIRE_TOOLCHAINS", raising=False)
     _hide(monkeypatch, "find_cxx", "find_node")
-    conftest.pytest_configure(None)  # type: ignore[arg-type]
+    conftest.pytest_configure(None)

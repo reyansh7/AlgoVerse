@@ -4,7 +4,7 @@ Lightweight Visualization Service (stdlib only).
 Endpoints:
   GET  /health          → {"ok": true}
   GET  /api/trace       → latest TraceDocument JSON (or 404)
-  POST /api/load-trace  → body {"trace": {...}} stores + returns {"ok": true, "url": "/"}
+  POST /api/load-trace  → body {"trace": {...}} stores + returns {"ok": true, "url": "/"}; needs the token
   GET  /                → embedded player (viewer/dist)
 """
 
@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
 
+from ..runtime.hub import bind_loopback, linger
 from ..runtime.paths import data_dir, write_private_file
 
 DEFAULT_PORT = 3210
@@ -38,6 +39,10 @@ _TRACE_PATH = "/api/trace"
 # Caps for untrusted POST /api/load-trace bodies.
 MAX_BODY_BYTES = 2_000_000
 MAX_EVENTS = 50_000
+# What is still read of a refused request, so that the refusal reaches its sender.
+_DRAIN_BYTES = 4 * MAX_BODY_BYTES
+_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 _KNOWN_EVENT_TYPES = frozenset(
     {
         "assign",
@@ -147,6 +152,13 @@ def _write_trace_cache(trace: dict[str, Any]) -> None:
 
 
 def _read_trace_cache() -> Optional[dict[str, Any]]:
+    """The trace a viewer before this one mirrored, when a cache file was named for them.
+
+    The default name is never read: it holds only this process's number, so what is there
+    before this process writes it was put there by someone else.
+    """
+    if not os.environ.get("ALGOVERSE_TRACE_CACHE"):
+        return None
     try:
         raw = trace_cache_path().read_text(encoding="utf-8")
     except OSError:
@@ -245,6 +257,7 @@ def ensure_viewer(port: int = DEFAULT_PORT) -> str:
     subprocess.Popen(
         [
             sys.executable,
+            "-P",
             "-m",
             "algoverse.viewer",
             "--port",
@@ -267,7 +280,7 @@ def ensure_viewer(port: int = DEFAULT_PORT) -> str:
 
 
 def push_trace(trace: dict[str, Any], port: int = DEFAULT_PORT) -> str:
-    """POST TraceDocument to the viewer. Returns the player URL."""
+    """POST TraceDocument to the viewer. Returns the player URL, which carries the viewer's token."""
     ensure_viewer(port)
     body = json.dumps({"trace": trace}).encode("utf-8")
     req = urllib.request.Request(
@@ -276,12 +289,16 @@ def push_trace(trace: dict[str, Any], port: int = DEFAULT_PORT) -> str:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
+    # Readable by this user only; written by the viewer that owns the port.
+    token = _secret_file(port).read_text(encoding="ascii")
+    req.add_header("X-Algoverse-Token", token)
     with urllib.request.urlopen(req, timeout=5.0) as resp:
         payload = json.loads(resp.read().decode("utf-8"))
     path = str(payload.get("url") or "/")
     if not path.startswith("/") or path.startswith("//"):  # anything else could leave this machine
         path = "/"
-    return f"{viewer_base_url(port)}{path}"
+    # The player reads the token from the fragment, which is never sent in a request.
+    return f"{viewer_base_url(port)}{path}#token={token}"
 
 
 def try_open_viewer(
@@ -334,16 +351,23 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
         if os.environ.get("ALGOVERSE_VIEWER_VERBOSE", "").strip():
             super().log_message(format, *args)
 
+    def end_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", _CSP)
+        super().end_headers()
+
+    def _refuse(self, code: int, message: str) -> None:
+        """Answer an error, then read (a bounded amount of) what the client is still sending."""
+        self.close_connection = True
+        self._send_json(code, {"ok": False, "error": message})
+        linger(self, _DRAIN_BYTES)
+
     def _send_json(self, code: int, payload: dict[str, Any]) -> None:
         raw = json.dumps(payload).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
-        origin = self.headers.get("Origin")
-        if origin and _is_loopback_origin(origin):
-            self.send_header("Access-Control-Allow-Origin", origin)
-            self.send_header("Vary", "Origin")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -351,14 +375,15 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
         """Send an error and return True when the request must stop."""
         host = self.headers.get("Host", "")
         if not _is_loopback_host(host):
-            self._send_json(403, {"ok": False, "error": "invalid host"})
+            self._refuse(403, "invalid host")
             return True
         origin = self.headers.get("Origin")
         if origin and not _is_loopback_origin(origin):
-            self._send_json(403, {"ok": False, "error": "origin not allowed"})
+            self._refuse(403, "origin not allowed")
             return True
-        if require_token and _request_token(self) != _session_token:
-            self._send_json(401, {"ok": False, "error": "token required"})
+        if require_token and not hmac.compare_digest(
+                _request_token(self).encode("utf-8", "replace"), _session_token.encode("utf-8", "replace")):
+            self._refuse(401, "token required")
             return True
         return False
 
@@ -385,22 +410,6 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
         except OSError:
             f.close()
             raise
-
-    def do_OPTIONS(self) -> None:  # noqa: N802
-        host = self.headers.get("Host", "")
-        origin = self.headers.get("Origin")
-        if not _is_loopback_host(host) or (origin and not _is_loopback_origin(origin)):
-            self.send_response(403)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.end_headers()
-            return
-        self.send_response(204)
-        if origin:
-            self.send_header("Access-Control-Allow-Origin", origin)
-            self.send_header("Vary", "Origin")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Algoverse-Token")
-        self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802
         global _latest_trace
@@ -434,28 +443,26 @@ class _ViewerHandler(SimpleHTTPRequestHandler):
         global _latest_trace
         path = self.path.split("?", 1)[0]
         if path != _LOAD_PATH:
-            self._send_json(404, {"ok": False, "error": "not found"})
+            self._refuse(404, "not found")
             return
         if self._forbid_untrusted():
             return
         origin = self.headers.get("Origin")
         if origin and origin != f"http://{self.headers.get('Host', '')}":  # another local page
-            self._send_json(403, {"ok": False, "error": "origin not allowed"})
+            self._refuse(403, "origin not allowed")
+            return
+        if self._forbid_untrusted(require_token=True):
             return
         try:
             length = int(self.headers.get("Content-Length") or "0")
         except ValueError:
-            self._send_json(400, {"ok": False, "error": "invalid Content-Length"})
+            self._refuse(400, "invalid Content-Length")
+            return
+        if length < 0:
+            self._refuse(400, "invalid Content-Length")
             return
         if length > MAX_BODY_BYTES:
-            # Drain so the client can reuse the connection, then reject.
-            remaining = length
-            while remaining > 0:
-                chunk = self.rfile.read(min(remaining, 65_536))
-                if not chunk:
-                    break
-                remaining -= len(chunk)
-            self._send_json(413, {"ok": False, "error": f"trace body exceeds {MAX_BODY_BYTES} bytes"})
+            self._refuse(413, f"trace body exceeds {MAX_BODY_BYTES} bytes")
             return
         raw = self.rfile.read(length) if length else b"{}"
         try:
@@ -487,10 +494,13 @@ class ViewerServer(ThreadingHTTPServer):
     allow_reuse_address = sys.platform != "win32"
     daemon_threads = True
 
+    def server_bind(self) -> None:
+        bind_loopback(self)
+
 
 def serve_forever(*, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> None:
     if host not in ("127.0.0.1", "localhost", "::1"):
-        raise ValueError("the viewer has no authentication for loading traces; only a loopback address is allowed")
+        raise ValueError("the viewer serves this machine only; give it a loopback address")
     dist = viewer_dist_dir()
     if not dist.is_dir():
         raise RuntimeError(f"Viewer dist missing: {dist}")

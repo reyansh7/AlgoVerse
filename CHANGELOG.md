@@ -8,8 +8,58 @@ Versions before 0.2.0 were not published to PyPI.
 
 The second beta. `0.2.0b1` stays as published; this version never reuses its number or its tag.
 
+### Added
+
+- Studio: Overview playback. A recording of more than 80 steps opens as cards, one call or loop pass each;
+  a card opens into its parts, down to single steps. Every recorded step is still played and can be reached.
+- A tree the program keeps in a list (a segment tree, for one) is drawn as a tree when the run shows the
+  parents being worked out from their children; node spans appear when the recursion's arguments state them.
+- Narration says which list and slot is read or written, names a list held in a field, and tells calls and
+  returns of the program's own functions, with or without a call-stack panel.
+
 ### Fixed
 
+- C++: while a constructor runs, a member it has not set yet is no longer recorded with whatever the
+  memory held, and an unset pointer is no longer followed to an object that is not there.
+- C++: `if (!p) p = new Node();` no longer gives an existing node a second identity on the turns where
+  nothing is allocated, so tries and other trees built that way are drawn as trees again.
+- C++: an object first seen inside its constructor is no longer recorded a second time when the line
+  with `new` finishes.
+- C++: every run of a constructor with a body is now recorded (`new Node(1)`, `return Sieve{k};`,
+  `emplace_back`, `make_unique`, global objects). Some runs were skipped entirely, and the recording
+  still said complete. This includes the constructor of a class declared inside a function.
+- Studio says what a single missed value was, instead of saying that values were "no longer
+  recorded" or that recording had stopped.
+- C++: an object built where a released one stood no longer inherits the identity of what was inside
+  the old one.
+- C++: the compiler's own start-up functions (`_GLOBAL__sub_I…`) no longer appear as functions of the
+  program when a global is initialised.
+- A run that returned but was recorded incompletely ends by saying the program returned, and Studio
+  shows its output there.
+- C++: in a called function, a loop variable is no longer shown as `null` because the next line shifts
+  by it (`(x >> b) & 1`).
+- C and C++: a line holding eight or more statements (a minified program), or changing the same
+  variable or container twice with no loop on it, is now recorded statement by statement. A copy of
+  the file with those lines split is what gets traced; the recording shows your own text and line
+  numbers. A program that can tell how it is laid out (`__LINE__`, `assert`, `__FILE__`, a quoted
+  include) is traced as written, and the recording says the line was recorded as one step.
+- Java: a `StringTokenizer` is recorded as its text and position instead of being a gap.
+- Studio: the finished card shows the program's output; the list of structures to keep in view is
+  folded away instead of repeating the buttons above the drawing; notes about nodes left out of a
+  drawing stay inside their panel; a parent table drawn as a forest says its circles are the list
+  below it.
+- A narrow table no longer takes most of the stage because it has many cells: the structure beside it
+  gets the width its columns cannot use.
+- Drawings that stated something false: a list of queries shown as a graph; negative values drawn as
+  positive bars; a pointer under a slot it does not index; a doubly linked list drawn backwards; a change
+  chip comparing two different calls' variables; a C++ character stack shown "empty"; a container reached
+  by pointer showing a deleted one's contents.
+- Every change to the drawing has a step on the line that made it; a return value is told once; a link
+  says which field changed; a recursive call's frame shows the node it is on; a plain object is named by
+  its type, not by its first number.
+- C++: a pair held by a map or set is recorded; a one-line loop that releases only part of each element is
+  no longer said to release them all.
+- The live link to Studio gives up on a stalled hub after one quiet period, not two.
 - C++: a `for` loop written on one line over a range (`for (int x : v) t += x;`) now records every
   value of its variable. It was never recorded, and the recording still said complete.
 - C++: a variable declared inside the body of a one-line loop is a declared gap, not a stale value.
@@ -29,9 +79,45 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
   `HashMap`) as an insert, a write or a delete on that key.
 - Graphs: a self-loop is drawn, and parallel edges are one line with their count. Both were in the
   data and missing from the drawing.
+- Java: the tracer could abort the traced program while detaching (exit 134, `JVMTI_ERROR_WRONG_PHASE`);
+  its debugger requests are now removed while the JVM is certainly alive.
+- Java: a JVM that was killed or crashed is recorded as incomplete (`detached`), not as a clean return.
+- A long `@trace` recording is no longer cut off at exit: the wait for live Studio to receive it was a
+  fixed 15 seconds, after which the rest was dropped and Studio was not opened. It now waits while events
+  keep arriving, and gives up after 15 seconds in which none do.
+- Python: `algoverse run` imports the modules beside the script, as `python script.py` does.
+- Trees: every node is drawn whenever the circles fit without touching (a nine-node tree showed seven),
+  and a link's name no longer covers a node or another name.
+- Studio: the drawing keeps one size while stepping; weight labels of a graph avoid each other.
+- Call tree: names sit inside wide nodes, and labels never pile up on crowded ones.
+- Studio: a variable name beside a tree node stays inside its panel.
 - Studio: seeking in a long recording no longer copies a list's element ids for every marker and every
   operation. Scrubbing every 40th step of a 20,000-step scan over a 10,000-element array took 2,121 ms
   and now takes 146 ms; the slowest seek went from 98 ms to 2.7 ms.
+
+- C++: a typedef of a pair or tuple, a `shared_ptr` or `unique_ptr` element, a map or vector held by value
+  and a `std::string` parameter are recorded with their values and identities; a released owner ends its
+  object. An object the debugger prints and the reader cannot decode is an `opaque` value with a declared
+  `unsupported` gap (the recording is incomplete), never a missing line.
+- C++: a vector the program writes one slot at a time is read as slot writes, as in Python and Java.
+- Graphs: one model decides the vertices, the direction and the edge ids for the drawing and for the API;
+  ids come from the whole run, so every scene uses the same ones. A vertex is marked visited only when the
+  program's traversal caused it (a work list or an argument), not because some 0/1 array was written after
+  the graph was built. Edge-list, two-slot `(neighbour, weight)` and no-edge graphs are recognised.
+- Studio: a panel whose structures are empty and were never filled gives its room to the others; a row of
+  list cells and its `+k` markers fit the panel (a marker sat over the last cell); a long string is a
+  window on it; labels stay inside their panel.
+- Studio: the stage keeps one height while stepping (the call-stack row, the panel-chip row and the
+  narration are fixed-height rows); edge-weight labels of a weighted graph take a free spot along their
+  edge and stay off the vertices.
+- Security hardening found by review: `algoverse call` and the legacy viewer start Python with `-P`
+  (the current directory is not searched for modules); the legacy viewer refuses a negative
+  `Content-Length`; `algoverse inspect` prints control characters from a recording as `?`; a recording
+  cannot set a list index of billions or stall the loop-header search with a hostile source text; a line
+  that is not a JSON object, or a header without a text version, is a reported problem, not an exception.
+- C++: a `weak_ptr` is not followed (it may name freed memory); what one run could not decode no longer
+  leaks into the next run's gaps. A whole-vector replace that changes one slot is read as a slot write
+  only for C and C++ recordings, never for Python or Java.
 
 ### Changed
 
@@ -42,14 +128,68 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
 - The publish workflow refuses a tag that is not an ancestor of `origin/main`.
 - Engine: unified step planning, pointer and range animations, graph and tree layout fixes, narration
   that names the structure it touches. See `docs/architecture/engine-overhaul/DEFECT_LEDGER.md`.
+- The legacy viewer reads a cached trace back after a restart only when `ALGOVERSE_TRACE_CACHE` names
+  the file.
+
+### Fixed after review
+
+- C++: two calls of one function on one line are two calls, not one; each `new` through a one-line
+  constructor makes one object; an allocation on a shared line is counted once; a loop body that ends
+  on its closing brace is no longer read as a new call.
+- C++: a variable whose block ended starts the next one with nothing known of it; a `catch` parameter is
+  a value; addresses above 4 GB are no longer cut short on Windows; a program using `__BASE_FILE__` is
+  traced as written.
+- C++: less time per step on a deep stack, and where a value lies is asked only when it can have moved.
+- Python: a recursion limit the program set itself is left alone; a property that writes on an `x += ...`
+  line is seen; a trace hook removed and put back leaves the run incomplete; modules beside the script
+  named `linecache` or `tokenize` are the program's own.
+- JavaScript (experimental): the debugger's address is no longer readable by other local users.
+- Studio: a deque is read as a queue or a stack from the calls that changed that one; a field assigned
+  only by a function that never ran no longer turns a linked list into a tree; positions grouped with
+  `setdefault` are a map; a page that is not the last no longer says how the run ended; "Finished" says
+  when one list stands for several of one name.
+- Studio: a compressed recording that unpacks to more than 512 MiB is refused, and a refused file
+  is reported while another recording is on screen.
+- Python 3.12+: a program that lowers the recursion limit and overflows it is recorded to the end;
+  a source file over 2 MB is read line by line like any other.
+- C++: a loop that closes a function is followed turn by turn without inventing calls; a `static`
+  local declared over two lines keeps its value; a caught value is shown inside its handler; a
+  `char` array shows its text when only the bytes after its terminator are not text.
+- C and C++: a method written on one line with a braced loop before its `return`, as union-find's
+  `find` usually is, now reports what it returned.
+- C and C++: where loops share a line, a later loop's variable is no longer read before that loop
+  starts (it showed what the memory held), and is recorded once it does. Where the run cannot tell
+  that it started (a branch not taken, a `while (true)` left at once), it is named as not recorded.
+- C and C++: a variable declared inside a one-line `do ... while` body is named as not recorded,
+  as for other one-line loops, instead of being left out silently.
+- C++ on Linux: one call of a lambda is recorded as one call, not two.
+- C, C++ and Rust on Linux: a program that forks or starts another process is no longer
+  recorded as complete. What runs in that process is not in the recording, and it says so. On
+  Windows the debugger reports no child, so it is read from the line: a call to `system`, `popen`,
+  `_spawn*` or `CreateProcess` that runs. A call made through a function pointer or a library of
+  your own is not seen.
+- Studio: `setdefault` appending each end of an edge to the other is a graph.
 
 ### Known
 
+- C and C++: a struct member or array element the program never set shows what the memory held. An
+  unset array of pointers can be drawn as objects that do not exist.
+- C++: a constructor with only an initialiser list is recorded as a call only where stepping enters
+  it, so some constructions show no call.
+- C++: a container call written on one line with its condition counts for Studio's stack-or-queue
+  reading even when the condition never held; Python, on its own line, does not.
+- Python 3.11: a program that sets its own recursion limit and then exceeds it stops about ten frames
+  earlier while traced, and the recording says it is incomplete. On every version,
+  `sys.getrecursionlimit()` reads 50 higher inside a traced script.
 - No language records what other threads do; this is declared in the recording, not hidden.
 - C++: `return new T`, `f(new T)` or `push_back(new T)` followed by a free makes the recording
   incomplete (binary search tree inserts).
-- Cross-language parity of the animation is partial: three of twelve paired programs agree on every
-  checked dimension; five of the nine differing sets are explained in the ledger and four are not.
+- Cross-language parity of the animation is partial: every difference among the twelve paired programs is
+  explained in the ledger (two were defects and are fixed). One limitation remains: where a program can
+  tell how its text is laid out, statements that share a source line are one C++ debugger stop, so
+  intermediate values on that line are not recorded.
+- Seek in Studio is as fast as in the previous candidate; its wall-clock test (500 ms for 300 seeks) now
+  runs as its own step, apart from the other tests.
 
 ## 0.2.0b1 (2026-12-15; the first beta, on PyPI)
 

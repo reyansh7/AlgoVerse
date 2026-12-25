@@ -73,7 +73,8 @@ class ViewerServiceTests(unittest.TestCase):
         req = urllib.request.Request(
             url,
             data=data,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json",
+                     "X-Algoverse-Token": viewer_service._session_token},  # noqa: SLF001
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=2) as resp:

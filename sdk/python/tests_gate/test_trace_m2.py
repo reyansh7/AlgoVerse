@@ -25,6 +25,7 @@ needs_monitoring = pytest.mark.skipif(sys.version_info < (3, 11), reason="tracin
 def _load_example(name: str):
     path = ROOT / "examples" / "m2" / f"{name}.py"
     spec = importlib.util.spec_from_file_location(f"m2_{name}", path)
+    assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod

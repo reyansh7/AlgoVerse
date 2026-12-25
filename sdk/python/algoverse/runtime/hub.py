@@ -37,8 +37,9 @@ import sys
 import socketserver
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import HTTPServer, BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import IO
 from urllib.parse import parse_qs, urlsplit
 
 from .paths import data_dir, ensure_private_dir, write_private_file
@@ -71,6 +72,9 @@ MAX_BODY = 16 * 1024 * 1024
 MAX_SESSION_BYTES = 512 * 1024 * 1024
 STORE_MAX_BYTES = 256 * 1024 * 1024
 STORE_MAX_FILES = 50
+MAX_SESSIONS = 64  # held in memory at once
+MAX_LIVE_BYTES = MAX_SESSION_BYTES  # and together no more than one of them may be
+ABANDONED_SECONDS = 600.0  # an unfinished session nothing has been added to
 _SID = re.compile(r"^[0-9a-fA-F-]{8,64}$")
 _MIME = {
     ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -82,6 +86,32 @@ _CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'
         "frame-ancestors 'none'; form-action 'none'")
 
 
+def linger(handler: BaseHTTPRequestHandler, limit: int, seconds: float = 5.0) -> None:
+    """After answering a request whose body was not read: read what the client is still sending.
+
+    Closing a socket with unread bytes resets it on Windows, and the answer is lost. Bounded in
+    bytes and in time."""
+    try:
+        left = int(handler.headers.get("Content-Length") or (limit if handler.headers.get("Transfer-Encoding") else 0))
+    except ValueError:
+        left = limit
+    left = min(left, limit) if left >= 0 else limit
+    if not left:
+        return
+    try:
+        handler.wfile.flush()
+        handler.connection.shutdown(socket.SHUT_WR)
+        deadline = time.monotonic() + seconds
+        while left > 0 and (wait := deadline - time.monotonic()) > 0:
+            handler.connection.settimeout(wait)
+            chunk = handler.rfile.read1(min(left, 65_536))
+            if not chunk:
+                return
+            left -= len(chunk)
+    except (OSError, ValueError):
+        pass  # the client went away, or sends too slowly: close
+
+
 class HubSession:
     def __init__(self, sid: str, store: Path | None, *, hydrate: bool = False) -> None:
         self.id = sid
@@ -90,9 +120,12 @@ class HubSession:
         self.ended = False
         self.entry = ""
         self.created = time.time()
+        self.used = time.monotonic()
+        self.dropped = False  # no longer the hub's object for this id
+        self.too_large = False
         self.cond = threading.Condition()
         self.path = (store / f"{sid}.avtrace") if store is not None else None
-        self._fh = None
+        self._fh: IO[bytes] | None = None
         if hydrate:
             self._hydrate()
 
@@ -102,13 +135,18 @@ class HubSession:
         if path is None:
             return
         try:
-            raw = path.read_bytes()
+            with path.open("rb") as fh:
+                raw = fh.read(MAX_SESSION_BYTES + 1)
         except OSError:
             return
         if not raw:
             return
+        if len(raw) > MAX_SESSION_BYTES:
+            self.too_large = True
+            return
         text = raw.decode("utf-8", errors="replace")
-        lines = [ln for ln in text.splitlines() if ln.strip()]
+        # Split where lines were joined. U+2028 and friends are text inside a JSON string.
+        lines = [ln.replace("\r", " ").rstrip() for ln in text.split("\n") if ln.strip()]
         self.lines = lines
         self.bytes = len(raw)
         for ln in lines:
@@ -152,6 +190,14 @@ class HubSession:
             self._fh = None
 
 
+def bind_loopback(server: HTTPServer) -> None:
+    """Bind a local server without ``HTTPServer``'s host-name lookup, which can take tens of seconds on macOS."""
+    if sys.platform == "win32":  # else another program may bind the same port and share its clients
+        server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    socketserver.TCPServer.server_bind(server)
+    server.server_name, server.server_port = str(server.server_address[0]), server.server_address[1]
+
+
 class HubServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
@@ -171,6 +217,7 @@ class HubServer(ThreadingHTTPServer):
         self.home = home
         self.store = ensure_private_dir(home / "sessions") if (home is not None and persist) else None
         self.studio_dir = Path(studio_dir) if studio_dir else STUDIO_DIR
+        self.grown = 0  # bytes stored since the last eviction
         port = self.server_address[1]
         self.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
@@ -178,11 +225,7 @@ class HubServer(ThreadingHTTPServer):
             self._evict()
 
     def server_bind(self) -> None:
-        # HTTPServer also resolves the host's name, which can take tens of seconds on macOS.
-        if sys.platform == "win32":  # else another program may bind the same port and share its clients
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = self.server_address[0], self.server_address[1]
+        bind_loopback(self)
 
     @property
     def port(self) -> int:
@@ -192,37 +235,78 @@ class HubServer(ThreadingHTTPServer):
         self.last_activity = time.monotonic()
 
     def session(self, sid: str, create: bool = False) -> HubSession | None:
+        """The session ``sid``, loading a stored one. None when there is none, or no room for it."""
         if not _SID.fullmatch(sid):  # the id becomes a file name
             return None
         with self.lock:
             s = self.sessions.get(sid)
-            if s is not None:
-                return s
-            if create:
-                s = self.sessions[sid] = HubSession(sid, self.store)
-                return s
+        if s is not None:
+            return s
         loaded = HubSession(sid, self.store, hydrate=True)
-        if not loaded.lines:
-            loaded.close()
+        if loaded.too_large or not (loaded.lines or create):
             return None
         with self.lock:
             existing = self.sessions.get(sid)
             if existing is not None:
-                loaded.close()
                 return existing
+            if not self._make_room(None, loaded.bytes):
+                return None
             self.sessions[sid] = loaded
-            return loaded
+        if create and self.store is not None:
+            self._evict()
+        return loaded
+
+    def room_for(self, sess: HubSession, extra: int) -> bool:
+        with self.lock:
+            return self._make_room(sess, extra)
+
+    def _make_room(self, keep: HubSession | None, extra: int) -> bool:
+        """With ``self.lock`` held: drop finished or abandoned sessions from memory (their files
+        stay) until ``extra`` bytes fit, and one more session unless ``keep`` is already held."""
+        def fits() -> bool:
+            return (len(self.sessions) + (keep is None) <= MAX_SESSIONS
+                    and sum(s.bytes for s in self.sessions.values()) + extra <= MAX_LIVE_BYTES)
+
+        if fits():
+            return True
+        if self.store is None:  # dropping would lose the only copy
+            return False
+        idle = time.monotonic() - ABANDONED_SECONDS
+        for s in sorted(self.sessions.values(), key=lambda s: (not s.ended, s.used)):
+            if s is keep or not (s.ended or s.used < idle) or not s.cond.acquire(blocking=False):
+                continue
+            try:
+                s.dropped = True
+                s.close()
+                del self.sessions[s.id]
+                s.cond.notify_all()
+            finally:
+                s.cond.release()
+            if fits():
+                return True
+        return False
 
     def _evict(self) -> None:
+        if self.store is None:  # nothing is kept on disk
+            return
+        with self.lock:
+            held = set(self.sessions)
+            self.grown = 0
         try:
-            files = sorted(self.store.glob("*.avtrace"), key=lambda p: p.stat().st_mtime)
-            total = sum(p.stat().st_size for p in files)
-            while files and (total > STORE_MAX_BYTES or len(files) > STORE_MAX_FILES):
-                p = files.pop(0)
-                total -= p.stat().st_size
-                p.unlink(missing_ok=True)
+            files = sorted((p.stat().st_mtime, p.stat().st_size, p) for p in self.store.glob("*.avtrace"))
         except OSError:
-            pass
+            return
+        total, count = sum(size for _, size, _ in files), len(files)
+        for _, size, p in files:
+            if total <= STORE_MAX_BYTES and count <= STORE_MAX_FILES:
+                break
+            if p.stem in held:
+                continue
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                continue
+            total, count = total - size, count - 1
 
     def idle_watch(self) -> None:
         while not self.stopping.wait(0.25):
@@ -253,8 +337,7 @@ class HubHandler(BaseHTTPRequestHandler):
     # ---------------------------------------------------------------- helpers
     def _send(self, status: int, body: bytes = b"", ctype: str | None = "text/plain; charset=utf-8",
               extra: dict | None = None) -> None:
-        if self.command == "POST" and not getattr(self, "_body_read", False):
-            self._drain()
+        unread = self.command == "POST" and not getattr(self, "_body_read", False)
         self.send_response(status)
         if ctype:
             self.send_header("Content-Type", ctype)
@@ -267,21 +350,8 @@ class HubHandler(BaseHTTPRequestHandler):
         self.end_headers()
         if body and self.command != "HEAD":
             self.wfile.write(body)
-
-    def _drain(self) -> None:
-        """Read a small unread request body before answering. Closing a socket
-        with unread data makes Windows reset the connection, so the client sees
-        WinError 10053 instead of our 4xx answer. Bounded: never more than 64 KiB."""
-        self._body_read = True
-        try:
-            n = int(self.headers.get("Content-Length") or "0")
-        except ValueError:
-            return
-        if 0 < n <= 65536:
-            try:
-                self.rfile.read(n)
-            except OSError:
-                pass
+        if unread:
+            linger(self, 2 * MAX_BODY)
 
     def _json(self, status: int, obj) -> None:
         self._send(status, json.dumps(obj).encode("utf-8"), "application/json")
@@ -362,7 +432,8 @@ class HubHandler(BaseHTTPRequestHandler):
         if path == "/v1/redeem":
             return self._redeem()
         if not path.startswith("/v1/"):
-            self._guard(api=False) and self._send(404, b"not found")
+            if self._guard(api=False):
+                self._send(404, b"not found")
             return
         if not self._guard(api=True):
             return
@@ -388,37 +459,62 @@ class HubHandler(BaseHTTPRequestHandler):
             text = body.decode("utf-8")
         except UnicodeDecodeError:
             return self._send(400, b"body must be UTF-8 NDJSON")
-        sess = self.server.session(m.group(1), create=True)
+        while True:
+            sess = self.server.session(m.group(1), create=True)
+            if sess is None:
+                if HubSession(m.group(1), self.server.store, hydrate=True).too_large:
+                    return self._send(413, b"session too large")
+                return self._send(429, b"too many running sessions")
+            if not self.server.room_for(sess, len(body)):
+                return self._send(413, b"the hub holds as much as it may")
+            with sess.cond:  # one batch at a time: the sequence and the cap are checked and used together
+                if sess.dropped:
+                    continue
+                status, reply = self._accept(sess, text)
+            break
+        if self.server.store is not None and self.server.grown > STORE_MAX_BYTES // 8:
+            self.server._evict()
+        if isinstance(reply, bytes):
+            return self._send(status, reply)
+        self._json(status, reply)
+
+    def _accept(self, sess: HubSession, text: str):
+        """Check a whole batch, then store it. Nothing changes when any line is refused."""
+        expected, entry, ended = len(sess.lines), sess.entry, sess.ended
         accepted: list[str] = []
-        with sess.cond:
-            expected = len(sess.lines)
         for raw in text.split("\n"):
+            raw = raw.rstrip("\r")
             if not raw.strip():
                 continue
+            if "\r" in raw:  # ends a line in the event stream: one event would arrive as two
+                return 400, b"invalid NDJSON line"
             try:
                 ev = json.loads(raw)
                 seq = ev["seq"]
-            except (ValueError, KeyError, TypeError):
-                return self._send(400, b"invalid NDJSON line")
-            if not isinstance(seq, int):
-                return self._send(400, b"invalid seq")
+            except (ValueError, KeyError, TypeError, RecursionError):
+                return 400, b"invalid NDJSON line"
+            if type(seq) is not int:  # ``True`` is an int to isinstance
+                return 400, b"invalid seq"
             if seq < expected + len(accepted):
                 continue  # duplicate from a retried batch: idempotent
             if seq != expected + len(accepted):
-                return self._json(409, {"expected": expected + len(accepted), "got": seq})
+                return 409, {"expected": expected + len(accepted), "got": seq}
             if seq == 0:
                 if ev.get("k") != "session" or ev.get("session") != sess.id:
-                    return self._send(400, b"first event must be the session header")
-                sess.entry = str(ev.get("entry") or "")[:200]
+                    return 400, b"first event must be the session header"
+                entry = str(ev.get("entry") or "")[:200]
             if ev.get("k") == "session.end":
-                sess.ended = True
+                ended = True
             accepted.append(raw)
-        if sess.bytes + len(body) > MAX_SESSION_BYTES:
-            return self._send(413, b"session too large")
-        sess.bytes += len(body)
+        size = sum(len(line.encode("utf-8")) + 1 for line in accepted)
+        if sess.bytes + size > MAX_SESSION_BYTES:
+            return 413, b"session too large"
         if accepted:
+            sess.entry, sess.ended, sess.used = entry, ended, time.monotonic()
             sess.append(accepted)
-        self._json(200, {"next": expected + len(accepted)})
+            sess.bytes += size
+            self.server.grown += size
+        return 200, {"next": expected + len(accepted)}
 
     # ---------------------------------------------------------------- API
     def _api_get(self, path: str):
@@ -466,6 +562,8 @@ class HubHandler(BaseHTTPRequestHandler):
             self.wfile.write(b"retry: 1000\n\n")
             self.wfile.flush()
             while not srv.stopping.is_set():
+                if sess.dropped and idx >= len(sess.lines) and not sess.ended:
+                    return  # the browser reconnects and finds the current object
                 with sess.cond:
                     if idx >= len(sess.lines) and not sess.ended:
                         sess.cond.wait(timeout=10)

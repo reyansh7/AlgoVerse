@@ -17,6 +17,7 @@ from __future__ import annotations
 import shutil
 import sys
 from pathlib import Path
+from typing import Any
 
 # Nine languages the product aims to accept producers for (Python shipped;
 # the rest are M8). JS and TS, C and C++ are listed separately.
@@ -250,7 +251,7 @@ def probe_language(lang_id: str, title: str, commands: tuple[tuple[str, ...], ..
             if ok:
                 break
         exe, via, ok, text = next((x for x in probed if x[2]), probed[0])
-        rec = {
+        rec: dict[str, Any] = {
             "id": lang_id,
             "name": title,
             "status": "verified" if ok else "unverified",

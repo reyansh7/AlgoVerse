@@ -55,10 +55,10 @@ test("integrity on every real fixture: inferred only, basis never stronger than 
 
 test("structures and ops are recognised from evidence: heap, linked list, LIFO list", () => {
   const r = summary(recognize(load("m4-tour.avtrace")));
-  for (const k of ["heap", "linked_list", "stack", "array"]) assert.ok(r.structures.includes(k), `missing ${k}: ${JSON.stringify(r)}`);
+  for (const k of ["heap", "linked_list", "stack", "array"] as const) assert.ok(r.structures.includes(k), `missing ${k}: ${JSON.stringify(r)}`);
   for (const k of ["swap", "compare", "read", "push", "pop", "link"]) assert.ok((r.ops[k] ?? 0) > 0, `missing op ${k}: ${JSON.stringify(r.ops)}`);
   // nothing in this run is a graph, queue, visit or relax: none may be invented
-  for (const k of ["graph", "queue", "tree", "matrix"]) assert.ok(!r.structures.includes(k), `invented ${k}`);
+  for (const k of ["graph", "queue", "tree", "matrix"] as const) assert.ok(!r.structures.includes(k), `invented ${k}`);
   for (const k of ["visit", "relax", "enqueue", "dequeue", "cell_update", "unlink"]) assert.equal(r.ops[k] ?? 0, 0, `invented ${k}`);
 });
 

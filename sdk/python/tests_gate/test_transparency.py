@@ -92,7 +92,7 @@ def alias_through_container(xs):
 
 
 def alias_local_list(xs):
-    out = []
+    out: list[int] = []
     holder = [out]
     out.append(len(xs))
     out.append(1)
@@ -179,7 +179,7 @@ def raise_specific(xs):
 
 
 def handled_exception(xs):
-    d = {}
+    d: dict[str, int] = {}
     try:
         d["missing"]
     except KeyError:
@@ -401,6 +401,7 @@ def test_exception_propagates_as_the_same_object(tracer):
     assert under.value.args == ("bad input", 42)
     # The innermost frame must still be the user's own code.
     tb = under.value.__traceback__
+    assert tb is not None
     while tb.tb_next is not None:
         tb = tb.tb_next
     assert tb.tb_frame.f_code.co_name == "raise_specific"

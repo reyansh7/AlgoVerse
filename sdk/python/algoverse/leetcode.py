@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 
 class ListNode:
@@ -99,7 +100,7 @@ def dump(value):
             value = value.next
         return {"type": "ListNode", "value": out}
     if name == "TreeNode":
-        level = []
+        level: list[Any] = []
         queue = [value]
         while queue:
             node = queue.pop(0)

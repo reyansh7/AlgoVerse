@@ -110,7 +110,7 @@ class DynamicSortE2E(unittest.TestCase):
 
         result = merge_sort([5, 4, 3, 2])
         self.assertEqual(result, [2, 3, 4, 5])
-        doc = merge_sort.last_trace.to_dict()  # type: ignore[union-attr]
+        doc = merge_sort.last_trace.to_dict()
         self.assertEqual(_reduce_array(doc), [2, 3, 4, 5])
         self.assertTrue(
             any(e["type"] in ("write", "swap") for e in doc["events"]),

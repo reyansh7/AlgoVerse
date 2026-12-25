@@ -1,17 +1,21 @@
 """C IR v1 adapter: compile with gcc/clang, then trace under GDB/MI."""
 from __future__ import annotations
 
+import gzip
+import json
 import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
+from collections import deque
 from pathlib import Path
 
 from algoverse.diagnostics import format_location
 
+from .cxx_relayout import Written, planned
 from .tools import compatible_compiler, compiler_std, pe_is_64bit, which_all
+from algoverse.notice import notice as _stderr
 
 # Laptop MinGW is GCC 6.3: C11 is supported, C17 is not.
 C_STD = "c11"
@@ -37,13 +41,6 @@ def find_gdb(prefer_64bit: bool | None = None) -> str | None:
             if pe_is_64bit(path) is prefer_64bit:
                 return path
     return hits[0][0]
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def _runtime_banner(cc: str) -> str:
@@ -105,7 +102,9 @@ def parse_compile_errors(script: Path, blob: str) -> list[str]:
     return out
 
 
-def compile_c(cc: str, script: Path, out_dir: Path, *, std: str = C_STD) -> tuple[Path | None, list[str], bool]:
+def compile_c(
+    cc: str, script: Path, out_dir: Path, *, std: str = C_STD, cached: bool = True
+) -> tuple[Path | None, list[str], bool]:
     """Compile ``script``. The third value is True when a cached binary was reused."""
     from .compile_cache import cached_compile
 
@@ -117,7 +116,9 @@ def compile_c(cc: str, script: Path, out_dir: Path, *, std: str = C_STD) -> tupl
     flags = ("-g", "-O0", "-static") if os.name == "nt" and "clang" not in Path(cc).name else ("-g", "-O0")
 
     def build(dest: Path) -> bool:
-        cmd = [cc, *flags, f"-std={std}", "-o", str(dest), str(script)]
+        # A name starting ``-`` or ``@`` would be read as an option, or as a file of them.
+        operand = str(script.resolve()) if str(script).startswith(("-", "@")) else str(script)
+        cmd = [cc, *flags, f"-std={std}", "-o", str(dest), operand]
         proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
         if proc.returncode != 0 and "-static" in flags:  # a toolchain without static libraries
             cmd.remove("-static")
@@ -128,10 +129,48 @@ def compile_c(cc: str, script: Path, out_dir: Path, *, std: str = C_STD) -> tupl
         errors.extend(parse_compile_errors(script, blob))
         return False
 
-    ok, hit = cached_compile(cc, script, exe, std=std, flags=flags, build=build)
+    if cached:
+        ok, hit = cached_compile(cc, script, exe, std=std, flags=flags, build=build)
+    else:
+        ok, hit = build(exe), False
     if ok and exe.is_file():
         return exe, [], hit
     return None, errors or ["ERROR compile error: compile failed"], False
+
+
+def _statement_by_statement(cc: str, script: Path, work: Path, std: str) -> tuple[Path, Path, Written] | None:
+    """``script`` with its packed lines split, compiled, and the way back to the user's lines.
+    None when no line needs it, or the copy does not compile: the file is then traced as written."""
+    plan = planned(script.read_bytes().decode("latin-1"))  # every byte survives, whatever the encoding
+    if plan is None:
+        return None
+    text, lines = plan
+    copy = work / "split" / script.name
+    copy.parent.mkdir()
+    copy.write_bytes(text.encode("latin-1"))
+    exe, _, _ = compile_c(cc, copy, copy.parent, std=std, cached=False)  # a new path each run: never a hit
+    if exe is None:
+        return None
+    return copy, exe, Written(str(script.resolve()), script.read_text(encoding="utf-8", errors="replace"), lines)
+
+
+def _how_it_ended(out: Path, rc: int) -> str:
+    """One line on the run, from what the recording's last event says. Never "completed" on a guess."""
+    try:
+        gz = out.suffix == ".gz"
+        with (gzip.open if gz else open)(out, "rb") as fh:
+            if not gz:
+                fh.seek(max(0, out.stat().st_size - 65536))
+            outcome = json.loads(deque(fh, 1)[0])["outcome"]
+    except (OSError, EOFError, ValueError, KeyError, IndexError, TypeError):
+        outcome = None
+    if outcome == "return":
+        return "Execution completed." if not rc else f"Program exited with status {rc}."
+    if outcome == "exception":
+        return f"Program failed (exit status {rc})."
+    if outcome == "timeout":
+        return "Program stopped by the run timeout."
+    return "Run ended; the recording does not cover all of it."
 
 
 def run_c(
@@ -188,22 +227,33 @@ def run_c(
 
         from . import stdin_is_console
 
+        source, user_file = script, None
+        if split := _statement_by_statement(cc, script, work, std):
+            source, exe, user_file = split
+
         interactive = stdin_path is None and stdin_is_console()
         status("Running — enter program input" if interactive else "Running...")
-        rc = trace_native(
-            gdb=gdb,
-            binary=exe,
-            source=script,
-            argv=argv,
-            out=out,
-            lang=lang,
-            adapter=adapter,
-            runtime=_runtime_banner(cc),
-            catch_exceptions=catch_exceptions,
-            std=std,
-            stdin_path=stdin_path,
-        )
-        status("Execution completed.")
+        try:
+            rc = trace_native(
+                gdb=gdb,
+                binary=exe,
+                source=source,
+                user_file=user_file,
+                argv=argv,
+                out=out,
+                lang=lang,
+                adapter=adapter,
+                runtime=_runtime_banner(cc),
+                catch_exceptions=catch_exceptions,
+                std=std,
+                stdin_path=stdin_path,
+            )
+        except OSError as err:
+            if not save or not err.filename or Path(err.filename) != out:
+                raise
+            _stderr(f"ERROR could not save trace: {err}")
+            return 1
+        status(_how_it_ended(out, int(rc)))
         if open_browser and out.is_file():
             status("Opening Studio...")
             try:

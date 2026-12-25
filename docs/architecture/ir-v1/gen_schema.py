@@ -126,7 +126,7 @@ schema = {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://algoverse.dev/schemas/avtrace-v1.0.json",
   "title": "Algoverse Execution IR v1.0 - one NDJSON line",
-  "description": "Validates ONE line of an .avtrace stream as written by a v1.0 producer. Readers must be more lenient (spec section 11: ignore unknown kinds/fields). DRAFT - not implemented yet.",
+  "description": "Validates ONE line of an .avtrace stream as written by a v1.0 producer. Readers must be more lenient (spec section 11: ignore unknown kinds/fields).",
   "type": "object",
   "required": ["seq", "k"],
   "properties": env_common | {"k": {"type": "string", "minLength": 1}},

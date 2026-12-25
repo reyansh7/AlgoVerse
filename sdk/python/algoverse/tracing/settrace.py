@@ -35,6 +35,9 @@ from __future__ import annotations
 import dis
 import sys
 import threading
+from collections.abc import Callable
+from types import FrameType
+from typing import Any
 
 from .monitoring import _LIB_CALLS, MonitoringBackend, _Frame, _get_ident, _now, is_user_file
 
@@ -73,6 +76,33 @@ _PUSH_EXC_INFO = dis.opmap.get("PUSH_EXC_INFO")
 _RESUME = dis.opmap.get("RESUME")
 
 
+# ``sys.settrace`` reports each call to audit hooks. A hook can never be removed, so there is one,
+# and it does nothing unless a session is recording.
+_watched: Callable[[], None] | None = None
+_auditing = False
+
+
+def _on_audit(event: str, args: tuple) -> None:
+    if event == "sys.settrace" and _watched is not None:
+        _watched()
+
+
+def _unwatch() -> None:
+    global _watched
+    _watched = None
+
+
+def _watch(backend: SettraceBackend) -> None:
+    global _watched, _auditing
+    _watched = backend._hook_changing  # noqa: SLF001
+    if not _auditing:
+        _auditing = True
+        try:
+            sys.addaudithook(_on_audit)
+        except Exception:  # noqa: BLE001, S110 - refused by another hook: ``stop`` still checks the end
+            pass
+
+
 class SettraceBackend(MonitoringBackend):
     capabilities = ["frames", "lines", "branches", "var.set", "obj.mut:reconstructed", "exceptions", "loc:statement",
                     "exc.reraise:reconstructed"]
@@ -85,6 +115,7 @@ class SettraceBackend(MonitoringBackend):
                          max_events=max_events, checkpoint_every=checkpoint_every, max_bytes=max_bytes)
         self._prev_trace = None
         self._installed = False
+        self._detach_noted = False
         self._jump_lines: dict = {}
         self._handler_entries: dict = {}
 
@@ -95,17 +126,27 @@ class SettraceBackend(MonitoringBackend):
         # first instruction of each except/finally handler (after PUSH_EXC_INFO): a line
         # event there means an exception reached this handler
         entries = set()
-        try:
-            raw = code.co_code
-            for e in dis.Bytecode(code).exception_entries:
-                if not e.lasti and raw[e.target] == _PUSH_EXC_INFO:
-                    entries.add(e.target + 2)
-        except Exception:  # noqa: BLE001
-            pass
+        raw = code.co_code
+        # Not guarded: without these, caught exceptions would go unrecorded, so a failure
+        # here has to reach the caller, which records a gap.
+        for e in dis.Bytecode(code).exception_entries:  # type: ignore[attr-defined]  # 3.11+, not in typeshed
+            if not e.lasti and raw[e.target] == _PUSH_EXC_INFO:
+                entries.add(e.target + 2)
         self._handler_entries[code] = entries
 
     def _on_degrade(self) -> None:
         pass  # the line callback reads lines_on[0]; opcode tracing stops at the next line
+
+    def _hook_changing(self) -> None:
+        """The program is calling ``sys.settrace`` while the recorder's hook is not the one set: it
+        was taken off and may now be put back, after which ``stop`` could not tell."""
+        try:
+            if (self.active and self._installed and not self._detach_noted and _get_ident() == self.owner
+                    and sys.gettrace() is not self._global):
+                self._detach_noted = True
+                self._emit_detached()
+        except Exception as exc:  # noqa: BLE001 - raising here would fail the program's call
+            self._fail(exc)
 
     def start(self, attach_frame=None) -> bool:
         if sys.gettrace() is not None:
@@ -136,6 +177,8 @@ class SettraceBackend(MonitoringBackend):
             here.f_trace_opcodes = False
         sys.settrace(self._global)
         self._installed = True
+        self._detach_noted = False
+        _watch(self)
         # settrace has no event for a C call; the profiler does. Another tool's
         # profiler is left alone, and library calls are then not recorded.
         self._profiling = sys.getprofile() is None
@@ -191,7 +234,7 @@ class SettraceBackend(MonitoringBackend):
                 self.foreign_lane_seen = True
                 sys.settrace(None)
         except Exception:  # noqa: BLE001 - never reaches user code
-            pass
+            self.foreign_lane_seen = True  # a thread that could not be judged counts as unrecorded
         return None
 
     def _remove_thread_probe(self) -> None:
@@ -209,19 +252,26 @@ class SettraceBackend(MonitoringBackend):
         self._installed = False
         self._remove_profiler()
         try:
-            f = sys._getframe(1)  # noqa: SLF001 - clear our local hook on the live user frames
+            f: FrameType | None = sys._getframe(1)  # noqa: SLF001 - clear our local hook on the live user frames
             while f is not None:
                 if f.f_trace is self._local:
                     f.f_trace = None
                 f = f.f_back
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110 - teardown must not reach user code
             pass
         sys.settrace(self._prev_trace)
 
     def stop(self, attach_frame=None) -> None:
+        if self._stop_request is not None:  # asked for while the program ran no recorded code
+            self.stop_recording(*self._stop_request)
         was_active = self.active
-        # A timeout detaches from another thread, which cannot uninstall: after any limit the frame has not returned.
-        if attach_frame is not None and self._installed and not self.failed and not self.stopped_for_limit:
+        # settrace is per-thread, so only the traced thread can tell that the program replaced the hook.
+        removed = was_active and self._installed and _get_ident() == self.owner and sys.gettrace() is not self._global
+        if removed and not self._detach_noted:
+            self._emit_detached()
+        # After any limit the frame has not returned.
+        if attach_frame is not None and self._installed and not self.failed and not self.stopped_for_limit \
+                and not removed:
             st = self.frames.pop(id(attach_frame), None)
             if st is not None:
                 try:
@@ -233,6 +283,7 @@ class SettraceBackend(MonitoringBackend):
                 except Exception as exc:  # noqa: BLE001
                     self._fail(exc)
         self.active = False
+        _unwatch()  # holding the method would keep the whole recording alive
         self._remove_profiler()
         self._installed_force_off()
         self._remove_thread_probe()
@@ -248,18 +299,18 @@ class SettraceBackend(MonitoringBackend):
         if self._installed:
             self._installed = False
             try:
-                f = sys._getframe(2)  # noqa: SLF001
+                f: FrameType | None = sys._getframe(2)  # noqa: SLF001
                 while f is not None:
                     if f.f_trace is self._local:
                         f.f_trace = None
                     f = f.f_back
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - teardown must not reach user code
                 pass
             sys.settrace(self._prev_trace)
 
     # ------------------------------------------------------------------ callbacks
     def _mark(self, st: _Frame) -> None:
-        li = st.info.lines.get(st.line)
+        li = st.info.lines.get(st.line) if st.line is not None else None
         if li is not None and li.call:
             st.dirty = True
 
@@ -340,21 +391,21 @@ class SettraceBackend(MonitoringBackend):
                         frame.f_trace_opcodes = ln in jump_lines.get(frame.f_code, ())
                     elif frame.f_trace_opcodes:
                         frame.f_trace_opcodes = False
-                    if len(ev_list) >= backend.next_checkpoint:
+                    if len(ev_list) >= backend.next_checkpoint or backend._stop_request is not None:
                         backend._limits()
                 elif event == "opcode":
                     if st.jump_off is not None:
                         resolve_branch(st, frame)
                     if frame.f_lasti in st.info.jumps and lines_on[0]:
                         st.jump_off = frame.f_lasti
+                elif backend._stop_request is not None:
+                    backend._limits()
                 elif event == "return":
                     backend._on_return(st, frame, arg)
                 elif event == "exception":
                     backend._on_exception(st, frame, arg)
             except Exception as exc:  # noqa: BLE001 - fail open
-                if backend.stopped_for_limit:
-                    raise  # an opt-in timeout must reach user code, never be swallowed here
-                backend._fail(exc)
+                backend._fail(exc)  # re-raises the run timeout: that must reach user code
                 frame.f_trace = None
                 return None
             return local
@@ -365,6 +416,9 @@ class SettraceBackend(MonitoringBackend):
                 return None
             code = frame.f_code
             try:
+                if backend._stop_request is not None:
+                    backend._limits()
+                    return None
                 info = codes.get(code)
                 if info is None:
                     if not is_user_file(code.co_filename):
@@ -386,8 +440,6 @@ class SettraceBackend(MonitoringBackend):
                 frame.f_trace_lines = True
                 return local
             except Exception as exc:  # noqa: BLE001
-                if backend.stopped_for_limit:
-                    raise
                 backend._fail(exc)
                 return None
 
@@ -477,7 +529,7 @@ class SettraceBackend(MonitoringBackend):
         from .monitoring import _EXC_ARGS
 
         t = type(exc)
-        ref = {"type": t.__name__ if isinstance(getattr(t, "__name__", None), str) else "BaseException"}
+        ref: dict[str, Any] = {"type": t.__name__ if isinstance(getattr(t, "__name__", None), str) else "BaseException"}
         mod = getattr(t, "__module__", None)
         if isinstance(mod, str):
             ref["module"] = mod
@@ -497,7 +549,7 @@ class SettraceBackend(MonitoringBackend):
                 pl, pel, pc, pec = list(frame.f_code.co_positions())[off // 2]
                 if pl == pel == loc["l"] and pc is not None and pec is not None and pec > pc:
                     loc["c"], loc["ec"] = pc, pec
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - the column is optional detail
                 pass
         if kind != "exc.handled":
             st.last_exc_ref = {k: v for k, v in ref.items() if k != "args"}

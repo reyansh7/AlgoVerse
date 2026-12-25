@@ -11,6 +11,7 @@ from __future__ import annotations
 import gzip
 import json
 import time
+import os
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -92,7 +93,8 @@ class EventLog:
     __slots__ = ("events", "t0", "closed", "_rare")
 
     def __init__(self) -> None:
-        self.events: list[dict[str, Any]] = []
+        # a hot line or branch may be held as a compact tuple; see ``expand``
+        self.events: list[dict[str, Any] | tuple[Any, ...]] = []
         self.t0 = time.perf_counter_ns()
         self.closed = False
         # gap and diag are the only kinds finish() asks for. Indexing them
@@ -100,7 +102,8 @@ class EventLog:
         self._rare: dict[str, list[dict[str, Any]]] = {"gap": [], "diag": []}
 
     def _remember(self, ev: dict[str, Any]) -> None:
-        bucket = self._rare.get(ev.get("k"))
+        kind: str = ev.get("k", "")
+        bucket = self._rare.get(kind)
         if bucket is not None:
             bucket.append(ev)
 
@@ -139,7 +142,7 @@ class EventLog:
     def to_bytes(self) -> bytes:
         return ("\n".join(self.lines()) + "\n").encode("utf-8")
 
-    def save(self, path: str | Path) -> Path:
+    def save(self, path: str | os.PathLike[str]) -> Path:
         p = Path(path)
         data = self.to_bytes()
         if p.suffix == ".gz":

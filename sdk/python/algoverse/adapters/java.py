@@ -10,7 +10,9 @@ import tempfile
 from pathlib import Path
 
 from algoverse.diagnostics import format_location
+from algoverse.notice import notice as _stderr
 
+from .cxx_budget import Limits
 from .processes import kill_tree, spawn
 from .tools import which
 
@@ -49,13 +51,6 @@ def find_java() -> str | None:
 
 def runtime_java_trace() -> Path:
     return Path(__file__).resolve().parent / "runtime" / "JavaTrace.java"
-
-
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def parse_compile_errors(script: Path, blob: str) -> list[str]:
@@ -232,6 +227,9 @@ def run_java(script: Path, argv: list[str], *, save: str | None, open_browser: b
         budget = os.environ.get("ALGOVERSE_RUN_TIMEOUT")
         if budget:
             cmd.extend(["--timeout-s", budget])
+        record = Limits.from_environment().record
+        if record is not None:
+            cmd.extend(["--record-s", repr(record)])
         if stdin_path is not None:
             cmd.extend(["--stdin", str(stdin_path.resolve())])
         elif interactive:

@@ -7,6 +7,8 @@ AST rewriter, or the HTTP viewer.
 
 from __future__ import annotations
 
+import sys
+
 __version__ = "0.2.0b2"
 
 __all__ = [
@@ -30,9 +32,17 @@ __all__ = [
     "animate",
 ]
 
-# ``emit`` is both a submodule and a public function. ``from algoverse import
-# emit`` would bind the module unless the function is assigned here first.
-from .emit import emit  # noqa: F401
+# Under ``python -m`` the current folder is first on the path while this runs: a file there named
+# like a module needed below (``json.py``) must not be imported in its place.
+_cwd = sys.path.pop(0) if sys.argv[:1] == ["-m"] and sys.path and not sys.flags.safe_path else None
+try:
+    # ``emit`` is both a submodule and a public function. ``from algoverse import
+    # emit`` would bind the module unless the function is assigned here first.
+    from .emit import emit  # noqa: F401
+finally:
+    if _cwd is not None:
+        sys.path.insert(0, _cwd)
+del _cwd
 
 # Lazy attribute map: (module, attr) relative to this package.
 _LAZY: dict[str, tuple[str, str]] = {

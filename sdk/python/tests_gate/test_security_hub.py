@@ -254,6 +254,7 @@ def _alive(pid: int) -> bool:
 def test_idle_hub_exits_and_leaves_no_process(tmp_path):
     info = hub_client.ensure_hub(home=tmp_path, idle=5)
     proc = info._proc
+    assert proc is not None
     try:
         assert hub_client.health(info)
         t0 = time.monotonic()
@@ -274,6 +275,7 @@ def test_open_stream_outlives_idle_then_hub_exits(tmp_path):
     as the 600s default. After the socket closes, the hub still idle-exits."""
     info = hub_client.ensure_hub(home=tmp_path, idle=15)
     proc = info._proc
+    assert proc is not None
     sid = str(uuid.uuid4())
     conn = http.client.HTTPConnection("127.0.0.1", info.port, timeout=30)
     try:
@@ -305,7 +307,7 @@ def test_open_stream_outlives_idle_then_hub_exits(tmp_path):
     finally:
         try:
             conn.close()
-        except Exception:
+        except Exception:  # noqa: S110 - the test is over; the hub process is killed below
             pass
         if proc.poll() is None:
             proc.kill()

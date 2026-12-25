@@ -15,15 +15,16 @@
   --faint: #7f8b9b;
   --idle: #7c88f2;
   --active: #3ee0c5;
+  --active-text: #3ee0c5; /* the accent as text on a lane */
   --settled: #3f4c60;
-  --settled-text: #9fb0c6;
+  --settled-text: #b4c2d6;
   --hl: rgba(62, 224, 197, 0.1);
   --hl-edge: #3ee0c5;
   --node-idle: #1a2230;
   --node-frontier: #7c88f2;
   --node-visited: #3d5470;
   --node-visited-stroke: #8fb0d4;
-  --on-frontier: #f4f6ff;
+  --on-frontier: #0a0e13;
   --node-current: #3ee0c5;
   --node-path: #f5b85a;
   --edge: #263041;
@@ -48,6 +49,7 @@
   --faint: #5f6b7b;
   --idle: #5b67e6;
   --active: #0fa58c;
+  --active-text: #0a7564;
   --settled: #c5cedb;
   --settled-text: #435064;
   --hl: rgba(15, 165, 140, 0.1);
@@ -115,14 +117,15 @@ button { font: inherit; color: inherit; }
 /* code */
 .code-panel { display: flex; flex-direction: column; padding: 22px 0 18px; }
 .code-panel > .panel-label { padding: 0 24px 14px; }
-.code { flex: 1; overflow: auto; font-family: var(--mono); font-size: 13.5px; line-height: 1.7; padding: 4px 0 24px; scrollbar-width: thin; scroll-padding: 48px; }
-.code.dense { font-size: 13px; line-height: 1.65; }
+.code { flex: 1; overflow: auto; font-family: var(--mono); font-size: 13.5px; line-height: 1.8; padding: 4px 0 24px; scrollbar-width: thin; scroll-padding: 48px; }
+.code.dense { font-size: 13px; line-height: 1.85; }
 .code-line { display: flex; padding: 0 18px 0 0; border-left: 2px solid transparent; }
 .code-line .src { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding-left: var(--ind, 0ch); padding-right: 24px; text-indent: calc(-1 * var(--ind, 0ch)); }
 .code-line .ln { width: 46px; flex: none; text-align: right; padding-right: 18px; color: var(--faint); user-select: none; background: none; border: 0; font: inherit; cursor: pointer; position: relative; }
 .code-line.bp .ln::before { content: ""; position: absolute; left: 12px; top: 50%; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: var(--err, #e5484d); }
 .code-line.on { background: var(--hl); border-left-color: var(--hl-edge); }
 .code-line.on .ln { color: var(--active); }
+:root[data-theme="light"] .code-line.on .ln { color: #0a7564; }
 .tk-kw { color: var(--tk-kw); } .tk-fn { color: var(--tk-fn); } .tk-str { color: var(--tk-str); } .tk-num { color: var(--tk-num); }
 .tk-com { color: var(--tk-com); font-style: italic; } .tk-deco { color: var(--tk-deco); } .tk-bi { color: var(--tk-bi); } .tk-const { color: var(--tk-num); }
 .op-box { margin: 14px 20px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); display: flex; flex-direction: column; gap: 6px; }
@@ -174,18 +177,35 @@ button { font: inherit; color: inherit; }
 .splitter { cursor: col-resize; border-radius: 4px; position: relative; align-self: stretch; }
 .splitter::after { content: ""; position: absolute; left: 4px; top: 24px; bottom: 24px; width: 2px; border-radius: 2px; background: var(--line-2); }
 .splitter:hover::after, .splitter:focus-visible::after { background: var(--active); }
-.pin-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 2px 0; flex: none; position: relative; z-index: 1; }
+/* One line that scrolls sideways, as the zoom row does: a second line took height from the drawing. */
+.pin-row { display: flex; flex-wrap: nowrap; gap: 8px; align-items: center; padding: 8px 2px 4px; flex: none; position: relative; z-index: 1; overflow-x: auto; scrollbar-width: thin; }
+.pin-row > * { flex: none; white-space: nowrap; }
+.pin-label { color: var(--muted); font-size: 12px; }
+.pin-more { flex: none; position: relative; z-index: 1; }
+.pin-more > summary { cursor: pointer; width: fit-content; color: var(--muted); font-size: 12px; padding: 4px 2px; }
 .pin-find { width: 160px; border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; }
 .pin { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .pin.on { color: var(--text); border-color: var(--active); background: var(--hl); }
-.call-stack { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 2px 0; flex: none; }
+/* One line of fixed height, present for every step of a recording: the stage must not change size as the call stack grows or the sentence wraps. */
+/* The height leaves room for a visible scrollbar (Windows), so an overflowing row does not squash its chips. */
+.call-stack { display: flex; flex-wrap: nowrap; gap: 6px; align-items: flex-start; padding: 8px 2px 0; flex: none; height: 46px; box-sizing: border-box; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.call-frame { flex: none; white-space: nowrap; }
 .call-frame { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .call-frame.on { color: var(--text); border-color: var(--active); background: var(--hl); }
 .index-span { fill: var(--active); opacity: 0.35; }
 .narration { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 10px 2px 8px; flex: none; position: relative; z-index: 1; }
-.narration-main { min-width: 0; flex: 1; }
+/* Fixed so that nothing below moves between steps: a sentence, the card buttons and four lines fit. */
+.narration-main { min-width: 0; flex: 1; height: 144px; overflow-y: auto; }
 .sentence { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.015em; min-height: 30px; }
 .story { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+/* One row, however many loops deep: a second row pushed the narration out of its box. Names shorten
+   to fit; only very deep nesting scrolls. */
+.card-nav { display: flex; flex-wrap: nowrap; gap: 6px; margin-top: 6px; overflow-x: auto; scrollbar-width: none; }
+.card-nav .call-frame { flex: 0 1 auto; min-width: 56px; overflow: hidden; text-overflow: ellipsis; }
+/* The button that opens the card is never shortened, and stays in view. */
+.card-nav .call-frame.on { flex: none; position: sticky; right: 0; background: linear-gradient(var(--hl), var(--hl)), var(--panel); }
+.card-lines { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.card-lines li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stdout-preview { display: block; max-width: 100%; margin-top: 6px; padding: 4px 0; border: none; background: none; color: var(--active); font: 13px ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .stdout-preview:hover { text-decoration: underline; }
 .story-expr { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -199,20 +219,21 @@ button { font: inherit; color: inherit; }
 .counter { color: var(--muted); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .counter .of { color: var(--faint); }
 
-.scrubber { position: relative; height: 18px; display: flex; align-items: center; }
+.scrubber { position: relative; height: 24px; display: flex; align-items: center; }
 .track { position: absolute; left: 0; right: 0; height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .fill { height: 100%; background: var(--active); border-radius: 4px; }
 .tick { position: absolute; top: 0; width: 1px; height: 4px; background: var(--line-2); }
-.scrubber input { position: relative; width: 100%; margin: 0; height: 18px; background: transparent; appearance: none; -webkit-appearance: none; cursor: pointer; }
-.scrubber input::-webkit-slider-runnable-track { height: 18px; background: transparent; }
-.scrubber input::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: 2px; border-radius: 50%; background: var(--text); border: 3px solid var(--panel); box-shadow: 0 0 0 1px var(--line-2); }
+.scrubber input { position: relative; width: 100%; margin: 0; height: 24px; background: transparent; appearance: none; -webkit-appearance: none; cursor: pointer; }
+.scrubber input::-webkit-slider-runnable-track { height: 24px; background: transparent; }
+.scrubber input::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: 5px; border-radius: 50%; background: var(--text); border: 3px solid var(--panel); box-shadow: 0 0 0 1px var(--line-2); }
 .scrubber input::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--text); border: 3px solid var(--panel); }
 .scrubber input::-moz-range-track { background: transparent; }
 
 .controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding-top: 8px; flex: none; position: relative; z-index: 1; }
 .ctl-mid { display: flex; align-items: center; gap: 6px; }
-.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; padding-top: 4px; flex: none; }
-.pager-btn { font: inherit; font-size: 12.5px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+.timeline-row { display: flex; align-items: center; gap: 10px; height: 24px; flex: none; }
+.timeline-row > .scrubber { flex: 1; min-width: 0; }
+.pager-btn { flex: none; font: inherit; font-size: 12.5px; line-height: 16px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 2px 10px; cursor: pointer; }
 .pager-btn:hover:not(:disabled) { color: var(--text); }
 .pager-btn:disabled { opacity: 0.4; cursor: default; }
 .ctl-right { justify-self: end; }
@@ -268,6 +289,16 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
   /* Stack selects, transport, and meta so the play cluster cannot
      overflow the stage panel beside two grain/speed selects. */
   .controls { grid-template-columns: 1fr; gap: 6px; justify-items: stretch; }
+  /* A swipe reaches what does not fit, so names stay whole. */
+  .card-nav .call-frame { flex: none; }
+  /* Play and step first: below two selects they start under the fold. */
+  .ctl-mid { order: -1; }
+  /* The narration needs the height the source gives up. */
+  .body { grid-template-rows: minmax(150px, 21vh) auto; }
+  /* Less padding around the source, so that its shorter panel shows as many lines as before. */
+  .code-panel { padding: 10px 0 6px; }
+  .code-panel > .panel-label { padding-bottom: 8px; }
+  .code { padding-bottom: 4px; }
   /* The sentence under the drawing says the same; the source needs the room. */
   .code-panel .op-box { display: none; }
   .ctl-left { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -356,7 +387,7 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 
 /* failures and gaps */
 :root[data-theme="dark"] { --err: #ff6b6b; --err-bg: rgba(255, 107, 107, 0.12); --warn: #f5b85a; }
-:root[data-theme="light"] { --err: #d92d20; --err-bg: rgba(217, 45, 32, 0.08); --warn: #b5600b; }
+:root[data-theme="light"] { --err: #c4261a; --err-bg: rgba(196, 38, 26, 0.08); --warn: #b5600b; }
 .code-line.on.err { background: var(--err-bg); border-left-color: var(--err); }
 .code-line.on.err .ln { color: var(--err); }
 .sentence.err { color: var(--err); }
@@ -456,8 +487,12 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 
 /* ---- M4 structure scene ---- */
 /* M5 engine stage (one mark list, SVG or Canvas) */
-.engine-wrap { width: 100%; height: 100%; display: flex; flex-direction: column; min-height: 0; }
-.zoom-tools { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 8px; }
+.engine-wrap { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; min-height: 0; }
+.engine-hint { position: absolute; left: 0; right: 25%; top: 45%; margin: 0; text-align: center; color: var(--muted); font-size: 14px; pointer-events: none; }
+/* One line of fixed height that scrolls sideways: a row that wrapped as panels appeared resized the drawing under it. */
+.zoom-tools { flex: none; display: flex; flex-wrap: nowrap; gap: 6px; align-items: flex-start; height: 42px; box-sizing: border-box; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.zoom-tools .chip { flex: none; white-space: nowrap; }
+.zoom-tools .pin-label { flex: none; white-space: nowrap; line-height: 24px; }
 .zoom-tools .chip.on { color: var(--text); border-color: var(--active); background: var(--hl); }
 .engine-zoom { flex: 1; min-height: 0; width: 100%; transform-origin: 50% 40%; }
 .engine-zoom > svg, .engine-wrap > canvas { width: 100%; height: 100%; display: block; }
@@ -465,7 +500,6 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .engine-stack > svg { width: 100%; height: auto; min-height: 120px; max-height: 280px; flex: none; }
 .engine-empty { margin: auto; padding: 24px; text-align: center; color: var(--muted); font-size: 14px; }
 .engine-stage { --on-active: #0a0e13; }
-:root[data-theme="light"] .engine-stage { --on-active: #ffffff; }
 .engine-stage .m-card { fill: color-mix(in srgb, var(--panel-2) 78%, transparent); stroke: var(--line); stroke-width: 1; }
 .engine-stage .m-title { fill: var(--muted); font-size: 12px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; }
 .engine-stage .m-note { fill: var(--faint); font-size: 12px; }
@@ -476,7 +510,7 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .engine-stage .m.r-swap rect, .engine-stage .m.r-swap circle, .engine-stage .m.r-write rect, .engine-stage .m.r-write circle,
 .engine-stage .m.r-visit rect, .engine-stage .m.r-visit circle, .engine-stage .m.r-current rect, .engine-stage .m.r-current circle { fill: var(--active); stroke: var(--active); stroke-width: 2.4; }
 .engine-stage .m.r-swap text, .engine-stage .m.r-write text, .engine-stage .m.r-visit text, .engine-stage .m.r-current text { fill: var(--on-active); }
-.engine-stage .m-bar.r-swap text, .engine-stage .m-bar.r-write text { fill: var(--active); }
+.engine-stage .m-bar.r-swap text, .engine-stage .m-bar.r-write text { fill: var(--active-text); }
 .engine-stage .m.r-compare rect, .engine-stage .m.r-compare circle { fill: var(--hl); stroke: var(--active); stroke-width: 2.4; }
 .engine-stage .m.r-match rect, .engine-stage .m.r-match circle { fill: color-mix(in srgb, var(--active) 28%, var(--panel)); stroke: var(--active); stroke-width: 2.6; }
 .engine-stage .m.r-differ rect, .engine-stage .m.r-differ circle { fill: var(--err-bg); stroke: var(--err); stroke-width: 2.6; }
@@ -509,10 +543,13 @@ kbd { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px
 .engine-stage .m-head.hl { fill: var(--node-path); }
 .engine-stage text.m { fill: var(--text); font-family: var(--mono); font-weight: 500; }
 .engine-stage text.m.r-muted, .engine-stage text.m.r-index { fill: var(--faint); }
+/* An edge's weight stays readable where no place clear of the lines was left for it. */
+.engine-stage text.m[data-id^="gw:"] { paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
 /* Slots outside the range still being searched stay readable but recede. */
 .engine-stage g.m.r-muted { opacity: 0.38; }
 .engine-stage text.m.r-current { fill: var(--active); font-weight: 600; }
 .stage-tools { display: flex; align-items: center; gap: 14px; }
+.stage-tools [hidden] { display: none; }
 .chip { font: 600 11px var(--font); letter-spacing: 0.06em; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; cursor: pointer; }
 .chip:hover { color: var(--text); border-color: var(--line-2); }
 .sw-compare { background: transparent !important; border: 2px solid var(--active); }

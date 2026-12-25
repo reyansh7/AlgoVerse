@@ -235,9 +235,10 @@ class TraceStructure:
         description: Optional[str] = None,
         phase: Optional[str] = None,
     ) -> None:
+        keyed: Optional[dict[int | str, str]] = None if kinds is None else {k: v for k, v in kinds.items()}
         self._trace.highlight(
             indices=indices,
-            kinds=kinds,
+            kinds=keyed,
             clear=clear,
             line=self._line,
             description=description,

@@ -9,7 +9,7 @@ const step = async (page: Page) => Number(await page.getByTestId("stage").getAtt
 const onLine = async (page: Page) => Number(await page.locator(".code-line.on").first().getAttribute("data-line"));
 
 test("breakpoints: continue and run back stop only on the marked line", async ({ page }) => {
-  const run = await openRun(page, join(root, "examples/m2/bubble_sort.py"));
+  const run = await openRun(page, join(root, "examples/m2/bubble_sort.py"), "detail=semantic");
   try {
     await expect(page.getByTestId("status")).toHaveText("Local session", { timeout: 20_000 });
     await expect(page.getByTestId("counter")).toHaveText(/Step 1 \/ \d{2,}$/); // loaded, and paused
@@ -48,6 +48,21 @@ test("breakpoints: continue and run back stop only on the marked line", async ({
     await page.keyboard.press("c");
     await page.waitForTimeout(400);
     expect(await step(page)).toBe(first);
+
+    // A long recording opens in Overview: the same runs stop on the same steps there.
+    await page.getByTestId("grain").selectOption("overview");
+    await expect(page.getByTestId("counter")).toHaveText(/Part/);
+    await gutter.click();
+    await page.keyboard.press("Home");
+    await expect.poll(() => step(page)).toBeLessThan(first);
+    await page.keyboard.press("c");
+    await expect.poll(() => step(page)).toBe(first);
+    await page.keyboard.press("c");
+    await expect.poll(() => step(page)).toBe(second);
+    expect(await onLine(page)).toBe(bpLine);
+    await page.keyboard.press("Shift+C");
+    await expect.poll(() => step(page)).toBe(first);
+    expect(await onLine(page)).toBe(bpLine);
   } finally {
     stopHub(run);
   }

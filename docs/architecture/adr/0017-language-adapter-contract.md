@@ -70,7 +70,7 @@ making the claim:
    a JS-adapter blocker.
 
 4. **Toolchain evidence** (official laptop, 2026-12-02, Asia/Calcutta,
-   clean venv `C:\Users\reyan\Algoverse-m2-staging\m7-verify`, live
+   clean venv `<home>\Algoverse-m2-staging\m7-verify`, live
    `algoverse doctor` — not a support claim):
 
    | id | doctor status | notes |
@@ -106,3 +106,7 @@ making the claim:
   provenance and breaks C1).
 - One mega-adapter with per-language if/else in the semantic engine
   (rejected: ADR-0005, the engine reads IR only).
+
+---
+
+Local paths in this file are redacted: `<repo>` is the checkout, `<home>` the user's home folder.

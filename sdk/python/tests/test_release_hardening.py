@@ -48,6 +48,7 @@ def test_arguments_reach_the_program_unchanged_when_stdin_is_a_file(tmp_path: Pa
 def test_the_tree_is_killed_where_ps_is_missing(monkeypatch) -> None:
     child = "import subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); print(p.pid, flush=True); time.sleep(60)"
     proc = subprocess.Popen([sys.executable, "-c", child], stdout=subprocess.PIPE, text=True)
+    assert proc.stdout is not None
     grandchild = int(proc.stdout.readline())
 
     def no_ps(*args, **kwargs):
@@ -68,10 +69,12 @@ def test_the_tree_is_killed_where_ps_is_missing(monkeypatch) -> None:
 def test_the_console_pipe_is_private_to_its_owner() -> None:
     bridge = gdbmi._WindowsConsoleBridge()
     assert bridge._handle is not None
+    if sys.platform != "win32":  # an if, not an assert: mypy narrows on this form inside a function
+        raise AssertionError("Windows only: skipped elsewhere")
     advapi = ctypes.WinDLL("advapi32", use_last_error=True)
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     descriptor, text = ctypes.c_void_p(), ctypes.c_wchar_p()
-    advapi.GetSecurityInfo.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint] + [ctypes.c_void_p] * 4 + [ctypes.POINTER(ctypes.c_void_p)]
+    advapi.GetSecurityInfo.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_uint, *[ctypes.c_void_p] * 4, ctypes.POINTER(ctypes.c_void_p)]
     advapi.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_uint, ctypes.POINTER(ctypes.c_wchar_p), ctypes.c_void_p]
     kernel.CloseHandle.argtypes = [ctypes.c_void_p]
     try:
@@ -88,7 +91,12 @@ def test_the_console_pipe_is_private_to_its_owner() -> None:
 def test_serve_open_hands_the_browser_a_launch_code(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("ALGOVERSE_HOME", str(tmp_path))
     opened: list[str] = []
-    monkeypatch.setattr(webbrowser, "open", lambda url, new=0: opened.append(url) or True)
+
+    def open_url(url: str, new: int = 0) -> bool:
+        opened.append(url)
+        return True
+
+    monkeypatch.setattr(webbrowser, "open", open_url)
 
     assert cli.cmd_serve(port=0, idle=2.0, open_browser=True) == 0
 
@@ -167,6 +175,7 @@ def test_expected_output_survives_a_character_split_between_two_writes() -> None
     from algoverse.cli import _Tee
 
     tee = _Tee(io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
+    assert tee.buffer is not None
     tee.buffer.write(b"caf\xc3")
     tee.buffer.write(b"\xa9\n")
 

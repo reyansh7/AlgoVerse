@@ -14,6 +14,8 @@ import sys
 import threading
 import time
 
+from ..budget import default_record_budget
+from ..notice import notice as _stderr
 from . import select_backend_name
 
 # Imported only for type checkers / lint. Runtime import of typing/pathlib
@@ -21,13 +23,20 @@ from . import select_backend_name
 if False:  # pragma: no cover
     from collections.abc import Callable, Iterator
     from pathlib import Path
-    from typing import Any
+    from types import FrameType
+    from typing import Any, Literal
+
+    from ..ir.output import OutputCapture
+    from ..runtime.hub_client import HubInfo
+    from .monitoring import MonitoringBackend
 
 
 _lock = threading.Lock()          # one sys.monitoring session per process
 _tls = threading.local()
 _live_threads: list[threading.Thread] = []
 _open_at_exit: list = []          # recordings whose Studio opens after the process prints its result
+_live_thread = threading.local()  # set on the live thread: what it starts is the recorder's own
+_LIVE_STALL_S = 15.0              # at exit, give up on the live link after this long with no events delivered
 from .expect import UNSET as _UNSET  # noqa: E402
 
 _DEFAULTS = {"_script": False, "expect": _UNSET, "check": None, "open": "auto", "live": None, "detail": "auto", "scope": "function", "name": None,
@@ -35,58 +44,107 @@ _DEFAULTS = {"_script": False, "expect": _UNSET, "check": None, "open": "auto", 
              "values": {"depth": 3, "items": 1000, "str_len": 200}}
 
 
-def _stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(f"algoverse: {msg}\n")
-    except Exception:  # noqa: BLE001
-        pass
-
-
 class TraceTimeout(TimeoutError):
     """Raised inside the traced function only when the caller opted in with
     ``@trace(timeout=seconds)``. Recording limits never raise this."""
 
+    __algoverse_timeout__ = True  # the recorder's own error handling must let it through
 
-def _async_raise(thread_id: int, exc_type) -> bool:
-    import ctypes
 
-    r = ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread_id), ctypes.py_object(exc_type))
-    return r == 1
+# After the hard limit, how long a script has to end before the process is ended for it: it may
+# have caught TraceTimeout, or be blocked where no exception can reach it.
+_HARD_STOP_GRACE_S = 2.0
+
+
+def record_budget(timeout: float | None) -> float | None:
+    """Seconds to record for, or None for no time limit.
+
+    ``ALGOVERSE_RECORD_BUDGET`` if set; otherwise, with a timeout, far enough inside it that a
+    program that is only slow because it is traced can still finish untraced.
+    """
+    raw = os.environ.get("ALGOVERSE_RECORD_BUDGET")
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            value = -1.0
+        if 0 <= value < float("inf"):
+            return value
+        _stderr(f"ignoring ALGOVERSE_RECORD_BUDGET={raw!r}: expected a number of seconds")
+    if timeout is None:
+        return None
+    return default_record_budget(float(timeout))
 
 
 class _Deadline:
-    """Opt-in execution policy (``timeout=``). Default ``None`` = never interrupts.
+    """The clock of one session: the recording budget, then the opt-in hard limit (``timeout=``).
 
-    On expiry the recorder is detached first (so no monitoring callback is
-    running when the exception is delivered), a ``gap(reason=timeout)`` is
-    recorded, then ``TraceTimeout`` is raised asynchronously in the traced
-    thread. This is the only code path in Algoverse that interrupts a program,
-    and only when the caller asked for it."""
+    At the budget recording stops and the program runs on. At the timeout ``TraceTimeout`` is
+    raised in the traced thread, and ``on_hard_stop`` (scripts only) ends a program that does not
+    end by itself. This is the only code path in Algoverse that interrupts a program, and only
+    when the caller asked for it."""
 
-    def __init__(self, seconds: float, backend=None) -> None:
-        self.seconds = float(seconds)
+    def __init__(self, seconds: float | None, backend=None, *, budget: float | None = None,
+                 on_hard_stop: Callable[[], None] | None = None) -> None:
+        import ctypes
+
+        self._ctypes = ctypes  # bound here: the program's folder is not on the path yet
+        self.seconds = None if seconds is None else float(seconds)
+        self.budget = budget
         self.backend = backend
+        self.on_hard_stop = on_hard_stop
         self.fired = False
         self._done = threading.Event()
+        self._lock = threading.Lock()  # an interrupt is never sent once cancel() has returned
         self._owner = threading.get_ident()
         self._t = threading.Thread(target=self._run, name="algoverse-timeout", daemon=True)
         self._t.start()
 
     def _run(self) -> None:
-        if self._done.wait(self.seconds):
+        # On 3.11 the recorder's probe for new threads traces this one too, and a traced thread
+        # makes no progress while the interrupt it sent has not been taken (a sleeping program).
+        sys.settrace(None)
+        b, waited = self.backend, 0.0
+        if self.budget is not None and (self.seconds is None or self.budget < self.seconds):
+            if self._done.wait(self.budget):
+                return
+            waited = self.budget
+            if b is not None:
+                limit = "" if self.seconds is None else f" (timeout={self.seconds}s)"
+                b.request_stop("timeout", f"the recording budget of {self.budget:g}s ended{limit}; recording "
+                                          "stopped and the program ran on untraced (ALGOVERSE_RECORD_BUDGET)")
+        if self.seconds is None or self._done.wait(max(0.0, self.seconds - waited)):
             return
-        b = self.backend
         if b is not None:
             try:
                 b.detach_for_timeout(self.seconds)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - the program is stopped either way, and the recording gets a timeout gap
                 pass
-        if self._done.wait(0.02):  # let an in-flight callback return
+        if self._done.wait(0.05):  # let the traced thread take the request and release its hooks
             return
-        self.fired = _async_raise(self._owner, TraceTimeout)
+        with self._lock:
+            if self._done.is_set():
+                return
+            self.fired = True
+            self._send(self._ctypes.py_object(TraceTimeout))
+        if self.on_hard_stop is None or self._done.wait(_HARD_STOP_GRACE_S):
+            return
+        with self._lock:
+            if not self._done.is_set():
+                self.on_hard_stop()
+
+    def _send(self, exc) -> None:
+        self._ctypes.pythonapi.PyThreadState_SetAsyncExc(self._ctypes.c_ulong(self._owner), exc)
 
     def cancel(self) -> None:
-        self._done.set()
+        """Call on the traced thread. An interrupt that was sent and has not arrived is raised here,
+        where the caller can record it. It is never withdrawn with a NULL exception: CPython 3.11
+        then stays signalled, and the next traced call hangs."""
+        with self._lock:
+            self._done.set()
+        if self.fired:
+            for _ in range(64):  # every turn of a loop is a point where an interrupt is delivered
+                pass
 
 
 def _resolve_open(opt) -> bool:
@@ -117,9 +175,10 @@ class Recording:
         self.url: str | None = None
         self.timings: dict[str, float] = {}
         self._side_diags: list[dict] = []
+        self.save_error: OSError | None = None  # why trace(save=) could not write the recording
         self.expectation: str | None = None  # "met" | "failed" | "not_compared" when trace(expect=/check=) was given
         self._user_checks = 0
-        self._backend = None
+        self._backend: MonitoringBackend | None = None
         self._live: _LiveLink | None = None
 
     # -------------------------------------------------------------- public
@@ -152,6 +211,25 @@ class Recording:
         return f"<Recording {self.name!r} events={len(self._log)} outcome={self.outcome!r}>"
 
 
+def _program_output():
+    """An output capture that does not take the hub or the browser the live link starts for the program's."""
+    from ..ir import output
+
+    class Capture(output.OutputCapture):
+        _child = False
+
+        @property
+        def child_process(self) -> bool:
+            return self._child
+
+        @child_process.setter
+        def child_process(self, started: bool) -> None:
+            if not getattr(_live_thread, "active", False):
+                self._child = started
+
+    return Capture()
+
+
 class _LiveLink:
     """Background thread: ensure the hub, open the browser, stream events in batches."""
 
@@ -163,8 +241,18 @@ class _LiveLink:
         self.t_start = t_start
         self.done = threading.Event()
         self.error: BaseException | None = None
-        self.info = None
+        self.info: HubInfo | None = None
+        self.sent = 0
         self.thread = threading.Thread(target=self._run, name="algoverse-live", daemon=True)
+
+    @property
+    def sent(self) -> int:
+        """Events the hub has accepted."""
+        return self._sent
+
+    @sent.setter
+    def sent(self, count: int) -> None:
+        self._sent, self._sent_at = count, time.monotonic()
 
     def start(self) -> None:
         # The traced thread runs bytecode back to back; with the default 5 ms switch interval the live
@@ -172,14 +260,29 @@ class _LiveLink:
         # which stretched "first animation" to seconds on busy programs. Handing the GIL over sooner
         # costs the traced thread nothing while the live thread is idle (it sleeps in wait()).
         try:
-            self._old_switch = sys.getswitchinterval()
+            self._old_switch: float | None = sys.getswitchinterval()
             sys.setswitchinterval(min(self._old_switch, 0.0005))
         except Exception:  # noqa: BLE001
             self._old_switch = None
         self.thread.start()
         _live_threads.append(self.thread)
 
+    def drain(self) -> bool:
+        """Wait for the rest of the trace to reach the hub; False once nothing has for ``_LIVE_STALL_S``.
+
+        Not a fixed deadline: a long trace takes longer to send than any one number allows for.
+        """
+        started = time.monotonic()
+        while self.thread.is_alive():
+            # Measured from the last accepted batch, or from here when nothing was waiting to go.
+            quiet = time.monotonic() - max(started, self._sent_at)
+            if quiet >= _LIVE_STALL_S:
+                break
+            self.thread.join(_LIVE_STALL_S - quiet)
+        return not self.thread.is_alive()
+
     def _run(self) -> None:
+        _live_thread.active = True
         try:
             self._stream()
         finally:
@@ -187,7 +290,7 @@ class _LiveLink:
             if old is not None:
                 try:
                     sys.setswitchinterval(old)
-                except Exception:  # noqa: BLE001
+                except ValueError:
                     pass
 
     def _stream(self) -> None:
@@ -199,15 +302,14 @@ class _LiveLink:
             self.info = info = hub_client.ensure_hub()
             rec.timings["hub_ready_s"] = time.perf_counter() - self.t_start
             rec.url = info.studio_url(rec.session_id)
-            sent = 0
             ev = rec._log.events
             last_post = time.monotonic()
             # Publish the session header before launching the browser so Studio
             # never lands on GET /stream → 404 ("Waiting for a trace").
-            n0 = len(ev)
+            n0 = min(len(ev), 5000)  # one batch, like every post: ``drain`` watches ``sent`` for progress
             if n0:
                 hub_client.post_lines(info, rec.session_id, [dumps_line(ev[i]) for i in range(n0)])
-                sent = n0
+                self.sent = n0
                 rec.timings["first_post_s"] = time.perf_counter() - self.t_start
                 last_post = time.monotonic()
             # live=True opens while the function is still running. The default waits
@@ -217,13 +319,13 @@ class _LiveLink:
                 self._open(rec.url)
             while True:
                 n = len(ev)
-                if n > sent:
-                    hi = min(n, sent + 5000)
-                    hub_client.post_lines(info, rec.session_id, [dumps_line(ev[i]) for i in range(sent, hi)])
-                    sent = hi
+                if n > self.sent:
+                    hi = min(n, self.sent + 5000)
+                    hub_client.post_lines(info, rec.session_id, [dumps_line(ev[i]) for i in range(self.sent, hi)])
+                    self.sent = hi
                     last_post = time.monotonic()
                     continue
-                if self.done.is_set() and sent >= len(ev):
+                if self.done.is_set() and self.sent >= len(ev):
                     return
                 if time.monotonic() - last_post > 2.0:
                     hub_client.health(info)  # keeps the hub from idling out during long pauses
@@ -279,11 +381,12 @@ class _Session:
     def __init__(self, name: str, options: dict) -> None:
         self.options = options
         self.rec = Recording(name, options)
-        self.backend = None
+        self.backend: MonitoringBackend | None = None
         self.t_start = time.perf_counter()
         self._limit: int | None = None
-        self._output = None  # OutputCapture while the program runs
-        self._tee = None
+        self._started = False
+        self._output: OutputCapture | None = None  # while the program runs
+        self._tee: tuple[Any, Any, Any, Any] | None = None
 
     def _header(self, backend_name: str, caps: list[str]) -> None:
         o = self.options
@@ -319,10 +422,13 @@ class _Session:
             log.add("gap", "observed", reason="unsupported", scope="events", detail=f"backend {name}")
             _stderr("tracing requires CPython 3.11+; running untraced")
             return False
+        Backend: type[MonitoringBackend]
         if name == "settrace":
-            from .settrace import SettraceBackend as Backend
+            from .settrace import SettraceBackend
+            Backend = SettraceBackend
         else:
-            from .monitoring import MonitoringBackend as Backend
+            from .monitoring import MonitoringBackend as Monitoring
+            Backend = Monitoring
 
         detail = "lines" if o["detail"] == "auto" else o["detail"]
         v = o["values"]
@@ -345,11 +451,12 @@ class _Session:
         except Exception as exc:  # noqa: BLE001
             self.backend._fail(exc)
             ok = False
+        self._started = ok
         if ok:
             # A copy of what the program prints goes into the recording; the terminal sees the same bytes.
             from ..ir import output as _output
 
-            self._output = _output.OutputCapture()
+            self._output = _program_output()
             self._tee = _output.install(self._output)
             # The wrapper and the recorder's own frames count against the program's
             # recursion limit; without room of their own it would fail sooner.
@@ -357,9 +464,39 @@ class _Session:
             sys.setrecursionlimit(self._limit + _TRACER_FRAMES)
             if name == "sys.monitoring":
                 self.backend.headroom = _TRACER_FRAMES  # the program's own limit is still enforced
+                self.backend.raised_to = self._limit + _TRACER_FRAMES
                 # Under the program: this recorder's callback, and a decorator's wrapper.
                 self.backend.overhead = None if o.get("_script") else 1 if attach_frame is not None else 2
         return ok
+
+    def deadline(self) -> _Deadline | None:
+        """The session's clock, or None when neither a timeout nor a recording budget is set."""
+        timeout = self.options["timeout"]
+        budget = record_budget(timeout)
+        if timeout is None and budget is None:
+            return None
+        return _Deadline(timeout, self.backend, budget=budget,
+                         on_hard_stop=self._hard_stop if self.options.get("_script") else None)
+
+    def _hard_stop(self) -> None:
+        """A script outlived its timeout (it caught the interrupt, or sits in a native call):
+        save the recording and end the process, as ``timeout(1)`` would."""
+        last_resort = threading.Timer(30.0, os._exit, (124,))  # if saving itself cannot finish
+        last_resort.daemon = True
+        last_resort.start()
+        try:
+            self.finish("timeout")
+            _stderr(f"stopped the program after {self.options['timeout']:g}s (--timeout); "
+                    "the recording holds what ran until then")
+            _flush_live_at_exit()
+            for stream in (sys.__stdout__, sys.stdout, sys.stderr):
+                try:
+                    if stream is not None:
+                        stream.flush()
+                except (OSError, ValueError, AttributeError):  # a closed or broken stream
+                    pass
+        finally:
+            os._exit(124)
 
     def check_recordable(self, fn: Callable) -> None:
         """Only code from the program's own files is recorded; say when the target is not."""
@@ -384,17 +521,30 @@ class _Session:
         if b is not None:
             try:
                 b.stop(attach_frame=attach_frame)
-            except Exception as exc:  # noqa: BLE001
-                b._fail(exc)
+            except Exception as err:  # noqa: BLE001 - not ``exc``: that is the program's own
+                b._fail(err)
             if b.failed and b.error is not None and outcome == "return":
                 outcome = "tracer_error"
-        if self._limit is not None and sys.getrecursionlimit() == self._limit + _TRACER_FRAMES:
-            sys.setrecursionlimit(self._limit)  # unless the program chose its own
+        if self._limit is not None:
+            current = sys.getrecursionlimit()
+            if current == self._limit + _TRACER_FRAMES:
+                sys.setrecursionlimit(self._limit)
+            elif current in (getattr(b, "native_limit", None), getattr(b, "raised_to", None)):
+                # Unless the program chose its own, which it keeps.
+                sys.setrecursionlimit(getattr(b, "chosen_limit", None) or self._limit)
         log = rec._log
         if b is not None and b.failed and b.error is not None \
                 and not any(g.get("reason") == "tracer_error" for g in log.of_kind("gap")):
             log.add("gap", "observed", reason="tracer_error", scope="events",
                     detail=f"{type(b.error).__name__}: tracing stopped after an internal error")
+        # Whatever ended recording early, the trace says so.
+        if not self._started and not log.of_kind("gap"):
+            log.add("gap", "observed", reason="unsupported", scope="events",
+                    detail="tracing did not start; the program ran untraced")
+        elif (outcome == "timeout" or b is not None and (b.stopped_for_limit or b.failed)) \
+                and not any(g.get("scope") == "events" for g in log.of_kind("gap")):
+            log.add("gap", "observed", reason="timeout" if outcome == "timeout" else "tracer_error", scope="events",
+                    detail="recording ended before the program did")
         if exc is not None and outcome == "exception" and not log.closed:
             from ..diagnostics import runtime_diag_fields
             log.add("diag", "observed", **runtime_diag_fields(exc))
@@ -412,8 +562,7 @@ class _Session:
         rec.outcome = outcome
         if rec._live is not None:
             rec._live.done.set()
-            rec._live.thread.join(15.0)
-            if rec._live.thread.is_alive():
+            if not rec._live.drain():
                 _stderr("live Studio did not finish sending events before the program exited")
             elif rec.url and not getattr(rec._live, "opened", False) and _resolve_open(self.options.get("open", False)):
                 # QUIET suppresses the status line. It does not cancel a browser
@@ -426,8 +575,9 @@ class _Session:
         if self.options.get("save"):
             try:
                 rec.save(self.options["save"])
-            except OSError as exc:
-                _stderr(f"could not save trace: {exc}")
+            except OSError as err:
+                rec.save_error = err
+                _stderr(f"could not save trace: {err}")
         _API.last = rec
         return rec
 
@@ -503,8 +653,8 @@ def check(cond: object, message: str = "", /, **context: object) -> object:
         from .expect import invariant_diag
 
         rec._side_diags.append(invariant_diag(rec, message, context, sys._getframe(1)))  # noqa: SLF001
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must not break the program
+        _stderr(f"an invariant violation could not be recorded ({type(exc).__name__})")
     return cond
 
 
@@ -541,7 +691,7 @@ class _Tracer:
         self.options = {**_DEFAULTS, **options}
         self._session: _Session | None = None
         self._owned = False
-        self._frame = None
+        self._frame: FrameType | None = None
 
     # -------------------------------------------------------------- decorator
     def __call__(self, fn: Callable) -> Callable:
@@ -574,28 +724,28 @@ class _Tracer:
                         sess.check_recordable(fn)
                 except Exception as exc:  # noqa: BLE001 - fail open
                     _stderr(f"could not start tracing ({type(exc).__name__}); running untraced")
-                deadline = (_Deadline(options["timeout"], sess.backend) if options["timeout"] is not None
-                            else None)
+                deadline = sess.deadline()
                 _tls.session = sess
                 try:
                     result = fn(*args, **kwargs)
+                    if deadline is not None:
+                        deadline.cancel()  # inside the try: a late interrupt still ends in a recording
                 except BaseException as exc:
                     if deadline is not None:
                         deadline.cancel()
-                    outcome = ("timeout" if isinstance(exc, TraceTimeout) and deadline is not None and deadline.fired
+                    outcome = ("timeout" if deadline is not None and deadline.fired
                                else "cancelled" if isinstance(exc, KeyboardInterrupt)
                                else "return" if isinstance(exc, SystemExit) else "exception")
                     try:
                         rec = sess.finish(outcome, exc=exc if outcome == "exception" else None)
                         if outcome != "cancelled":
                             _report_failure(rec, exc)
-                    except BaseException:  # noqa: BLE001 - never mask the user's exception
-                        pass
+                    except BaseException as failed:  # noqa: BLE001 - never mask the user's exception
+                        _stderr(f"could not finish the recording ({type(failed).__name__})")
                     raise  # the original exception object, type, args and traceback
-                if deadline is not None:
-                    deadline.cancel()
                 _evaluate_expectations(sess.rec, options, result)
-                sess.finish("return")
+                # A function that caught the interrupt and returned was still cut short.
+                sess.finish("timeout" if deadline is not None and deadline.fired else "return")
                 _report_user_diags(sess.rec)
                 return result
             finally:
@@ -621,22 +771,27 @@ class _Tracer:
             self._session.start(attach_frame=self._frame)
         except Exception as exc:  # noqa: BLE001
             _stderr(f"could not start tracing ({type(exc).__name__}); running untraced")
-        if self.options.get("timeout") is not None:
-            self._deadline = _Deadline(self.options["timeout"], self._session.backend)
+        self._deadline = self._session.deadline()
         return self._session.rec
 
-    def __exit__(self, et, ev, tb) -> bool:
+    def __exit__(self, et, ev, tb) -> Literal[False]:
         if self._owned:
             deadline = getattr(self, "_deadline", None)
             self._deadline = None
+            late = False
             if deadline is not None:
-                deadline.cancel()
+                try:
+                    deadline.cancel()
+                except TraceTimeout:  # sent as the block ended: record it, then let it through
+                    late = True
+                    deadline.cancel()
             try:
-                outcome = ("return" if et is None
-                           else "timeout" if et is TraceTimeout and deadline is not None and deadline.fired
+                outcome = ("timeout" if deadline is not None and deadline.fired
+                           else "return" if et is None
                            else "cancelled" if et is KeyboardInterrupt
                            else "return" if issubclass(et, SystemExit) else "exception")
                 try:
+                    assert self._session is not None  # _owned is set only with a session
                     rec = self._session.finish(outcome, attach_frame=self._frame, exc=ev if outcome == "exception" else None)
                     if outcome == "exception" and ev is not None:
                         _report_failure(rec, ev)
@@ -651,6 +806,8 @@ class _Tracer:
                 _tls.active = False
                 self._owned = False
                 _lock.release()
+            if late:
+                raise TraceTimeout()
         return False  # never suppress
 
 

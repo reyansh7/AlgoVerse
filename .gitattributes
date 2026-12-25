@@ -1,0 +1,9 @@
+# Text is stored and checked out with LF, so a Windows checkout matches Linux and CI.
+* text=auto eol=lf
+
+# A fixture that records CRLF source on purpose: leave its bytes alone.
+studio/fixtures/java-jump/Main.java -text
+
+*.png binary
+*.webm binary
+*.mp4 binary

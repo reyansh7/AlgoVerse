@@ -6,16 +6,20 @@ jumps, found in the machine code, are where the debugger is asked to stop too.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
-_QUOTED_OR_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//.*|/\*.*?\*/')
+# A number may hold ``'`` between its digits, which does not open a character.
+_QUOTED_OR_COMMENT = re.compile(
+    r"""(?P<number>(?<!\w)\d(?:[\w']*\w)?)|R"([^\s()\\]{0,16})\(.*?\)\2"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//.*|/\*.*?\*/""")
 _HEAD = re.compile(r"\b(?:for|while)\b\s*\(")
 # x86 jumps, and the AArch64 branches that are not calls.
 _JUMP = re.compile(r"^(?:j\w+|b(?:\.\w+)?|cbn?z|tbn?z)\s.*?\b(0x[0-9a-f]+)\b")
 
 
+@lru_cache(maxsize=4096)
 def _code(line: str) -> str:
     """The line with strings and comments blanked, the same length as before."""
-    return _QUOTED_OR_COMMENT.sub(lambda hit: " " * len(hit[0]), line)
+    return _QUOTED_OR_COMMENT.sub(lambda hit: hit[0] if hit["number"] else " " * len(hit[0]), line)
 
 
 def loop_lines(src_lines: list[str]) -> list[int]:
@@ -66,10 +70,47 @@ def inner_names(line: str) -> set[str]:
             index += 1
             if not depth:
                 break
-        body = code[index:end]
-        for found in _DECLARATION.finditer(body):
-            names.add(found[1])
-            names.update(_more_declarators(body, found.end()))
+        names |= _declared_in(code[index:end])
+    # A ``do`` body comes before its ``while``, so it is no part of the statement above.
+    for opened in re.finditer(r"\bdo\b\s*\{", code):
+        braces = 0
+        for end in range(opened.end() - 1, len(code)):
+            braces += {"{": 1, "}": -1}.get(code[end], 0)
+            if not braces:
+                names |= _declared_in(code[opened.end() - 1:end + 1])
+                break
+    return names
+
+
+def _declared_in(body: str) -> set[str]:
+    names: set[str] = set()
+    for found in _DECLARATION.finditer(body):
+        names.add(found[1])
+        names.update(_more_declarators(body, found.end()))
+    return names
+
+
+# The first declarator of a ``for`` header: ``int j = 0``, ``auto& x :``.
+_HEADER_DECLARATION = re.compile(
+    r"\s*(?:(?:const|static|constexpr|volatile|unsigned|signed|long|short|struct)\s+)*"
+    r"[A-Za-z_][\w:]*(?:\s*<[^;{}()]*>)?(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)\s*(?=[=;\[{(,]|:(?!:))")
+
+
+def later_loop_names(line: str) -> dict[str, int]:
+    """Variables that the headers of the second and later loops on this line declare, each
+    with its loop's number. Until the run has reached that loop such a name holds nothing."""
+    code = _code(line)
+    names: dict[str, int] = {}
+    first: set[str] = set()
+    for number, head in enumerate(_HEAD.finditer(code), 1):
+        declared = _HEADER_DECLARATION.match(code, head.end()) if head[0].startswith("for") else None
+        if not declared:
+            continue
+        for name in (declared[1], *_more_declarators(code, declared.end())):
+            if number == 1:
+                first.add(name)
+            elif name not in first:
+                names.setdefault(name, number)
     return names
 
 

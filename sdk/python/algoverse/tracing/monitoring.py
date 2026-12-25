@@ -37,12 +37,12 @@ from __future__ import annotations
 import base64
 import dis
 import hashlib
-import linecache
 import operator
 import os
 import re
 import sys
 import sysconfig
+from types import CodeType
 import threading
 import time
 import bisect as _bisect
@@ -52,9 +52,10 @@ from collections import Counter as _Counter
 from collections import OrderedDict as _OrderedDict
 from collections import defaultdict as _defaultdict
 from collections import deque as _deque
-from typing import Any
+from typing import Any, Callable, Sequence, cast
 
-_mon = getattr(sys, "monitoring", None)
+# Absent before 3.12, where this backend is not selected.
+_mon: Any = getattr(sys, "monitoring", None)
 _getframe = sys._getframe  # noqa: SLF001 - the documented way to reach the user frame
 _get_ident = threading.get_ident
 _is = operator.is_
@@ -71,6 +72,7 @@ _PKG_DIR = os.path.normcase(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 # the line "dirty" so the loaded containers are diffed afterwards.
 import builtins as _builtins
 from .loops import python_one_line_loop
+from ..notice import notice
 
 _PURE_CALLABLES: set[int] = set()
 for _name in ("len", "range", "abs", "isinstance", "issubclass", "min", "max", "sum", "sorted",
@@ -283,7 +285,7 @@ def _obj_typeref(t) -> dict:
         m = _TYPE_DICT(t).get("__module__")
         if type(m) is str:
             mod = m
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001, S110 - a type that resists inspection keeps the default name
         pass
     return {"name": name, **({"module": mod} if mod else {}), "kind": "object"}
 
@@ -321,6 +323,7 @@ def _obj_attrs(obj):
     return ks + list(d), vs + list(d.values())
 
 
+_LINE_ENDS = re.compile(r"\r\n|\r|\n")
 _PLAIN = frozenset({type(None), bool, int, float, str, bytes, complex})
 
 # Standard-library containers read like the built-ins they stand for. Matched by
@@ -373,7 +376,7 @@ def _unreadable(t) -> bool:
 
 class _Line:
     __slots__ = ("stores", "loads", "mut", "n_subscr", "other", "hint", "aug", "loc", "call", "pair", "xl", "iter_targets", "iter_body",
-                 "range_for", "fast")
+                 "range_for", "fast", "inplace")
 
     def __init__(self) -> None:
         self.stores: list[tuple[str, str]] = []
@@ -393,11 +396,30 @@ class _Line:
         self.iter_targets: frozenset = frozenset()
         self.iter_body: frozenset = frozenset()
         self.fast = None  # swap-shape lines: (container name, idx0(b), idx1(b)) evaluated at LINE-enter on the int snapshot
+        # names, when the only thing on the line that can change a value is ``name op= ...``: only those can have changed
+        self.inplace: tuple | None = None
 
 
 class _Code:
+    """What is known about one code object. Every field is set by ``_code_info``."""
+
     __slots__ = ("code", "fid", "lines", "jumps", "jump_if", "off_line", "for_iters", "argnames",
                  "name", "qualname", "firstline", "fast", "handler_line", "cleanup", "silent")
+    code: CodeType
+    fid: int
+    lines: dict[int, _Line]
+    jumps: dict[int, int]
+    jump_if: dict[int, Any]
+    off_line: dict[int, int]
+    for_iters: set[int]
+    argnames: tuple[str, ...]
+    name: str
+    qualname: str
+    firstline: int
+    fast: Any
+    handler_line: dict[int, int]
+    cleanup: frozenset[int]
+    silent: frozenset[int]
 
 
 class _Frame:
@@ -419,12 +441,12 @@ class _Frame:
         self.bind: dict | None = None  # int locals snapshotted at LINE-enter for hinted flush
         self.pend = None  # (container, i0, i1) resolved at LINE-enter for a swap-shape line (fast flush)
         self.receiver: str | None = None
-        self.exc_pending = None
+        self.exc_pending: Any = None
         self.handled = False
-        self.jump_off = None
-        self.propagating = None
-        self.last_exc_id = None
-        self.last_exc_ref = None
+        self.jump_off: int | None = None
+        self.propagating: Any = None
+        self.last_exc_id: int | None = None
+        self.last_exc_ref: dict[str, Any] | None = None
 
 
 _RECEIVER_CACHE: dict[int, str | None] = {}
@@ -440,7 +462,7 @@ def _instance_receiver_name(frame) -> str | None:
     key = id(code)
     hit = _RECEIVER_CACHE.get(key, _MISSING)
     if hit is not _MISSING:
-        return hit
+        return cast("str | None", hit)
     name = _detect_instance_receiver(frame)
     if len(_RECEIVER_CACHE) >= 2048:
         _RECEIVER_CACHE.clear()
@@ -500,7 +522,7 @@ def _exception_layout(code) -> tuple[dict[int, int], frozenset[int]]:
     handler_line: dict[int, int] = {}
     cleanup: set[int] = set()
     try:
-        entries = dis.Bytecode(code).exception_entries
+        entries = dis.Bytecode(code).exception_entries  # type: ignore[attr-defined]  # 3.11+, not in typeshed
         ins = list(dis.get_instructions(code))
     except Exception:  # noqa: BLE001
         return handler_line, frozenset()
@@ -594,6 +616,7 @@ def _analyse(code) -> tuple[dict[int, _Line], dict[int, int], dict[int, Any], di
             for_iters.add(ins.offset)
             li.range_for = True  # refined below if the iterator is not range()
     _iteration_targets(code, lines, off_line)
+    _inplace_targets(code, lines, off_line)
     for li in lines.values():
         # Only omit induction variables of ``for x in range(...)`` (and
         # ``reversed(range(...))``) in structure mode. Other for-loops bind
@@ -601,6 +624,47 @@ def _analyse(code) -> tuple[dict[int, _Line], dict[int, int], dict[int, Any], di
         if li.range_for:
             li.range_for = (not li.mut) and ("range" in li.loads)
     return lines, jumps, jump_if, off_line, for_iters
+
+
+_ATTR_OPS = frozenset({"LOAD_ATTR", "LOAD_METHOD", "LOAD_SUPER_ATTR", "STORE_ATTR", "DELETE_ATTR"})
+
+
+def _inplace_targets(code, lines: dict, off_line: dict[int, int]) -> None:
+    """Fill ``_Line.inplace`` for lines such as ``total += seen[i]``.
+
+    Only ``total`` can change there, so the other containers the line reads need no comparison
+    (comparing a long list on every turn of a loop is what made such loops take minutes). A line
+    that also calls, reads or stores an attribute (a property may write), stores a slot, or stores
+    a target twice keeps the full diff; so does one that reads anything but a built-in container
+    (see ``_register_read_only``).
+    """
+    targets: dict[int, list] = {}
+    stored: dict[tuple[int | None, str], int] = {}
+    unsure: set[int | None] = set()  # None: an instruction that belongs to no line
+    pending = None  # line of an in-place operator whose result is not stored yet
+    for ins in dis.get_instructions(code):
+        ln = off_line.get(ins.offset)
+        op = ins.opname
+        if op in _MUT_OPS or op in _ATTR_OPS:
+            unsure.add(ln)
+        if op.startswith(("STORE_FAST", "STORE_DEREF", "STORE_GLOBAL", "STORE_NAME")):
+            names = ins.argval if isinstance(ins.argval, tuple) else (ins.argval,)
+            if op == "STORE_FAST_LOAD_FAST":
+                names = names[:1]
+            for nm in names:
+                stored[ln, nm] = stored.get((ln, nm), 0) + 1
+            if pending is not None:
+                targets.setdefault(pending, []).append(names[0])
+                pending = None
+        elif pending is not None:  # the result goes somewhere else: a slot, an attribute
+            unsure.add(pending)
+            pending = None
+        if op == "BINARY_OP" and ins.argrepr.endswith("=") and ins.argrepr not in ("==", "!=", "<=", ">="):
+            pending = ln
+    for ln, changed in targets.items():
+        li = lines[ln]
+        if ln not in unsure and not li.other and all(stored[ln, nm] == 1 for nm in changed):
+            li.inplace = tuple(changed)
 
 
 def _iteration_targets(code, lines: dict, off_line: dict[int, int]) -> None:
@@ -804,6 +868,8 @@ def _ipath(i: int) -> list:
 class _OV:
     """f_locals overlay: hinted index exprs read snapshotted ints from ``o``."""
     __slots__ = ("b", "o")
+    b: Any  # the frame's locals
+    o: Any  # the snapshotted ints
 
     def get(self, k, default=None):
         o = self.o
@@ -812,7 +878,7 @@ class _OV:
         return self.b.get(k, default)
 
 
-_EXC_ARGS = BaseException.args.__get__  # C-level descriptor: never dispatches to user code
+_EXC_ARGS = vars(BaseException)["args"].__get__  # C-level descriptor: never dispatches to user code
 
 
 class MonitoringBackend:
@@ -858,6 +924,9 @@ class MonitoringBackend:
         self.finalizers = False  # the source defines __del__, so object lifetime shows
         self.released_unseen = False  # said once: a finaliser ran while recording paused
         self.headroom = 0  # how far the recursion limit was raised for the recorder
+        self.raised_to = 0  # the limit that made; any other value is one the program set
+        self.made_limits: set[int] = set()  # every limit the recorder has set, for a program that puts one back
+        self.chosen_limit: int | None = None  # the program's own limit under a later raise
         # Stack entries under the program's frames that exist only because of tracing;
         # None means the first frame entered is a script's module.
         self.overhead: int | None = 1
@@ -866,6 +935,7 @@ class MonitoringBackend:
         self.next_fr = 1
         self.files: dict[str, int] = {}
         self.src_text: dict[int, str] = {}
+        self.src_rows: dict[int, list[str]] = {}
         self.stmt_index: dict[int, dict] = {}
         self.hint_hits = 0
         self._ov = _OV()
@@ -874,6 +944,9 @@ class MonitoringBackend:
         self.foreign_lane_seen = False
         self.stopped_for_limit = False
         self.error: BaseException | None = None
+        # Another thread asks for recording to stop; the traced thread does it (request_stop).
+        self._stop_request: tuple[str, str] | None = None
+        self.native_limit: int | None = None  # the recursion limit given back when recording stopped early
 
     # ------------------------------------------------------------------ events
     def _add(self, d: dict) -> None:
@@ -1015,6 +1088,7 @@ class MonitoringBackend:
         attrs = _obj_attrs(obj)
         if attrs is None:
             return None
+        ref: Callable[[], Any]
         try:
             ref = _weakref.ref(obj)
         except TypeError:
@@ -1344,7 +1418,7 @@ class MonitoringBackend:
                 if idx is None:
                     idx = self.stmt_index[fid] = _cached_statement_index(self.src_text.get(fid) or "")
                 _slot_hints(idx, code, info.lines)
-        except Exception:  # noqa: BLE001 - hints are an optimisation only
+        except Exception:  # noqa: BLE001, S110 - hints are an optimisation only
             pass
         nargs = code.co_argcount + code.co_kwonlyargcount
         flags = code.co_flags
@@ -1388,14 +1462,31 @@ class MonitoringBackend:
         """LINE does not fire again when a jump returns to the same line, so a
         loop written on one line needs its backward jumps watched."""
         edges = {}
+        rows = self._source_rows(code.co_filename)
         for ins in dis.get_instructions(code):
             line = ins.positions.lineno if ins.positions else None
-            if "JUMP_BACKWARD" in ins.opname and line and python_one_line_loop(linecache.getline(code.co_filename, line)):
+            if "JUMP_BACKWARD" in ins.opname and line and line <= len(rows) and python_one_line_loop(rows[line - 1]):
                 edges[ins.offset] = line
         if not edges:
             return 0
         self.back_edges[code] = edges
         return _mon.events.JUMP
+
+    def _source_rows(self, path: str) -> list[str]:
+        """The lines of a recorded file. Read by the recorder itself: ``linecache`` imports
+        ``tokenize`` when first used, and would be given a program's module of that name."""
+        fid = self.files.get(path, 0)
+        rows = self.src_rows.get(fid)
+        if rows is None:
+            text = self.src_text.get(fid)
+            if text is None:  # too large to copy into the recording, not too large to read
+                try:
+                    with open(path, "rb") as fh:
+                        text = fh.read().decode("utf-8", errors="replace")
+                except OSError:
+                    text = ""
+            rows = self.src_rows[fid] = _LINE_ENDS.split(text)
+        return rows
 
     def _on_degrade(self) -> None:
         no_branch = (_mon.events.LINE | _mon.events.PY_RETURN | _mon.events.PY_YIELD | _mon.events.PY_RESUME
@@ -1403,7 +1494,7 @@ class MonitoringBackend:
         for code in list(self.codes):
             try:
                 _mon.set_local_events(self.tool, code, no_branch | (_mon.events.JUMP if code in self.back_edges else 0))
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - branch events stay on: more detail, never less
                 pass
 
     def _emit_source(self, fid: int, path: str) -> None:
@@ -1467,7 +1558,7 @@ class MonitoringBackend:
             ev = self.enc(v)
             st.vals[nm] = ev
             st.keys[nm] = self._key(v)
-            item = {"name": nm, "v": ev}
+            item: dict[str, Any] = {"name": nm, "v": ev}
             if receiver is not None and nm == receiver:
                 item["receiver"] = True
             args.append(item)
@@ -1589,6 +1680,7 @@ class MonitoringBackend:
             objects = [k for k, e in self.oreg.items() if e[1]() is None]
             if not containers and not objects:
                 return
+            held: list[Any] | None  # dropped below, to release the objects here
             held = [x for k in containers for x in (self.reg[k][2].values() if type(self.reg[k][2]) is dict
                                                     else self.reg[k][2])]
             held += [x for k in objects for x in self.oreg[k][3]]
@@ -1605,6 +1697,8 @@ class MonitoringBackend:
                 del self.oreg[k]
 
     def _flush_line(self, st: _Frame, frame) -> None:
+        if st.line is None:
+            return
         li = st.info.lines.get(st.line)
         if li is None:
             return
@@ -1633,13 +1727,16 @@ class MonitoringBackend:
                 self.hint_hits += 1
                 return
         if li.mut or st.dirty:
+            loads: Sequence[str] = li.loads
+            if li.inplace is not None and not st.dirty and self._register_read_only(li, frame):
+                loads = li.inplace
             st.dirty = False
             if fl is None:
                 fl = frame.f_locals
             g = frame.f_globals
             reg = self.reg
             seen: set = set()
-            for nm in li.loads:
+            for nm in loads:
                 v = fl.get(nm, _MISSING)
                 if v is _MISSING:
                     v = g.get(nm, _MISSING)
@@ -1657,6 +1754,25 @@ class MonitoringBackend:
                     oe = self.oreg.get(id(v))
                     if oe is not None and oe[1]() is v:
                         self._diff_obj(oe, st.fr, loc, seen)
+
+    def _register_read_only(self, li, frame) -> bool:
+        """First sightings of the containers an in-place line only reads. False when the line
+        still needs the full diff: with a defaultdict about reading can insert, and behind
+        anything that is not a built-in value, library code may change what it likes."""
+        here, outer = frame.f_locals, frame.f_globals
+        reg = self.reg
+        for nm in li.loads:
+            v = here.get(nm, _MISSING)
+            if v is _MISSING:
+                v = outer.get(nm, _MISSING)
+            tv = type(v)
+            if tv is list or id(tv) in _MAPS or tv is set or tv is _deque or id(tv) in _BUFFERS:
+                e = reg.get(id(v))
+                if (e is None or e[1] is not v) and nm not in li.inplace:
+                    self.register(v)
+            elif v is not _MISSING and tv not in _PLAIN and tv is not tuple and tv is not frozenset:
+                return False
+        return not self.defaults
 
     def _hinted(self, li, fl, fr: int, loc: dict) -> bool:
         """Exact slot diff for a hinted line; False -> caller runs the full diff."""
@@ -1888,6 +2004,9 @@ class MonitoringBackend:
                 elif _get_ident() != owner:
                     backend.foreign_lane_seen = True
                     return None
+                if backend._stop_request is not None:
+                    backend._limits()
+                    return None
                 if backend.active:
                     frame = _getframe(1)
                     if not lines_on[0]:
@@ -1896,12 +2015,16 @@ class MonitoringBackend:
                         # first so they precede this frame.enter, as in line mode
                         caller = frame.f_back
                         cst = frames.get(id(caller)) if caller is not None else None
-                        if cst is not None and cst.line is not None and caller.f_lineno != cst.line:
+                        if caller is not None and cst is not None and cst.line is not None and caller.f_lineno != cst.line:
                             backend._flush(cst, caller)
                             cst.line = caller.f_lineno
                     # The raised limit is the recorder's room, not the program's.
                     if backend.headroom:
-                        limit = sys.getrecursionlimit() - backend.headroom
+                        limit = sys.getrecursionlimit()
+                        if limit == backend.raised_to:
+                            limit -= backend.headroom
+                        else:
+                            limit = backend._adopt_limit(limit)
                         if backend.overhead is None:
                             backend.overhead = _stack_depth() - 1
                         elif len(frames) * 2 >= limit:
@@ -1946,13 +2069,13 @@ class MonitoringBackend:
                     # _capture_bind keeps hinted indices valid if that flush was delayed.
                     st.line = ln
                     backend._capture_bind(st, frame, ln)
-                    if len(ev_list) >= backend.next_checkpoint:
+                    if len(ev_list) >= backend.next_checkpoint or backend._stop_request is not None:
                         backend._limits()
                     return DISABLE
                 else:
                     st.line = ln
                     backend._capture_bind(st, frame, ln)
-                if len(ev_list) >= backend.next_checkpoint:
+                if len(ev_list) >= backend.next_checkpoint or backend._stop_request is not None:
                     backend._limits()
             except Exception as exc:  # noqa: BLE001
                 backend._fail(exc)
@@ -2010,6 +2133,9 @@ class MonitoringBackend:
             if _get_ident() != owner:
                 return None
             try:
+                if backend._stop_request is not None:
+                    backend._limits()
+                    return None
                 frame = _getframe(1)
                 st = frames.pop(id(frame), None)
                 if st is None or st.info.code is not code:
@@ -2067,6 +2193,9 @@ class MonitoringBackend:
             if code not in codes or _get_ident() != owner:
                 return None
             try:
+                if backend._stop_request is not None:
+                    backend._limits()
+                    return None
                 frame = _getframe(1)
                 st = frames.pop(id(frame), None)
                 if st is None:
@@ -2083,13 +2212,16 @@ class MonitoringBackend:
                 if code not in codes or _get_ident() != owner:
                     return None
                 try:
+                    if backend._stop_request is not None:
+                        backend._limits()
+                        return None
                     st = frames.get(id(_getframe(1)))
                     if st is None:
                         return None
                     if kind != "exc.raise" and off in st.info.cleanup:
                         return None
                     t = type(exc_)
-                    ref = {"type": t.__name__ if isinstance(getattr(t, "__name__", None), str) else "BaseException"}
+                    ref: dict[str, Any] = {"type": t.__name__ if isinstance(getattr(t, "__name__", None), str) else "BaseException"}
                     mod = getattr(t, "__module__", None)
                     if isinstance(mod, str):
                         ref["module"] = mod
@@ -2109,7 +2241,7 @@ class MonitoringBackend:
                             pl, pel, pc, pec = list(code.co_positions())[off // 2]
                             if pl == pel == loc["l"] and pc is not None and pec is not None and pec > pc:
                                 loc["c"], loc["ec"] = pc, pec
-                        except Exception:  # noqa: BLE001
+                        except Exception:  # noqa: BLE001, S110 - the column is optional detail
                             pass
                     backend._emit(kind, "observed", lane=0, fr=st.fr, loc=loc, exc=ref)
                 except Exception as e:  # noqa: BLE001
@@ -2180,24 +2312,44 @@ class MonitoringBackend:
             for code in list(self.codes):
                 try:
                     _mon.set_local_events(tool, code, 0)
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001, S110 - teardown must not reach user code
                     pass
             for e in getattr(self, "_registered", ()):
                 _mon.register_callback(tool, e, None)
         finally:
             try:
                 _mon.free_tool_id(tool)
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - teardown must not reach user code
                 pass
             try:
                 _mon.restart_events()
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S110 - teardown must not reach user code
                 pass
 
+    def _hooks_removed(self) -> bool:
+        """Whether the program took the recorder off; reclaims a freed id so its events can be turned off."""
+        holder = _mon.get_tool(self.tool)
+        if holder is None:
+            _mon.use_tool_id(self.tool, self.TOOL_NAME)
+            return True
+        if holder != self.TOOL_NAME:
+            self.tool = None  # someone else's now: leave it alone
+            return True
+        return not _mon.get_events(self.tool)
+
+    def _emit_detached(self) -> None:
+        self._emit("gap", "observed", reason="detached", scope="events",
+                   detail="the program removed the recorder's hooks; what ran after that is not recorded")
+
     def stop(self, attach_frame=None) -> None:
+        if self._stop_request is not None:  # asked for while the program ran no recorded code
+            self.stop_recording(*self._stop_request)
         was_active = self.active
         self.active = False
-        if self.tool is not None and attach_frame is not None and not self.failed:
+        removed = was_active and self.tool is not None and self._hooks_removed()
+        if removed:
+            self._emit_detached()
+        if self.tool is not None and attach_frame is not None and not self.failed and not removed:
             st = self.frames.pop(id(attach_frame), None)
             if st is not None:
                 try:
@@ -2223,6 +2375,11 @@ class MonitoringBackend:
                        detail=f"attributes of a value of type {name} are not recorded")
 
     def _fail(self, exc: BaseException) -> None:
+        if getattr(exc, "__algoverse_timeout__", False):
+            # The hard limit arrived while a callback was running: it is the program's, not ours.
+            self.stop_recording("timeout", "the run timeout expired; the program was stopped")
+            self._disable_hooks()
+            raise exc
         if self.failed:
             return
         self.failed = True
@@ -2230,7 +2387,7 @@ class MonitoringBackend:
         self.active = False
         try:
             self._disable_hooks()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110 - the gap below matters more than the hooks
             pass
         try:
             self._emit("gap", "observed", reason="tracer_error", scope="events",
@@ -2239,12 +2396,13 @@ class MonitoringBackend:
                        message=f"tracing stopped after an internal error ({type(exc).__name__}); "
                                "the program continues unchanged")
             self.checkpoint()
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001, S110 - finish() adds the tracer_error gap if this could not
             pass
         try:
-            sys.stderr.write(f"algoverse: tracing stopped after an internal error: {type(exc).__name__}: {exc}\n")
-        except Exception:  # noqa: BLE001
-            pass
+            text = f"{type(exc).__name__}: {exc}"
+        except Exception:  # noqa: BLE001 - an exception whose str() raises
+            text = type(exc).__name__
+        notice(f"tracing stopped after an internal error: {text}")
 
     def _limits(self) -> None:
         """Recording limits. They only ever stop or reduce *recording*: hooks are
@@ -2252,6 +2410,9 @@ class MonitoringBackend:
         running unchanged (it is never interrupted or terminated)."""
         n = len(self.ev)
         if self.stopped_for_limit:
+            return
+        if self._stop_request is not None:
+            self.stop_recording(*self._stop_request)
             return
         reason = None
         b = None
@@ -2268,7 +2429,7 @@ class MonitoringBackend:
         if n >= self.max_events:
             reason = "max_events"
             detail = f"max_events={self.max_events} reached; recording stopped, program continued"
-        elif b is not None and b >= self.max_bytes:
+        elif b is not None and self.max_bytes is not None and b >= self.max_bytes:
             reason = "max_bytes"
             detail = f"max_bytes={self.max_bytes} reached (~{b} bytes); recording stopped, program continued"
         elif self.lines_on[0] and not self.degraded:
@@ -2276,18 +2437,12 @@ class MonitoringBackend:
             why = None
             if n >= self.max_events * 3 // 4:
                 why = "max_events"
-            elif b is not None and b >= self.max_bytes * 3 // 4:
+            elif b is not None and self.max_bytes is not None and b >= self.max_bytes * 3 // 4:
                 why = "max_bytes"
             if why is not None:
                 self._degrade(why, n)
         if reason is not None:
-            self.stopped_for_limit = True
-            self.active = False
-            self._disable_hooks()
-            self._emit("gap", "observed", reason=reason, scope="events", from_seq=n, detail=detail)
-            self._emit("diag", "observed", level="warning", code=f"limit_{reason}", message=detail,
-                       component="trace", hint="raise the limit, e.g. @trace(max_events=...), or trace a smaller input")
-            self.checkpoint()
+            self.stop_recording(reason, detail)
             return
         if n >= self.next_checkpoint_at:
             self.checkpoint()
@@ -2309,19 +2464,71 @@ class MonitoringBackend:
                    component="trace", hint="raise the limit, or use detail=\"structure\" for long runs")
         self.checkpoint()
 
+    def request_stop(self, reason: str, detail: str) -> None:
+        """Ask for recording to stop (any thread). The traced thread does it at its next event,
+        so nothing races its appends; ``stop`` does it if no event comes."""
+        self._stop_request = (reason, detail)
+
+    def stop_recording(self, reason: str, detail: str) -> None:
+        """End recording and leave the program running, untraced and unchanged."""
+        if self.stopped_for_limit or self.failed:
+            return
+        self.stopped_for_limit = True
+        self._stop_request = None
+        self.active = False
+        # The gap is written before the hooks come off: without them the program runs at full
+        # speed and may finish, and the recording be closed, at once.
+        self._emit("gap", "observed", reason=reason, scope="events", from_seq=len(self.ev), detail=detail)
+        self._disable_hooks()
+        if reason != "timeout":
+            self._emit("diag", "observed", level="warning", code=f"limit_{reason}", message=detail,
+                       component="trace", hint="raise the limit, e.g. @trace(max_events=...), or trace a smaller input")
+        self.checkpoint()
+        self._release()
+
+    def _adopt_limit(self, limit: int) -> int:
+        """The program set ``limit`` itself: the recorder's room goes on top of it. Returns the
+        limit the program means."""
+        self.made_limits.add(self.raised_to)
+        if limit not in self.made_limits:  # one it read while traced already has the room
+            try:
+                sys.setrecursionlimit(limit + self.headroom)
+            except (RecursionError, ValueError, OverflowError):
+                return limit
+            limit += self.headroom
+            self.made_limits.add(limit)
+        self.raised_to = limit
+        self.chosen_limit = limit - self.headroom
+        return self.chosen_limit
+
+    def _release(self) -> None:
+        """Nothing more is recorded: let go of the program's objects and give it back its own recursion limit."""
+        self.frames.clear()
+        self.reg.clear()  # holding these would delay the program's own finalisers
+        self.oreg.clear()
+        if not self.headroom or _get_ident() != self.owner:
+            return
+        if sys.getrecursionlimit() != self.raised_to:  # the program chose its own: it is not ours to adjust
+            self.headroom = 0
+            return
+        # The frames under the program stay; the callback that was among them no longer runs.
+        native = sys.getrecursionlimit() - self.headroom + max((self.overhead or 0) - 1, 0)
+        try:
+            sys.setrecursionlimit(native)
+        except (RecursionError, ValueError):  # already deeper than that: keep the room it has
+            return
+        self.native_limit = native
+        self.headroom = 0
+
     def detach_for_timeout(self, seconds: float) -> None:
-        """Called from the opt-in timeout thread: stop recording before the
-        policy interrupts the program, and say so in the trace."""
+        """The hard limit passed (timeout thread): the trace must say the program was cut."""
         if self.failed:
             return
+        detail = f"timeout={seconds}s (opt-in execution policy) expired"
         if not self.stopped_for_limit:
-            self.stopped_for_limit = True
-            self.active = False
-            self._disable_hooks()
-            time.sleep(0.02)  # an in-flight callback on the traced thread finishes its append
-        # Recording may already have stopped at a size limit; the trace must still say the program was cut.
-        self._emit("gap", "observed", reason="timeout", scope="events", from_seq=len(self.ev),
-                   detail=f"timeout={seconds}s (opt-in execution policy) expired")
+            self.request_stop("timeout", detail)
+        elif not any(g.get("reason") == "timeout" for g in self.log.of_kind("gap")):
+            self._emit("gap", "observed", reason="timeout", scope="events", from_seq=len(self.ev), detail=detail)
 
     def checkpoint(self) -> None:
         objs = []
