@@ -157,6 +157,8 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
   `char` array shows its text when only the bytes after its terminator are not text.
 - C and C++: a method written on one line with a braced loop before its `return`, as union-find's
   `find` usually is, now reports what it returned.
+- C and C++: where loops share a line, a later loop's variable is no longer read before that loop
+  starts (it showed what the memory held), and is recorded once it does.
 - C++ on Linux: one call of a lambda is recorded as one call, not two.
 - C, C++ and Rust on Linux: a program that forks or starts another process is no longer
   recorded as complete. What runs in that process is not in the recording, and it says so. On

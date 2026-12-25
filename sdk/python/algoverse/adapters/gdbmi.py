@@ -30,7 +30,7 @@ from typing import Any, Literal
 from .cxx_budget import Limits, RecordingSpent, interrupt_process, kill_process
 from .cxx_callables import find_callables, lambda_name
 from .cxx_direct import VectorReads
-from .cxx_loops import _QUOTED_OR_COMMENT, _code, backward_jumps, inner_names, line_ranges, loop_lines, through_loop
+from .cxx_loops import _QUOTED_OR_COMMENT, _code, backward_jumps, inner_names, later_loop_names, line_ranges, loop_lines, through_loop
 from .cxx_memo import ReadMemo
 from .cxx_objects import ObjectGraph, Places
 from .cxx_relayout import Written
@@ -2941,6 +2941,12 @@ def trace_native(
             number: names for number, text in enumerate(src_lines, 1) if (names := inner_names(text))
         } if lang in {"c", "cpp"} else {}
         inner_reported: set[int] = set()
+        # A loop's variable holds nothing until that loop starts: line -> name -> the loop's number,
+        # and (frame, line) -> the loops the run has stopped in since it arrived on the line.
+        later_loops: dict[int, dict[str, int]] = {
+            number: later for number, text in enumerate(src_lines, 1) if (later := later_loop_names(text))
+        } if lang in {"c", "cpp"} else {}
+        loops_reached: dict[tuple[int, int], set[str]] = {}
         # A range-for on one line binds its variable inside the body, so it is read at the
         # jump back, before the jump is decided: after the last test it is out of scope.
         range_hits: dict[tuple[int, int], int] = {}  # (frame, line) -> jump-back stops since the loop was entered
@@ -3542,6 +3548,8 @@ def trace_native(
                         pending_line[0] = loc
                         if not turn:
                             range_hits.pop((fr_id, int(line_no)), None)
+                        if prev != line_no:
+                            loops_reached.pop((fr_id, int(line_no)), None)
                     else:
                         pending_line[0] = None
                     focus_line[0] = source_line(top_user)
@@ -3558,6 +3566,14 @@ def trace_native(
                                 "detail": f"a variable declared inside a loop written on one line (line {line_here}) "
                                           "is not recorded",
                             })
+                    if line_here in later_loops:
+                        stopped_in = loops_reached.setdefault((fr_id, line_here), set())
+                        if turn:
+                            stopped_in.add(number)
+                        assigned_loops = {name for name, nth in later_loops[line_here].items() if nth <= len(stopped_in)}
+                        written.setdefault(fr_id, set()).update(assigned_loops)  # its loop has set it
+                        variables = [v for v in variables
+                                     if str(v.get("name")) in assigned_loops or str(v.get("name")) not in later_loops[line_here]]
                     if range_stepi[0] and turn:
                         range_hits[fr_id, line_here] = range_hits.get((fr_id, line_here), 0) + 1
                     if lang == "rust":

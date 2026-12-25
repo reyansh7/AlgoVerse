@@ -1,0 +1,47 @@
+"""A later loop's variable on the same line is not read before that loop has set it."""
+from __future__ import annotations
+
+import pytest
+
+from algoverse.adapters.c import find_gdb
+from algoverse.adapters.cpp import find_cxx
+from algoverse.adapters.cxx_loops import later_loop_names
+from test_native_value_capture import _record
+
+
+@pytest.mark.parametrize("line, names", [
+    ("for (int i = 0; i < n; i++) for (int j = 0; j < m; j++) cin >> g[i][j];", {"j": 2}),
+    ("for (int i = 0; i < n; i++) { for (int j = 0, k = 1; j < n; j++) { for (size_t q = 0; q < k; q++) t++; } }",
+     {"j": 2, "k": 2, "q": 3}),
+    ("while (x) x--; for (int k = 0; k < 2; k++) t++;", {"k": 2}),
+    ("for (int i = 0; i < 2; i++) a++; for (int i = 0; i < 2; i++) b++;", {}),
+    ("for (int i = 0; i < n; i++) t++;", {}),
+    ('puts("for (int z = 0;;)"); for (int i = 0; i < n; i++) t++;', {}),
+])
+def test_the_variables_of_loops_after_the_first_are_listed(line, names):
+    assert later_loop_names(line) == names
+
+
+PROGRAM = """#include <cstdio>
+int total = 0;
+int main() {
+    int g[2][2] = {{1, 2}, {3, 4}};
+    for (int turn = 0; turn < 2; turn++) {
+        for (int r = 0; r < 2; r++) for (int c = 0; c < 2; c++) total += g[r][c];
+    }
+    for (int i = 0; i < 2; i++) total += i; for (int k = 0; k < 3; k++) total += k;
+    for (int a = 0; a < 2; a++) { for (int b = 0; b < 2; b++) { for (int d = 0; d < 2; d++) total++; } }
+    printf("%d\\n", total);
+    return 0;
+}
+"""
+
+
+@pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs a C++ compiler and gdb")
+def test_nothing_is_read_from_a_loop_that_has_not_started(tmp_path):
+    events, _ = _record(tmp_path, "main.cpp", PROGRAM)
+    read = {name: {e["v"].get("v") for e in events if e["k"] == "var.set" and e["name"] == name} - {None}
+            for name in ("r", "c", "i", "k", "a", "b", "d")}
+    assert (read["r"], read["i"], read["a"]) == ({0, 1}, {0, 1}, {0, 1}), read
+    for name, most in (("c", 2), ("b", 2), ("d", 2), ("k", 3)):
+        assert {0, 1} <= read[name] <= set(range(most + 1)), (name, read)

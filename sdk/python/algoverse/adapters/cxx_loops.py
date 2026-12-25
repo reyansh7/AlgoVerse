@@ -77,6 +77,30 @@ def inner_names(line: str) -> set[str]:
     return names
 
 
+# The first declarator of a ``for`` header: ``int j = 0``, ``auto& x :``.
+_HEADER_DECLARATION = re.compile(
+    r"\s*(?:(?:const|static|constexpr|volatile|unsigned|signed|long|short|struct)\s+)*"
+    r"[A-Za-z_][\w:]*(?:\s*<[^;{}()]*>)?(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)\s*(?=[=;\[{(,]|:(?!:))")
+
+
+def later_loop_names(line: str) -> dict[str, int]:
+    """Variables that the headers of the second and later loops on this line declare, each
+    with its loop's number. Until the run has reached that loop such a name holds nothing."""
+    code = _code(line)
+    names: dict[str, int] = {}
+    first: set[str] = set()
+    for number, head in enumerate(_HEAD.finditer(code), 1):
+        declared = _HEADER_DECLARATION.match(code, head.end()) if head[0].startswith("for") else None
+        if not declared:
+            continue
+        for name in (declared[1], *_more_declarators(code, declared.end())):
+            if number == 1:
+                first.add(name)
+            elif name not in first:
+                names.setdefault(name, number)
+    return names
+
+
 def _statement_end(code: str, head: re.Match[str]) -> int | None:
     """Where the loop whose header ``head`` begins ends on this line, if it does."""
     depth = 0
