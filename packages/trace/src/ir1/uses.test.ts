@@ -240,3 +240,19 @@ test("after the program returns, one list drawn for two of a name says it is the
   const titles = engine.sceneAt(engine.steps.length - 1).panels.filter((p) => !p.hidden && p.kind !== "callstack").map((p) => p.title);
   assert.ok(titles.some((t) => /out · latest of 2/.test(t)), titles.join(", "));
 });
+
+test("a setdefault that appends each end of an edge to the other builds a graph", () => {
+  const found = kinds("mirrored-py.one.avtrace");
+  assert.ok(found.includes("graph"), found.join(" "));
+});
+
+test("a pinned earlier list of a name is not called the latest of them", () => {
+  const engine = engineOf(analysed("same-name-py.one.avtrace"))!;
+  const at = engine.steps.length - 1;
+  const lists = () => engine.sceneAt(at).panels.filter((p) => p.kind !== "callstack");
+  const earlier = lists().find((p) => p.hidden)!;
+  assert.ok(earlier, "one list of the name stands for both");
+  engine.setPinned([earlier.id]);
+  const titles = lists().filter((p) => !p.hidden).map((p) => p.title);
+  assert.equal(titles.filter((t) => /latest of 2/.test(t)).length, 1, titles.join(", "));
+});

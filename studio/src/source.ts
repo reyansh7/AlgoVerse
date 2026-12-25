@@ -179,7 +179,12 @@ export async function readFileText(file: File, limit = MAX_FILE_BYTES): Promise<
         else out.enqueue(chunk);
       },
     });
-    return await new Response(file.stream().pipeThrough(new DecompressionStream("gzip")).pipeThrough(bounded)).text();
+    try {
+      return await new Response(file.stream().pipeThrough(new DecompressionStream("gzip")).pipeThrough(bounded)).text();
+    } catch (err) {
+      // A browser reports a failed stream in its own words ("Failed to fetch"), not in ours.
+      throw size > limit ? tooLarge() : err;
+    }
   }
   if (file.size > limit) throw tooLarge();
   return await file.text();

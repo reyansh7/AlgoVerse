@@ -652,6 +652,9 @@ export function App() {
       {!a || !timeline || !n ? (
         <>{loadError && <p className="load-error" data-testid="load-error" role="alert">{loadError}</p>}<Empty status={status} hasToken={!!(params.token || params.code)} dragging={dragging} onOpen={() => fileRef.current?.click()} /></>
       ) : (
+        <>
+        {/* Said here too: a file that was refused leaves this recording on screen. */}
+        {loadError && <p className="load-error" data-testid="load-error" role="alert">{loadError} <button type="button" className="chip" onClick={() => setLoadError(null)}>Dismiss</button></p>}
         <main className="body" style={{ ["--code-w" as string]: `${codeW}px` }}>
           <section className="panel code-panel" aria-label="Algorithm">
             <div className="panel-label">Algorithm</div>
@@ -822,6 +825,7 @@ export function App() {
             </div>
           </section>
         </main>
+        </>
       )}
 
       {a && timeline && n > 0 && (

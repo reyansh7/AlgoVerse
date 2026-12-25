@@ -2155,7 +2155,7 @@ export class Engine {
       }
       const caption = raw ? Object.entries(running(state)?.locals ?? {}).find(([, v]) => refOid(v) === p.oids[0] && v.t === "ref")?.[0] : p.caption;
       // Where one stands for several of its name, it says so: they may not be copies of one another.
-      const several = state.frames.length ? 1 : copies.get(name(p)) ?? 1;
+      const several = state.frames.length || last.get(name(p)) !== p ? 1 : copies.get(name(p)) ?? 1; // a pinned earlier one says nothing
       const title = `${caption ? `${p.title} · ${caption}` : p.title}${several > 1 ? ` · latest of ${several}` : ""}`;
       const drawnTitle = drawnKind === "array" && p.kind === "heap" ? "List" : title;
       if (box.h <= CHIP_H) {

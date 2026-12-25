@@ -469,7 +469,20 @@ function onlyBuilt(names: Set<string>, { lines, text }: Program): boolean {
 export const rowsArePicked: Question = (names, program) => program.once(picked, names);
 function picked(names: Set<string>, { defined }: Program): boolean {
   const listed = listing(names);
-  return !!listed && new RegExp(String.raw`${row(listed)}|(?<![\w$])(?:${listed})\s*(?:\.|->)\s*(?:find|setdefault)\s*\(`).test(defined);
+  return !!listed && (new RegExp(String.raw`${row(listed)}|(?<![\w$])(?:${listed})\s*(?:\.|->)\s*find\s*\(`).test(defined) || groups(listed, defined));
+}
+
+/**
+ * ``setdefault`` groups values under a key, as ``find`` looks one up. Appending each of two names
+ * under the other is not grouping but joining them: both ends of an edge.
+ */
+function groups(listed: string, defined: string): boolean {
+  const found = new RegExp(String.raw`(?<![\w$])(?:${listed})\s*\.\s*setdefault\s*\(\s*([A-Za-z_]\w*)?[^\n]*?(?:\.\s*(?:append|add)\s*\(\s*([A-Za-z_]\w*)\s*\)|$)`, "gm");
+  const pairs = [...defined.matchAll(found)].map((m) => `${m[1]},${m[2]}`);
+  return pairs.length > 0 && !pairs.some((pair) => {
+    const [key, value] = pair.split(",");
+    return value !== "undefined" && key !== "undefined" && pairs.includes(`${value},${key}`);
+  });
 }
 
 /** Whether the program uses a value exchanged with a row of the lists called `names` as a vertex. */
