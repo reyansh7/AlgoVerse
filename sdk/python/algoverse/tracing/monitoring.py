@@ -1473,12 +1473,19 @@ class MonitoringBackend:
         return _mon.events.JUMP
 
     def _source_rows(self, path: str) -> list[str]:
-        """The lines of a recorded file. Read from the recorder's own copy: ``linecache`` imports
+        """The lines of a recorded file. Read by the recorder itself: ``linecache`` imports
         ``tokenize`` when first used, and would be given a program's module of that name."""
         fid = self.files.get(path, 0)
         rows = self.src_rows.get(fid)
         if rows is None:
-            rows = self.src_rows[fid] = _LINE_ENDS.split(self.src_text.get(fid, ""))
+            text = self.src_text.get(fid)
+            if text is None:  # too large to copy into the recording, not too large to read
+                try:
+                    with open(path, "rb") as fh:
+                        text = fh.read().decode("utf-8", errors="replace")
+                except OSError:
+                    text = ""
+            rows = self.src_rows[fid] = _LINE_ENDS.split(text)
         return rows
 
     def _on_degrade(self) -> None:
