@@ -5,13 +5,18 @@ is pushed, and CI has not run on these commits.
 
 ## Which commit each result belongs to
 
-The candidate is `4d24f1b`; later commits change only documents. It is `9bd184f` plus one change to how
-C and C++ are stepped (a one-line method with a braced loop now reports what it returned). After that
-change everything C and C++ was run again on `4d24f1b`: their tests on Windows and Linux, the C++
-census, the C++ part of the QA matrix, the historical regressions, lint, types and the wheel. The other
-checks, and the Python and Java figures, are from `9bd184f`. Parity, the before and after timings, the
-screenshots and the security review were made on `e077df5`. The push will add one more commit (Linux
-visual snapshot baselines), so CI and the independent review must verify that later SHA, not these.
+The candidate is `9cbe7b6`; later commits change only documents. These results are **not from one run on
+one commit**:
+
+| Commit | What it adds | What was run on it |
+|---|---|---|
+| `e077df5` | | parity, before and after timings, screenshots, security review |
+| `9bd184f` | a C or C++ line that starts a process on Windows makes the recording incomplete | every check, including the Python and Java figures below |
+| `bac52e4` | a one-line method with a braced loop reports its return value; a later loop's variable on a shared line is not read before its loop starts | C and C++: census, oracle corpus, unseen benchmark, the C++ part of the QA matrix, historical regressions, tests |
+| `9cbe7b6` | variables of a one-line `do` body are named as not recorded | C and C++ tests on Windows and Linux, lint, types, wheel. No program in any corpus has a line this changes |
+
+The push will add one more commit (Linux visual snapshot baselines), so CI and the independent review
+must verify that later SHA, not these.
 
 ## Checks
 
@@ -24,8 +29,8 @@ visual snapshot baselines), so CI and the independent review must verify that la
 | Oracle corpus | 60/60 |
 | Import-time gate | passed (17.3 ms, limit 200 ms) |
 | Wheel and sdist: build, offline install, record, open, export, legacy viewer files | passed |
-| ruff, mypy (Linux, Windows, macOS settings, tests) | clean, again on `4d24f1b` |
-| C and C++ tests on `4d24f1b`, Windows / Linux | 418 passed, 1 skipped / 410 passed, 9 skipped |
+| ruff, mypy (Linux, Windows, macOS settings, tests) | clean, again on `9cbe7b6` |
+| C and C++ tests on `9cbe7b6`, Windows / Linux | 429 passed, 1 skipped / 421 passed, 9 skipped |
 
 ## The QA matrix, on Linux
 
@@ -50,11 +55,11 @@ budget cut-offs are not exactly comparable.
 |---|---:|---:|---:|---:|
 | Python | 638 | 638 | 0 | 2 |
 | Java | 69 | 601 | 13 | 26 |
-| C++ | 452 | 518 | 33 | 89 |
+| C++ | 452 | 518 | 29 | 93 |
 
 The one adversarial failure is `A24` in C++: a program in several files does not link, because one
 source file is traced (L-27). The most common C++ gap after the budget is still a return value that was
-not observed (31 runs; 39 before the change in `4d24f1b`). The ones left have other causes: from reading
+not observed (31 runs; 39 before one-line union-find methods reported theirs). The ones left have other causes: from reading
 two of the programs, one declares a destructor, which turns off finishing out of a function, and one
 returns a struct written as `{a, b, c}`.
 
@@ -129,12 +134,12 @@ cache does not check who owns a shared `ALGOVERSE_CACHE`; `CLAUDE.md` holds one 
 
 ## Artifacts
 
-Built on Linux from `4d24f1b` with the Studio built on Windows. **Not for publishing**: rebuild from the
+Built on Linux from `9cbe7b6` with the Studio built on Windows. **Not for publishing**: rebuild from the
 final SHA. Reproducibility of the build was not checked.
 
 ```
-31c45c2e3a8d9729504f04e2e306ae5bfb66b803bb53007bc4d0a50a1d1dce54  algoverse-0.2.0b2-py3-none-any.whl
-0c5cb9f0f286830ee96524665b7818ab94d37192cdfad0dd57f28c5fe4a5b5df  algoverse-0.2.0b2.tar.gz
+7fb0f947c46bd1d0e31bd5be4df6a9baf8440a5ac16f792ee226d66c4be1ff6b  algoverse-0.2.0b2-py3-none-any.whl
+f8c2266915dcc0607cf0c2619b8a7414e42242019586a49bc09b9a17b6385deb  algoverse-0.2.0b2.tar.gz
 ```
 
 ## Score, by the QA report's ten categories
@@ -161,7 +166,7 @@ A self-assessment by the author, to be replaced by the independent one.
 
 **P1, needs the maintainer's decision** (details in the [ledger](QA_1166509_LEDGER.md)):
 
-- L-01: long C++ runs are not recorded completely (56 of the 81 census cases).
+- L-01: long C++ runs are not recorded completely (55 of the 81 census cases).
 - L-02: the 8 Java census cases are still cut off by the budget.
 - L-09: minified C++ loses its structure; the recording says so.
 
