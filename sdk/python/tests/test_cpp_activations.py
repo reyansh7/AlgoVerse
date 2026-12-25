@@ -128,7 +128,10 @@ int main() {
     for (int t = 0; t < 3; t++) {
         int found;
         static int turns;
+        static int
+            split;
         turns++;
+        split++;
         if (t == 0) found = 42;
         total += t;
     }
@@ -145,6 +148,9 @@ def test_a_local_of_one_turn_is_not_shown_again_on_the_next(tmp_path):
     turns = [e["v"].get("v") for e in events if e["k"] == "var.set" and e["name"] == "turns"]
     kept = turns[turns.index(1):]  # once set, it keeps its value from turn to turn
     assert None not in kept and kept == sorted(kept) and set(kept) == {1, 2, 3}, turns
+    split = [e["v"].get("v") for e in events if e["k"] == "var.set" and e["name"] == "split"]
+    held = split[split.index(1):]  # declared over two lines, it is as static as the other
+    assert None not in held and held == sorted(held), split
 
 
 CATCH_NAMED_LIKE_A_LOCAL = """#include <iostream>

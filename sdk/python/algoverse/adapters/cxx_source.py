@@ -179,6 +179,16 @@ def _loop_words(source: str) -> re.Pattern[str]:
         words |= more
 
 
+def declared_static(source: str, line: int) -> bool:
+    """Whether the declaration that names something on ``line`` is ``static``: the word may be
+    on an earlier line of the same statement."""
+    code = _code_lines(source)
+    first = line - 1
+    while first > 0 and code[first - 1].strip() and code[first - 1].rstrip()[-1] not in ";{}:":
+        first -= 1
+    return any(re.search(r"\bstatic\b", text) for text in code[first:line])
+
+
 @lru_cache(maxsize=1024)
 def runs_straight(source: str, func: str, line: int) -> bool:
     """Whether one call of ``func``, which holds ``line``, cannot reach any statement twice.

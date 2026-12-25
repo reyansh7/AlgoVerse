@@ -48,8 +48,8 @@ from .gdb_values import (
     parse_gdb_value, reset_clipped, was_clipped,
 )
 from .cxx_source import (
-    _RANGE_FOR, body_start, constructor_lines, declaration_lines, detour_to_end, function_start,
-    is_constructor, line_idents, member_initialisers, names_written, packed_lines,
+    _RANGE_FOR, body_start, constructor_lines, declaration_lines, declared_static, detour_to_end,
+    function_start, is_constructor, line_idents, member_initialisers, names_written, packed_lines,
     runs_no_code_of_the_programs, runs_straight, unset_on_arrival,
 )
 from .cxx_containers import (
@@ -1745,7 +1745,7 @@ def trace_native(
                 if now is None or now == declared_at[key]:
                     continue
                 was = declared_at.pop(key)
-                if now is False and not (was and re.search(r"\bstatic\b", _code(src_lines[was - 1]))):
+                if now is False and not (was and declared_static(src_text, was)):
                     # Its scope ended: the next one of this name starts with nothing known of it.
                     # A ``static`` one is the same variable when the line is reached again.
                     for seen in (written, ran, sure):
