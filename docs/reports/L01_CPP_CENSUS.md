@@ -59,9 +59,10 @@ match, **25 complete, 33 cut off, 23 incomplete for another reason**, 187,925 li
 This run recorded 7% fewer lines, and so did the 70 cases whose source the change does not touch, so
 the extra cut-offs are run-to-run variation. **56 of the 81 cases are not recorded completely.**
 
-Run once more on `bac52e4` (loop variables on a shared line are read once their loop starts): 81 of 81
-match, **26 complete, 29 cut off, 26 incomplete for another reason**, 199,937 line events, longest 46.2 s.
-**55 of the 81 cases are not recorded completely.**
+Run once more on `b9b752a`: 81 of 81 match, **25 complete, 35 cut off, 21 incomplete for another
+reason**, 184,157 line events, longest 47.0 s. **56 of the 81 cases are not recorded completely.** The
+counts move with the machine's speed: `bac52e4` gave 26 complete, and one run of `b9b752a` on a busy
+machine gave 21.
 
 ## What limits it, and the options
 
