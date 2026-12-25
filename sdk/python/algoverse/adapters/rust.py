@@ -153,7 +153,8 @@ def compile_rust(rustc: str, script: Path, out_dir: Path, *, target: str | None 
     def build(dest: Path) -> bool:
         cmd = [
             rustc, "-g", "-C", "opt-level=0", "-C", "debuginfo=2",
-            "--edition", EDITION, "--crate-name", CRATE, "-o", str(dest), script.name,
+            "--edition", EDITION, "--crate-name", CRATE, "-o", str(dest),
+            str(script.resolve()) if script.name.startswith(("-", "@")) else script.name,
         ]
         if target:
             cmd[1:1] = ["--target", target]

@@ -116,7 +116,9 @@ def compile_c(
     flags = ("-g", "-O0", "-static") if os.name == "nt" and "clang" not in Path(cc).name else ("-g", "-O0")
 
     def build(dest: Path) -> bool:
-        cmd = [cc, *flags, f"-std={std}", "-o", str(dest), str(script)]
+        # A name starting ``-`` or ``@`` would be read as an option, or as a file of them.
+        operand = str(script.resolve()) if str(script).startswith(("-", "@")) else str(script)
+        cmd = [cc, *flags, f"-std={std}", "-o", str(dest), operand]
         proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
         if proc.returncode != 0 and "-static" in flags:  # a toolchain without static libraries
             cmd.remove("-static")
