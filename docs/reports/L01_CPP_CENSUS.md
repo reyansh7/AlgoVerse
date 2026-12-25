@@ -50,6 +50,10 @@ Among the 27 that finish, the most common gaps are a return value that was not o
 the first elements of a large container recorded (5), and a one-line loop no longer recorded turn by
 turn (3).
 
+Run again on `9bd184f` (no change to how Linux records): 81 of 81 match, 24 complete, 29 cut off, 28
+incomplete for another reason, 201,923 line events, longest 46.3 s. **57 of the 81 cases are not recorded
+completely.** Cases near the budget move between runs.
+
 ## What limits it, and the options
 
 A line step with nothing read costs **0.61 ms over the MI pipe and 0.53 ms from GDB's own Python** (same

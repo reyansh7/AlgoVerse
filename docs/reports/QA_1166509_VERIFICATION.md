@@ -5,26 +5,26 @@ is pushed, and CI has not run on these commits.
 
 ## Which commit each result belongs to
 
-Product code (`sdk/python/algoverse`, `packages/trace/src`, `studio/src`) is that of `e077df5`.
-`a9e7b60` changes only two check scripts and the corpus fixtures; later commits change only documents.
-The push will add one more commit (Linux visual snapshot baselines), so CI and the independent review
-must verify that later SHA, not these.
+The candidate is `9bd184f`; later commits change only documents. Everything under Checks and The QA
+matrix was run on it. Parity, the before and after timings, the screenshots and the security review were
+made on `e077df5`; between the two, the only product change is one that runs on Windows (a C or C++ line
+that starts a process now makes the recording incomplete). The push will add one more commit (Linux
+visual snapshot baselines), so CI and the independent review must verify that later SHA, not these.
 
 ## Checks
 
-| Check | Commit | Result |
-|---|---|---|
-| Python suite, Windows (`tests`, `tests_gate`) | `e077df5` | 1,544 passed, 10 skipped, 6 xfailed |
-| Python suite, Linux | `e077df5` | 1,473 passed, 81 skipped, 6 xfailed; 9 failed because the test copy lacked `viewer/dist` and leaked a Windows `tsc`. Rerun of those files: 33 passed, 6 skipped (no Node) |
-| Engine tests, Studio tests, root `npm` checks, typecheck, local-path check | `e077df5` | all passed |
-| ruff, mypy (Linux, Windows, macOS settings, tests) | `e077df5` | clean |
-| Playwright, Windows | `e077df5` | 55 passed, 2 skipped |
-| Oracle corpus | `e077df5` | 60/60 |
-| Import-time gate | `e077df5` | passed (17.2 ms, limit 200 ms) |
-| `test:pycorpus` | `e077df5` | **failed** (also fails at `1166509`; not in CI). Fixed in `a9e7b60`, then passed twice, with schema, replay and engine tests |
-| Wheel and sdist: build, offline install, record, open, export | `a9e7b60` | passed, now also requiring the legacy viewer's files |
+| Check | Result |
+|---|---|
+| Python suite, Windows (`tests`, `tests_gate`) | 1,555 passed, 10 skipped, 6 xfailed |
+| Python suite, Linux | 1,485 passed, 89 skipped, 6 xfailed (no Node, Rust, Go or C# there) |
+| Engine tests, Studio tests (1,167), root `npm` checks, typecheck, local-path check | all passed |
+| Playwright, Windows | 55 passed, 2 skipped |
+| Oracle corpus | 60/60 |
+| Import-time gate | passed (17.3 ms, limit 200 ms) |
+| Wheel and sdist: build, offline install, record, open, export, legacy viewer files | passed |
+| ruff, mypy (Linux, Windows, macOS settings, tests) | clean |
 
-## The QA matrix, on Linux (`a9e7b60`)
+## The QA matrix, on Linux
 
 The QA runner's own case discovery and pass rule: traced stdout and exit status equal the native run.
 
@@ -32,10 +32,16 @@ The QA runner's own case discovery and pass rule: traced stdout and exit status 
 |---|---:|---:|---:|---:|
 | CP72 | 1,920 | 1,920 (QA at `1166509`: 1,831) | 1,748 (QA: 1,159) | 0 |
 | Adversarial (40 families) | 138 | 137 | 102 | 0 |
-| Error and path fixtures | 28 | 28 judged by each fixture's expected result | 20 | 0 |
+| Error and path fixtures | 28 | 22 by the pass rule, 28 by each fixture's expected result | 20 | 0 |
 
-"Said complete with a gap" cannot see the unflagged cases listed under [Open](#open). The QA figures
-were measured on another machine, so budget cut-offs are not exactly comparable.
+The six that fail the pass rule (a syntax error, two compile errors, a missing header, a missing source
+file and an unwritable output path) are expected to exit non-zero, and do.
+
+"Complete" means complete within what the adapter records. C++ iterators, function objects and streams,
+and Java lambdas, iterators, streams, exceptions and I/O objects, are not recorded as values: the trace
+carries a `capture_scope` note, not a gap, as at `1166509`. "Said complete with a gap" also cannot see
+the unflagged case listed under [Open](#open). The QA figures were measured on another machine, so
+budget cut-offs are not exactly comparable.
 
 | CP72 by language | Complete, QA at `1166509` | Complete now | Cut off by the budget | Other stated gap |
 |---|---:|---:|---:|---:|
@@ -47,9 +53,25 @@ The one adversarial failure is `A24` in C++: a program in several files does not
 source file is traced (L-27). The most common C++ gap after the budget is a return value that was not
 observed (39 runs).
 
-**Not run.** The 7 malformed-trace fixtures and the original programs of the historical regressions are
-not in the QA archive. The 38 historical regressions were therefore not retested, and no substitute
-programs were used. The frozen Stage 3 corpus was not read or run.
+## Historical regressions
+
+The QA runner's registry and checks, on the original programs found in the earlier QA bundle: 31 of 38.
+The other 7 (`evidence/repro`) are in neither archive and were not run.
+
+| Result | Cases |
+|---|---:|
+| Fixed by the runner's check | 25 |
+| Fixed by the report's follow-up check (every reported graph edge drawn once, no arrow on an undirected self-loop) | 4 |
+| Still failing | 2 |
+
+- `D12` LC0212 Java: 50 panels, most of them the short-lived `d` and `dirs` arrays. The QA report
+  recorded the same 50 at `1166509` as partly fixed.
+- `N-C1` LC0037 C++: the check expects the run to be killed at 45 s with exit 124, which QA saw at
+  `1166509`. Now recording stops at its time budget, the program finishes with its own exit status and
+  the recording says incomplete. It is still not a complete recording (part of L-01).
+
+**Not run.** The 7 malformed-trace fixtures are not in the QA archive. The frozen Stage 3 corpus was not
+read or run.
 
 ## Cross-language parity
 
@@ -75,7 +97,8 @@ Each tree ran its own copy of the script, which changed only in typing and redac
 | C++ (44) | 1.72 / 5.09 | 1.49 / 3.10 |
 | Java (44) | 1.14 / 3.24 | 1.14 / 3.19 |
 
-The long cases are in the [C++](L01_CPP_CENSUS.md) and [Java](L02_JAVA_CENSUS.md) censuses.
+The long cases are in the [C++](L01_CPP_CENSUS.md) and [Java](L02_JAVA_CENSUS.md) censuses. On `9bd184f`
+all 81 C++ and 8 Java census cases again exit with the program's output.
 
 ## Studio
 
@@ -101,12 +124,12 @@ cache does not check who owns a shared `ALGOVERSE_CACHE`; `CLAUDE.md` holds one 
 
 ## Artifacts
 
-Built on Linux from `a9e7b60` with the Studio built on Windows. **Not for publishing**: rebuild from the
+Built on Linux from `9bd184f` with the Studio built on Windows. **Not for publishing**: rebuild from the
 final SHA. Reproducibility of the build was not checked.
 
 ```
-a97c1cd06059bdc90c95ff309c11ad27107de3a212c6c8d45286bdd9f2de3989  algoverse-0.2.0b2-py3-none-any.whl
-b37352548bd5640210ccfa5d4333bd6268b06e25f7441d0c991c48c8f1047767  algoverse-0.2.0b2.tar.gz
+b48dac68b0dad912b2724967bdd301ee873d27f241b1707da304c0cac4716f05  algoverse-0.2.0b2-py3-none-any.whl
+fd9aed559ac6ffad5667bff9e5612682a4e320d1e0aa281f9e503c017ed87b75  algoverse-0.2.0b2.tar.gz
 ```
 
 ## Score, by the QA report's ten categories
@@ -117,11 +140,11 @@ A self-assessment by the author, to be replaced by the independent one.
 |---|---|---:|---:|---|
 | 1 | Candidate integrity, CI, build | 7.0 | 7.5 | Builds fixed; CI has not run |
 | 2 | Observational correctness, reliability | 6.0 | 9.0 | 1,920/1,920; multi-file C++ fails |
-| 3 | Completeness and honesty | 5.5 | 7.0 | Listed false completeness fixed; three unflagged cases remain |
+| 3 | Completeness and honesty | 5.5 | 7.0 | Listed false completeness fixed; one unflagged case remains |
 | 4 | Recognition and parity | 4.0 | 5.5 | 32 of 72 still draw differently; no new review |
 | 5 | Narration, attribution, determinism | 5.5 | 7.0 | Garbage values and misattribution fixed |
 | 6 | Studio | 6.5 | 7.0 | Main layout faults fixed; readability limits above |
-| 7 | Regressions, robustness, errors | 7.0 | 7.5 | Fixtures pass; historical regressions not retested |
+| 7 | Regressions, robustness, errors | 7.0 | 7.5 | Fixtures pass; 29 of the 31 runnable regressions fixed |
 | 8 | Performance | 5.0 | 6.0 | Every run finishes; long ones are cut off |
 | 9 | Architecture | 5.5 | 6.5 | Boundaries enforced; `trace_native` is still one function |
 | 10 | Security and packaging | 6.0 | 7.5 | Items above |
@@ -133,16 +156,18 @@ A self-assessment by the author, to be replaced by the independent one.
 
 **P1, needs the maintainer's decision** (details in the [ledger](QA_1166509_LEDGER.md)):
 
-- L-01: long C++ runs are not recorded completely (58 of the 81 census cases).
+- L-01: long C++ runs are not recorded completely (57 of the 81 census cases).
 - L-02: the 8 Java census cases are still cut off by the budget.
 - L-09: minified C++ loses its structure; the recording says so.
 
-**Recordings that say `complete: true` although something is missing.** These break the project's rule
-and are not in the 55 findings:
+**A recording that says `complete: true` although something is missing.** This breaks the project's rule
+and is not in the 55 findings:
 
-- C and C++ `FILE*` and stream objects are not recorded, and no gap says so.
-- A constructor call inside an initialiser list or a second argument can be missed
-  (`pick(new T(1), new T(2))` records one call). `1166509` does the same.
-- On Windows, a process started by a C or C++ program with `system()` is not detected.
+- C++: a constructor with only an initialiser list may not appear as a call. The objects' values are
+  recorded. `pick(new T(1), new T(2))` shows one of the two calls, and `P p;` none. `1166509` does the
+  same.
+
+**Known limit of the Windows process check.** It reads the source line, so a process started through a
+function pointer or a library of the program's own is not seen.
 
 P2 and P3 findings that are partly fixed or open are in the ledger.
