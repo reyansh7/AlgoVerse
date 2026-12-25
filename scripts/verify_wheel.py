@@ -141,6 +141,10 @@ def main() -> int:
                 argv = ["unshare", "-n", *argv]
         return run(argv, env=env, cwd=str(work), check=check)
 
+    # The installed commands themselves: ``-m`` working does not show that they start.
+    for command in ("algoverse", "algoverse-viewer"):
+        run([str(vpy.parent / (command + (".exe" if os.name == "nt" else ""))), "--help"], env=env, cwd=str(work))
+
     doctor = cli("doctor")
     inspect = subprocess.run([str(vpy), "-c", "import algoverse, inspect; print(algoverse.__version__, algoverse.__file__)"], check=True, env=env, capture_output=True, text=True)
     print("installed", inspect.stdout.strip())
