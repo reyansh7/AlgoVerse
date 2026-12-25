@@ -153,14 +153,19 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
 - Python 3.12+: a program that lowers the recursion limit and overflows it is recorded to the end;
   a source file over 2 MB is read line by line like any other.
 - C++: a loop that closes a function is followed turn by turn without inventing calls; a `static`
-  local declared over two lines keeps its value; a caught value is shown inside its handler.
+  local declared over two lines keeps its value; a caught value is shown inside its handler; a
+  `char` array shows its text when only the bytes after its terminator are not text.
+- C++ on Linux: one call of a lambda is recorded as one call, not two.
 - Studio: `setdefault` appending each end of an edge to the other is a graph.
 
 ### Known
 
 - C and C++: a struct member or array element the program never set shows what the memory held. An
   unset array of pointers can be drawn as objects that do not exist.
-- C++: a constructor with only an initialiser list is recorded without a call of its own.
+- C++: a constructor with only an initialiser list is recorded as a call only where stepping enters
+  it, so some constructions show no call.
+- C++: a container call written on one line with its condition counts for Studio's stack-or-queue
+  reading even when the condition never held; Python, on its own line, does not.
 - Python 3.11: a program that sets its own recursion limit and then exceeds it stops about ten frames
   earlier while traced, and the recording says it is incomplete. On every version,
   `sys.getrecursionlimit()` reads 50 higher inside a traced script.

@@ -104,8 +104,9 @@ marked `lossy`.
   `null`, not as whatever is on the stack. A struct member or an array element the
   program never set is different: it shows what the memory holds, and an unset
   array of pointers can be drawn as objects that do not exist.
-- **C++ constructors:** one that has only an initialiser list is recorded without
-  a call of its own.
+- **C++ constructors:** one that has only an initialiser list gets no breakpoint of
+  its own. It is recorded as a call only where stepping happens to enter it, so some
+  constructions show no call (the objects themselves are still recorded).
 - **C++ pairs inside containers** (`vector<pair<int,int>>`) of plain values are
   recorded as the text `"first, second"`, which Studio reads as a weighted edge.
 - **Python recursion:** on CPython 3.12 and later the program reaches the same depth
