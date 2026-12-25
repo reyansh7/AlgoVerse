@@ -919,7 +919,7 @@ const STOPPED: Record<string, string> = {
   time_budget: "recording hit its time budget",
   event_limit: "recording hit its event limit",
   tracer_error: "the tracer reported an error",
-  unsupported: "some values could not be recorded",
+  unsupported: "part of the run could not be recorded", // a value, an object or another thread
   detached: "the debugger detached",
 };
 

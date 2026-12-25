@@ -51,8 +51,9 @@ export function SvgMarks({ frame, label, viewBox, panelId, marker = "m", tight =
   const panels = panelId ? frame.panels.filter((p) => p.id === panelId) : frame.panels;
   const marks = panelId ? frame.marks.filter((m) => m.panel === panelId) : frame.marks;
   const box = viewBox ?? contentViewBox(frame, panels, marks, tight);
+  // Stacked on a narrow stage, a small structure is not stretched across the width: one would fill the view.
   return (
-    <svg className="stage-svg engine-stage" viewBox={box} role="img" aria-label={label} data-renderer="svg" data-marks={marks.length} data-panel={panelId ?? ""}>
+    <svg className="stage-svg engine-stage" style={tight ? { maxWidth: Math.ceil(Number(box.split(" ")[2])), alignSelf: "center" } : undefined} viewBox={box} role="img" aria-label={label} data-renderer="svg" data-marks={marks.length} data-panel={panelId ?? ""}>
       <defs>
         <marker id={`${marker}-arrow`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 z" className="m-head" /></marker>
         <marker id={`${marker}-arrow-hl`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9 z" className="m-head hl" /></marker>
