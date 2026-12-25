@@ -24,12 +24,16 @@ def bound_names(code: str) -> set[str]:
     return {name.strip() for hit in _BINDING.findall(code) for name in hit.split(",") if name.strip()}
 
 
+_CAUGHT = re.compile(r"\bcatch\s*\([^()]*?\b([A-Za-z_]\w*)\s*\)")
+
+
 def names_written(line: str) -> set[str]:
     """Names a C/C++ line assigns. Used so an unread local is not shown as a value."""
     code = _code(line)
     # ``for (int x : xs)`` binds x with no assignment operator in sight.
     found: set[str] = set(_RANGE_FOR.findall(code))
     found.update(bound_names(code))
+    found.update(_CAUGHT.findall(code))  # a handler's parameter holds what was thrown
     for groups in _WRITTEN.findall(code):
         name = next((g for g in groups if g), "")
         if name and name not in {"if", "while", "for", "return", "switch"}:
