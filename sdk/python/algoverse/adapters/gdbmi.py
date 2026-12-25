@@ -454,6 +454,11 @@ def _program_part(line: str) -> str:
     return line + "\n"
 # A printed element that can only be a real value: a number, a name, or a character.
 _POINTER_VALUE = re.compile(r'^(0x[0-9a-fA-F]+)(?:\s+<[^>]*>)?(?:\s+("(?:\\.|[^"\\])*"))?$')
+def _is_char_array(type_text: str) -> bool:
+    element, dims = array_type(type_text)
+    return bool(dims) and bare_type(element) == "char"
+
+
 def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -1924,7 +1929,8 @@ def trace_native(
                                 item["value"] = deref_value(str(item["value"]), str(item.get("type") or ""))
                             raw = str(item.get("value") or "").strip()
                             name = str(item.get("name") or "")
-                            parsed = parse_gdb_value(raw) if raw else None
+                            char_array = _is_char_array(str(item.get("type") or ""))
+                            parsed = parse_gdb_value(raw, chars=char_array) if raw else None
                             omitted = raw in {"", "{...}", "..."} or raw.startswith(("{", "@")) or raw.endswith("]") or "{...}" in raw
                             named = bool(name) and (
                                 lang == "rust" or
@@ -2315,11 +2321,11 @@ def trace_native(
                         shown = evaluate(f"*&{name}") or ""  # a reference prints as an address
                         raw = shown[shown.find("{"):] if "{" in shown else raw
                     if kind and (kind != "char" or len(dims) > 1):
-                        values = (parse_gdb_value(raw) if kind == "char" else array_values(raw, kind, len(dims)))
+                        values = (parse_gdb_value(raw, chars=True) if kind == "char" else array_values(raw, kind, len(dims)))
                         if isinstance(values, list):
                             arrays.append((name, values, "array"))
                         continue
-                parsed = parse_gdb_value(raw)
+                parsed = parse_gdb_value(raw, chars=_is_char_array(str(item.get("type") or "")))
                 if isinstance(parsed, int):
                     ints[name] = parsed
                 elif isinstance(parsed, list) and all(isinstance(x, (int, float)) for x in parsed):
@@ -2449,11 +2455,11 @@ def trace_native(
                 if printed is None:
                     continue
                 if dims and not (kind == "char" and len(dims) == 1):
-                    values = parse_gdb_value(printed) if kind == "char" else array_values(printed, kind, len(dims))
+                    values = parse_gdb_value(printed, chars=True) if kind == "char" else array_values(printed, kind, len(dims))
                     if isinstance(values, list):
                         publish(fr_id, loc, f"g:{name}", values, "array", name)
                     continue
-                value = parse_gdb_value(printed) if dims else scalar_value(printed, kind)
+                value = parse_gdb_value(printed, chars=kind == "char") if dims else scalar_value(printed, kind)
                 if value is None:
                     continue
                 encoded = enc_value(value)
@@ -3698,7 +3704,7 @@ def trace_native(
                             continue
                         if lang == "rust" and raw.startswith(("alloc::", "std::", "core::")):
                             continue
-                        parsed = parse_gdb_value(raw)
+                        parsed = parse_gdb_value(raw, chars=_is_char_array(str(item.get("type") or "")))
                         # Stack garbage and debugger placeholders are not algorithm state.
                         # Only scalar integers are gated: containers stay on the array path.
                         unavailable = raw.startswith("<") and raw.endswith(">")

@@ -55,8 +55,12 @@ _CHAR_POINTER = re.compile(r'^0x[0-9a-fA-F]+(?:\s+<[^>]*>)?\s+(".*)$', re.S)
 _PRINTED_TEXT = re.compile(r'"((?:\\.|[^"\\])*)"(\.\.\.)?', re.S)
 
 
-def parse_gdb_value(text: str) -> Any:
-    """Best-effort decode of a GDB ``value=`` string (C literals, arrays)."""
+def parse_gdb_value(text: str, *, chars: bool = False) -> Any:
+    """Best-effort decode of a GDB ``value=`` string (C literals, arrays).
+
+    ``chars``: the value is a ``char`` array, or an array of them. One whose bytes are not all
+    text still holds its text up to the terminator; what follows was never written as text.
+    """
     s = text.strip()
     if s == "void":
         return None
@@ -72,6 +76,11 @@ def parse_gdb_value(text: str) -> Any:
         if literal and literal[2]:
             return dict(CUT_TEXT)
         decoded = utf8_text(literal_bytes(literal[1])) if literal else None
+        if decoded is None and chars:
+            first = _PRINTED_TEXT.match(s)  # GDB prints a long run of one byte as a separate piece
+            data = literal_bytes(first[1]) if first else None
+            if data and b"\0" in data:
+                decoded = utf8_text(data.split(b"\0", 1)[0])
         return dict(NOT_TEXT) if decoded is None else decoded
     if s.startswith("{") and s.endswith("}"):
         inner = s[1:-1].strip()
@@ -116,12 +125,12 @@ def parse_gdb_value(text: str) -> Any:
                 buf += ch
                 continue
             if ch == "," and depth == 0 and angles == 0:
-                items.append(parse_gdb_value(buf.strip()))
+                items.append(parse_gdb_value(buf.strip(), chars=chars))
                 buf = ""
                 continue
             buf += ch
         if buf.strip():
-            items.append(parse_gdb_value(buf.strip()))
+            items.append(parse_gdb_value(buf.strip(), chars=chars))
         # struct: a = 1, b = 2
         if items and all(isinstance(x, str) and "=" in x for x in items):
             return {part.split("=", 1)[0].strip(): parse_gdb_value(part.split("=", 1)[1].strip()) for part in (str(x) if not isinstance(x, str) else x for x in items)}
