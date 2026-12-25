@@ -656,6 +656,15 @@ _SCALAR_POINTER = re.compile(
 )
 _PROMPT = re.compile(rb"\(gdb\) ?\r?\n")
 _LEFT_CHILD = re.compile(r"\[Detaching after v?fork from child ")
+# Windows GDB says nothing when a child starts. There the evidence is the line about to run.
+_SPAWNS = re.compile(
+    r"(?<![\w.>:])(?:std::|::)?(system|popen|_popen|_wsystem|_wpopen|_w?spawn[lv]p?e?"
+    r"|CreateProcess(?:AsUser)?[AW]?|ShellExecute(?:Ex)?[AW]?|WinExec)\s*\((?!\s*(?:NULL|nullptr|0)\s*\))")
+
+
+def starts_a_process(line: str, own: set[str]) -> bool:
+    """Whether a source line calls the library to start a process; ``own`` are the program's functions."""
+    return any(name not in own for name in _SPAWNS.findall(_code(line)))
 
 
 @dataclass
@@ -3893,6 +3902,8 @@ def trace_native(
                         returned_line = loc_of(top_user).get("l")
                         if stem != "main" and returned_line and rust_ends.get(stem) == returned_line:
                             is_return = True
+                    if os.name == "nt" and lang in {"c", "cpp"} and starts_a_process(text, user_fns):
+                        sess.started_process = True
                     calls = set(re.findall(r"\b([A-Za-z_]\w*)\s*(?:<(?:[^;()<>]|<[^;()<>]*>)*>)?\s*\(", text))
                     # C++ reaches user code through lambdas, functors and
                     # operators that no definition pattern names; the skip

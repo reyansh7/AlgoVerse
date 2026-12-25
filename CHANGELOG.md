@@ -157,7 +157,10 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
   `char` array shows its text when only the bytes after its terminator are not text.
 - C++ on Linux: one call of a lambda is recorded as one call, not two.
 - C, C++ and Rust on Linux: a program that forks or starts another process is no longer
-  recorded as complete. What runs in that process is not in the recording, and it says so.
+  recorded as complete. What runs in that process is not in the recording, and it says so. On
+  Windows the debugger reports no child, so it is read from the line: a call to `system`, `popen`,
+  `_spawn*` or `CreateProcess` that runs. A call made through a function pointer or a library of
+  your own is not seen.
 - Studio: `setdefault` appending each end of an edge to the other is a graph.
 
 ### Known
