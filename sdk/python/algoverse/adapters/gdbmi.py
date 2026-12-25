@@ -3863,9 +3863,11 @@ def trace_native(
                     is_return = text.startswith("return") or text.startswith("return;")
                     if lang in {"c", "cpp"} and not is_return and len(users) > 1:
                         # A whole body on one line, or the brace a return jumps to:
-                        # finishing from either gives the returned value.
+                        # finishing from either gives the returned value. The body may
+                        # hold a braced block, such as a loop, before its one return.
                         is_return = bool(
-                            re.fullmatch(r"[^;{}]*\{(?:[^{}]*;)?\s*return\b[^;{}]*;\s*\}", text)
+                            re.fullmatch(
+                                r"[^;{}]*\{(?:(?:[^{}]|\{[^{}]*\})*(?:;|\{[^{}]*\}))?\s*return\b[^;{}]*;\s*\}", text)
                             and len(re.findall(r"\breturn\b", text)) == 1
                             and (_heads_function(text, str(top_user.get("func") or "")) or (
                                 # ``{ return x; }`` alone below its header is the body too.
