@@ -101,7 +101,9 @@ int main() {
 @needs_cxx
 def test_every_allocation_on_a_shared_or_repeated_line_is_one_object(tmp_path):
     events = _trace(tmp_path, ALLOCATIONS_ON_ONE_LINE)
-    assert len(_made(events, "Node")) == 7, _made(events, "Node")
+    made = [(e["oid"], e["loc"]["l"], e["snap"].get("attrs")) for e in events
+            if e["k"] == "obj.new" and e["type"]["name"] == "Node"]
+    assert len(_made(events, "Node")) == 7, (made, [e for e in events if e["k"] == "gap"])
 
 
 LOOP_ENDING_ITS_BODY_WITH_A_BRACE = """#include <iostream>
