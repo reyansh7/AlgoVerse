@@ -50,7 +50,7 @@ from .gdb_values import (
 from .cxx_source import (
     _RANGE_FOR, body_start, constructor_lines, declaration_lines, detour_to_end, function_start,
     is_constructor, line_idents, member_initialisers, names_written, packed_lines,
-    unset_on_arrival,
+    runs_no_code_of_the_programs, runs_straight, unset_on_arrival,
 )
 from .cxx_containers import (
     _STD_CONTAINER, _STRING_TYPE, _as_literal, _calls_refused, _cxx_assoc,
@@ -1610,7 +1610,6 @@ def trace_native(
         lost: dict[tuple[int, str], int] = {}  # names whose recorded container cannot be read now
         reported_shadows: set[str] = set()
         previous_line = [""]  # the source line of the last user stop
-        previous_at: list[tuple[str, int]] = [("", 0)]  # and its function and line number
         unwinding = [False]  # an exception was thrown and has not been caught
         user_finish = [False]  # the last resume was a ``finish`` of a user frame
         handles_skipped = [False]
@@ -3454,10 +3453,11 @@ def trace_native(
                     again and last_user_stack
                     and is_user_frame(frames[0], user_files)
                     and stack_keys(again)[0] == last_user_stack[0]
-                    # The last stop was where a call ends: a ``return``, a closing brace, or the
-                    # line the body closes on (``g += k; }``). A loop going round is none of these.
+                    # The last stop was where a call ends, a ``return`` or a closing brace; or the
+                    # function cannot loop, so only a new call reaches its first line again.
                     and (re.search(r"\breturn\b|^\s*\}", previous_line[0])
-                         or body_closed_at(*previous_at[0]) is not None))
+                         or lang in {"c", "cpp"} and runs_straight(
+                             src_text, str(again[0].get("func") or ""), int(again[0].get("line") or 0))))
                 if reentered:
                     if return_candidate is not None and return_candidate[0] == last_user_stack[0]:
                         pending_return.setdefault(*return_candidate)
@@ -3819,7 +3819,6 @@ def trace_native(
                                                   "objects died with it is not known",
                                     })
                     previous_line[0] = text
-                    previous_at[0] = (str(top_user.get("func") or ""), int(loc_of(top_user).get("l") or 0))
                     # The statement must be the only way the line leaves the function:
                     # ``return x;``, alone or behind one condition.
                     returned = re.fullmatch(
@@ -3861,9 +3860,11 @@ def trace_native(
                             and _heads_function(text, str(top_user.get("func") or ""))
                         ) or bool(
                             # ``g += k; }``: the last statements, on the line the body closes on.
+                            # Only where finishing cannot pass over a turn of a loop or a call.
                             re.fullmatch(r"[^{}]*;\s*\}", text)
-                            and not re.search(r"\b(?:for|while|do)\b", text)
                             and body_closed_at(str(top_user.get("func") or ""), int(loc_of(top_user).get("l") or 0))
+                            and runs_straight(src_text, str(top_user.get("func") or ""), int(loc_of(top_user).get("l") or 0))
+                            and runs_no_code_of_the_programs(src_text, text.rstrip().removesuffix("}"))
                         )
                     if lang == "cpp" and not is_return and len(users) > 1:
                         # An empty one-line constructor called from ``return T(...)``:

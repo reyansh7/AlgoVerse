@@ -191,3 +191,77 @@ int main() {
 def test_a_loop_inside_a_one_line_function_stays_in_one_call(tmp_path):
     events = _trace(tmp_path, ONE_LINE_FUNCTION_WITH_A_LOOP)
     assert len(_calls(events, "fill")) == 1, _calls(events, "fill")
+
+
+LOOPS_CLOSING_THE_BODY = """#include <iostream>
+int g = 0;
+void spin() {
+    for (;;)
+        if (++g % 3 == 0) break; }
+void jump() {
+again:
+    if (++g % 3 != 0) goto again; }
+#define FOREVER for (;;)
+void macro() {
+    FOREVER
+        if (++g % 3 == 0) break; }
+int main() {
+    spin();
+    jump();
+    macro();
+    std::cout << g << std::endl;
+}
+"""
+
+
+@needs_cxx
+def test_a_loop_that_ends_where_its_function_does_is_one_call(tmp_path):
+    events = _trace(tmp_path, LOOPS_CLOSING_THE_BODY)
+    assert {name: len(_calls(events, name)) for name in ("spin", "jump", "macro")} == {"spin": 1, "jump": 1, "macro": 1}
+
+
+def _values(events: list[dict], name: str) -> list:
+    return [e["v"].get("v") for e in events if e["k"] == "var.set" and e["name"] == name]
+
+
+LAST_STATEMENT_OF_A_LOOP = """#include <iostream>
+int g = 0;
+void add() {
+    int i = 0;
+    while (i < 4)
+        g += ++i; }
+int main() {
+    add();
+    std::cout << g << std::endl;
+}
+"""
+
+
+@needs_cxx
+def test_a_loop_on_the_closing_line_is_followed_to_its_end(tmp_path):
+    events = _trace(tmp_path, LAST_STATEMENT_OF_A_LOOP)
+    assert [v for v in _values(events, "g") if v] == [1, 3, 6, 10], _values(events, "g")
+
+
+OPERATOR_ON_THE_CLOSING_LINE = """#include <iostream>
+struct Sum {
+    int v = 0;
+    Sum& operator+=(int k) {
+        v += k;
+        return *this;
+    }
+};
+Sum total;
+void add(int k) {
+    total += k; }
+int main() {
+    add(2);
+    std::cout << total.v << std::endl;
+}
+"""
+
+
+@needs_cxx
+def test_an_operator_run_by_the_closing_line_is_recorded(tmp_path):
+    events = _trace(tmp_path, OPERATOR_ON_THE_CLOSING_LINE)
+    assert len(_calls(events, "operator+=")) == 1, [e["fn"]["name"] for e in events if e["k"] == "frame.enter"]

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 from .cxx_loops import _code
-from .cxx_scopes import declarators
+from .cxx_scopes import _blank, declarators
 
 
 # A name that a source line actually stores into. Comparisons (==, !=) do not count.
@@ -151,6 +151,61 @@ def _heads_a_body(rows: tuple[str, ...], header: re.Pattern[str]) -> bool:
                     return True
                 break
     return False
+
+
+_LOOPS = ("for", "while", "goto")
+_DEFINE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)((?:[^\n]*\\\n)*[^\n]*)", re.M)
+_QUOTED_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"', re.M)
+_BUILT_IN = r"(?:int|long|short|char|bool|float|double|unsigned|signed|size_t|u?int(?:8|16|32|64)_t)"
+# A destructor or an operator of the program's own runs without being named where it runs.
+_UNSEEN_CALLS = re.compile(r"\boperator\b|~\s*[A-Za-z_]\w*\s*\(")
+
+
+@lru_cache(maxsize=8)
+def _code_lines(source: str) -> tuple[str, ...]:
+    """The source with comments, literals and preprocessor lines blanked."""
+    return tuple(_blank(source).split("\n"))
+
+
+@lru_cache(maxsize=8)
+def _loop_words(source: str) -> re.Pattern[str]:
+    """``for``, ``while``, ``goto`` and every macro of the file that stands for one of them."""
+    words = set(_LOOPS)
+    defines = _DEFINE.findall(source)
+    while True:
+        more = {name for name, body in defines if name not in words and words & set(re.findall(r"\w+", body))}
+        if not more:
+            return re.compile(rf"\b(?:{'|'.join(sorted(words))})\b")
+        words |= more
+
+
+@lru_cache(maxsize=1024)
+def runs_straight(source: str, func: str, line: int) -> bool:
+    """Whether one call of ``func``, which holds ``line``, cannot reach any statement twice.
+    False when that cannot be told from this file."""
+    if _QUOTED_INCLUDE.search(source):  # a macro from there may be a loop
+        return False
+    code = list(_code_lines(source))
+    start = function_start(code, func, line)  # not ``body_start``: ``line`` may close the body
+    depth, opened = 0, False
+    for number in range(start, len(code) + 1):
+        for ch in code[number - 1]:
+            if ch == "{":
+                depth, opened = depth + 1, True
+            elif ch == "}" and opened:
+                depth -= 1
+                if not depth:
+                    return number >= line and not _loop_words(source).search("\n".join(code[start - 1:number]))
+    return False
+
+
+def runs_no_code_of_the_programs(source: str, text: str) -> bool:
+    """Whether the statements ``text`` can run no function of the program: no brackets, every
+    name in them of a built-in type, and no destructor or operator of the program's own."""
+    whole = "\n".join(_code_lines(source))
+    return "(" not in text and not _UNSEEN_CALLS.search(whole) and all(
+        re.search(rf"\b{_BUILT_IN}\b[^;(){{}}<>]*?\b{name}\b(?!\s*\()", whole)
+        for name in set(re.findall(r"\b[A-Za-z_]\w*", _code(text))))
 
 
 def function_start(src_lines: list[str], func: str, line: int) -> int:
