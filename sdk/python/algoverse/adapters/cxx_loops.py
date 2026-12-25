@@ -70,10 +70,23 @@ def inner_names(line: str) -> set[str]:
             index += 1
             if not depth:
                 break
-        body = code[index:end]
-        for found in _DECLARATION.finditer(body):
-            names.add(found[1])
-            names.update(_more_declarators(body, found.end()))
+        names |= _declared_in(code[index:end])
+    # A ``do`` body comes before its ``while``, so it is no part of the statement above.
+    for opened in re.finditer(r"\bdo\b\s*\{", code):
+        braces = 0
+        for end in range(opened.end() - 1, len(code)):
+            braces += {"{": 1, "}": -1}.get(code[end], 0)
+            if not braces:
+                names |= _declared_in(code[opened.end() - 1:end + 1])
+                break
+    return names
+
+
+def _declared_in(body: str) -> set[str]:
+    names: set[str] = set()
+    for found in _DECLARATION.finditer(body):
+        names.add(found[1])
+        names.update(_more_declarators(body, found.end()))
     return names
 
 

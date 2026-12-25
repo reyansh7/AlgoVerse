@@ -5,7 +5,7 @@ import pytest
 
 from algoverse.adapters.c import find_gdb
 from algoverse.adapters.cpp import find_cxx
-from algoverse.adapters.cxx_loops import later_loop_names
+from algoverse.adapters.cxx_loops import inner_names, later_loop_names
 from test_native_value_capture import _record
 
 
@@ -45,3 +45,31 @@ def test_nothing_is_read_from_a_loop_that_has_not_started(tmp_path):
     assert (read["r"], read["i"], read["a"]) == ({0, 1}, {0, 1}, {0, 1}), read
     for name, most in (("c", 2), ("b", 2), ("d", 2), ("k", 3)):
         assert {0, 1} <= read[name] <= set(range(most + 1)), (name, read)
+
+
+@pytest.mark.parametrize("line, names", [
+    ("do { int w = m + 7; total += w; m++; } while (m < 2);", {"w"}),
+    ("do { if (m) { int a = 1, b = 2; } } while (--m); int after = 0;", {"a", "b"}),
+    ("do { total++; } while (--m > 0); int after = 0;", set()),
+])
+def test_what_a_one_line_do_body_declares_is_listed(line, names):
+    assert inner_names(line) == names
+
+
+DO = """#include <cstdio>
+int total = 0;
+int main() {
+    int m = 0;
+    do { int w = m + 7; total += w; m++; } while (m < 2);
+    printf("%d\\n", total);
+    return 0;
+}
+"""
+
+
+@pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs a C++ compiler and gdb")
+def test_a_variable_of_a_one_line_do_body_is_not_dropped_silently(tmp_path):
+    events, _ = _record(tmp_path, "main.cpp", DO)
+    assert [e["detail"] for e in events if e["k"] == "gap"] == [
+        "a variable declared inside a loop written on one line (line 5) is not recorded"]
+    assert events[-1]["complete"] is False
