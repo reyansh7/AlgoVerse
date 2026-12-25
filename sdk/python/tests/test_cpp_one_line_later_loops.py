@@ -73,3 +73,33 @@ def test_a_variable_of_a_one_line_do_body_is_not_dropped_silently(tmp_path):
     assert [e["detail"] for e in events if e["k"] == "gap"] == [
         "a variable declared inside a loop written on one line (line 5) is not recorded"]
     assert events[-1]["complete"] is False
+
+
+# The loop the count waits for may never stop the debugger: a branch not taken, or a
+# ``while (true)`` left by ``break``. A variable held back for that reason must not be silent.
+BROKEN_OUT = """#include <cstdio>
+int total = 0;
+int main() {
+    while (true) { for (int j = 0; j < 3; j++) total++; break; }
+    printf("%d\\\\n", total);
+    return 0;
+}
+"""
+BRANCH = """#include <cstdio>
+int total = 0;
+int main() {
+    int n = 3;
+    if (n > 5) for (int i = 0; i < n; i++) total += i; else for (int k = 0; k < n; k++) total++;
+    printf("%d\\\\n", total);
+    return 0;
+}
+"""
+
+
+@pytest.mark.skipif(not (find_cxx() and find_gdb()), reason="needs a C++ compiler and gdb")
+@pytest.mark.parametrize("source, name", [(BROKEN_OUT, "j"), (BRANCH, "k")])
+def test_a_held_back_loop_variable_is_recorded_or_named(tmp_path, source, name):
+    events, _ = _record(tmp_path, "main.cpp", source)
+    read = {e["v"].get("v") for e in events if e["k"] == "var.set" and e["name"] == name}
+    named = [e["detail"] for e in events if e["k"] == "gap" and f"loop variable {name} " in e["detail"]]
+    assert {0, 1, 2} <= read or (named and events[-1]["complete"] is False), (read, named)

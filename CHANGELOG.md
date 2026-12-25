@@ -158,7 +158,8 @@ The second beta. `0.2.0b1` stays as published; this version never reuses its num
 - C and C++: a method written on one line with a braced loop before its `return`, as union-find's
   `find` usually is, now reports what it returned.
 - C and C++: where loops share a line, a later loop's variable is no longer read before that loop
-  starts (it showed what the memory held), and is recorded once it does.
+  starts (it showed what the memory held), and is recorded once it does. Where the run cannot tell
+  that it started (a branch not taken, a `while (true)` left at once), it is named as not recorded.
 - C and C++: a variable declared inside a one-line `do ... while` body is named as not recorded,
   as for other one-line loops, instead of being left out silently.
 - C++ on Linux: one call of a lambda is recorded as one call, not two.

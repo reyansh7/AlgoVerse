@@ -2947,6 +2947,9 @@ def trace_native(
             number: later for number, text in enumerate(src_lines, 1) if (later := later_loop_names(text))
         } if lang in {"c", "cpp"} else {}
         loops_reached: dict[tuple[int, int], set[str]] = {}
+        jump_at: dict[str, int] = {}  # loop stop -> its address, to see which loops enclose it
+        held_back: set[tuple[int, str]] = set()  # (line, name) not read at some stop
+        read_later: set[tuple[int, str]] = set()  # (line, name) read at one
         # A range-for on one line binds its variable inside the body, so it is read at the
         # jump back, before the jump is decided: after the last test it is out of scope.
         range_hits: dict[tuple[int, int], int] = {}  # (frame, line) -> jump-back stops since the loop was entered
@@ -2989,10 +2992,11 @@ def trace_native(
                 # ``break`` lands beyond that one.
                 loop_exits[line] = next(end for start, end in ranges[line] if start <= at < end)
             inserted = sess.cmd_many([f"-break-insert *{at:#x}" for _, at, _ in jumps])
-            for (line, _, target), records in zip(jumps, inserted):
+            for (line, at, target), records in zip(jumps, inserted):
                 numbers = _breakpoint_numbers(records)
                 read = read and bool(numbers)
                 loop_stops.update((number, (line, target)) for number in numbers)
+                jump_at.update((number, at) for number in numbers)
             if not read:
                 log.add("gap", "observed", {
                     # Not unsupported/events: that pair is C's note and leaves a trace complete.
@@ -3570,8 +3574,16 @@ def trace_native(
                         stopped_in = loops_reached.setdefault((fr_id, line_here), set())
                         if turn:
                             stopped_in.add(number)
-                        assigned_loops = {name for name, nth in later_loops[line_here].items() if nth <= len(stopped_in)}
+                        # A stop inside a loop means the loops around it have started too.
+                        begun = stopped_in | {
+                            outer for outer, (line, target) in loop_stops.items() if line == line_here and any(
+                                target <= loop_stops[inner][1] and jump_at[outer] > jump_at[inner]
+                                for inner in stopped_in if inner in loop_stops)
+                        }
+                        assigned_loops = {name for name, nth in later_loops[line_here].items() if nth <= len(begun)}
                         written.setdefault(fr_id, set()).update(assigned_loops)  # its loop has set it
+                        for name in {str(v.get("name")) for v in variables} & later_loops[line_here].keys():
+                            (read_later if name in assigned_loops else held_back).add((line_here, name))
                         variables = [v for v in variables
                                      if str(v.get("name")) in assigned_loops or str(v.get("name")) not in later_loops[line_here]]
                     if range_stepi[0] and turn:
@@ -4018,6 +4030,12 @@ def trace_native(
             log.add("gap", "observed", {
                 "lane": 0, "reason": "unsupported", "scope": "values",
                 "detail": f"a return value of {name} was not observed",
+            })
+        # Held back at every stop: whether its loop ran could not be told.
+        for line, name in sorted(held_back - read_later):
+            log.add("gap", "observed", {
+                "lane": 0, "reason": "unsupported", "scope": "values",
+                "detail": f"the loop variable {name} on line {line} is not recorded",
             })
         if handles_skipped[0] or graph.handles_skipped:
             log.add("diag", "observed", {
