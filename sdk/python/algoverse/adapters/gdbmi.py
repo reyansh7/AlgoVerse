@@ -655,6 +655,7 @@ _SCALAR_POINTER = re.compile(
     r"(?:int|long|short|char|bool|float|double|unsigned|signed|size_t|u?int(?:8|16|32|64)_t)\s*\*(?:\s*const)?\s*$"
 )
 _PROMPT = re.compile(rb"\(gdb\) ?\r?\n")
+_LEFT_CHILD = re.compile(r"\[Detaching after v?fork from child ")
 
 
 @dataclass
@@ -678,6 +679,8 @@ class GdbSession:
     load_error: str = field(default="", init=False, repr=False)  # why the program was not loaded
     _startup_err: bytes = field(default=b"", init=False, repr=False)  # the debugger's own messages
     ready: dict[str, dict[str, Any]] = field(default_factory=dict, repr=False)  # see prefetch
+    # The program forked or started a process. GDB lets the child go, so it runs unrecorded.
+    started_process: bool = field(default=False, init=False)
     moves: int = field(default=0, init=False)  # times the program has been run on
     ahead_answers: list[dict[str, Any]] = field(default_factory=list, repr=False)  # see resume
     record_until: float | None = None  # ``time.monotonic``; a wait that reaches it raises RecordingSpent
@@ -1003,7 +1006,9 @@ class GdbSession:
         """What a record says about the program: its process, whether it runs, how it ended."""
         kind, cls = record.get("kind"), record.get("cls")
         results = record.get("results") or {}
-        if kind == "=" and cls == "thread-group-started":
+        if kind == "~" and _LEFT_CHILD.match(str(record.get("text") or "")):
+            self.started_process = True
+        elif kind == "=" and cls == "thread-group-started":
             pid = str(results.get("pid") or "")
             self.inferior_pid = int(pid) if pid.isdigit() else None
         elif kind == "=" and cls == "thread-group-exited":
@@ -1109,17 +1114,19 @@ class GdbSession:
             self._startup_err = b""
 
 
+# The one gap that leaves a recording complete: C has no language exceptions to record.
+_NO_EXCEPTIONS = "C has no language exceptions"
+
+
 def session_result(outcome: str, exit_code: int, events: list[dict[str, Any]]) -> tuple[str, bool]:
     """A debugger error is not a successful recording.
 
-    The C adapter's ``gap{reason: unsupported}`` documents a language limit and
-    stays complete. A truncated recording or a ``gdb_error`` / ``tracer_error``
-    diagnostic does not.
+    Every gap means something was not recorded, except the documented note that
+    C has no language exceptions. That one stays complete.
     """
-    # Every gap means something was not recorded, except the documented note
-    # that C has no language exceptions.
     truncated = any(
-        e.get("k") == "gap" and (e.get("reason"), e.get("scope", "events")) != ("unsupported", "events")
+        e.get("k") == "gap"
+        and not (e.get("reason") == "unsupported" and str(e.get("detail", "")).startswith(_NO_EXCEPTIONS))
         for e in events
     )
     debugger_failed = any(
@@ -4041,7 +4048,7 @@ def trace_native(
                 "lane": 0,
                 "reason": "unsupported",
                 "scope": "events",
-                "detail": "C has no language exceptions; this adapter does not invent them.",
+                "detail": f"{_NO_EXCEPTIONS}; this adapter does not invent them.",
             })
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"algoverse: ERROR tracer stopped: {type(exc).__name__}: {exc}. The recording is incomplete.\n")
@@ -4104,6 +4111,11 @@ def trace_native(
             "lane": 0, "reason": "tracer_error", "scope": "events",
             # What the debugger answered tells a missing breakpoint from a missing stop.
             "detail": f"no line of the program was observed (entry breakpoint: {'; then '.join(entry_said)}; first stop: {first_stop})",
+        })
+    if sess.started_process:
+        log.add("gap", "observed", {
+            "lane": 0, "reason": "unsupported", "scope": "events",
+            "detail": "the program started another process; what runs in it is not recorded",
         })
     captured, _CAPTURE = _CAPTURE, None
     if captured is not None and captured.any():
