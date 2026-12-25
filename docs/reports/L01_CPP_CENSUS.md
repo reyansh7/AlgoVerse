@@ -31,6 +31,25 @@ Same machine and method, after the review rounds. One run.
 
 The longest run took 46.8 s. L-01 stays open: 57 of the 81 cases are not recorded completely.
 
+## Frozen candidate, `e077df5`
+
+Same machine and method, four cases at once. One run. The per-case table below keeps the `454d267` column.
+
+| | `454d267` | `e077df5` |
+|---|---|---|
+| Exit status and output match the native program | 81 of 81 | 81 of 81 |
+| Complete | 24 | 23 |
+| Cut off by the 45 s recording budget | 30 | 31 |
+| Finished, but incomplete for another reason | 27 | 27 |
+| Line events recorded, all cases | 199,691 | 199,316 |
+
+The one lost case is CF20C 08_large: alone it completes in 37 s on both commits, and with four cases
+running it reached the budget this time. **58 of the 81 cases are not recorded completely.**
+
+Among the 27 that finish, the most common gaps are a return value that was not observed (13 cases), only
+the first elements of a large container recorded (5), and a one-line loop no longer recorded turn by
+turn (3).
+
 ## What limits it, and the options
 
 A line step with nothing read costs **0.61 ms over the MI pipe and 0.53 ms from GDB's own Python** (same
