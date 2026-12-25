@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
 
-from ..runtime.hub import linger
+from ..runtime.hub import bind_loopback, linger
 from ..runtime.paths import data_dir, write_private_file
 
 DEFAULT_PORT = 3210
@@ -493,6 +493,9 @@ class ViewerServer(ThreadingHTTPServer):
 
     allow_reuse_address = sys.platform != "win32"
     daemon_threads = True
+
+    def server_bind(self) -> None:
+        bind_loopback(self)
 
 
 def serve_forever(*, host: str = "127.0.0.1", port: int = DEFAULT_PORT) -> None:

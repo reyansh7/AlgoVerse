@@ -37,7 +37,7 @@ import sys
 import socketserver
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import HTTPServer, BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import IO
 from urllib.parse import parse_qs, urlsplit
@@ -190,6 +190,14 @@ class HubSession:
             self._fh = None
 
 
+def bind_loopback(server: HTTPServer) -> None:
+    """Bind a local server without ``HTTPServer``'s host-name lookup, which can take tens of seconds on macOS."""
+    if sys.platform == "win32":  # else another program may bind the same port and share its clients
+        server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    socketserver.TCPServer.server_bind(server)
+    server.server_name, server.server_port = str(server.server_address[0]), server.server_address[1]
+
+
 class HubServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False
@@ -217,11 +225,7 @@ class HubServer(ThreadingHTTPServer):
             self._evict()
 
     def server_bind(self) -> None:
-        # HTTPServer also resolves the host's name, which can take tens of seconds on macOS.
-        if sys.platform == "win32":  # else another program may bind the same port and share its clients
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        socketserver.TCPServer.server_bind(self)
-        self.server_name, self.server_port = str(self.server_address[0]), self.server_address[1]
+        bind_loopback(self)
 
     @property
     def port(self) -> int:

@@ -143,3 +143,16 @@ def test_the_public_api_with_a_spawned_viewer(tmp_path, monkeypatch):
         for process in started:
             process.terminate()
             process.wait(10)
+
+
+def test_binding_the_viewer_does_not_look_up_a_host_name(monkeypatch):
+    """``HTTPServer`` does when it binds; on macOS that can outlast the wait for the viewer to start."""
+    def lookup(*_):
+        raise AssertionError("socket.getfqdn was called")
+
+    monkeypatch.setattr(socket, "getfqdn", lookup)
+    server = service.ViewerServer(("127.0.0.1", 0), service._ViewerHandler)
+    try:
+        assert (server.server_name, server.server_port) == server.server_address[:2]
+    finally:
+        server.server_close()
