@@ -101,6 +101,13 @@ def main() -> int:
         tnames = t.getnames()
     if not any(n.endswith("algoverse/_studio/index.html") for n in tnames):
         raise SystemExit("sdist is missing algoverse/_studio/index.html")
+    # The legacy viewer is public API too, and ships its own prebuilt player.
+    for name in ("index.html", "player.js", "styles.css"):
+        member = f"algoverse/viewer/dist/{name}"
+        if member not in names:
+            raise SystemExit(f"wheel is missing {member}")
+        if not any(n.endswith(member) for n in tnames):
+            raise SystemExit(f"sdist is missing {member}")
 
     # Clean venv outside the checkout, no Node, offline install.
     venv = outside / "venv"

@@ -3,6 +3,13 @@
   "events": [
     {
       "data": {
+        "entry": "inorder"
+      },
+      "timestamp": 1,
+      "type": "program.start"
+    },
+    {
+      "data": {
         "args": {
           "tree": {
             "left": {
@@ -21,7 +28,7 @@
         "frame": "inorder"
       },
       "line": 198,
-      "timestamp": 1,
+      "timestamp": 2,
       "type": "call"
     },
     {
@@ -31,41 +38,25 @@
         "name": "inorder"
       },
       "line": 198,
-      "timestamp": 2,
+      "timestamp": 3,
       "type": "scope.enter"
     },
     {
       "data": {
         "name": "out",
-        "value": [
-          1
-        ]
+        "value": []
       },
       "line": 200,
-      "timestamp": 3,
+      "timestamp": 4,
       "type": "assign"
     },
     {
       "data": {
         "name": "stack",
-        "value": [
-          {
-            "left": {
-              "left": null,
-              "right": null,
-              "value": 1
-            },
-            "right": {
-              "left": null,
-              "right": null,
-              "value": 3
-            },
-            "value": 2
-          }
-        ]
+        "value": []
       },
       "line": 201,
-      "timestamp": 4,
+      "timestamp": 5,
       "type": "assign"
     },
     {
@@ -86,7 +77,7 @@
         }
       },
       "line": 202,
-      "timestamp": 5,
+      "timestamp": 6,
       "type": "assign"
     },
     {
@@ -96,7 +87,7 @@
         "label": "stack or node is not None"
       },
       "line": 202,
-      "timestamp": 6,
+      "timestamp": 7,
       "type": "loop.enter"
     },
     {
@@ -105,7 +96,7 @@
         "n": 0
       },
       "line": 202,
-      "timestamp": 7,
+      "timestamp": 8,
       "type": "loop.iteration"
     },
     {
@@ -115,7 +106,7 @@
         "label": "node is not None"
       },
       "line": 203,
-      "timestamp": 8,
+      "timestamp": 9,
       "type": "loop.enter"
     },
     {
@@ -124,7 +115,52 @@
         "n": 0
       },
       "line": 203,
-      "timestamp": 9,
+      "timestamp": 10,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          {
+            "left": {
+              "left": null,
+              "right": null,
+              "value": 1
+            },
+            "right": {
+              "left": null,
+              "right": null,
+              "value": 3
+            },
+            "value": 2
+          }
+        ]
+      },
+      "line": 205,
+      "timestamp": 11,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": {
+          "left": null,
+          "right": null,
+          "value": 1
+        }
+      },
+      "line": 203,
+      "timestamp": 12,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "n": 1
+      },
+      "line": 203,
+      "timestamp": 13,
       "type": "loop.iteration"
     },
     {
@@ -152,30 +188,26 @@
         ]
       },
       "line": 205,
-      "timestamp": 10,
+      "timestamp": 14,
       "type": "assign"
     },
     {
       "data": {
         "name": "node",
-        "value": {
-          "left": null,
-          "right": null,
-          "value": 1
-        }
+        "value": null
       },
       "line": 203,
-      "timestamp": 11,
+      "timestamp": 15,
       "type": "assign"
     },
     {
       "data": {
         "id": "L203c8",
-        "n": 1
+        "iterations": 2
       },
       "line": 203,
-      "timestamp": 12,
-      "type": "loop.iteration"
+      "timestamp": 16,
+      "type": "loop.exit"
     },
     {
       "data": {
@@ -196,35 +228,8 @@
           }
         ]
       },
-      "line": 205,
-      "timestamp": 13,
-      "type": "assign"
-    },
-    {
-      "data": {
-        "name": "node",
-        "value": null
-      },
-      "line": 203,
-      "timestamp": 14,
-      "type": "assign"
-    },
-    {
-      "data": {
-        "id": "L203c8",
-        "iterations": 2
-      },
-      "line": 203,
-      "timestamp": 15,
-      "type": "loop.exit"
-    },
-    {
-      "data": {
-        "name": "stack",
-        "value": []
-      },
       "line": 207,
-      "timestamp": 16,
+      "timestamp": 17,
       "type": "assign"
     },
     {
@@ -237,7 +242,85 @@
         }
       },
       "line": 207,
-      "timestamp": 17,
+      "timestamp": 18,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "out",
+        "value": [
+          1
+        ]
+      },
+      "line": 208,
+      "timestamp": 19,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": null
+      },
+      "line": 202,
+      "timestamp": 20,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L202c4",
+        "n": 1
+      },
+      "line": 202,
+      "timestamp": 21,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "kind": "while",
+        "label": "node is not None"
+      },
+      "line": 203,
+      "timestamp": 22,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L203c8",
+        "iterations": 0
+      },
+      "line": 203,
+      "timestamp": 23,
+      "type": "loop.exit"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": []
+      },
+      "line": 207,
+      "timestamp": 24,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": {
+          "left": {
+            "left": null,
+            "right": null,
+            "value": 1
+          },
+          "right": {
+            "left": null,
+            "right": null,
+            "value": 3
+          },
+          "value": 2
+        }
+      },
+      "line": 207,
+      "timestamp": 25,
       "type": "assign"
     },
     {
@@ -249,25 +332,29 @@
         ]
       },
       "line": 208,
-      "timestamp": 18,
+      "timestamp": 26,
       "type": "assign"
     },
     {
       "data": {
         "name": "node",
-        "value": null
+        "value": {
+          "left": null,
+          "right": null,
+          "value": 3
+        }
       },
       "line": 202,
-      "timestamp": 19,
+      "timestamp": 27,
       "type": "assign"
     },
     {
       "data": {
         "id": "L202c4",
-        "n": 1
+        "n": 2
       },
       "line": 202,
-      "timestamp": 20,
+      "timestamp": 28,
       "type": "loop.iteration"
     },
     {
@@ -277,17 +364,17 @@
         "label": "node is not None"
       },
       "line": 203,
-      "timestamp": 21,
+      "timestamp": 29,
       "type": "loop.enter"
     },
     {
       "data": {
         "id": "L203c8",
-        "iterations": 0
+        "n": 0
       },
       "line": 203,
-      "timestamp": 22,
-      "type": "loop.exit"
+      "timestamp": 30,
+      "type": "loop.iteration"
     },
     {
       "data": {
@@ -300,92 +387,8 @@
           }
         ]
       },
-      "line": 207,
-      "timestamp": 23,
-      "type": "assign"
-    },
-    {
-      "data": {
-        "name": "node",
-        "value": {
-          "left": {
-            "left": null,
-            "right": null,
-            "value": 1
-          },
-          "right": {
-            "left": null,
-            "right": null,
-            "value": 3
-          },
-          "value": 2
-        }
-      },
-      "line": 207,
-      "timestamp": 24,
-      "type": "assign"
-    },
-    {
-      "data": {
-        "name": "out",
-        "value": [
-          1,
-          2,
-          3
-        ]
-      },
-      "line": 208,
-      "timestamp": 25,
-      "type": "assign"
-    },
-    {
-      "data": {
-        "name": "node",
-        "value": {
-          "left": null,
-          "right": null,
-          "value": 3
-        }
-      },
-      "line": 202,
-      "timestamp": 26,
-      "type": "assign"
-    },
-    {
-      "data": {
-        "id": "L202c4",
-        "n": 2
-      },
-      "line": 202,
-      "timestamp": 27,
-      "type": "loop.iteration"
-    },
-    {
-      "data": {
-        "id": "L203c8",
-        "kind": "while",
-        "label": "node is not None"
-      },
-      "line": 203,
-      "timestamp": 28,
-      "type": "loop.enter"
-    },
-    {
-      "data": {
-        "id": "L203c8",
-        "n": 0
-      },
-      "line": 203,
-      "timestamp": 29,
-      "type": "loop.iteration"
-    },
-    {
-      "data": {
-        "name": "stack",
-        "value": []
-      },
       "line": 205,
-      "timestamp": 30,
+      "timestamp": 31,
       "type": "assign"
     },
     {
@@ -394,7 +397,7 @@
         "value": null
       },
       "line": 203,
-      "timestamp": 31,
+      "timestamp": 32,
       "type": "assign"
     },
     {
@@ -403,7 +406,7 @@
         "iterations": 1
       },
       "line": 203,
-      "timestamp": 32,
+      "timestamp": 33,
       "type": "loop.exit"
     },
     {
@@ -412,7 +415,7 @@
         "value": []
       },
       "line": 207,
-      "timestamp": 33,
+      "timestamp": 34,
       "type": "assign"
     },
     {
@@ -425,7 +428,7 @@
         }
       },
       "line": 207,
-      "timestamp": 34,
+      "timestamp": 35,
       "type": "assign"
     },
     {
@@ -438,7 +441,7 @@
         ]
       },
       "line": 208,
-      "timestamp": 35,
+      "timestamp": 36,
       "type": "assign"
     },
     {
@@ -447,7 +450,7 @@
         "value": null
       },
       "line": 202,
-      "timestamp": 36,
+      "timestamp": 37,
       "type": "assign"
     },
     {
@@ -456,7 +459,7 @@
         "iterations": 3
       },
       "line": 202,
-      "timestamp": 37,
+      "timestamp": 38,
       "type": "loop.exit"
     },
     {
@@ -464,7 +467,7 @@
         "id": "S198c0"
       },
       "line": 198,
-      "timestamp": 38,
+      "timestamp": 39,
       "type": "scope.exit"
     },
     {
@@ -477,13 +480,23 @@
         ]
       },
       "line": 209,
-      "timestamp": 39,
+      "timestamp": 40,
       "type": "return"
+    },
+    {
+      "data": {
+        "status": "success"
+      },
+      "timestamp": 41,
+      "type": "program.end"
     }
   ],
   "language": "python",
   "metadata": {
     "initial": {}
+  },
+  "outcome": {
+    "status": "success"
   },
   "version": "0.3"
 }

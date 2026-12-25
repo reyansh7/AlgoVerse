@@ -3,13 +3,20 @@
   "events": [
     {
       "data": {
+        "entry": "fib_dp"
+      },
+      "timestamp": 1,
+      "type": "program.start"
+    },
+    {
+      "data": {
         "args": {
           "n": 10
         },
         "frame": "fib_dp"
       },
       "line": 215,
-      "timestamp": 1,
+      "timestamp": 2,
       "type": "call"
     },
     {
@@ -19,8 +26,29 @@
         "name": "fib_dp"
       },
       "line": 215,
-      "timestamp": 2,
+      "timestamp": 3,
       "type": "scope.enter"
+    },
+    {
+      "data": {
+        "name": "table",
+        "value": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "line": 217,
+      "timestamp": 4,
+      "type": "assign"
     },
     {
       "data": {
@@ -29,8 +57,29 @@
         "taken": true
       },
       "line": 217,
-      "timestamp": 3,
+      "timestamp": 5,
       "type": "branch"
+    },
+    {
+      "data": {
+        "name": "table",
+        "value": [
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "line": 219,
+      "timestamp": 6,
+      "type": "assign"
     },
     {
       "data": {
@@ -39,7 +88,7 @@
         "label": "i in range(2, n + 1)"
       },
       "line": 219,
-      "timestamp": 4,
+      "timestamp": 7,
       "type": "loop.enter"
     },
     {
@@ -49,8 +98,38 @@
         "value": 2
       },
       "line": 219,
-      "timestamp": 5,
+      "timestamp": 8,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 2
+      },
+      "line": 220,
+      "timestamp": 9,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "table",
+        "value": [
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "line": 219,
+      "timestamp": 10,
+      "type": "assign"
     },
     {
       "data": {
@@ -59,8 +138,38 @@
         "value": 3
       },
       "line": 219,
-      "timestamp": 6,
+      "timestamp": 11,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 3
+      },
+      "line": 220,
+      "timestamp": 12,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "table",
+        "value": [
+          0,
+          1,
+          1,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "line": 219,
+      "timestamp": 13,
+      "type": "assign"
     },
     {
       "data": {
@@ -69,8 +178,38 @@
         "value": 4
       },
       "line": 219,
-      "timestamp": 7,
+      "timestamp": 14,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 4
+      },
+      "line": 220,
+      "timestamp": 15,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "table",
+        "value": [
+          0,
+          1,
+          1,
+          2,
+          3,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "line": 219,
+      "timestamp": 16,
+      "type": "assign"
     },
     {
       "data": {
@@ -79,8 +218,38 @@
         "value": 5
       },
       "line": 219,
-      "timestamp": 8,
+      "timestamp": 17,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 5
+      },
+      "line": 220,
+      "timestamp": 18,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "table",
+        "value": [
+          0,
+          1,
+          1,
+          2,
+          3,
+          5,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "line": 219,
+      "timestamp": 19,
+      "type": "assign"
     },
     {
       "data": {
@@ -89,8 +258,38 @@
         "value": 6
       },
       "line": 219,
-      "timestamp": 9,
+      "timestamp": 20,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 6
+      },
+      "line": 220,
+      "timestamp": 21,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "table",
+        "value": [
+          0,
+          1,
+          1,
+          2,
+          3,
+          5,
+          8,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "line": 219,
+      "timestamp": 22,
+      "type": "assign"
     },
     {
       "data": {
@@ -99,8 +298,38 @@
         "value": 7
       },
       "line": 219,
-      "timestamp": 10,
+      "timestamp": 23,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 7
+      },
+      "line": 220,
+      "timestamp": 24,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "table",
+        "value": [
+          0,
+          1,
+          1,
+          2,
+          3,
+          5,
+          8,
+          13,
+          0,
+          0,
+          0
+        ]
+      },
+      "line": 219,
+      "timestamp": 25,
+      "type": "assign"
     },
     {
       "data": {
@@ -109,8 +338,38 @@
         "value": 8
       },
       "line": 219,
-      "timestamp": 11,
+      "timestamp": 26,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 8
+      },
+      "line": 220,
+      "timestamp": 27,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "table",
+        "value": [
+          0,
+          1,
+          1,
+          2,
+          3,
+          5,
+          8,
+          13,
+          21,
+          0,
+          0
+        ]
+      },
+      "line": 219,
+      "timestamp": 28,
+      "type": "assign"
     },
     {
       "data": {
@@ -119,8 +378,38 @@
         "value": 9
       },
       "line": 219,
-      "timestamp": 12,
+      "timestamp": 29,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 9
+      },
+      "line": 220,
+      "timestamp": 30,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "table",
+        "value": [
+          0,
+          1,
+          1,
+          2,
+          3,
+          5,
+          8,
+          13,
+          21,
+          34,
+          0
+        ]
+      },
+      "line": 219,
+      "timestamp": 31,
+      "type": "assign"
     },
     {
       "data": {
@@ -129,8 +418,38 @@
         "value": 10
       },
       "line": 219,
-      "timestamp": 13,
+      "timestamp": 32,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 10
+      },
+      "line": 220,
+      "timestamp": 33,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "table",
+        "value": [
+          0,
+          1,
+          1,
+          2,
+          3,
+          5,
+          8,
+          13,
+          21,
+          34,
+          55
+        ]
+      },
+      "line": 219,
+      "timestamp": 34,
+      "type": "assign"
     },
     {
       "data": {
@@ -138,7 +457,7 @@
         "iterations": 9
       },
       "line": 219,
-      "timestamp": 14,
+      "timestamp": 35,
       "type": "loop.exit"
     },
     {
@@ -146,7 +465,7 @@
         "id": "S215c0"
       },
       "line": 215,
-      "timestamp": 15,
+      "timestamp": 36,
       "type": "scope.exit"
     },
     {
@@ -155,8 +474,15 @@
         "value": 55
       },
       "line": 221,
-      "timestamp": 16,
+      "timestamp": 37,
       "type": "return"
+    },
+    {
+      "data": {
+        "status": "success"
+      },
+      "timestamp": 38,
+      "type": "program.end"
     }
   ],
   "language": "python",
@@ -166,6 +492,9 @@
         0
       ]
     }
+  },
+  "outcome": {
+    "status": "success"
   },
   "version": "0.3"
 }

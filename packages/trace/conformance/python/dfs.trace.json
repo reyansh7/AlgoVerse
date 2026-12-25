@@ -3,6 +3,13 @@
   "events": [
     {
       "data": {
+        "entry": "dfs"
+      },
+      "timestamp": 1,
+      "type": "program.start"
+    },
+    {
+      "data": {
         "args": {
           "graph": {
             "a": [
@@ -22,7 +29,7 @@
         "frame": "dfs"
       },
       "line": 179,
-      "timestamp": 1,
+      "timestamp": 2,
       "type": "call"
     },
     {
@@ -32,16 +39,27 @@
         "name": "dfs"
       },
       "line": 179,
-      "timestamp": 2,
+      "timestamp": 3,
       "type": "scope.enter"
     },
     {
       "data": {
-        "name": "stack",
+        "name": "order",
         "value": []
       },
+      "line": 181,
+      "timestamp": 4,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          "a"
+        ]
+      },
       "line": 183,
-      "timestamp": 3,
+      "timestamp": 5,
       "type": "assign"
     },
     {
@@ -51,7 +69,7 @@
         "label": "stack"
       },
       "line": 183,
-      "timestamp": 4,
+      "timestamp": 6,
       "type": "loop.enter"
     },
     {
@@ -60,18 +78,16 @@
         "n": 0
       },
       "line": 183,
-      "timestamp": 5,
+      "timestamp": 7,
       "type": "loop.iteration"
     },
     {
       "data": {
         "name": "stack",
-        "value": [
-          "c"
-        ]
+        "value": []
       },
       "line": 185,
-      "timestamp": 6,
+      "timestamp": 8,
       "type": "assign"
     },
     {
@@ -80,7 +96,7 @@
         "value": "a"
       },
       "line": 185,
-      "timestamp": 7,
+      "timestamp": 9,
       "type": "assign"
     },
     {
@@ -90,8 +106,19 @@
         "taken": false
       },
       "line": 185,
-      "timestamp": 8,
+      "timestamp": 10,
       "type": "branch"
+    },
+    {
+      "data": {
+        "name": "order",
+        "value": [
+          "a"
+        ]
+      },
+      "line": 189,
+      "timestamp": 11,
+      "type": "assign"
     },
     {
       "data": {
@@ -100,7 +127,7 @@
         "label": "neighbour in reversed(graph.get(node, []))"
       },
       "line": 189,
-      "timestamp": 9,
+      "timestamp": 12,
       "type": "loop.enter"
     },
     {
@@ -110,8 +137,17 @@
         "value": "c"
       },
       "line": 189,
-      "timestamp": 10,
+      "timestamp": 13,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "neighbour",
+        "value": "c"
+      },
+      "line": 190,
+      "timestamp": 14,
+      "type": "assign"
     },
     {
       "data": {
@@ -120,7 +156,47 @@
         "taken": true
       },
       "line": 190,
-      "timestamp": 11,
+      "timestamp": 15,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          "c"
+        ]
+      },
+      "line": 189,
+      "timestamp": 16,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "n": 1,
+        "value": "b"
+      },
+      "line": 189,
+      "timestamp": 17,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "neighbour",
+        "value": "b"
+      },
+      "line": 190,
+      "timestamp": 18,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "neighbour not in visited",
+        "taken": true
+      },
+      "line": 190,
+      "timestamp": 19,
       "type": "branch"
     },
     {
@@ -132,38 +208,7 @@
         ]
       },
       "line": 189,
-      "timestamp": 12,
-      "type": "assign"
-    },
-    {
-      "data": {
-        "id": "L189c8",
-        "n": 1,
-        "value": "b"
-      },
-      "line": 189,
-      "timestamp": 13,
-      "type": "loop.iteration"
-    },
-    {
-      "data": {
-        "kind": "if",
-        "label": "neighbour not in visited",
-        "taken": true
-      },
-      "line": 190,
-      "timestamp": 14,
-      "type": "branch"
-    },
-    {
-      "data": {
-        "name": "stack",
-        "value": [
-          "c"
-        ]
-      },
-      "line": 189,
-      "timestamp": 15,
+      "timestamp": 20,
       "type": "assign"
     },
     {
@@ -172,7 +217,7 @@
         "iterations": 2
       },
       "line": 189,
-      "timestamp": 16,
+      "timestamp": 21,
       "type": "loop.exit"
     },
     {
@@ -181,8 +226,89 @@
         "n": 1
       },
       "line": 183,
-      "timestamp": 17,
+      "timestamp": 22,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "stack",
+        "value": [
+          "c"
+        ]
+      },
+      "line": 185,
+      "timestamp": 23,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "node",
+        "value": "b"
+      },
+      "line": 185,
+      "timestamp": 24,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "node in visited",
+        "taken": false
+      },
+      "line": 185,
+      "timestamp": 25,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "name": "order",
+        "value": [
+          "a",
+          "b"
+        ]
+      },
+      "line": 189,
+      "timestamp": 26,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "kind": "for",
+        "label": "neighbour in reversed(graph.get(node, []))"
+      },
+      "line": 189,
+      "timestamp": 27,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L189c8",
+        "n": 0,
+        "value": "d"
+      },
+      "line": 189,
+      "timestamp": 28,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "neighbour",
+        "value": "d"
+      },
+      "line": 190,
+      "timestamp": 29,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "neighbour not in visited",
+        "taken": true
+      },
+      "line": 190,
+      "timestamp": 30,
+      "type": "branch"
     },
     {
       "data": {
@@ -192,68 +318,8 @@
           "d"
         ]
       },
-      "line": 185,
-      "timestamp": 18,
-      "type": "assign"
-    },
-    {
-      "data": {
-        "name": "node",
-        "value": "b"
-      },
-      "line": 185,
-      "timestamp": 19,
-      "type": "assign"
-    },
-    {
-      "data": {
-        "kind": "if",
-        "label": "node in visited",
-        "taken": false
-      },
-      "line": 185,
-      "timestamp": 20,
-      "type": "branch"
-    },
-    {
-      "data": {
-        "id": "L189c8",
-        "kind": "for",
-        "label": "neighbour in reversed(graph.get(node, []))"
-      },
       "line": 189,
-      "timestamp": 21,
-      "type": "loop.enter"
-    },
-    {
-      "data": {
-        "id": "L189c8",
-        "n": 0,
-        "value": "d"
-      },
-      "line": 189,
-      "timestamp": 22,
-      "type": "loop.iteration"
-    },
-    {
-      "data": {
-        "kind": "if",
-        "label": "neighbour not in visited",
-        "taken": true
-      },
-      "line": 190,
-      "timestamp": 23,
-      "type": "branch"
-    },
-    {
-      "data": {
-        "name": "stack",
-        "value": [
-          "c"
-        ]
-      },
-      "line": 189,
-      "timestamp": 24,
+      "timestamp": 31,
       "type": "assign"
     },
     {
@@ -262,7 +328,7 @@
         "iterations": 1
       },
       "line": 189,
-      "timestamp": 25,
+      "timestamp": 32,
       "type": "loop.exit"
     },
     {
@@ -271,16 +337,18 @@
         "n": 2
       },
       "line": 183,
-      "timestamp": 26,
+      "timestamp": 33,
       "type": "loop.iteration"
     },
     {
       "data": {
         "name": "stack",
-        "value": []
+        "value": [
+          "c"
+        ]
       },
       "line": 185,
-      "timestamp": 27,
+      "timestamp": 34,
       "type": "assign"
     },
     {
@@ -289,7 +357,7 @@
         "value": "d"
       },
       "line": 185,
-      "timestamp": 28,
+      "timestamp": 35,
       "type": "assign"
     },
     {
@@ -299,8 +367,21 @@
         "taken": false
       },
       "line": 185,
-      "timestamp": 29,
+      "timestamp": 36,
       "type": "branch"
+    },
+    {
+      "data": {
+        "name": "order",
+        "value": [
+          "a",
+          "b",
+          "d"
+        ]
+      },
+      "line": 189,
+      "timestamp": 37,
+      "type": "assign"
     },
     {
       "data": {
@@ -309,7 +390,7 @@
         "label": "neighbour in reversed(graph.get(node, []))"
       },
       "line": 189,
-      "timestamp": 30,
+      "timestamp": 38,
       "type": "loop.enter"
     },
     {
@@ -318,7 +399,7 @@
         "iterations": 0
       },
       "line": 189,
-      "timestamp": 31,
+      "timestamp": 39,
       "type": "loop.exit"
     },
     {
@@ -327,7 +408,7 @@
         "n": 3
       },
       "line": 183,
-      "timestamp": 32,
+      "timestamp": 40,
       "type": "loop.iteration"
     },
     {
@@ -336,7 +417,7 @@
         "value": []
       },
       "line": 185,
-      "timestamp": 33,
+      "timestamp": 41,
       "type": "assign"
     },
     {
@@ -345,7 +426,7 @@
         "value": "c"
       },
       "line": 185,
-      "timestamp": 34,
+      "timestamp": 42,
       "type": "assign"
     },
     {
@@ -355,8 +436,22 @@
         "taken": false
       },
       "line": 185,
-      "timestamp": 35,
+      "timestamp": 43,
       "type": "branch"
+    },
+    {
+      "data": {
+        "name": "order",
+        "value": [
+          "a",
+          "b",
+          "d",
+          "c"
+        ]
+      },
+      "line": 189,
+      "timestamp": 44,
+      "type": "assign"
     },
     {
       "data": {
@@ -365,7 +460,7 @@
         "label": "neighbour in reversed(graph.get(node, []))"
       },
       "line": 189,
-      "timestamp": 36,
+      "timestamp": 45,
       "type": "loop.enter"
     },
     {
@@ -375,7 +470,7 @@
         "value": "d"
       },
       "line": 189,
-      "timestamp": 37,
+      "timestamp": 46,
       "type": "loop.iteration"
     },
     {
@@ -385,7 +480,7 @@
         "taken": false
       },
       "line": 190,
-      "timestamp": 38,
+      "timestamp": 47,
       "type": "branch"
     },
     {
@@ -394,7 +489,7 @@
         "iterations": 1
       },
       "line": 189,
-      "timestamp": 39,
+      "timestamp": 48,
       "type": "loop.exit"
     },
     {
@@ -403,7 +498,7 @@
         "iterations": 4
       },
       "line": 183,
-      "timestamp": 40,
+      "timestamp": 49,
       "type": "loop.exit"
     },
     {
@@ -411,7 +506,7 @@
         "id": "S179c0"
       },
       "line": 179,
-      "timestamp": 41,
+      "timestamp": 50,
       "type": "scope.exit"
     },
     {
@@ -425,13 +520,23 @@
         ]
       },
       "line": 192,
-      "timestamp": 42,
+      "timestamp": 51,
       "type": "return"
+    },
+    {
+      "data": {
+        "status": "success"
+      },
+      "timestamp": 52,
+      "type": "program.end"
     }
   ],
   "language": "python",
   "metadata": {
     "initial": {}
+  },
+  "outcome": {
+    "status": "success"
   },
   "version": "0.3"
 }

@@ -3,13 +3,20 @@
   "events": [
     {
       "data": {
+        "entry": "scalar_branch"
+      },
+      "timestamp": 1,
+      "type": "program.start"
+    },
+    {
+      "data": {
         "args": {
           "x": 10
         },
         "frame": "scalar_branch"
       },
       "line": 251,
-      "timestamp": 1,
+      "timestamp": 2,
       "type": "call"
     },
     {
@@ -19,7 +26,7 @@
         "name": "scalar_branch"
       },
       "line": 251,
-      "timestamp": 2,
+      "timestamp": 3,
       "type": "scope.enter"
     },
     {
@@ -29,15 +36,24 @@
         "taken": true
       },
       "line": 252,
-      "timestamp": 3,
+      "timestamp": 4,
       "type": "branch"
+    },
+    {
+      "data": {
+        "name": "x",
+        "value": 12
+      },
+      "line": 256,
+      "timestamp": 5,
+      "type": "assign"
     },
     {
       "data": {
         "id": "S251c0"
       },
       "line": 251,
-      "timestamp": 4,
+      "timestamp": 6,
       "type": "scope.exit"
     },
     {
@@ -46,13 +62,23 @@
         "value": 12
       },
       "line": 256,
-      "timestamp": 5,
+      "timestamp": 7,
       "type": "return"
+    },
+    {
+      "data": {
+        "status": "success"
+      },
+      "timestamp": 8,
+      "type": "program.end"
     }
   ],
   "language": "python",
   "metadata": {
     "initial": {}
+  },
+  "outcome": {
+    "status": "success"
   },
   "version": "0.3"
 }

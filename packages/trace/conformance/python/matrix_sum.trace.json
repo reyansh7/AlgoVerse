@@ -3,6 +3,13 @@
   "events": [
     {
       "data": {
+        "entry": "matrix_sum"
+      },
+      "timestamp": 1,
+      "type": "program.start"
+    },
+    {
+      "data": {
         "args": {
           "grid": [
             [
@@ -18,7 +25,7 @@
         "frame": "matrix_sum"
       },
       "line": 151,
-      "timestamp": 1,
+      "timestamp": 2,
       "type": "call"
     },
     {
@@ -28,7 +35,7 @@
         "name": "matrix_sum"
       },
       "line": 151,
-      "timestamp": 2,
+      "timestamp": 3,
       "type": "scope.enter"
     },
     {
@@ -37,7 +44,7 @@
         "value": 0
       },
       "line": 153,
-      "timestamp": 3,
+      "timestamp": 4,
       "type": "assign"
     },
     {
@@ -47,7 +54,7 @@
         "label": "row in range(len(grid))"
       },
       "line": 153,
-      "timestamp": 4,
+      "timestamp": 5,
       "type": "loop.enter"
     },
     {
@@ -57,8 +64,17 @@
         "value": 0
       },
       "line": 153,
-      "timestamp": 5,
+      "timestamp": 6,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "row",
+        "value": 0
+      },
+      "line": 154,
+      "timestamp": 7,
+      "type": "assign"
     },
     {
       "data": {
@@ -67,7 +83,7 @@
         "label": "col in range(len(grid[row]))"
       },
       "line": 154,
-      "timestamp": 6,
+      "timestamp": 8,
       "type": "loop.enter"
     },
     {
@@ -77,8 +93,17 @@
         "value": 0
       },
       "line": 154,
-      "timestamp": 7,
+      "timestamp": 9,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "col",
+        "value": 0
+      },
+      "line": 155,
+      "timestamp": 10,
+      "type": "assign"
     },
     {
       "data": {
@@ -86,7 +111,7 @@
         "value": 1
       },
       "line": 154,
-      "timestamp": 8,
+      "timestamp": 11,
       "type": "assign"
     },
     {
@@ -96,8 +121,17 @@
         "value": 1
       },
       "line": 154,
-      "timestamp": 9,
+      "timestamp": 12,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "col",
+        "value": 1
+      },
+      "line": 155,
+      "timestamp": 13,
+      "type": "assign"
     },
     {
       "data": {
@@ -105,7 +139,7 @@
         "value": 3
       },
       "line": 154,
-      "timestamp": 10,
+      "timestamp": 14,
       "type": "assign"
     },
     {
@@ -114,7 +148,7 @@
         "iterations": 2
       },
       "line": 154,
-      "timestamp": 11,
+      "timestamp": 15,
       "type": "loop.exit"
     },
     {
@@ -124,52 +158,13 @@
         "value": 1
       },
       "line": 153,
-      "timestamp": 12,
-      "type": "loop.iteration"
-    },
-    {
-      "data": {
-        "id": "L154c8",
-        "kind": "for",
-        "label": "col in range(len(grid[row]))"
-      },
-      "line": 154,
-      "timestamp": 13,
-      "type": "loop.enter"
-    },
-    {
-      "data": {
-        "id": "L154c8",
-        "n": 0,
-        "value": 0
-      },
-      "line": 154,
-      "timestamp": 14,
-      "type": "loop.iteration"
-    },
-    {
-      "data": {
-        "name": "total",
-        "value": 6
-      },
-      "line": 154,
-      "timestamp": 15,
-      "type": "assign"
-    },
-    {
-      "data": {
-        "id": "L154c8",
-        "n": 1,
-        "value": 1
-      },
-      "line": 154,
       "timestamp": 16,
       "type": "loop.iteration"
     },
     {
       "data": {
-        "name": "total",
-        "value": 10
+        "name": "row",
+        "value": 1
       },
       "line": 154,
       "timestamp": 17,
@@ -178,10 +173,76 @@
     {
       "data": {
         "id": "L154c8",
-        "iterations": 2
+        "kind": "for",
+        "label": "col in range(len(grid[row]))"
       },
       "line": 154,
       "timestamp": 18,
+      "type": "loop.enter"
+    },
+    {
+      "data": {
+        "id": "L154c8",
+        "n": 0,
+        "value": 0
+      },
+      "line": 154,
+      "timestamp": 19,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "col",
+        "value": 0
+      },
+      "line": 155,
+      "timestamp": 20,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "total",
+        "value": 6
+      },
+      "line": 154,
+      "timestamp": 21,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L154c8",
+        "n": 1,
+        "value": 1
+      },
+      "line": 154,
+      "timestamp": 22,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "col",
+        "value": 1
+      },
+      "line": 155,
+      "timestamp": 23,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "total",
+        "value": 10
+      },
+      "line": 154,
+      "timestamp": 24,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L154c8",
+        "iterations": 2
+      },
+      "line": 154,
+      "timestamp": 25,
       "type": "loop.exit"
     },
     {
@@ -190,7 +251,7 @@
         "iterations": 2
       },
       "line": 153,
-      "timestamp": 19,
+      "timestamp": 26,
       "type": "loop.exit"
     },
     {
@@ -198,7 +259,7 @@
         "id": "S151c0"
       },
       "line": 151,
-      "timestamp": 20,
+      "timestamp": 27,
       "type": "scope.exit"
     },
     {
@@ -207,13 +268,23 @@
         "value": 10
       },
       "line": 156,
-      "timestamp": 21,
+      "timestamp": 28,
       "type": "return"
+    },
+    {
+      "data": {
+        "status": "success"
+      },
+      "timestamp": 29,
+      "type": "program.end"
     }
   ],
   "language": "python",
   "metadata": {
     "initial": {}
+  },
+  "outcome": {
+    "status": "success"
   },
   "version": "0.3"
 }

@@ -3,10 +3,17 @@
   "events": [
     {
       "data": {
+        "entry": "aliasing"
+      },
+      "timestamp": 1,
+      "type": "program.start"
+    },
+    {
+      "data": {
         "frame": "aliasing"
       },
       "line": 241,
-      "timestamp": 1,
+      "timestamp": 2,
       "type": "call"
     },
     {
@@ -16,15 +23,63 @@
         "name": "aliasing"
       },
       "line": 241,
-      "timestamp": 2,
+      "timestamp": 3,
       "type": "scope.enter"
+    },
+    {
+      "data": {
+        "name": "a",
+        "value": [
+          1,
+          2
+        ]
+      },
+      "line": 243,
+      "timestamp": 4,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "b",
+        "value": [
+          1,
+          2
+        ]
+      },
+      "line": 244,
+      "timestamp": 5,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "a",
+        "value": [
+          99,
+          2
+        ]
+      },
+      "line": 245,
+      "timestamp": 6,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "b",
+        "value": [
+          99,
+          2
+        ]
+      },
+      "line": 245,
+      "timestamp": 7,
+      "type": "assign"
     },
     {
       "data": {
         "id": "S241c0"
       },
       "line": 241,
-      "timestamp": 3,
+      "timestamp": 8,
       "type": "scope.exit"
     },
     {
@@ -36,8 +91,15 @@
         ]
       },
       "line": 245,
-      "timestamp": 4,
+      "timestamp": 9,
       "type": "return"
+    },
+    {
+      "data": {
+        "status": "success"
+      },
+      "timestamp": 10,
+      "type": "program.end"
     }
   ],
   "language": "python",
@@ -48,6 +110,9 @@
         2
       ]
     }
+  },
+  "outcome": {
+    "status": "success"
   },
   "version": "0.3"
 }

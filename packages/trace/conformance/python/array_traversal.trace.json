@@ -3,6 +3,13 @@
   "events": [
     {
       "data": {
+        "entry": "array_traversal"
+      },
+      "timestamp": 1,
+      "type": "program.start"
+    },
+    {
+      "data": {
         "args": {
           "arr": [
             5,
@@ -13,7 +20,7 @@
         "frame": "array_traversal"
       },
       "line": 44,
-      "timestamp": 1,
+      "timestamp": 2,
       "type": "call"
     },
     {
@@ -23,8 +30,17 @@
         "name": "array_traversal"
       },
       "line": 44,
-      "timestamp": 2,
+      "timestamp": 3,
       "type": "scope.enter"
+    },
+    {
+      "data": {
+        "name": "seen",
+        "value": []
+      },
+      "line": 46,
+      "timestamp": 4,
+      "type": "assign"
     },
     {
       "data": {
@@ -33,7 +49,7 @@
         "label": "i in range(len(arr))"
       },
       "line": 46,
-      "timestamp": 3,
+      "timestamp": 5,
       "type": "loop.enter"
     },
     {
@@ -43,8 +59,28 @@
         "value": 0
       },
       "line": 46,
-      "timestamp": 4,
+      "timestamp": 6,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 0
+      },
+      "line": 47,
+      "timestamp": 7,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "seen",
+        "value": [
+          5
+        ]
+      },
+      "line": 46,
+      "timestamp": 8,
+      "type": "assign"
     },
     {
       "data": {
@@ -53,8 +89,29 @@
         "value": 1
       },
       "line": 46,
-      "timestamp": 5,
+      "timestamp": 9,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 1
+      },
+      "line": 47,
+      "timestamp": 10,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "seen",
+        "value": [
+          5,
+          2
+        ]
+      },
+      "line": 46,
+      "timestamp": 11,
+      "type": "assign"
     },
     {
       "data": {
@@ -63,8 +120,30 @@
         "value": 2
       },
       "line": 46,
-      "timestamp": 6,
+      "timestamp": 12,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "i",
+        "value": 2
+      },
+      "line": 47,
+      "timestamp": 13,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "seen",
+        "value": [
+          5,
+          2,
+          8
+        ]
+      },
+      "line": 46,
+      "timestamp": 14,
+      "type": "assign"
     },
     {
       "data": {
@@ -72,7 +151,7 @@
         "iterations": 3
       },
       "line": 46,
-      "timestamp": 7,
+      "timestamp": 15,
       "type": "loop.exit"
     },
     {
@@ -80,7 +159,7 @@
         "id": "S44c0"
       },
       "line": 44,
-      "timestamp": 8,
+      "timestamp": 16,
       "type": "scope.exit"
     },
     {
@@ -93,8 +172,15 @@
         ]
       },
       "line": 48,
-      "timestamp": 9,
+      "timestamp": 17,
       "type": "return"
+    },
+    {
+      "data": {
+        "status": "success"
+      },
+      "timestamp": 18,
+      "type": "program.end"
     }
   ],
   "language": "python",
@@ -106,6 +192,9 @@
         8
       ]
     }
+  },
+  "outcome": {
+    "status": "success"
   },
   "version": "0.3"
 }

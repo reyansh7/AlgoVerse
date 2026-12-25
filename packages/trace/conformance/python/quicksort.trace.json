@@ -3,6 +3,13 @@
   "events": [
     {
       "data": {
+        "entry": "quicksort"
+      },
+      "timestamp": 1,
+      "type": "program.start"
+    },
+    {
+      "data": {
         "args": {
           "arr": [
             4,
@@ -14,7 +21,7 @@
         "frame": "quicksort"
       },
       "line": 122,
-      "timestamp": 1,
+      "timestamp": 2,
       "type": "call"
     },
     {
@@ -24,7 +31,7 @@
         "name": "quicksort"
       },
       "line": 122,
-      "timestamp": 2,
+      "timestamp": 3,
       "type": "scope.enter"
     },
     {
@@ -34,7 +41,7 @@
         "taken": false
       },
       "line": 123,
-      "timestamp": 3,
+      "timestamp": 4,
       "type": "branch"
     },
     {
@@ -43,7 +50,34 @@
         "value": 3
       },
       "line": 126,
-      "timestamp": 4,
+      "timestamp": 5,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "less",
+        "value": []
+      },
+      "line": 127,
+      "timestamp": 6,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "equal",
+        "value": []
+      },
+      "line": 128,
+      "timestamp": 7,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "greater",
+        "value": []
+      },
+      "line": 129,
+      "timestamp": 8,
       "type": "assign"
     },
     {
@@ -53,7 +87,7 @@
         "label": "value in arr"
       },
       "line": 129,
-      "timestamp": 5,
+      "timestamp": 9,
       "type": "loop.enter"
     },
     {
@@ -63,58 +97,17 @@
         "value": 4
       },
       "line": 129,
-      "timestamp": 6,
-      "type": "loop.iteration"
-    },
-    {
-      "data": {
-        "kind": "if",
-        "label": "value < pivot",
-        "taken": false
-      },
-      "line": 130,
-      "timestamp": 7,
-      "type": "branch"
-    },
-    {
-      "data": {
-        "kind": "if",
-        "label": "value > pivot",
-        "taken": true
-      },
-      "line": 132,
-      "timestamp": 8,
-      "type": "branch"
-    },
-    {
-      "data": {
-        "id": "L129c4",
-        "n": 1,
-        "value": 1
-      },
-      "line": 129,
-      "timestamp": 9,
-      "type": "loop.iteration"
-    },
-    {
-      "data": {
-        "kind": "if",
-        "label": "value < pivot",
-        "taken": true
-      },
-      "line": 130,
       "timestamp": 10,
-      "type": "branch"
+      "type": "loop.iteration"
     },
     {
       "data": {
-        "id": "L129c4",
-        "n": 2,
-        "value": 3
+        "name": "value",
+        "value": 4
       },
-      "line": 129,
+      "line": 130,
       "timestamp": 11,
-      "type": "loop.iteration"
+      "type": "assign"
     },
     {
       "data": {
@@ -130,7 +123,7 @@
       "data": {
         "kind": "if",
         "label": "value > pivot",
-        "taken": false
+        "taken": true
       },
       "line": 132,
       "timestamp": 13,
@@ -138,13 +131,33 @@
     },
     {
       "data": {
-        "id": "L129c4",
-        "n": 3,
-        "value": 2
+        "name": "greater",
+        "value": [
+          4
+        ]
       },
       "line": 129,
       "timestamp": 14,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L129c4",
+        "n": 1,
+        "value": 1
+      },
+      "line": 129,
+      "timestamp": 15,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "value",
+        "value": 1
+      },
+      "line": 130,
+      "timestamp": 16,
+      "type": "assign"
     },
     {
       "data": {
@@ -153,8 +166,110 @@
         "taken": true
       },
       "line": 130,
-      "timestamp": 15,
+      "timestamp": 17,
       "type": "branch"
+    },
+    {
+      "data": {
+        "name": "less",
+        "value": [
+          1
+        ]
+      },
+      "line": 129,
+      "timestamp": 18,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L129c4",
+        "n": 2,
+        "value": 3
+      },
+      "line": 129,
+      "timestamp": 19,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "value",
+        "value": 3
+      },
+      "line": 130,
+      "timestamp": 20,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "value < pivot",
+        "taken": false
+      },
+      "line": 130,
+      "timestamp": 21,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "value > pivot",
+        "taken": false
+      },
+      "line": 132,
+      "timestamp": 22,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "name": "equal",
+        "value": [
+          3
+        ]
+      },
+      "line": 129,
+      "timestamp": 23,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "id": "L129c4",
+        "n": 3,
+        "value": 2
+      },
+      "line": 129,
+      "timestamp": 24,
+      "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "value",
+        "value": 2
+      },
+      "line": 130,
+      "timestamp": 25,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "kind": "if",
+        "label": "value < pivot",
+        "taken": true
+      },
+      "line": 130,
+      "timestamp": 26,
+      "type": "branch"
+    },
+    {
+      "data": {
+        "name": "less",
+        "value": [
+          1,
+          2
+        ]
+      },
+      "line": 129,
+      "timestamp": 27,
+      "type": "assign"
     },
     {
       "data": {
@@ -162,7 +277,7 @@
         "iterations": 4
       },
       "line": 129,
-      "timestamp": 16,
+      "timestamp": 28,
       "type": "loop.exit"
     },
     {
@@ -176,7 +291,7 @@
         "frame": "quicksort"
       },
       "line": 122,
-      "timestamp": 17,
+      "timestamp": 29,
       "type": "call"
     },
     {
@@ -186,7 +301,7 @@
         "name": "quicksort"
       },
       "line": 122,
-      "timestamp": 18,
+      "timestamp": 30,
       "type": "scope.enter"
     },
     {
@@ -196,7 +311,7 @@
         "taken": false
       },
       "line": 123,
-      "timestamp": 19,
+      "timestamp": 31,
       "type": "branch"
     },
     {
@@ -205,7 +320,34 @@
         "value": 2
       },
       "line": 126,
-      "timestamp": 20,
+      "timestamp": 32,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "less",
+        "value": []
+      },
+      "line": 127,
+      "timestamp": 33,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "equal",
+        "value": []
+      },
+      "line": 128,
+      "timestamp": 34,
+      "type": "assign"
+    },
+    {
+      "data": {
+        "name": "greater",
+        "value": []
+      },
+      "line": 129,
+      "timestamp": 35,
       "type": "assign"
     },
     {
@@ -215,7 +357,7 @@
         "label": "value in arr"
       },
       "line": 129,
-      "timestamp": 21,
+      "timestamp": 36,
       "type": "loop.enter"
     },
     {
@@ -225,8 +367,17 @@
         "value": 1
       },
       "line": 129,
-      "timestamp": 22,
+      "timestamp": 37,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "value",
+        "value": 1
+      },
+      "line": 130,
+      "timestamp": 38,
+      "type": "assign"
     },
     {
       "data": {
@@ -235,8 +386,19 @@
         "taken": true
       },
       "line": 130,
-      "timestamp": 23,
+      "timestamp": 39,
       "type": "branch"
+    },
+    {
+      "data": {
+        "name": "less",
+        "value": [
+          1
+        ]
+      },
+      "line": 129,
+      "timestamp": 40,
+      "type": "assign"
     },
     {
       "data": {
@@ -245,8 +407,17 @@
         "value": 2
       },
       "line": 129,
-      "timestamp": 24,
+      "timestamp": 41,
       "type": "loop.iteration"
+    },
+    {
+      "data": {
+        "name": "value",
+        "value": 2
+      },
+      "line": 130,
+      "timestamp": 42,
+      "type": "assign"
     },
     {
       "data": {
@@ -255,7 +426,7 @@
         "taken": false
       },
       "line": 130,
-      "timestamp": 25,
+      "timestamp": 43,
       "type": "branch"
     },
     {
@@ -265,8 +436,19 @@
         "taken": false
       },
       "line": 132,
-      "timestamp": 26,
+      "timestamp": 44,
       "type": "branch"
+    },
+    {
+      "data": {
+        "name": "equal",
+        "value": [
+          2
+        ]
+      },
+      "line": 129,
+      "timestamp": 45,
+      "type": "assign"
     },
     {
       "data": {
@@ -274,7 +456,7 @@
         "iterations": 2
       },
       "line": 129,
-      "timestamp": 27,
+      "timestamp": 46,
       "type": "loop.exit"
     },
     {
@@ -287,7 +469,7 @@
         "frame": "quicksort"
       },
       "line": 122,
-      "timestamp": 28,
+      "timestamp": 47,
       "type": "call"
     },
     {
@@ -297,7 +479,7 @@
         "name": "quicksort"
       },
       "line": 122,
-      "timestamp": 29,
+      "timestamp": 48,
       "type": "scope.enter"
     },
     {
@@ -307,7 +489,7 @@
         "taken": true
       },
       "line": 123,
-      "timestamp": 30,
+      "timestamp": 49,
       "type": "branch"
     },
     {
@@ -315,7 +497,7 @@
         "id": "S122c0"
       },
       "line": 122,
-      "timestamp": 31,
+      "timestamp": 50,
       "type": "scope.exit"
     },
     {
@@ -326,7 +508,7 @@
         ]
       },
       "line": 136,
-      "timestamp": 32,
+      "timestamp": 51,
       "type": "return"
     },
     {
@@ -337,7 +519,7 @@
         "frame": "quicksort"
       },
       "line": 122,
-      "timestamp": 33,
+      "timestamp": 52,
       "type": "call"
     },
     {
@@ -347,7 +529,7 @@
         "name": "quicksort"
       },
       "line": 122,
-      "timestamp": 34,
+      "timestamp": 53,
       "type": "scope.enter"
     },
     {
@@ -357,7 +539,7 @@
         "taken": true
       },
       "line": 123,
-      "timestamp": 35,
+      "timestamp": 54,
       "type": "branch"
     },
     {
@@ -365,7 +547,7 @@
         "id": "S122c0"
       },
       "line": 122,
-      "timestamp": 36,
+      "timestamp": 55,
       "type": "scope.exit"
     },
     {
@@ -374,7 +556,7 @@
         "value": []
       },
       "line": 136,
-      "timestamp": 37,
+      "timestamp": 56,
       "type": "return"
     },
     {
@@ -382,7 +564,7 @@
         "id": "S122c0"
       },
       "line": 122,
-      "timestamp": 38,
+      "timestamp": 57,
       "type": "scope.exit"
     },
     {
@@ -394,7 +576,7 @@
         ]
       },
       "line": 136,
-      "timestamp": 39,
+      "timestamp": 58,
       "type": "return"
     },
     {
@@ -407,7 +589,7 @@
         "frame": "quicksort"
       },
       "line": 122,
-      "timestamp": 40,
+      "timestamp": 59,
       "type": "call"
     },
     {
@@ -417,7 +599,7 @@
         "name": "quicksort"
       },
       "line": 122,
-      "timestamp": 41,
+      "timestamp": 60,
       "type": "scope.enter"
     },
     {
@@ -427,7 +609,7 @@
         "taken": true
       },
       "line": 123,
-      "timestamp": 42,
+      "timestamp": 61,
       "type": "branch"
     },
     {
@@ -435,7 +617,7 @@
         "id": "S122c0"
       },
       "line": 122,
-      "timestamp": 43,
+      "timestamp": 62,
       "type": "scope.exit"
     },
     {
@@ -446,7 +628,7 @@
         ]
       },
       "line": 136,
-      "timestamp": 44,
+      "timestamp": 63,
       "type": "return"
     },
     {
@@ -454,7 +636,7 @@
         "id": "S122c0"
       },
       "line": 122,
-      "timestamp": 45,
+      "timestamp": 64,
       "type": "scope.exit"
     },
     {
@@ -468,8 +650,15 @@
         ]
       },
       "line": 136,
-      "timestamp": 46,
+      "timestamp": 65,
       "type": "return"
+    },
+    {
+      "data": {
+        "status": "success"
+      },
+      "timestamp": 66,
+      "type": "program.end"
     }
   ],
   "language": "python",
@@ -482,6 +671,9 @@
         2
       ]
     }
+  },
+  "outcome": {
+    "status": "success"
   },
   "version": "0.3"
 }
